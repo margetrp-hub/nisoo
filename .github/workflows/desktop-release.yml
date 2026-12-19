@@ -89,7 +89,7 @@ jobs:
         working-directory: desktop
         run: |
           VER=$(tr -d '[:space:]' < ../VERSION)
-          go test -tags desktop,production -run '^TestStandaloneRemoteUI$' -count=1 .
+          CGO_ENABLED=1 CGO_LDFLAGS="-framework UniformTypeIdentifiers" go test -tags desktop,production -run '^TestStandaloneRemoteUI$' -count=1 .
           CGO_ENABLED=1 CGO_LDFLAGS="-framework UniformTypeIdentifiers" go build -tags desktop,production -trimpath -ldflags="-s -w -X main.desktopClientVersion=$VER" -o ../dist/nisoo-desktop-macos/Nisoo.app/Contents/MacOS/nisoo-desktop .
           cat > ../dist/nisoo-desktop-macos/Nisoo.app/Contents/Info.plist <<EOF
           <?xml version="1.0" encoding="UTF-8"?>

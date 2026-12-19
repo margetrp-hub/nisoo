@@ -19,6 +19,9 @@ func timePointer(value time.Time) *time.Time { return &value }
 func TestAffiliatePointsQueryAliasRoutesDirectly(t *testing.T) {
 	runtime := newDormantRuntime(t)
 	defer runtime.Close()
+	if _, err := runtime.configStore.db.Exec("UPDATE integration_settings SET config_json = json_set(config_json, '$.enabled', json('true')) WHERE id = 'affiliate_policy'"); err != nil {
+		t.Fatalf("enable affiliate_policy for test: %v", err)
+	}
 	command, ok := runtime.resolveCoreDirectCommand(context.Background(), "/积分查询")
 	if !ok || command.Kind != directCommandAffiliatePoints {
 		t.Fatalf("/积分查询 route = %#v, %v", command, ok)
@@ -54,6 +57,9 @@ func TestDurableJobSlashCommandsStayExplicit(t *testing.T) {
 func TestRewardsCommandAliasesRouteDirectly(t *testing.T) {
 	runtime := newDormantRuntime(t)
 	defer runtime.Close()
+	if _, err := runtime.configStore.db.Exec("UPDATE integration_settings SET config_json = json_set(config_json, '$.enabled', json('true')) WHERE id = 'affiliate_policy'"); err != nil {
+		t.Fatalf("enable affiliate_policy for test: %v", err)
+	}
 	for message, want := range map[string]string{
 		"/签到":   directCommandCheckIn,
 		"/积分兑换": directCommandPointsRedeem,

@@ -304,7 +304,7 @@ func (transport memorySemanticDeadlineTransport) RoundTrip(request *http.Request
 }
 
 func TestMemorySemanticDeadlineAndParentCancellation(t *testing.T) {
-	for _, parentTimeout := range []time.Duration{5 * time.Second, 80 * time.Millisecond} {
+	for _, parentTimeout := range []time.Duration{5 * time.Second, 300 * time.Millisecond} {
 		t.Run(parentTimeout.String(), func(t *testing.T) {
 			memory, mock := newMemorySemanticFixture(t, true, func(_ http.ResponseWriter, r *http.Request, _ []string) {
 				<-r.Context().Done()

@@ -24,6 +24,11 @@ COPY examples/ /examples/
 COPY --from=webui /src/dist ./webui/dist
 
 FROM source AS verify
+COPY VERSION LICENSE CONTENT_LICENSE.md NOTICE README.md README.en.md CONTRIBUTING.md SECURITY.md CHANGELOG.md CURRENT_RELEASE.md SYSTEM_GUIDE.md /
+COPY docs/NAMING.md /docs/NAMING.md
+COPY mobile/package.json /mobile/package.json
+COPY desktop/wails.json desktop/kernel.go /desktop/
+COPY go/ /go/
 COPY media-check/server.py /media-check/server.py
 COPY compose.production.yml /compose.production.yml
 RUN --mount=type=cache,target=/root/.cache/go-build \
