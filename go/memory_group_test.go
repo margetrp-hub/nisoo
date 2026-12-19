@@ -520,3 +520,179 @@ func mustInitMemoryGroupSchema(t *testing.T, store *MemoryGroupStore) {
 		t.Fatal(err)
 	}
 }
+
+func explainQueryPlanDetails(t *testing.T, db *sql.DB, query string, args ...any) string {
+	t.Helper()
+	rows, err := db.Query("EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN %q failed: %v", query, err)
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, detail)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestMemoryFactsRevocationUnionAllExplainPlan(t *testing.T) {
+	store := newTestMemoryGroupStore(t)
+	ctx := context.Background()
+	mustInitMemoryGroupSchema(t, store)
+
+	plan := explainQueryPlanDetails(t, store.runtime.db, `SELECT EXISTS(
+		SELECT 1 FROM memory_revocations WHERE scope=? AND content=?
+		UNION ALL
+		SELECT 1 FROM memory_revocations WHERE scope=? AND event=? AND event IS NOT NULL
+		UNION ALL
+		SELECT 1 FROM memory_revocations WHERE scope=? AND fact=? AND fact IS NOT NULL AND julianday(revoked)>=julianday(?)
+	)`, []byte("s"), []byte("c"), []byte("s"), []byte("e"), []byte("s"), []byte("f"), "2026-01-01T00:00:00Z")
+	if strings.Contains(plan, "SCAN memory_revocations") {
+		t.Fatalf("revocation UNION ALL fell back to full table SCAN:\n%s", plan)
+	}
+	if strings.Count(plan, "SEARCH memory_revocations USING") < 3 {
+		t.Fatalf("expected all 3 UNION ALL branches to use indexes on memory_revocations:\n%s", plan)
+	}
+
+	// Functional check: forgotten/revoked fact cannot be re-captured from the same or older event,
+	// whereas a fresh unrelated preference fact is captured cleanly.
+	now := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { return now }
+	scope := "persona:doubao:user:rev-test"
+	cand := stableMemoryCandidate{Content: "我喜欢喝乌龙茶", Kind: "preference", Importance: 0.7}
+	if err := store.captureMemoryFact(ctx, scope, cand, "ev-1", now); err != nil {
+		t.Fatal(err)
+	}
+	items, err := store.ListMemories(ctx, scope, 10)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("initial capture items=%+v err=%v", items, err)
+	}
+	if deleted, err := store.ForgetMemory(ctx, scope, items[0].ID); err != nil || !deleted {
+		t.Fatalf("ForgetMemory deleted=%v err=%v", deleted, err)
+	}
+	// Re-capturing the forgotten fact with same event or older timestamp must be blocked.
+	if err := store.captureMemoryFact(ctx, scope, cand, "ev-1", now); err != nil {
+		t.Fatal(err)
+	}
+	afterBlocked, err := store.ListMemories(ctx, scope, 10)
+	if err != nil || len(afterBlocked) != 0 {
+		t.Fatalf("revoked fact was re-captured: %+v err=%v", afterBlocked, err)
+	}
+	// Unrelated preference fact is still captured normally.
+	candOK := stableMemoryCandidate{Content: "我喜欢喝拿铁", Kind: "preference", Importance: 0.7}
+	if err := store.captureMemoryFact(ctx, scope, candOK, "ev-2", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	afterOK, err := store.ListMemories(ctx, scope, 10)
+	if err != nil || len(afterOK) != 1 {
+		t.Fatalf("unrevoked fact was not captured: %+v err=%v", afterOK, err)
+	}
+}
+
+func TestMemoryGroupStage2BExplainQueryPlans(t *testing.T) {
+	store := newTestMemoryGroupStore(t)
+	mustInitMemoryGroupSchema(t, store)
+
+	checks := []struct {
+		name  string
+		query string
+		args  []any
+		table string
+	}{
+		{
+			name:  "relationship_state_persona_recent",
+			query: `SELECT relationship_id FROM member_relationship_state WHERE persona_id = ? ORDER BY last_interaction_at DESC, relationship_id DESC LIMIT 20`,
+			args:  []any{"doubao"},
+			table: "member_relationship_state",
+		},
+		{
+			name:  "relationship_events_lookup",
+			query: `SELECT occurred_at FROM relationship_events WHERE conversation_digest = ? AND sender_digest = ? ORDER BY occurred_at DESC LIMIT 20`,
+			args:  []any{[]byte("c"), []byte("s")},
+			table: "relationship_events",
+		},
+		{
+			name:  "relationship_events_occurred",
+			query: `DELETE FROM relationship_events WHERE occurred_at < ?`,
+			args:  []any{"2026-01-01T00:00:00Z"},
+			table: "relationship_events",
+		},
+		{
+			name:  "memory_capture_queue_queued",
+			query: `DELETE FROM memory_capture_queue WHERE queued < ?`,
+			args:  []any{int64(1700000000)},
+			table: "memory_capture_queue",
+		},
+		{
+			name:  "conversation_events_recent_v2",
+			query: `SELECT id FROM conversation_events WHERE conversation_digest = ? ORDER BY occurred_at DESC, id DESC LIMIT 20`,
+			args:  []any{[]byte("c")},
+			table: "conversation_events",
+		},
+		{
+			name:  "conversation_events_occurred",
+			query: `SELECT id FROM conversation_events ORDER BY occurred_at DESC LIMIT 20`,
+			args:  nil,
+			table: "conversation_events",
+		},
+	}
+	for _, tc := range checks {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := explainQueryPlanDetails(t, store.runtime.db, tc.query, tc.args...)
+			if strings.Contains(plan, "SCAN "+tc.table+" ") && !strings.Contains(plan, "USING INDEX") && !strings.Contains(plan, "USING COVERING INDEX") {
+				t.Fatalf("%s fell back to full table SCAN:\n%s", tc.name, plan)
+			}
+			if !strings.Contains(plan, "USING INDEX") && !strings.Contains(plan, "USING COVERING INDEX") {
+				t.Fatalf("%s did not use index:\n%s", tc.name, plan)
+			}
+		})
+	}
+}
+
+func BenchmarkMemorySearchPrepared(b *testing.B) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		b.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer func() { _ = db.Close() }()
+	block, err := aes.NewCipher(bytes.Repeat([]byte{0x41}, 32))
+	if err != nil {
+		b.Fatal(err)
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		b.Fatal(err)
+	}
+	store, err := NewMemoryGroupStore(&AgentRuntime{db: db, aead: aead}, bytes.Repeat([]byte{0x52}, 32))
+	if err != nil {
+		b.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := store.InitSchema(ctx); err != nil {
+		b.Fatal(err)
+	}
+	const scope = "bench:memory:scope"
+	for i := 0; i < 100; i++ {
+		text := fmt.Sprintf("日常记录编号 %03d：晚上喜欢散步听音乐看电影。", i)
+		if i == 50 {
+			text = "核心偏好：最喜欢手冲耶加雪菲咖啡和量子计算科普。"
+		}
+		if _, _, err := store.AddMemory(ctx, scope, text); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		items, err := store.SearchMemories(ctx, scope, "手冲咖啡和量子计算偏好", 8)
+		if err != nil || len(items) == 0 {
+			b.Fatalf("SearchMemories: len=%d err=%v", len(items), err)
+		}
+	}
+}

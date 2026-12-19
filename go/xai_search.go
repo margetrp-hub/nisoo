@@ -177,49 +177,62 @@ func (a *AgentRuntime) xaiSearchConnection(ctx context.Context, searchConnection
 }
 
 func (a *AgentRuntime) xaiSearchConnections(ctx context.Context, preferred []string, policyAPIBase, policyCredentialRef, searchModel string) ([]xaiSearchConnection, error) {
-	seen := map[string]bool{}
-	values := make([]xaiSearchConnection, 0)
-	add := func(id string) error {
-		id = strings.TrimSpace(id)
-		if id == "" || seen[id] {
-			return nil
-		}
-		value, err := a.xaiSearchConnection(ctx, id, policyAPIBase, policyCredentialRef, searchModel)
-		if err != nil {
-			return nil
-		}
-		seen[id] = true
-		values = append(values, value)
-		return nil
+	if a == nil || a.configStore == nil || a.configStore.db == nil {
+		return nil, errors.New("search configuration store is unavailable")
 	}
-	for _, id := range preferred {
-		if err := add(id); err != nil {
-			return nil, err
-		}
-	}
-	rows, err := a.configStore.db.QueryContext(ctx, `SELECT id FROM provider_connections
-		WHERE protocol = 'xai_responses' AND enabled = 1 ORDER BY id`)
+	rdb := a.configStore.readOrPrimaryDB()
+	rows, err := rdb.QueryContext(ctx, `SELECT id, provider, protocol, api_base, credential_ref, timeout_seconds
+		FROM provider_connections WHERE protocol = 'xai_responses' AND enabled = 1 ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
-	var dbIDs []string
+	defer rows.Close()
+	byID := make(map[string]xaiSearchConnection)
+	orderedIDs := make([]string, 0)
+	model := strings.TrimSpace(searchModel)
+	if model == "" {
+		model = "grok-4.5"
+	}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
+		var value xaiSearchConnection
+		if scanErr := rows.Scan(&value.ID, &value.Provider, &value.Protocol, &value.APIBase, &value.CredentialRef, &value.TimeoutSeconds); scanErr != nil {
+			return nil, scanErr
 		}
-		dbIDs = append(dbIDs, id)
-	}
-	rowErr := rows.Err()
-	_ = rows.Close()
-	if rowErr != nil {
-		return nil, rowErr
-	}
-	for _, id := range dbIDs {
-		if err := add(id); err != nil {
-			return nil, err
+		if strings.TrimSpace(value.CredentialRef) == "" {
+			value.CredentialRef = policyCredentialRef
 		}
+		value.APIBase = strings.TrimRight(strings.TrimSpace(value.APIBase), "/")
+		if value.APIBase == "" {
+			value.APIBase = strings.TrimRight(strings.TrimSpace(policyAPIBase), "/")
+		}
+		if value.APIBase == "" || value.CredentialRef == "" {
+			continue
+		}
+		value.Model = model
+		byID[value.ID] = value
+		orderedIDs = append(orderedIDs, value.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(orderedIDs))
+	values := make([]xaiSearchConnection, 0, len(orderedIDs))
+	for _, id := range preferred {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		if value, ok := byID[id]; ok {
+			seen[id] = true
+			values = append(values, value)
+		}
+	}
+	for _, id := range orderedIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		values = append(values, byID[id])
 	}
 	if len(values) == 0 {
 		return nil, errors.New("no enabled xai_responses provider connection")
@@ -310,9 +323,14 @@ func (a *AgentRuntime) grokNativeResearchForRun(ctx context.Context, run *runRec
 				attemptTimeout = max(remaining, time.Second)
 			}
 		}
+		safeBase, baseErr := secureServiceBase(connection.APIBase)
+		if baseErr != nil {
+			lastErr = fmt.Errorf("native web search via %s: %w", connection.ID, baseErr)
+			continue
+		}
 		requestCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
 		var response xaiResponsesResponse
-		responsesURL := providerEndpointURL(connection.Protocol, connection.APIBase, "/responses")
+		responsesURL := providerEndpointURL(connection.Protocol, safeBase, "/responses")
 		err = a.postProviderJSON(requestCtx, responsesURL, key, payload, &response)
 		cancel()
 		if err != nil && useXTool && isUnsupportedXSearchToolError(err) && ctx.Err() == nil {
@@ -370,7 +388,9 @@ func decodeXAIResponsesStream(body io.Reader, response *xaiResponsesResponse) er
 		} `json:"error"`
 	}
 	scanner := bufio.NewScanner(io.LimitReader(body, maxToolBody))
-	scanner.Buffer(make([]byte, 64*1024), maxToolBody)
+	bufPtr := sseScannerBufPool.Get().(*[]byte)
+	scanner.Buffer(*bufPtr, maxToolBody)
+	defer sseScannerBufPool.Put(bufPtr)
 	var text strings.Builder
 	sources := []searchSource{}
 	var completed *xaiResponsesResponse
@@ -563,7 +583,7 @@ func searchResultRelevant(query, text string, sources []searchSource) bool {
 			hits++
 		}
 	}
-	return hits > 0 || len(sources) == 0
+	return hits > 0
 }
 
 func searchTerms(value string) []string {

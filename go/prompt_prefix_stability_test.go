@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -62,4 +63,53 @@ func indexOfSection(s, marker string) int {
 		}
 	}
 	return -1
+}
+
+func TestPromptStaticPrefixStableAcrossCasualAndTaskTurns(t *testing.T) {
+	persona := &nativePersona{
+		ID:          "doubao",
+		Name:        "豆包",
+		Description: "爱接梗的熟人姐妹",
+		Personality: "活泼嘴硬心软",
+	}
+	config := nativeRuntimeConfig{
+		ReplyStyle: "自然短句聊天",
+	}
+	boundary := contentBoundaryPolicy{}
+	directives := []string{"不要自称外部模型厂商"}
+	skills := []skillCatalogEntry{{ID: "sk-1", Name: "web-search", Description: "联网搜索"}}
+
+	extractSections1To3 := func(prompt string) string {
+		if idx := indexOfSection(prompt, "\n\n## 可用技能索引"); idx >= 0 {
+			return prompt[:idx]
+		}
+		if idx := indexOfSection(prompt, "\n\n## 当前会话动态上下文"); idx >= 0 {
+			return prompt[:idx]
+		}
+		return prompt
+	}
+
+	for _, ownerPrivate := range []bool{false, true} {
+		casual := compileNativeSystemPromptForMode(
+			config, boundary, directives, persona, nil, nil, nil, nil, nil,
+			"熟人", "", "", "轻松", ownerPrivate, "核心记忆段落", true,
+		)
+		task := compileNativeSystemPromptForMode(
+			config, boundary, directives, persona, nil, nil, nil, skills, nil,
+			"熟人", "", "", "专注", ownerPrivate, "核心记忆段落", false,
+		)
+		casualPrefix := extractSections1To3(casual)
+		taskPrefix := extractSections1To3(task)
+		if casualPrefix != taskPrefix {
+			t.Fatalf("Sections 1-3 static prefix drifted between casualChitchatMode=true and false (ownerPrivate=%v)\ncasual:\n%s\ntask:\n%s", ownerPrivate, casualPrefix, taskPrefix)
+		}
+		if !strings.Contains(casual[len(casualPrefix):], "纯闲聊模式") {
+			t.Fatalf("expected casual pacing nudge inside dynamic Section 5, got:\n%s", casual[len(casualPrefix):])
+		}
+		compactCasual := extractSections1To3(compactHabitsForStyleLoRA(casual, ownerPrivate, true))
+		compactTask := extractSections1To3(compactHabitsForStyleLoRA(task, ownerPrivate, false))
+		if compactCasual != compactTask {
+			t.Fatalf("compactHabitsForStyleLoRA Sections 1-3 drifted across casualChitchatMode (ownerPrivate=%v)", ownerPrivate)
+		}
+	}
 }

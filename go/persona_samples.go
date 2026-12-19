@@ -83,7 +83,7 @@ func scanNativePersonaSample(scanner interface{ Scan(...any) error }) (nativePer
 }
 
 func (s *coreConfigStore) personaSample(namespace, personaID, id string) (nativePersonaSample, bool, error) {
-	value, err := scanNativePersonaSample(s.db.QueryRow(`
+	value, err := scanNativePersonaSample(s.readOrPrimaryDB().QueryRow(`
 		SELECT `+nativePersonaSampleColumns+` FROM persona_samples
 		WHERE persona_id = ? AND id = ?
 		AND EXISTS (SELECT 1 FROM personas p WHERE p.id = persona_id AND p.namespace = ?)
@@ -96,14 +96,15 @@ func (s *coreConfigStore) personaSample(namespace, personaID, id string) (native
 
 func (s *coreConfigStore) listPersonaSamples(namespace, personaID string, limit, offset int) (corePage[nativePersonaSample], error) {
 	result := corePage[nativePersonaSample]{Items: []nativePersonaSample{}, Limit: limit, Offset: offset}
-	if err := s.db.QueryRow(`
+	db := s.readOrPrimaryDB()
+	if err := db.QueryRow(`
 		SELECT count(*) FROM persona_samples
 		WHERE persona_id = ?
 		AND EXISTS (SELECT 1 FROM personas p WHERE p.id = persona_id AND p.namespace = ?)
 	`, personaID, namespace).Scan(&result.Total); err != nil {
 		return result, err
 	}
-	rows, err := s.db.Query(`
+	rows, err := db.Query(`
 		SELECT `+nativePersonaSampleColumns+` FROM persona_samples
 		WHERE persona_id = ?
 		AND EXISTS (SELECT 1 FROM personas p WHERE p.id = persona_id AND p.namespace = ?)
@@ -332,8 +333,49 @@ type personaSampleQuery struct {
 	Emotion           string
 }
 
-func personaSampleMatchScore(sample nativePersonaSample, query personaSampleQuery) (float64, bool) {
-	message := strings.ToLower(strings.TrimSpace(query.Message))
+type preparedPersonaSampleQuery struct {
+	messageLower           string
+	recentMessagesLower    []string
+	relationshipStageLower string
+	emotionLower           string
+}
+
+func preparePersonaSampleQuery(query personaSampleQuery) preparedPersonaSampleQuery {
+	recent := make([]string, 0, len(query.RecentMessages))
+	for _, msg := range query.RecentMessages {
+		if lower := strings.ToLower(msg); lower != "" {
+			recent = append(recent, lower)
+		}
+	}
+	return preparedPersonaSampleQuery{
+		messageLower:           strings.ToLower(strings.TrimSpace(query.Message)),
+		recentMessagesLower:    recent,
+		relationshipStageLower: strings.ToLower(strings.TrimSpace(query.RelationshipStage)),
+		emotionLower:           strings.ToLower(strings.TrimSpace(query.Emotion)),
+	}
+}
+
+func recentLowerContains(lowerMessages []string, tag string) bool {
+	for _, msg := range lowerMessages {
+		if strings.Contains(msg, tag) {
+			return true
+		}
+	}
+	return false
+}
+
+func personaContextMatchesPrepared(sampleValue, currentLower string) bool {
+	if currentLower == "" {
+		return false
+	}
+	sampleValue = strings.ToLower(strings.TrimSpace(sampleValue))
+	if sampleValue == "" {
+		return false
+	}
+	return strings.Contains(sampleValue, currentLower) || strings.Contains(currentLower, sampleValue)
+}
+
+func personaSampleMatchScorePrepared(sample nativePersonaSample, query preparedPersonaSampleQuery) (float64, bool) {
 	matched := false
 	score := sample.Weight
 	for _, tag := range sample.SceneTags {
@@ -341,21 +383,25 @@ func personaSampleMatchScore(sample nativePersonaSample, query personaSampleQuer
 		if tag == "*" {
 			matched = true
 			score += 0.1
-		} else if tag != "" && strings.Contains(message, tag) {
+		} else if tag != "" && strings.Contains(query.messageLower, tag) {
 			matched = true
 			score += 4
-		} else if tag != "" && recentMessageContains(query.RecentMessages, tag) {
+		} else if tag != "" && recentLowerContains(query.recentMessagesLower, tag) {
 			matched = true
 			score += 1.25
 		}
 	}
-	if personaContextMatches(sample.RelationshipStage, query.RelationshipStage) {
+	if personaContextMatchesPrepared(sample.RelationshipStage, query.relationshipStageLower) {
 		score += 2.5
 	}
-	if personaContextMatches(sample.Emotion, query.Emotion) {
+	if personaContextMatchesPrepared(sample.Emotion, query.emotionLower) {
 		score += 2
 	}
 	return score, matched
+}
+
+func personaSampleMatchScore(sample nativePersonaSample, query personaSampleQuery) (float64, bool) {
+	return personaSampleMatchScorePrepared(sample, preparePersonaSampleQuery(query))
 }
 
 func (s *coreConfigStore) selectPersonaSamples(personaID, message string, limit int) ([]nativePersonaSample, error) {
@@ -370,7 +416,8 @@ func (s *coreConfigStore) selectContextualPersonaSamples(
 	if personaID == "" || limit <= 0 {
 		return []nativePersonaSample{}, nil
 	}
-	rows, err := s.db.Query(`
+	prepared := preparePersonaSampleQuery(query)
+	rows, err := s.readOrPrimaryDB().Query(`
 		SELECT `+nativePersonaSampleColumns+` FROM persona_samples
 		WHERE persona_id = ? AND enabled = 1 ORDER BY weight DESC, id
 	`, personaID)
@@ -388,7 +435,7 @@ func (s *coreConfigStore) selectContextualPersonaSamples(
 		if scanErr != nil {
 			return nil, scanErr
 		}
-		if score, matched := personaSampleMatchScore(value, query); matched {
+		if score, matched := personaSampleMatchScorePrepared(value, prepared); matched {
 			scored = append(scored, scoredSample{value: value, score: score})
 		}
 	}

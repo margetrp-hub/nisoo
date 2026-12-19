@@ -481,6 +481,45 @@ func usableChatCompletion(completion chatCompletion) bool {
 
 var thinkingOpenTagPattern = regexp.MustCompile(`(?i)<(think|thought|thinking)>`)
 
+// indexASCIIFold finds the first index of ASCII lowercase needle in s without
+// allocating or suffering UTF-8 byte-length drift (e.g. Turkish 'İ' -> "i\u0307").
+func indexASCIIFold(s, lowerNeedle string) int {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return 0
+	}
+	if len(s) < n {
+		return -1
+	}
+	first := lowerNeedle[0]
+	firstUpper := first
+	if first >= 'a' && first <= 'z' {
+		firstUpper = first - ('a' - 'A')
+	}
+	limit := len(s) - n
+	for i := 0; i <= limit; i++ {
+		b := s[i]
+		if b != first && b != firstUpper {
+			continue
+		}
+		matched := true
+		for j := 1; j < n; j++ {
+			c := s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != lowerNeedle[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return i
+		}
+	}
+	return -1
+}
+
 // stripThinkingTags separates inline <think>/<thought>/<thinking> blocks from
 // user-visible reply text across all provider drivers, including truncated tails.
 func stripThinkingTags(content string) (cleaned string, extracted string) {
@@ -500,8 +539,7 @@ func stripThinkingTags(content string) (cleaned string, extracted string) {
 		openEnd := cursor + loc[1]
 		tagName := strings.ToLower(content[cursor+loc[2] : cursor+loc[3]])
 		closeTag := "</" + tagName + ">"
-		restLower := strings.ToLower(content[openEnd:])
-		closeRel := strings.Index(restLower, closeTag)
+		closeRel := indexASCIIFold(content[openEnd:], closeTag)
 		if closeRel >= 0 {
 			out.WriteString(content[cursor:openStart])
 			inner := strings.TrimSpace(content[openEnd : openEnd+closeRel])
@@ -665,20 +703,15 @@ func (a *AgentRuntime) multimodalUserContent(ctx context.Context, message string
 			if data, mimeType, err := a.readLocalMedia(attachment.LocalPath, maxImageBytes); err == nil {
 				imageURL = "data:" + firstNonEmpty(attachment.MimeType, mimeType) + ";base64," + base64.StdEncoding.EncodeToString(data)
 			}
-			// QQ/CDN attachment URLs are often short-lived or inaccessible to the
-			// upstream model. Inline a bounded copy when Core can fetch it safely.
-			if strings.TrimSpace(attachment.LocalPath) == "" {
-				if dataURL, err := a.inboundImageDataURL(ctx, attachment.SourceURL, policy); err == nil {
-					imageURL = dataURL
-				}
-			}
 			if strings.TrimSpace(imageURL) == "" {
 				continue
 			}
-			if strings.HasPrefix(imageURL, "data:") {
-				// Already inlined from the durable local copy.
-			} else if dataURL, err := a.inboundImageDataURL(ctx, imageURL, policy); err == nil {
-				imageURL = dataURL
+			// QQ/CDN attachment URLs are often short-lived or inaccessible to the
+			// upstream model. Inline a bounded copy when Core can fetch it safely.
+			if !strings.HasPrefix(imageURL, "data:") {
+				if dataURL, err := a.inboundImageDataURL(ctx, imageURL, policy); err == nil {
+					imageURL = dataURL
+				}
 			}
 			parts = append(parts, map[string]any{
 				"type": "image_url",
@@ -773,22 +806,27 @@ func (a *AgentRuntime) inboundRunImageReference(ctx context.Context, run runReco
 }
 
 func (a *AgentRuntime) inboundImageDataURL(ctx context.Context, rawURL string, policy documentPolicy) (string, error) {
-	endpoint, err := validateNativeMCPEndpoint(ctx, rawURL, net.DefaultResolver)
+	allowLoopback := a != nil && a.webFetchAllowLoopbackForTest
+	endpoint, err := validateSafePublicURLSyntax(rawURL, allowLoopback)
 	if err != nil {
 		return "", err
+	}
+	if a != nil && a.client != nil && a.client.Transport != nil {
+		if _, ok := a.client.Transport.(*http.Transport); !ok {
+			if _, err := validateSafePublicURL(ctx, endpoint.String(), allowLoopback); err != nil {
+				return "", err
+			}
+		}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
 		return "", err
 	}
-	client := *a.client
-	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-		if len(via) >= 5 {
-			return errors.New("too many image redirects")
-		}
-		_, redirectErr := validateNativeMCPEndpoint(next.Context(), next.URL.String(), net.DefaultResolver)
-		return redirectErr
+	timeout := 20 * time.Second
+	if a != nil && a.client != nil && a.client.Timeout > 0 {
+		timeout = a.client.Timeout
 	}
+	client := a.safePublicHTTPClient(timeout)
 	response, err := client.Do(request)
 	if err != nil {
 		return "", err

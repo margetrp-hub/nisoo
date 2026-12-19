@@ -2,6 +2,7 @@ import { Check, Download, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'luc
 import { useState } from 'react';
 import { Button, Panel, PanelHeading } from '../../components/ui';
 import { apiRequest, collectionItems, type JsonMap, type ModuleData } from '../../lib/api';
+import { PolicyPanel } from './PolicyPanel';
 import {
   asRecord,
   CollapsiblePanel,
@@ -12,7 +13,6 @@ import {
   MetricRail,
   ModuleShell,
   number,
-  PolicyPanel,
   RecordRow,
   SectionTabs,
   text,

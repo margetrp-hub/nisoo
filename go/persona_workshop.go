@@ -4,12 +4,16 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"erdai-agent-core/internal/voice"
 )
@@ -1418,7 +1422,61 @@ func buildWorkshopArchetypePresets() []PersonaWorkshopArchetypePreset {
 	return out
 }
 
+var (
+	workshopCatalogOnce       sync.Once
+	workshopCatalogCached     PersonaWorkshopCatalog
+	workshopCatalogEnvelope   []byte
+	workshopCatalogETag       string
+	workshopPersonalityByID   map[string]workshopPersonalityBlock
+	workshopSpeechStyleByID   map[string]workshopSpeechStyleBlock
+	workshopRelationshipByID  map[string]workshopRelationshipBlock
+	workshopTraitByID         map[string]workshopTraitBlock
+	workshopVoicePresetByID   map[string]voice.WorkshopVoicePreset
+	workshopVisualPresetByID  map[string]workshopVisualBlock
+)
+
+func initWorkshopCatalogCache() {
+	workshopCatalogOnce.Do(func() {
+		workshopPersonalityByID = make(map[string]workshopPersonalityBlock, len(workshopPersonalities))
+		for _, item := range workshopPersonalities {
+			workshopPersonalityByID[strings.ToLower(item.ID)] = item
+		}
+		workshopSpeechStyleByID = make(map[string]workshopSpeechStyleBlock, len(workshopSpeechStyles))
+		for _, item := range workshopSpeechStyles {
+			workshopSpeechStyleByID[strings.ToLower(item.ID)] = item
+		}
+		workshopRelationshipByID = make(map[string]workshopRelationshipBlock, len(workshopRelationships))
+		for _, item := range workshopRelationships {
+			workshopRelationshipByID[strings.ToLower(item.ID)] = item
+		}
+		workshopTraitByID = make(map[string]workshopTraitBlock, len(workshopTraits))
+		for _, item := range workshopTraits {
+			workshopTraitByID[strings.ToLower(item.ID)] = item
+		}
+		allVoices := voice.WorkshopVoicePresets()
+		workshopVoicePresetByID = make(map[string]voice.WorkshopVoicePreset, len(allVoices))
+		for _, item := range allVoices {
+			workshopVoicePresetByID[strings.ToLower(item.ID)] = item
+		}
+		workshopVisualPresetByID = make(map[string]workshopVisualBlock, len(workshopVisualPresets))
+		for _, item := range workshopVisualPresets {
+			workshopVisualPresetByID[strings.ToLower(item.ID)] = item
+		}
+		workshopCatalogCached = computePersonaWorkshopCatalog()
+		if raw, err := json.Marshal(map[string]any{"data": workshopCatalogCached}); err == nil {
+			workshopCatalogEnvelope = raw
+			sum := sha256.Sum256(raw)
+			workshopCatalogETag = `"` + hex.EncodeToString(sum[:8]) + `"`
+		}
+	})
+}
+
 func buildPersonaWorkshopCatalog() PersonaWorkshopCatalog {
+	initWorkshopCatalogCache()
+	return workshopCatalogCached
+}
+
+func computePersonaWorkshopCatalog() PersonaWorkshopCatalog {
 	pItems := make([]PersonaWorkshopBlockItem, 0, len(workshopPersonalities))
 	for _, p := range workshopPersonalities {
 		pItems = append(pItems, PersonaWorkshopBlockItem{
@@ -1585,63 +1643,39 @@ func buildPersonaWorkshopCatalog() PersonaWorkshopCatalog {
 }
 
 func findPersonalityBlock(id string) (workshopPersonalityBlock, bool) {
-	trimmed := strings.TrimSpace(id)
-	for _, item := range workshopPersonalities {
-		if strings.EqualFold(item.ID, trimmed) {
-			return item, true
-		}
-	}
-	return workshopPersonalityBlock{}, false
+	initWorkshopCatalogCache()
+	item, ok := workshopPersonalityByID[strings.ToLower(strings.TrimSpace(id))]
+	return item, ok
 }
 
 func findSpeechStyleBlock(id string) (workshopSpeechStyleBlock, bool) {
-	trimmed := strings.TrimSpace(id)
-	for _, item := range workshopSpeechStyles {
-		if strings.EqualFold(item.ID, trimmed) {
-			return item, true
-		}
-	}
-	return workshopSpeechStyleBlock{}, false
+	initWorkshopCatalogCache()
+	item, ok := workshopSpeechStyleByID[strings.ToLower(strings.TrimSpace(id))]
+	return item, ok
 }
 
 func findRelationshipBlock(id string) (workshopRelationshipBlock, bool) {
-	trimmed := strings.TrimSpace(id)
-	for _, item := range workshopRelationships {
-		if strings.EqualFold(item.ID, trimmed) {
-			return item, true
-		}
-	}
-	return workshopRelationshipBlock{}, false
+	initWorkshopCatalogCache()
+	item, ok := workshopRelationshipByID[strings.ToLower(strings.TrimSpace(id))]
+	return item, ok
 }
 
 func findTraitBlock(id string) (workshopTraitBlock, bool) {
-	trimmed := strings.TrimSpace(id)
-	for _, item := range workshopTraits {
-		if strings.EqualFold(item.ID, trimmed) {
-			return item, true
-		}
-	}
-	return workshopTraitBlock{}, false
+	initWorkshopCatalogCache()
+	item, ok := workshopTraitByID[strings.ToLower(strings.TrimSpace(id))]
+	return item, ok
 }
 
 func findVoicePreset(id string) (voice.WorkshopVoicePreset, bool) {
-	trimmed := strings.TrimSpace(id)
-	for _, item := range voice.WorkshopVoicePresets() {
-		if strings.EqualFold(item.ID, trimmed) {
-			return item, true
-		}
-	}
-	return voice.WorkshopVoicePreset{}, false
+	initWorkshopCatalogCache()
+	item, ok := workshopVoicePresetByID[strings.ToLower(strings.TrimSpace(id))]
+	return item, ok
 }
 
 func findVisualBlock(id string) (workshopVisualBlock, bool) {
-	trimmed := strings.TrimSpace(id)
-	for _, item := range workshopVisualPresets {
-		if strings.EqualFold(item.ID, trimmed) {
-			return item, true
-		}
-	}
-	return workshopVisualBlock{}, false
+	initWorkshopCatalogCache()
+	item, ok := workshopVisualPresetByID[strings.ToLower(strings.TrimSpace(id))]
+	return item, ok
 }
 
 func stringSliceContainsFold(items []string, target string) bool {
@@ -1878,6 +1912,40 @@ func compilePersonaWorkshopBlueprint(raw PersonaWorkshopBlueprint, strict bool) 
 			BlockB: rel.ID,
 			Reason: fmt.Sprintf("语境跨界提醒：「%s」与「%s」时代/场域跨度较大，对话将自带混搭反差感", speech.Label, rel.Label),
 		})
+	}
+	if stringSliceContainsFold(rel.ConflictsWith, pPrimary.ID) || stringSliceContainsFold(pPrimary.ConflictsWith, rel.ID) {
+		conflicts = append(conflicts, PersonaWorkshopConflict{
+			Level:  "warn",
+			BlockA: pPrimary.ID,
+			BlockB: rel.ID,
+			Reason: fmt.Sprintf("关系张力提醒：「%s」性格底色与「%s」关系定位存在天然反差，请确认是否为刻意设定", pPrimary.Label, rel.Label),
+		})
+	}
+	for _, tr := range selectedTraits {
+		if stringSliceContainsFold(tr.ConflictsWith, pPrimary.ID) || stringSliceContainsFold(pPrimary.ConflictsWith, tr.ID) {
+			conflicts = append(conflicts, PersonaWorkshopConflict{
+				Level:  "warn",
+				BlockA: pPrimary.ID,
+				BlockB: tr.ID,
+				Reason: fmt.Sprintf("特质反差提醒：「%s」性格底色与特质「%s」存在风格冲突，将增强反差感", pPrimary.Label, tr.Label),
+			})
+		}
+		if stringSliceContainsFold(tr.ConflictsWith, rel.ID) || stringSliceContainsFold(rel.ConflictsWith, tr.ID) {
+			conflicts = append(conflicts, PersonaWorkshopConflict{
+				Level:  "warn",
+				BlockA: rel.ID,
+				BlockB: tr.ID,
+				Reason: fmt.Sprintf("关系特质提醒：「%s」关系定位与特质「%s」存在张力冲突", rel.Label, tr.Label),
+			})
+		}
+		if stringSliceContainsFold(tr.ConflictsWith, speech.ID) || stringSliceContainsFold(speech.ConflictsWith, tr.ID) {
+			conflicts = append(conflicts, PersonaWorkshopConflict{
+				Level:  "warn",
+				BlockA: speech.ID,
+				BlockB: tr.ID,
+				Reason: fmt.Sprintf("语感特质提醒：「%s」说话风格与特质「%s」存在节奏张力", speech.Label, tr.Label),
+			})
+		}
 	}
 	for i := 0; i < len(selectedTraits); i++ {
 		for j := i + 1; j < len(selectedTraits); j++ {
@@ -2126,6 +2194,78 @@ func generateWorkshopPersonaID() (string, error) {
 	return "workshop-" + hex.EncodeToString(buf), nil
 }
 
+func insertWorkshopTraitsSamplesWorldbooksTx(
+	tx *sql.Tx,
+	personaID, source string,
+	compiledRes workshopCompileResult,
+	now string,
+) error {
+	for _, tr := range compiledRes.Traits {
+		tid, err := newCoreUUID()
+		if err != nil {
+			return err
+		}
+		desc := tr.Description + " " + tr.PromptFragment
+		src := personaWorkshopVersion + ":" + tr.ID
+		if _, err := tx.Exec(`
+			INSERT INTO persona_traits (
+				id, persona_id, name, description, triggers_json, supports_json, conflicts_json,
+				source, weight, enabled, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+		`, tid, personaID, tr.Label, desc, mgmtJSON(nonNilStrings(tr.Triggers)),
+			mgmtJSON(nonNilStrings(tr.Supports)), mgmtJSON(nonNilStrings(tr.Conflicts)),
+			src, tr.Weight, now, now); err != nil {
+			return fmt.Errorf("create workshop trait %s: %w", tr.ID, err)
+		}
+	}
+	if compiledRes.Blueprint.CustomTraitsNote != "" {
+		tid, err := newCoreUUID()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO persona_traits (
+				id, persona_id, name, description, triggers_json, supports_json, conflicts_json,
+				source, weight, enabled, created_at, updated_at
+			) VALUES (?, ?, '专属定制特质', ?, '[]', '[]', '[]', ?, 90.0, 1, ?, ?)
+		`, tid, personaID, compiledRes.Blueprint.CustomTraitsNote, personaWorkshopVersion+":custom", now, now); err != nil {
+			return fmt.Errorf("create workshop custom trait: %w", err)
+		}
+	}
+	for _, sample := range compiledRes.Samples {
+		sampleID := personaID + "-arch-" + sample.Slug
+		tagsJSON, _ := json.Marshal(nonNilStrings(sample.Tags))
+		repliesJSON, _ := json.Marshal(nonNilStrings(sample.Replies))
+		forbJSON, _ := json.Marshal(nonNilStrings(sample.Forbidden))
+		if _, err := tx.Exec(`
+			INSERT OR IGNORE INTO persona_samples (
+				id, persona_id, scene_tags_json, relationship_stage, emotion, context,
+				candidate_replies_json, forbidden_expressions_json, source, weight, enabled,
+				created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 40, 1, ?, ?)
+		`, sampleID, personaID, string(tagsJSON), firstNonEmpty(sample.Stage, "familiar"),
+			firstNonEmpty(sample.Emotion, "natural"), sample.Context, string(repliesJSON),
+			string(forbJSON), source, now, now); err != nil {
+			return fmt.Errorf("seed sample %s: %w", sampleID, err)
+		}
+	}
+	for idx, wb := range compiledRes.Worldbook {
+		wbID := personaID + "-wb-" + wb.Slug
+		keysJSON, _ := json.Marshal(nonNilStrings(wb.Keys))
+		if _, err := tx.Exec(`
+			INSERT OR IGNORE INTO worldbook_entries (
+				id, persona_id, keys_json, secondary_keys_json, comment, content,
+				enabled, constant, selective, selective_logic, priority, position,
+				insertion_order, scan_depth, created_at, updated_at
+			) VALUES (?, ?, ?, '[]', ?, ?, 1, ?, 0, 'and_any', ?, 'after_char', ?, 2, ?, ?)
+		`, wbID, personaID, string(keysJSON), wb.Comment, wb.Content,
+			boolToInt(wb.Constant), wb.Priority, idx, now, now); err != nil {
+			return fmt.Errorf("seed worldbook %s: %w", wbID, err)
+		}
+	}
+	return nil
+}
+
 func (s *coreConfigStore) createPersonaFromWorkshopBlueprint(raw PersonaWorkshopBlueprint) (nativePersona, workshopCompileResult, error) {
 	compiledRes, err := compilePersonaWorkshopBlueprint(raw, true)
 	if err != nil {
@@ -2143,8 +2283,9 @@ func (s *coreConfigStore) createPersonaFromWorkshopBlueprint(raw PersonaWorkshop
 	srcVer := personaWorkshopVersion
 	charVer := "1.0.0"
 	msgExample := fmt.Sprintf("<START>\n{{user}}: %s，在忙吗\n{{char}}: %s\n{{user}}: 今天有点累了\n{{char}}: 过来歇会儿吧，有事慢慢讲，我一直在。", comp.Name, comp.FirstMessage)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
 
-	created, err := s.createPersona(corePersonaPayload{
+	personaVal, err := personaPayloadValues(corePersonaPayload{
 		ID:                      &pid,
 		Namespace:               &ns,
 		Name:                    &comp.Name,
@@ -2160,58 +2301,47 @@ func (s *coreConfigStore) createPersonaFromWorkshopBlueprint(raw PersonaWorkshop
 		SourceFormat:            &srcFormat,
 		SourceVersion:           &srcVer,
 		VisualDescription:       &comp.VisualDescription,
+	}, nativePersona{
+		ID: pid, Namespace: ns, CharacterVersion: charVer, SourceFormat: srcFormat, SourceVersion: srcVer,
+		AlternateGreetings: []string{}, Tags: []string{}, CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
 		return nativePersona{}, workshopCompileResult{}, err
 	}
+	altJSON, _ := json.Marshal(nonNilStrings(personaVal.AlternateGreetings))
+	tagsJSON, _ := json.Marshal(nonNilStrings(personaVal.Tags))
 
-	// Persist selected traits (+ optional custom trait note) to persona_traits.
-	for _, tr := range compiledRes.Traits {
-		name := tr.Label
-		desc := tr.Description + " " + tr.PromptFragment
-		triggers := append([]string(nil), tr.Triggers...)
-		supports := append([]string(nil), tr.Supports...)
-		conflicts := append([]string(nil), tr.Conflicts...)
-		src := personaWorkshopVersion + ":" + tr.ID
-		weight := tr.Weight
-		enabled := true
-		if _, tErr := s.createPersonaTrait(ns, created.ID, corePersonaTraitPayload{
-			Name:        &name,
-			Description: &desc,
-			Triggers:    &triggers,
-			Supports:    &supports,
-			Conflicts:   &conflicts,
-			Source:      &src,
-			Weight:      &weight,
-			Enabled:     &enabled,
-		}); tErr != nil {
-			return nativePersona{}, workshopCompileResult{}, fmt.Errorf("create workshop trait %s: %w", tr.ID, tErr)
-		}
-	}
-	if compiledRes.Blueprint.CustomTraitsNote != "" {
-		name := "专属定制特质"
-		desc := compiledRes.Blueprint.CustomTraitsNote
-		src := personaWorkshopVersion + ":custom"
-		weight := 90.0
-		enabled := true
-		empty := []string{}
-		if _, tErr := s.createPersonaTrait(ns, created.ID, corePersonaTraitPayload{
-			Name:        &name,
-			Description: &desc,
-			Triggers:    &empty,
-			Supports:    &empty,
-			Conflicts:   &empty,
-			Source:      &src,
-			Weight:      &weight,
-			Enabled:     &enabled,
-		}); tErr != nil {
-			return nativePersona{}, workshopCompileResult{}, fmt.Errorf("create workshop custom trait: %w", tErr)
-		}
-	}
-
-	// Persist >=6 samples and >=3 worldbooks.
-	if err := s.seedArchetypeSamplesAndWorldbooks(ns, created.ID, "erdai-workshop | "+created.ID, compiledRes.Samples, compiledRes.Worldbook); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return nativePersona{}, workshopCompileResult{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err = tx.Exec(`
+		INSERT INTO personas (
+			id, namespace, name, description, personality, scenario, first_message,
+			system_prompt, post_history_instructions, message_example, alternate_greetings_json,
+			tags_json, creator, character_version, source_format, source_version, avatar_data_uri, visual_description,
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, personaVal.ID, personaVal.Namespace, personaVal.Name, personaVal.Description, personaVal.Personality, personaVal.Scenario,
+		personaVal.FirstMessage, personaVal.SystemPrompt, personaVal.PostHistoryInstructions, personaVal.MessageExample,
+		string(altJSON), string(tagsJSON), personaVal.Creator, personaVal.CharacterVersion, personaVal.SourceFormat,
+		personaVal.SourceVersion, personaVal.AvatarDataURI, personaVal.VisualDescription, personaVal.CreatedAt, personaVal.UpdatedAt); err != nil {
+		return nativePersona{}, workshopCompileResult{}, err
+	}
+	if err = insertWorkshopTraitsSamplesWorldbooksTx(tx, pid, "erdai-workshop | "+pid, compiledRes, now); err != nil {
+		return nativePersona{}, workshopCompileResult{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nativePersona{}, workshopCompileResult{}, err
+	}
+
+	created, _, err := s.persona(ns, pid)
+	if err != nil {
+		return nativePersona{}, workshopCompileResult{}, err
+	}
+	if ensureErr := s.ensurePersonaAppearanceLibrary(ns, created.ID, created.Name, created.VisualDescription); ensureErr != nil {
+		return nativePersona{}, workshopCompileResult{}, ensureErr
 	}
 
 	// Register cross-engine voice profile in memory & persist companion_persona_voices before ensurePersonaReadyForCompanion.
@@ -2241,6 +2371,21 @@ func (s *coreConfigStore) createPersonaFromWorkshopBlueprint(raw PersonaWorkshop
 func (a *AgentRuntime) handlePersonaWorkshopCatalog(w http.ResponseWriter, r *http.Request) error {
 	if r.Method != http.MethodGet {
 		return mgmtMethodNotAllowed()
+	}
+	initWorkshopCatalogCache()
+	if workshopCatalogETag != "" {
+		w.Header().Set("ETag", workshopCatalogETag)
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		if strings.TrimSpace(r.Header.Get("If-None-Match")) == workshopCatalogETag {
+			w.WriteHeader(http.StatusNotModified)
+			return nil
+		}
+	}
+	if len(workshopCatalogEnvelope) > 0 {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(workshopCatalogEnvelope)
+		return nil
 	}
 	mgmtWriteData(w, http.StatusOK, buildPersonaWorkshopCatalog())
 	return nil

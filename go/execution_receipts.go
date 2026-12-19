@@ -84,27 +84,47 @@ func (a *AgentRuntime) upsertExecutionReceipt(ctx context.Context, rec execution
 	}
 	now := mgmtNow()
 
-	// Check existing by idempotency key (workspace_id, source, event_id, seq).
+	// Execute idempotency lookup + upsert atomically inside BEGIN IMMEDIATE transaction
+	// to prevent TOCTOU rollbacks and terminal-to-terminal overwrites.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return rec, err
+	}
+	defer tx.Rollback()
+
 	var existingID, existingState string
 	var existingVer int
-	err = db.QueryRowContext(ctx,
+	err = tx.QueryRowContext(ctx,
 		`SELECT id, state, action_version FROM execution_receipts WHERE workspace_id=? AND source=? AND event_id=? AND seq=?`,
 		rec.WorkspaceID, rec.Source, rec.EventID, rec.Seq).Scan(&existingID, &existingState, &existingVer)
 	if err == nil {
-		// Monotonic terminal state protection: never let late/replayed non-terminal events roll back a terminal receipt.
-		if isTerminalReceiptState(existingState) && !isTerminalReceiptState(rec.State) {
-			return a.getExecutionReceipt(ctx, existingID)
+		// Strict terminal state protection: once a receipt reaches ANY terminal state
+		// (approved/rejected/expired/verified/failed/cancelled/completed/local_stopped),
+		// never allow subsequent upserts to overwrite it with either non-terminal or another terminal state.
+		if isTerminalReceiptState(existingState) || existingState == rec.State {
+			return scanExecutionReceipt(tx.QueryRowContext(ctx,
+				`SELECT id, workspace_id, session_id, work_id, run_id, source, event_id, seq, kind, state,
+				        action_version, expires_at, payload_json, decided_by, decided_at, created_at, updated_at
+				 FROM execution_receipts WHERE id=?`, existingID))
 		}
-		if existingState == rec.State {
-			return a.getExecutionReceipt(ctx, existingID)
-		}
-		_, err = db.ExecContext(ctx,
-			`UPDATE execution_receipts SET state=?, payload_json=?, updated_at=? WHERE id=?`,
+		_, err = tx.ExecContext(ctx,
+			`UPDATE execution_receipts SET state=?, payload_json=?, updated_at=?
+			 WHERE id=? AND state NOT IN ('approved','rejected','expired','verified','failed','cancelled','completed','local_stopped')`,
 			rec.State, string(payloadRaw), now, existingID)
 		if err != nil {
 			return rec, err
 		}
-		return a.getExecutionReceipt(ctx, existingID)
+		updated, scanErr := scanExecutionReceipt(tx.QueryRowContext(ctx,
+			`SELECT id, workspace_id, session_id, work_id, run_id, source, event_id, seq, kind, state,
+			        action_version, expires_at, payload_json, decided_by, decided_at, created_at, updated_at
+			 FROM execution_receipts WHERE id=?`, existingID))
+		if scanErr != nil {
+			return rec, scanErr
+		}
+		if err = tx.Commit(); err != nil {
+			return rec, err
+		}
+		return updated, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return rec, err
@@ -119,7 +139,7 @@ func (a *AgentRuntime) upsertExecutionReceipt(ctx context.Context, rec execution
 	}
 	rec.CreatedAt = now
 	rec.UpdatedAt = now
-	_, err = db.ExecContext(ctx, `INSERT INTO execution_receipts(
+	_, err = tx.ExecContext(ctx, `INSERT INTO execution_receipts(
 		id, workspace_id, session_id, work_id, run_id, source, event_id, seq, kind, state,
 		action_version, expires_at, payload_json, decided_by, decided_at, created_at, updated_at
 	) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -127,6 +147,9 @@ func (a *AgentRuntime) upsertExecutionReceipt(ctx context.Context, rec execution
 		rec.Kind, rec.State, rec.ActionVersion, rec.ExpiresAt, string(payloadRaw),
 		rec.DecidedBy, rec.DecidedAt, rec.CreatedAt, rec.UpdatedAt)
 	if err != nil {
+		return rec, err
+	}
+	if err = tx.Commit(); err != nil {
 		return rec, err
 	}
 	return rec, nil
@@ -149,7 +172,7 @@ func scanExecutionReceipt(scanner interface{ Scan(...any) error }) (executionRec
 }
 
 func (a *AgentRuntime) getExecutionReceipt(ctx context.Context, id string) (executionReceiptRecord, error) {
-	return scanExecutionReceipt(a.configStore.db.QueryRowContext(ctx,
+	return scanExecutionReceipt(a.configStore.readOrPrimaryDB().QueryRowContext(ctx,
 		`SELECT id, workspace_id, session_id, work_id, run_id, source, event_id, seq, kind, state,
 		        action_version, expires_at, payload_json, decided_by, decided_at, created_at, updated_at
 		 FROM execution_receipts WHERE id=?`, id))
@@ -159,28 +182,29 @@ func (a *AgentRuntime) listExecutionReceipts(ctx context.Context, sessionID, wor
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
+	readDB := a.configStore.readOrPrimaryDB()
 	var rows *sql.Rows
 	var err error
 	if sessionID != "" && workID != "" {
-		rows, err = a.configStore.db.QueryContext(ctx,
+		rows, err = readDB.QueryContext(ctx,
 			`SELECT id, workspace_id, session_id, work_id, run_id, source, event_id, seq, kind, state,
 			        action_version, expires_at, payload_json, decided_by, decided_at, created_at, updated_at
 			 FROM execution_receipts WHERE session_id=? OR work_id=? ORDER BY created_at DESC LIMIT ?`,
 			sessionID, workID, limit)
 	} else if sessionID != "" {
-		rows, err = a.configStore.db.QueryContext(ctx,
+		rows, err = readDB.QueryContext(ctx,
 			`SELECT id, workspace_id, session_id, work_id, run_id, source, event_id, seq, kind, state,
 			        action_version, expires_at, payload_json, decided_by, decided_at, created_at, updated_at
 			 FROM execution_receipts WHERE session_id=? ORDER BY created_at DESC LIMIT ?`,
 			sessionID, limit)
 	} else if workID != "" {
-		rows, err = a.configStore.db.QueryContext(ctx,
+		rows, err = readDB.QueryContext(ctx,
 			`SELECT id, workspace_id, session_id, work_id, run_id, source, event_id, seq, kind, state,
 			        action_version, expires_at, payload_json, decided_by, decided_at, created_at, updated_at
 			 FROM execution_receipts WHERE work_id=? ORDER BY created_at DESC LIMIT ?`,
 			workID, limit)
 	} else {
-		rows, err = a.configStore.db.QueryContext(ctx,
+		rows, err = readDB.QueryContext(ctx,
 			`SELECT id, workspace_id, session_id, work_id, run_id, source, event_id, seq, kind, state,
 			        action_version, expires_at, payload_json, decided_by, decided_at, created_at, updated_at
 			 FROM execution_receipts ORDER BY created_at DESC LIMIT ?`, limit)
@@ -346,12 +370,23 @@ func (a *AgentRuntime) handleApprovalsDecide(w http.ResponseWriter, r *http.Requ
 		return coreInvalid("目标回执不是可审批卡片")
 	}
 
+	// Verify pending state BEFORE evaluating expiration so already-decided receipts
+	// return 409 approval_conflict rather than falsely reporting approval_expired.
+	if rec.State != "pending" {
+		return &coreAPIError{
+			status:  http.StatusConflict,
+			code:    "approval_conflict",
+			message: fmt.Sprintf("该审批已被其他端处理（当前状态：%s），本次重复提交已拒绝。", rec.State),
+		}
+	}
+
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339Nano)
 
-	// Fail closed on expired approval before any execution happens.
+	// Fail closed on expired or unparseable approval timestamps before any execution happens.
 	if rec.ExpiresAt != "" {
-		if exp, parseErr := time.Parse(time.RFC3339, rec.ExpiresAt); parseErr == nil && !now.Before(exp) {
+		exp, parseErr := time.Parse(time.RFC3339Nano, rec.ExpiresAt)
+		if parseErr != nil || !now.Before(exp) {
 			_, _ = a.configStore.db.ExecContext(ctx,
 				`UPDATE execution_receipts SET state='expired', updated_at=?, action_version=action_version+1 WHERE id=? AND state='pending'`,
 				nowStr, rec.ID)
@@ -391,18 +426,41 @@ func (a *AgentRuntime) handleApprovalsDecide(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		return err
 	}
+	a.notifyApprovalWaiter(updated.ID, updated.State)
 
-	// If approved and linked to a work record with a proposed local write plan, settle it deterministically and emit a DiffCard.
+	// If approved and linked to a work record with a proposed local write plan, run the
+	// locked two-phase transition (checkpointed -> waiting_external -> settleWorkFile) and emit a DiffCard.
 	if nextState == "approved" && updated.WorkID != "" && a.aead != nil {
-		if works, rErr := a.readWork(ctx, updated.WorkID); rErr == nil && len(works) == 1 && works[0].Plan != nil && works[0].Plan.State == "proposed" {
+		if _, busy := a.workFileActions.LoadOrStore(updated.WorkID, struct{}{}); busy {
+			return workConflict()
+		}
+		defer a.workFileActions.Delete(updated.WorkID)
+
+		works, rErr := a.readWork(ctx, updated.WorkID)
+		if rErr != nil {
+			return rErr
+		}
+		if len(works) == 1 && works[0].Plan != nil && works[0].Plan.State == "proposed" {
 			v := works[0]
-			if sErr := a.settleWorkFile(ctx, &v, true); sErr == nil && v.Plan != nil {
+			previous := v.Status
+			if editErr := a.editWork(&v, workEdit{Action: "approve"}); editErr != nil {
+				return editErr
+			}
+			v.Revision++
+			v.Updated = mgmtNow()
+			if persistErr := a.persistWork(ctx, v, previous, "approve"); persistErr != nil {
+				return persistErr
+			}
+			if sErr := a.settleWorkFile(ctx, &v, true); sErr != nil {
+				return sErr
+			}
+			if v.Plan != nil {
 				diffText := string(workMarkdown(v))
-				summaryOnly := len(diffText) > 4096
+				summaryOnly := len([]rune(diffText)) > 4096
 				if summaryOnly {
-					diffText = diffText[:4096] + "\n... [超长差异已折叠为摘要]"
+					diffText = truncateRunes(diffText, 4096) + "\n... [超长差异已折叠为摘要]"
 				}
-				_, _ = a.upsertExecutionReceipt(ctx, executionReceiptRecord{
+				if _, dErr := a.upsertExecutionReceipt(ctx, executionReceiptRecord{
 					SessionID: updated.SessionID,
 					WorkID:    updated.WorkID,
 					RunID:     updated.RunID,
@@ -418,12 +476,12 @@ func (a *AgentRuntime) handleApprovalsDecide(w http.ResponseWriter, r *http.Requ
 						"patch":       diffText,
 						"summaryOnly": summaryOnly,
 					},
-				})
+				}); dErr != nil {
+					return dErr
+				}
 			}
 		}
 	}
-
-	a.notifyApprovalWaiter(updated.ID, updated.State)
 
 	mgmtWriteData(w, http.StatusOK, updated)
 	return nil

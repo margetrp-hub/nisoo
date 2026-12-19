@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -118,7 +119,7 @@ func (s *MCPHTTPServer) handleMCP(w http.ResponseWriter, r *http.Request) {
 			writeRPCError(w, req.ID, -32602, "invalid params")
 			return
 		}
-		payload, isErr := s.dispatchTool(params.Name, params.Arguments)
+		payload, isErr := s.dispatchTool(r.Context(), params.Name, params.Arguments)
 		writeRPCResult(w, req.ID, map[string]any{
 			"content": []map[string]any{
 				{"type": "text", "text": mustJSONString(payload)},
@@ -130,105 +131,107 @@ func (s *MCPHTTPServer) handleMCP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *MCPHTTPServer) toolDefinitions() []map[string]any {
-	return []map[string]any{
-		{
-			"name":        "dev_runners_list",
-			"description": "列出本机开发机上所有受支持的外部编码引擎（agy/codex/claude/opencode/gemini）是否就绪及配置路径；调度前或用户询问可用引擎时先调用。",
-			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
-		},
-		{
-			"name":        "dev_task_submit",
-			"description": "向指定编码引擎提交异步开发任务。必须显式传入用户点名的 runner（如 agy、codex、claude、opencode、gemini），若指定引擎未安装会直接报错不会偷换。edit 模式会自动新建 git worktree 并先出规划等待批准。",
-			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"goal"},
-				"properties": map[string]any{
-					"runner": map[string]any{"type": "string", "description": "点名调度的引擎：agy、codex、claude、opencode、gemini"},
-					"repo":   map[string]any{"type": "string", "description": "白名单内的仓库名称或路径（单仓库白名单时可省略）"},
-					"goal":   map[string]any{"type": "string", "description": "清晰的任务目标描述"},
-					"mode":   map[string]any{"type": "string", "enum": []string{"readonly", "plan", "edit"}, "description": "执行模式：readonly(只读分析)、plan(仅规划)、edit(隔离worktree+先审后改)"},
-				},
+var staticToolDefinitions = []map[string]any{
+	{
+		"name":        "dev_runners_list",
+		"description": "列出本机开发机上所有受支持的外部编码引擎（agy/codex/claude/opencode/gemini）是否就绪及配置路径；调度前或用户询问可用引擎时先调用。",
+		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+	},
+	{
+		"name":        "dev_task_submit",
+		"description": "向指定编码引擎提交异步开发任务。必须显式传入用户点名的 runner（如 agy、codex、claude、opencode、gemini），若指定引擎未安装会直接报错不会偷换。edit 模式会自动新建 git worktree 并先出规划等待批准。",
+		"inputSchema": map[string]any{
+			"type":     "object",
+			"required": []string{"goal"},
+			"properties": map[string]any{
+				"runner": map[string]any{"type": "string", "description": "点名调度的引擎：agy、codex、claude、opencode、gemini"},
+				"repo":   map[string]any{"type": "string", "description": "白名单内的仓库名称或路径（单仓库白名单时可省略）"},
+				"goal":   map[string]any{"type": "string", "description": "清晰的任务目标描述"},
+				"mode":   map[string]any{"type": "string", "enum": []string{"readonly", "plan", "edit"}, "description": "执行模式：readonly(只读分析)、plan(仅规划)、edit(隔离worktree+先审后改)"},
 			},
 		},
-		{
-			"name":        "dev_task_status",
-			"description": "查询异步开发任务的当前状态、所属引擎、规划文本、隔离分支、改动文件列表与结果摘要；不传 job_id 时返回全部任务列表。",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"job_id": map[string]any{"type": "string"},
-				},
+	},
+	{
+		"name":        "dev_task_status",
+		"description": "查询异步开发任务的当前状态、所属引擎、规划文本、隔离分支、改动文件列表与结果摘要；不传 job_id 时返回全部任务列表。",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"job_id": map[string]any{"type": "string"},
 			},
 		},
-		{
-			"name":        "dev_task_approve",
-			"description": "对处于 awaiting_approval（规划待批准）的 edit 任务执行主人批准或驳回清理。",
-			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"job_id", "allow"},
-				"properties": map[string]any{
-					"job_id": map[string]any{"type": "string"},
-					"allow":  map[string]any{"type": "boolean"},
-					"note":   map[string]any{"type": "string"},
-				},
+	},
+	{
+		"name":        "dev_task_approve",
+		"description": "对处于 awaiting_approval（规划待批准）的 edit 任务执行主人批准或驳回清理。",
+		"inputSchema": map[string]any{
+			"type":     "object",
+			"required": []string{"job_id", "allow"},
+			"properties": map[string]any{
+				"job_id": map[string]any{"type": "string"},
+				"allow":  map[string]any{"type": "boolean"},
+				"note":   map[string]any{"type": "string"},
 			},
 		},
-		{
-			"name":        "dev_task_cancel",
-			"description": "立即取消正在规划或执行中的异步开发任务。",
-			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"job_id"},
-				"properties": map[string]any{
-					"job_id": map[string]any{"type": "string"},
-				},
+	},
+	{
+		"name":        "dev_task_cancel",
+		"description": "立即取消正在规划或执行中的异步开发任务。",
+		"inputSchema": map[string]any{
+			"type":     "object",
+			"required": []string{"job_id"},
+			"properties": map[string]any{
+				"job_id": map[string]any{"type": "string"},
 			},
 		},
-		{
-			"name":        "dev_ide_context",
-			"description": "查询白名单仓库或某任务隔离 worktree 的 git 状态与 diff 摘要，或触发本地 IDE 打开该 worktree 目录。",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"repo":   map[string]any{"type": "string"},
-					"action": map[string]any{"type": "string", "enum": []string{"status", "diff_summary", "open_worktree"}},
-					"job_id": map[string]any{"type": "string"},
-				},
+	},
+	{
+		"name":        "dev_ide_context",
+		"description": "查询白名单仓库或某任务隔离 worktree 的 git 状态与 diff 摘要，或触发本地 IDE 打开该 worktree 目录。",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"repo":   map[string]any{"type": "string"},
+				"action": map[string]any{"type": "string", "enum": []string{"status", "diff_summary", "open_worktree"}},
+				"job_id": map[string]any{"type": "string"},
 			},
 		},
-		{
-			"name":        "dev_recipes_list",
-			"description": "列出可复用的多引擎标准开发配方（如先编码后交叉审查、先规划后实施），便于组合固定工程流程。",
-			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
-		},
-		{
-			"name":        "dev_pipeline_submit",
-			"description": "在共享隔离 worktree 上显式编排多引擎串行接力链（如第1步用 codex 写代码，第2步用 agy 或 claude 审查）。每一步都必须显式传入用户点名的 runner，绝不静默降级替换。",
-			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"steps"},
-				"properties": map[string]any{
-					"repo": map[string]any{"type": "string", "description": "白名单仓库名称或路径"},
-					"steps": map[string]any{
-						"type": "array",
-						"items": map[string]any{
-							"type":     "object",
-							"required": []string{"runner", "goal"},
-							"properties": map[string]any{
-								"runner": map[string]any{"type": "string", "description": "本步必须显式指定的引擎（agy/codex/claude/opencode/gemini）"},
-								"goal":   map[string]any{"type": "string"},
-								"mode":   map[string]any{"type": "string", "enum": []string{"readonly", "plan", "edit"}},
-							},
+	},
+	{
+		"name":        "dev_recipes_list",
+		"description": "列出可复用的多引擎标准开发配方（如先编码后交叉审查、先规划后实施），便于组合固定工程流程。",
+		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+	},
+	{
+		"name":        "dev_pipeline_submit",
+		"description": "在共享隔离 worktree 上显式编排多引擎串行接力链（如第1步用 codex 写代码，第2步用 agy 或 claude 审查）。每一步都必须显式传入用户点名的 runner，绝不静默降级替换。",
+		"inputSchema": map[string]any{
+			"type":     "object",
+			"required": []string{"steps"},
+			"properties": map[string]any{
+				"repo": map[string]any{"type": "string", "description": "白名单仓库名称或路径"},
+				"steps": map[string]any{
+					"type": "array",
+					"items": map[string]any{
+						"type":     "object",
+						"required": []string{"runner", "goal"},
+						"properties": map[string]any{
+							"runner": map[string]any{"type": "string", "description": "本步必须显式指定的引擎（agy/codex/claude/opencode/gemini）"},
+							"goal":   map[string]any{"type": "string"},
+							"mode":   map[string]any{"type": "string", "enum": []string{"readonly", "plan", "edit"}},
 						},
 					},
 				},
 			},
 		},
-	}
+	},
 }
 
-func (s *MCPHTTPServer) dispatchTool(name string, args map[string]any) (any, bool) {
+func (s *MCPHTTPServer) toolDefinitions() []map[string]any {
+	return staticToolDefinitions
+}
+
+func (s *MCPHTTPServer) dispatchTool(ctx context.Context, name string, args map[string]any) (any, bool) {
 	strArg := func(k string) string {
 		v, _ := args[k].(string)
 		return strings.TrimSpace(v)
@@ -241,7 +244,7 @@ func (s *MCPHTTPServer) dispatchTool(name string, args map[string]any) (any, boo
 			"defaultRunner": s.Manager.DefaultRunner,
 		}, false
 	case "dev_task_submit":
-		job, err := s.Manager.SubmitTask(nil, strArg("runner"), strArg("repo"), strArg("goal"), strArg("mode"))
+		job, err := s.Manager.SubmitTask(ctx, strArg("runner"), strArg("repo"), strArg("goal"), strArg("mode"))
 		if err != nil {
 			var rErr *RunnerError
 			if ok := asRunnerErr(err, &rErr); ok {

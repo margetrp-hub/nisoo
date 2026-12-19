@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"erdai-agent-core/internal/netguard"
 	"errors"
 	"fmt"
 	"io"
@@ -12,10 +13,10 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"erdai-agent-core/internal/netguard"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,6 +33,36 @@ type mcpDiscoverCacheEntry struct {
 	tools     []nativeMCPTool
 }
 
+func cloneJSONValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		return cloneJSONMap(x)
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = cloneJSONValue(item)
+		}
+		return out
+	case []string:
+		out := make([]string, len(x))
+		copy(out, x)
+		return out
+	default:
+		return v
+	}
+}
+
+func cloneJSONMap(src map[string]any) map[string]any {
+	if src == nil {
+		return nil
+	}
+	out := make(map[string]any, len(src))
+	for k, v := range src {
+		out[k] = cloneJSONValue(v)
+	}
+	return out
+}
+
 func cloneNativeMCPTools(src []nativeMCPTool) []nativeMCPTool {
 	if len(src) == 0 {
 		return []nativeMCPTool{}
@@ -40,13 +71,7 @@ func cloneNativeMCPTools(src []nativeMCPTool) []nativeMCPTool {
 	for i, tool := range src {
 		out[i] = tool
 		if tool.InputSchema != nil {
-			raw, err := json.Marshal(tool.InputSchema)
-			if err == nil {
-				var copied map[string]any
-				if json.Unmarshal(raw, &copied) == nil {
-					out[i].InputSchema = copied
-				}
-			}
+			out[i].InputSchema = cloneJSONMap(tool.InputSchema)
 		}
 	}
 	return out
@@ -111,6 +136,7 @@ type nativeMCPTool struct {
 type nativeMCPClient struct {
 	endpoint        *url.URL
 	httpClient      *http.Client
+	ownsTransport   bool
 	headers         http.Header
 	sessionID       string
 	protocolVersion string
@@ -227,7 +253,7 @@ func authorizeNativeMCPInConversation(server nativeMCPServerConfig, authority, c
 		if authority != "admin" {
 			return nativeMCPFailure("authority_mismatch", nil)
 		}
-		if strings.TrimSpace(conversationKind) != "" && !strings.EqualFold(strings.TrimSpace(conversationKind), "private") {
+		if !strings.EqualFold(strings.TrimSpace(conversationKind), "private") {
 			return nativeMCPFailure("private_conversation_required", nil)
 		}
 	default:
@@ -451,6 +477,55 @@ func nativeMCPDialContext(resolver nativeMCPResolver) func(context.Context, stri
 	}
 }
 
+type nativeMCPTransportKey struct {
+	base    *http.Transport
+	timeout time.Duration
+}
+
+const maxNativeMCPTransportCache = 16
+
+var (
+	nativeMCPTransportMu    sync.Mutex
+	nativeMCPTransportCache = make(map[nativeMCPTransportKey]*http.Transport)
+	nativeMCPTransportOrder []nativeMCPTransportKey
+	mcpDiscoverFlight       singleFlight[[]nativeMCPTool]
+)
+
+func cachedNativeMCPTransport(base *http.Transport, timeout time.Duration) *http.Transport {
+	key := nativeMCPTransportKey{base: base, timeout: timeout}
+	nativeMCPTransportMu.Lock()
+	defer nativeMCPTransportMu.Unlock()
+	if tr, ok := nativeMCPTransportCache[key]; ok {
+		return tr
+	}
+	var transport *http.Transport
+	if base != nil {
+		transport = base.Clone()
+	} else {
+		transport = http.DefaultTransport.(*http.Transport).Clone()
+	}
+	transport.Proxy = nil
+	transport.DialContext = nativeMCPDialContext(net.DefaultResolver)
+	transport.DialTLSContext = nil
+	transport.ResponseHeaderTimeout = timeout
+	if transport.TLSHandshakeTimeout <= 0 || transport.TLSHandshakeTimeout > timeout {
+		transport.TLSHandshakeTimeout = timeout
+	}
+	if len(nativeMCPTransportOrder) >= maxNativeMCPTransportCache {
+		oldest := nativeMCPTransportOrder[0]
+		nativeMCPTransportOrder = nativeMCPTransportOrder[1:]
+		if evicted, exists := nativeMCPTransportCache[oldest]; exists {
+			delete(nativeMCPTransportCache, oldest)
+			if evicted != nil {
+				evicted.CloseIdleConnections()
+			}
+		}
+	}
+	nativeMCPTransportCache[key] = transport
+	nativeMCPTransportOrder = append(nativeMCPTransportOrder, key)
+	return transport
+}
+
 func newNativeMCPClient(
 	ctx context.Context,
 	base *http.Client,
@@ -469,20 +544,32 @@ func newNativeMCPClient(
 	if err != nil {
 		return nil, err
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	var baseTr *http.Transport
 	if base != nil && base.Transport != nil {
 		configured, ok := base.Transport.(*http.Transport)
 		if !ok {
 			return nil, nativeMCPFailure("unsupported_http_transport", nil)
 		}
-		transport = configured.Clone()
+		baseTr = configured
 	}
-	transport.Proxy = nil
-	transport.DialContext = nativeMCPDialContext(resolver)
-	transport.DialTLSContext = nil
-	transport.ResponseHeaderTimeout = timeout
-	if transport.TLSHandshakeTimeout <= 0 || transport.TLSHandshakeTimeout > timeout {
-		transport.TLSHandshakeTimeout = timeout
+	var transport *http.Transport
+	ownsTransport := false
+	if resolver == net.DefaultResolver {
+		transport = cachedNativeMCPTransport(baseTr, timeout)
+	} else {
+		if baseTr != nil {
+			transport = baseTr.Clone()
+		} else {
+			transport = http.DefaultTransport.(*http.Transport).Clone()
+		}
+		transport.Proxy = nil
+		transport.DialContext = nativeMCPDialContext(resolver)
+		transport.DialTLSContext = nil
+		transport.ResponseHeaderTimeout = timeout
+		if transport.TLSHandshakeTimeout <= 0 || transport.TLSHandshakeTimeout > timeout {
+			transport.TLSHandshakeTimeout = timeout
+		}
+		ownsTransport = true
 	}
 	client := &http.Client{
 		Transport: transport,
@@ -492,7 +579,7 @@ func newNativeMCPClient(
 		},
 	}
 	return &nativeMCPClient{
-		endpoint: endpoint, httpClient: client, headers: headers,
+		endpoint: endpoint, httpClient: client, ownsTransport: ownsTransport, headers: headers,
 		protocolVersion: nativeMCPProtocolVersion,
 	}, nil
 }
@@ -686,21 +773,42 @@ func decodeNativeMCPResponse(body []byte, contentType, expectedID string) (json.
 }
 
 func nativeMCPSSEData(body []byte) [][]byte {
-	normalized := strings.ReplaceAll(string(body), "\r\n", "\n")
-	blocks := strings.Split(normalized, "\n\n")
-	result := make([][]byte, 0, len(blocks))
-	for _, block := range blocks {
-		lines := strings.Split(block, "\n")
-		data := make([]string, 0, len(lines))
-		for _, line := range lines {
-			if strings.HasPrefix(line, "data:") {
-				data = append(data, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
-			}
-		}
-		if len(data) > 0 {
-			result = append(result, []byte(strings.Join(data, "\n")))
+	result := make([][]byte, 0, 4)
+	var blockBuf bytes.Buffer
+	hasData := false
+	flush := func() {
+		if hasData {
+			cp := make([]byte, blockBuf.Len())
+			copy(cp, blockBuf.Bytes())
+			result = append(result, cp)
+			blockBuf.Reset()
+			hasData = false
 		}
 	}
+	dataPrefix := []byte("data:")
+	for len(body) > 0 {
+		var line []byte
+		if nl := bytes.IndexByte(body, '\n'); nl >= 0 {
+			line = body[:nl]
+			body = body[nl+1:]
+		} else {
+			line = body
+			body = nil
+		}
+		line = bytes.TrimSuffix(line, []byte{'\r'})
+		if len(line) == 0 {
+			flush()
+			continue
+		}
+		if bytes.HasPrefix(line, dataPrefix) {
+			if hasData {
+				blockBuf.WriteByte('\n')
+			}
+			blockBuf.Write(bytes.TrimSpace(line[len(dataPrefix):]))
+			hasData = true
+		}
+	}
+	flush()
 	return result
 }
 
@@ -710,6 +818,16 @@ func (a *AgentRuntime) discoverNativeMCPTools(
 	authority string,
 	approved bool,
 ) ([]nativeMCPTool, error) {
+	return a.discoverNativeMCPToolsWithKind(ctx, policy, authority, "", approved)
+}
+
+func (a *AgentRuntime) discoverNativeMCPToolsWithKind(
+	ctx context.Context,
+	policy runtimeMCPServer,
+	authority string,
+	conversationKind string,
+	approved bool,
+) ([]nativeMCPTool, error) {
 	if a.configStore == nil {
 		return nil, nativeMCPFailure("config_unavailable", nil)
 	}
@@ -717,7 +835,7 @@ func (a *AgentRuntime) discoverNativeMCPTools(
 	if err != nil {
 		return nil, err
 	}
-	if err = authorizeNativeMCP(server, authority, approved, ""); err != nil {
+	if err = authorizeNativeMCPInConversation(server, authority, conversationKind, approved, ""); err != nil {
 		return nil, err
 	}
 	cacheKey := strings.Join([]string{
@@ -733,42 +851,55 @@ func (a *AgentRuntime) discoverNativeMCPTools(
 	}
 	a.mcpDiscoverMu.RUnlock()
 
-	timeout := effectiveNativeMCPTimeout(server, policy)
-	operationContext, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	client, err := newNativeMCPTransportClient(operationContext, a.client, server, timeout, net.DefaultResolver)
-	if err != nil {
-		a.configStore.recordNativeMCPAudit("discover_failed", "mcp_server", server.ID, nativeMCPErrorCode(err))
-		return nil, err
-	}
-	defer client.Close()
-	if err = client.connect(operationContext); err != nil {
-		a.configStore.recordNativeMCPAudit("discover_failed", "mcp_server", server.ID, nativeMCPErrorCode(err))
-		return nil, err
-	}
-	tools, err := client.listTools(operationContext)
-	if err != nil {
-		a.configStore.recordNativeMCPAudit("discover_failed", "mcp_server", server.ID, nativeMCPErrorCode(err))
-		return nil, err
-	}
-	allowed := make([]nativeMCPTool, 0, len(tools))
-	for _, tool := range tools {
-		if nativeMCPListContains(server.AllowedTools, tool.Name) &&
-			nativeMCPListContains(policy.AllowedTools, tool.Name) {
-			allowed = append(allowed, tool)
+	flightKey := fmt.Sprintf("%p|%s", a, cacheKey)
+	discovered, err := mcpDiscoverFlight.Do(flightKey, func() ([]nativeMCPTool, error) {
+		timeout := effectiveNativeMCPTimeout(server, policy)
+		operationContext, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		client, clientErr := newNativeMCPTransportClient(operationContext, a.client, server, timeout, net.DefaultResolver)
+		if clientErr != nil {
+			a.configStore.recordNativeMCPAudit("discover_failed", "mcp_server", server.ID, nativeMCPErrorCode(clientErr))
+			return nil, clientErr
 		}
+		defer client.Close()
+		if connErr := client.connect(operationContext); connErr != nil {
+			a.configStore.recordNativeMCPAudit("discover_failed", "mcp_server", server.ID, nativeMCPErrorCode(connErr))
+			return nil, connErr
+		}
+		tools, listErr := client.listTools(operationContext)
+		if listErr != nil {
+			a.configStore.recordNativeMCPAudit("discover_failed", "mcp_server", server.ID, nativeMCPErrorCode(listErr))
+			return nil, listErr
+		}
+		allowed := make([]nativeMCPTool, 0, len(tools))
+		for _, tool := range tools {
+			if nativeMCPListContains(server.AllowedTools, tool.Name) &&
+				nativeMCPListContains(policy.AllowedTools, tool.Name) {
+				allowed = append(allowed, tool)
+			}
+		}
+		storeNow := time.Now()
+		a.mcpDiscoverMu.Lock()
+		if a.mcpDiscoverCache == nil {
+			a.mcpDiscoverCache = make(map[string]mcpDiscoverCacheEntry)
+		}
+		for k, v := range a.mcpDiscoverCache {
+			if !storeNow.Before(v.expiresAt) {
+				delete(a.mcpDiscoverCache, k)
+			}
+		}
+		a.mcpDiscoverCache[cacheKey] = mcpDiscoverCacheEntry{
+			expiresAt: storeNow.Add(mcpDiscoverCacheTTL),
+			tools:     cloneNativeMCPTools(allowed),
+		}
+		a.mcpDiscoverMu.Unlock()
+		a.configStore.recordNativeMCPAudit("discover", "mcp_server", server.ID, "")
+		return allowed, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	a.mcpDiscoverMu.Lock()
-	if a.mcpDiscoverCache == nil {
-		a.mcpDiscoverCache = make(map[string]mcpDiscoverCacheEntry)
-	}
-	a.mcpDiscoverCache[cacheKey] = mcpDiscoverCacheEntry{
-		expiresAt: time.Now().Add(mcpDiscoverCacheTTL),
-		tools:     cloneNativeMCPTools(allowed),
-	}
-	a.mcpDiscoverMu.Unlock()
-	a.configStore.recordNativeMCPAudit("discover", "mcp_server", server.ID, "")
-	return allowed, nil
+	return cloneNativeMCPTools(discovered), nil
 }
 
 func (a *AgentRuntime) callNativeMCPTool(

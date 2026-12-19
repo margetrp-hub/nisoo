@@ -4,6 +4,29 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
+)
+
+var (
+	reasoningContinueMarkers = []string{
+		"继续", "然后", "那就", "所以", "刚才", "你说", "行", "好",
+		"她呢", "他呢", "呢", "换个", "再来", "还有", "也算", "顺便", "配", "切", "少来", "才怪",
+	}
+	reasoningDirectCorrectionMarkers = []string{
+		"不对", "不是这个意思", "你理解错", "我说的是", "不是让你", "重来", "都说了", "又错了", "根本没", "说错了",
+	}
+	reasoningFollowupCorrectionMarkers = []string{
+		"没用", "不好用", "还是不行", "还是没", "怎么还是", "怎么又", "没改", "没听懂", "听不懂", "没按", "跟之前一样", "没有变化",
+	}
+	reasoningDirectPingMarkers = []string{
+		"在吗", "在不在", "在不", "有人吗", "回我", "怎么不理", "怎么不回", "包?", "包？", "豆包?", "豆包？",
+	}
+	reasoningLowInfoReactions = []string{
+		"哈哈", "笑死", "好家伙", "绝了", "确实", "收到", "懂了", "行吧",
+	}
+	reasoningNewRequestMarkers = []string{
+		"帮我", "帮忙", "查一下", "搜一下", "看看", "解释", "分析", "生成", "做一个", "怎么", "为什么", "能不能",
+	}
 )
 
 // dialogueReasoningState is a small, deterministic bridge between the event
@@ -63,10 +86,7 @@ func classifyDialogueAction(message, previousAssistant string, hasPendingQuestio
 	if isLowInformationReaction(message) {
 		return "reaction"
 	}
-	if previousAssistant != "" && (containsAnyText(message, []string{
-		"继续", "然后", "那就", "所以", "刚才", "你说", "行", "好",
-		"她呢", "他呢", "呢", "换个", "再来", "还有", "也算", "顺便", "配", "切", "少来", "才怪",
-	}) || len([]rune(strings.TrimSpace(message))) <= 18) {
+	if previousAssistant != "" && (containsAnyText(message, reasoningContinueMarkers) || utf8.RuneCountInString(message) <= 18) {
 		return "continue_previous_topic"
 	}
 	return "background_chat"
@@ -110,17 +130,13 @@ func dialogueReasoningHint(events []RecalledGroupEvent, currentEventID, message 
 }
 
 func looksLikeCorrection(message, previousAssistant string) bool {
-	if containsAnyText(message, []string{
-		"不对", "不是这个意思", "你理解错", "我说的是", "不是让你", "重来", "都说了", "又错了", "根本没", "说错了",
-	}) {
+	if containsAnyText(message, reasoningDirectCorrectionMarkers) {
 		return true
 	}
 	if strings.TrimSpace(previousAssistant) == "" {
 		return false
 	}
-	return containsAnyText(message, []string{
-		"没用", "不好用", "还是不行", "还是没", "怎么还是", "怎么又", "没改", "没听懂", "听不懂", "没按", "跟之前一样", "没有变化",
-	})
+	return containsAnyText(message, reasoningFollowupCorrectionMarkers)
 }
 
 func repeatedSpeakerBurst(events []RecalledGroupEvent, currentIndex int, sender string, currentAt time.Time) int {
@@ -142,10 +158,10 @@ func repeatedSpeakerBurst(events []RecalledGroupEvent, currentIndex int, sender 
 
 func looksLikeDirectPing(message string) bool {
 	message = strings.TrimSpace(message)
-	if message == "" || len([]rune(message)) > 24 {
+	if message == "" || utf8.RuneCountInString(message) > 24 {
 		return false
 	}
-	if containsAnyText(message, []string{"在吗", "在不在", "在不", "有人吗", "回我", "怎么不理", "怎么不回", "包?", "包？", "豆包?", "豆包？"}) {
+	if containsAnyText(message, reasoningDirectPingMarkers) {
 		return true
 	}
 	letters := 0
@@ -159,14 +175,12 @@ func looksLikeDirectPing(message string) bool {
 
 func isLowInformationReaction(message string) bool {
 	message = strings.TrimSpace(message)
-	if message == "" || len([]rune(message)) > 12 {
+	if message == "" || utf8.RuneCountInString(message) > 12 {
 		return false
 	}
-	return message == "6" || message == "666" || containsAnyText(message, []string{"哈哈", "笑死", "好家伙", "绝了", "确实", "收到", "懂了", "行吧"})
+	return message == "6" || message == "666" || containsAnyText(message, reasoningLowInfoReactions)
 }
 
 func looksLikeNewRequest(message string) bool {
-	return strings.ContainsAny(message, "?？") || containsAnyText(message, []string{
-		"帮我", "帮忙", "查一下", "搜一下", "看看", "解释", "分析", "生成", "做一个", "怎么", "为什么", "能不能",
-	})
+	return strings.ContainsAny(message, "?？") || containsAnyText(message, reasoningNewRequestMarkers)
 }

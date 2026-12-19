@@ -2,6 +2,7 @@ import { Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button, Panel, PanelHeading } from '../../components/ui';
 import { apiRequest, collectionItems, type JsonMap, type ModuleData } from '../../lib/api';
+import { PolicyPanel } from './PolicyPanel';
 import {
   asRecord,
   EmptyState,
@@ -10,7 +11,6 @@ import {
   ModuleShell,
   number,
   PersonaSelector,
-  PolicyPanel,
   RecordRow,
   RowActions,
   scoreBand,

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -293,8 +294,9 @@ func TestQQOfficialWebhookChallengeSignedInboundDedupeAndOutbound(t *testing.T) 
 	defer connector.Close()
 	endpoint := "http://" + connector.server.Address() + connector.webhookPath()
 
+	challengeTS := strconv.FormatInt(time.Now().Unix(), 10)
 	challengeBody, _ := json.Marshal(map[string]any{
-		"op": 13, "d": map[string]any{"event_ts": "1785772800", "plain_token": "plain-token"},
+		"op": 13, "d": map[string]any{"event_ts": challengeTS, "plain_token": "plain-token"},
 	})
 	challengeResponse := postQQWebhook(t, endpoint, challengeBody, "", "")
 	if challengeResponse.StatusCode != http.StatusOK {
@@ -310,7 +312,7 @@ func TestQQOfficialWebhookChallengeSignedInboundDedupeAndOutbound(t *testing.T) 
 	privateKey, _ := qqWebhookPrivateKey("qq-webhook-secret")
 	challengeSignature, err := hex.DecodeString(challenge["signature"])
 	if err != nil || challenge["plain_token"] != "plain-token" ||
-		!ed25519.Verify(privateKey.Public().(ed25519.PublicKey), []byte("1785772800plain-token"), challengeSignature) {
+		!ed25519.Verify(privateKey.Public().(ed25519.PublicKey), []byte(challengeTS+"plain-token"), challengeSignature) {
 		t.Fatalf("QQ webhook challenge response = %+v: %v", challenge, err)
 	}
 
@@ -322,7 +324,7 @@ func TestQQOfficialWebhookChallengeSignedInboundDedupeAndOutbound(t *testing.T) 
 			"author":    map[string]any{"member_openid": "admin-openid", "username": "管理员"},
 		},
 	})
-	timestamp := "1785772801"
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 	signature := signQQWebhookTestPayload(t, "qq-webhook-secret", timestamp, groupBody)
 	groupResponse := postQQWebhook(t, endpoint, groupBody, timestamp, signature)
 	if groupResponse.StatusCode != http.StatusOK {

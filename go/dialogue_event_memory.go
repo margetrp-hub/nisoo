@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // dialogueEventRecord is a short-lived, user-scoped event. It is deliberately
@@ -23,15 +24,31 @@ type dialogueEventRecord struct {
 
 const dialogueEventKind = "dialogue_event"
 
-var dialogueEventKeywords = []string{
-	"面试", "考试", "搬家", "旅行", "出差", "看医生", "体检", "约会", "见面", "生日", "开会", "发布",
-}
+var (
+	dialogueEventKeywords = []string{
+		"面试", "考试", "搬家", "旅行", "出差", "看医生", "体检", "约会", "见面", "生日", "开会", "发布",
+	}
+	dialogueEventThirdPartyMarkers = []string{
+		"我朋友", "我的朋友", "我同事", "我的同事", "我同学", "我的同学", "我爸", "我妈", "我哥", "我姐", "我老公", "我老婆",
+	}
+	dialogueEventCancelMarkers   = []string{"取消", "不用去了", "没去成"}
+	dialogueEventCompleteMarkers = []string{"已经结束", "完成了", "结束了"}
+	dialogueEventUnfinished      = []string{"还没结束", "尚未结束", "没有结束", "未结束"}
+	dialogueEventNegationMarkers = []string{"不去", "不参加", "不做", "没去", "没有", "还没", "没", "未能", "别去", "不用"}
+	dialogueEventTimeMarkers     = []string{"后天", "明天", "今晚", "今天", "下周", "这周末", "周一", "周二", "周三", "周四", "周五", "周六", "周日", "周天"}
+	dialogueEventReturnMarkers   = []string{"回来了", "在吗", "早上好", "晚上好", "你好", "嗨"}
+	dialogueEventWeekdays        = map[string]time.Weekday{
+		"周一": time.Monday, "周二": time.Tuesday, "周三": time.Wednesday,
+		"周四": time.Thursday, "周五": time.Friday, "周六": time.Saturday,
+		"周日": time.Sunday, "周天": time.Sunday,
+	}
+)
 
 // extractDialogueEvent only captures explicit first-person near-term events.
 // Quoted/attributed clauses are removed by socialOwnClauses before parsing.
 func extractDialogueEvent(message string, observedAt time.Time, timezoneOffsetMinutes int) (dialogueEventRecord, bool) {
 	message = strings.TrimSpace(message)
-	if message == "" || len([]rune(message)) > 300 || strings.ContainsAny(message, "?？") {
+	if message == "" || utf8.RuneCountInString(message) > 300 || strings.ContainsAny(message, "?？") {
 		return dialogueEventRecord{}, false
 	}
 	if observedAt.IsZero() {
@@ -43,7 +60,7 @@ func extractDialogueEvent(message string, observedAt time.Time, timezoneOffsetMi
 		if clause == "" || !strings.Contains(clause, "我") {
 			continue
 		}
-		if containsAnyText(clause, []string{"我朋友", "我的朋友", "我同事", "我的同事", "我同学", "我的同学", "我爸", "我妈", "我哥", "我姐", "我老公", "我老婆"}) {
+		if containsAnyText(clause, dialogueEventThirdPartyMarkers) {
 			continue
 		}
 		keyword := ""
@@ -57,14 +74,14 @@ func extractDialogueEvent(message string, observedAt time.Time, timezoneOffsetMi
 			continue
 		}
 		status := "active"
-		for _, marker := range []string{"取消", "不用去了", "没去成"} {
+		for _, marker := range dialogueEventCancelMarkers {
 			if index := strings.Index(clause, marker); index >= 0 && !dialogueEventNegated(clause[:index]) {
 				status = "cancelled"
 				break
 			}
 		}
 		if status == "active" {
-			for _, marker := range []string{"已经结束", "完成了", "结束了"} {
+			for _, marker := range dialogueEventCompleteMarkers {
 				if index := strings.Index(clause, marker); index >= 0 && !dialogueEventNegated(clause[:index]) {
 					status = "completed"
 					break
@@ -75,7 +92,7 @@ func extractDialogueEvent(message string, observedAt time.Time, timezoneOffsetMi
 		if status == "active" && dialogueEventNegated(clause[:keywordIndex]) {
 			continue
 		}
-		if status == "active" && containsAnyText(clause, []string{"还没结束", "尚未结束", "没有结束", "未结束"}) {
+		if status == "active" && containsAnyText(clause, dialogueEventUnfinished) {
 			continue
 		}
 		marker := dialogueEventTimeMarker(clause)
@@ -99,12 +116,12 @@ func dialogueEventNegated(prefix string) bool {
 	if socialNegated(prefix) {
 		return true
 	}
-	return containsAnyText(prefix, []string{"不去", "不参加", "不做", "没去", "没有", "还没", "没", "未能", "别去", "不用"})
+	return containsAnyText(prefix, dialogueEventNegationMarkers)
 }
 
 func dialogueEventTimeMarker(clause string) string {
 	best, bestIndex := "", -1
-	for _, marker := range []string{"后天", "明天", "今晚", "今天", "下周", "这周末", "周一", "周二", "周三", "周四", "周五", "周六", "周日", "周天"} {
+	for _, marker := range dialogueEventTimeMarkers {
 		if index := strings.LastIndex(clause, marker); index > bestIndex {
 			best, bestIndex = marker, index
 		}
@@ -143,8 +160,7 @@ func dialogueEventDueAt(marker string, observedAt time.Time, timezoneOffsetMinut
 			due = time.Date(local.Year(), local.Month(), local.Day()+days, 9, 0, 0, 0, loc)
 		}
 	default:
-		weekdays := map[string]time.Weekday{"周一": time.Monday, "周二": time.Tuesday, "周三": time.Wednesday, "周四": time.Thursday, "周五": time.Friday, "周六": time.Saturday, "周日": time.Sunday, "周天": time.Sunday}
-		weekday, found := weekdays[marker]
+		weekday, found := dialogueEventWeekdays[marker]
 		if !found {
 			return time.Time{}, false
 		}
@@ -176,28 +192,58 @@ func decodeDialogueEvent(memory RecalledMemory) (dialogueEventRecord, bool) {
 	return record, true
 }
 
+type dialogueEventEntry struct {
+	memoryID  string
+	expiresAt *time.Time
+	record    dialogueEventRecord
+}
+
+func (s *MemoryGroupStore) activeDialogueEventEntries(ctx context.Context, scope string) ([]dialogueEventEntry, error) {
+	memories, err := s.listMemoriesReadOnly(ctx, scope, maxMemoryQueryLimit)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now().UTC()
+	result := make([]dialogueEventEntry, 0, len(memories))
+	for _, memory := range memories {
+		record, ok := decodeDialogueEvent(memory)
+		if !ok || record.Status != "active" || (memory.ExpiresAt != nil && !memory.ExpiresAt.After(now)) {
+			continue
+		}
+		result = append(result, dialogueEventEntry{
+			memoryID:  memory.ID,
+			expiresAt: memory.ExpiresAt,
+			record:    record,
+		})
+	}
+	return result, nil
+}
+
 // CaptureDialogueEvent stores or updates one event in the existing encrypted
 // memory ledger. Callers should pass dialogueEventScope for full isolation.
 func (s *MemoryGroupStore) CaptureDialogueEvent(ctx context.Context, scope string, record dialogueEventRecord, sourceEvent string) error {
 	if strings.TrimSpace(scope) == "" || record.Key == "" {
 		return errors.New("dialogue event scope and key are required")
 	}
+	now := s.now().UTC()
 	record.SourceEvent = strings.TrimSpace(sourceEvent)
 	if record.ObservedAt.IsZero() {
-		record.ObservedAt = s.now().UTC()
+		record.ObservedAt = now
 	}
 	if record.Status == "active" {
 		record.DueAt = record.DueAt.UTC()
 	}
-	memories, err := s.ListMemories(ctx, scope, maxMemoryQueryLimit)
+	memories, err := s.listMemoriesReadOnly(ctx, scope, maxMemoryQueryLimit)
 	if err != nil {
 		return err
 	}
+	matchedID := ""
 	for _, memory := range memories {
 		old, ok := decodeDialogueEvent(memory)
-		if !ok || old.Key != record.Key || memory.ExpiresAt != nil && !memory.ExpiresAt.After(s.now().UTC()) {
+		if !ok || old.Key != record.Key || (memory.ExpiresAt != nil && !memory.ExpiresAt.After(now)) {
 			continue
 		}
+		matchedID = memory.ID
 		if record.DueAt.IsZero() {
 			record.DueAt = old.DueAt
 		}
@@ -208,18 +254,14 @@ func (s *MemoryGroupStore) CaptureDialogueEvent(ctx context.Context, scope strin
 	}
 	expires := record.DueAt.Add(48 * time.Hour)
 	if record.Status != "active" {
-		expires = s.now().UTC().Add(24 * time.Hour)
+		expires = now.Add(24 * time.Hour)
 	}
 	payload, err := encodeDialogueEvent(record)
 	if err != nil {
 		return err
 	}
-	for _, memory := range memories {
-		old, ok := decodeDialogueEvent(memory)
-		if !ok || old.Key != record.Key || memory.ExpiresAt != nil && !memory.ExpiresAt.After(s.now().UTC()) {
-			continue
-		}
-		_, _, err = s.UpdateMemory(ctx, scope, memory.ID, payload, MemoryMetadata{
+	if matchedID != "" {
+		_, _, err = s.UpdateMemory(ctx, scope, matchedID, payload, MemoryMetadata{
 			Source: "auto_event", Kind: dialogueEventKind, Confidence: 0.82, Importance: 0.65, ExpiresAt: &expires,
 		})
 		return err
@@ -231,33 +273,31 @@ func (s *MemoryGroupStore) CaptureDialogueEvent(ctx context.Context, scope strin
 }
 
 func (s *MemoryGroupStore) ActiveDialogueEvents(ctx context.Context, scope string) ([]dialogueEventRecord, error) {
-	memories, err := s.ListMemories(ctx, scope, maxMemoryQueryLimit)
+	entries, err := s.activeDialogueEventEntries(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]dialogueEventRecord, 0)
-	now := s.now().UTC()
-	for _, memory := range memories {
-		record, ok := decodeDialogueEvent(memory)
-		if !ok || record.Status != "active" || memory.ExpiresAt != nil && !memory.ExpiresAt.After(now) {
-			continue
-		}
-		result = append(result, record)
+	result := make([]dialogueEventRecord, 0, len(entries))
+	for _, entry := range entries {
+		result = append(result, entry.record)
 	}
 	return result, nil
 }
 
 func (s *MemoryGroupStore) DialogueEventsForPrompt(ctx context.Context, scope, currentEventID, message string) ([]dialogueEventRecord, error) {
-	events, err := s.ActiveDialogueEvents(ctx, scope)
+	entries, err := s.activeDialogueEventEntries(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]dialogueEventRecord, 0, len(events))
-	for _, event := range events {
-		if strings.TrimSpace(currentEventID) != "" && event.SourceEvent == currentEventID {
+	now := s.now().UTC()
+	trimmedCurrentID := strings.TrimSpace(currentEventID)
+	result := make([]dialogueEventRecord, 0, len(entries))
+	for _, entry := range entries {
+		event := entry.record
+		if trimmedCurrentID != "" && event.SourceEvent == trimmedCurrentID {
 			continue
 		}
-		if event.DueAt.After(s.now().UTC()) {
+		if event.DueAt.After(now) {
 			continue
 		}
 		if !dialogueEventReturnAllowsHint(message, event.Key) {
@@ -266,26 +306,16 @@ func (s *MemoryGroupStore) DialogueEventsForPrompt(ctx context.Context, scope, c
 		if event.PromptedAt != nil {
 			continue
 		}
-		now := s.now().UTC()
-		event.PromptedAt = &now
+		promptedAt := now
+		event.PromptedAt = &promptedAt
 		payload, encodeErr := encodeDialogueEvent(event)
 		if encodeErr != nil {
 			continue
 		}
-		memories, listErr := s.ListMemories(ctx, scope, maxMemoryQueryLimit)
-		if listErr != nil {
-			continue
-		}
-		for _, memory := range memories {
-			old, ok := decodeDialogueEvent(memory)
-			if ok && old.Key == event.Key {
-				_, _, _ = s.UpdateMemory(ctx, scope, memory.ID, payload, MemoryMetadata{
-					Source: "auto_event", Kind: dialogueEventKind, Confidence: 0.82, Importance: 0.65, ExpiresAt: memory.ExpiresAt,
-				})
-				result = append(result, event)
-				break
-			}
-		}
+		_, _, _ = s.UpdateMemory(ctx, scope, entry.memoryID, payload, MemoryMetadata{
+			Source: "auto_event", Kind: dialogueEventKind, Confidence: 0.82, Importance: 0.65, ExpiresAt: entry.expiresAt,
+		})
+		result = append(result, event)
 	}
 	return result, nil
 }
@@ -295,10 +325,10 @@ func dialogueEventReturnAllowsHint(message, key string) bool {
 	if key != "" && strings.Contains(message, key) {
 		return true
 	}
-	if len([]rune(message)) > 20 {
+	if utf8.RuneCountInString(message) > 20 {
 		return false
 	}
-	return containsAnyText(message, []string{"回来了", "在吗", "早上好", "晚上好", "你好", "嗨"})
+	return containsAnyText(message, dialogueEventReturnMarkers)
 }
 
 func dialogueEventScope(run runRecord) string {

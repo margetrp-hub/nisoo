@@ -6,7 +6,10 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func newCompleteManagementRuntime(t *testing.T) *AgentRuntime {
@@ -26,6 +29,7 @@ func TestManagementKnowledgeCapabilitiesAndSearchPreview(t *testing.T) {
 	runtime := newCompleteManagementRuntime(t)
 	capabilities := managementRequest(t, runtime, http.MethodGet, "/api/v1/capabilities", nil, "")
 	if capabilities.Code != http.StatusOK || !strings.Contains(capabilities.Body.String(), `"id":"vision"`) ||
+		!strings.Contains(capabilities.Body.String(), `"id":"rerank"`) ||
 		!strings.Contains(capabilities.Body.String(), `"required":["chat"]`) {
 		t.Fatalf("capabilities = %d: %s", capabilities.Code, capabilities.Body.String())
 	}
@@ -245,5 +249,106 @@ func TestManagementMCPCRUDDiscoverAndCall(t *testing.T) {
 	deleted := managementRequest(t, runtime, http.MethodDelete, "/api/v1/mcp/servers/fixture-mcp", nil, "admin")
 	if deleted.Code != http.StatusOK {
 		t.Fatalf("MCP delete = %d: %s", deleted.Code, deleted.Body.String())
+	}
+}
+
+func TestManagementMCPAdminPrivateOnlyAndDiscoverSingleflight(t *testing.T) {
+	var listCalls atomic.Int32
+	started := make(chan struct{})
+	gate := make(chan struct{})
+	var closeStarted sync.Once
+	var closeGate sync.Once
+	mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			return
+		}
+		method, _ := request["method"].(string)
+		if method == "notifications/initialized" {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		response := map[string]any{"jsonrpc": "2.0", "id": request["id"]}
+		switch method {
+		case "initialize":
+			response["result"] = map[string]any{
+				"protocolVersion": nativeMCPProtocolVersion,
+				"serverInfo":      map[string]any{"name": "sf-fixture", "version": "1"},
+			}
+		case "tools/list":
+			if listCalls.Add(1) == 1 {
+				closeStarted.Do(func() { close(started) })
+				<-gate
+			}
+			response["result"] = map[string]any{"tools": []map[string]any{
+				{"name": "search", "description": "Search", "inputSchema": map[string]any{"type": "object"}},
+			}}
+		case "tools/call":
+			response["result"] = map[string]any{
+				"content": []map[string]any{{"type": "text", "text": "ok"}}, "isError": false,
+			}
+		}
+		_ = json.NewEncoder(w).Encode(response)
+	}))
+	defer mcp.Close()
+	endpoint := strings.Replace(mcp.URL, "127.0.0.1", "localhost", 1) + "/mcp"
+	runtime := newCompleteManagementRuntime(t)
+	created := managementRequest(t, runtime, http.MethodPost, "/api/v1/mcp/servers", map[string]any{
+		"id": "priv-mcp", "name": "Private MCP", "transport": "http",
+		"endpoint": endpoint, "toolPrefix": "priv", "enabled": true,
+		"allowedTools": []string{"search"}, "allowedAuthorities": []string{"admin"},
+		"approvalMode": "admin_private_only", "timeoutSeconds": 5,
+	}, "admin")
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create priv-mcp = %d: %s", created.Code, created.Body.String())
+	}
+	// Simulate migrated/legacy DB row where allowedAuthorities includes member alongside admin_private_only.
+	if _, err := runtime.configStore.db.Exec(
+		`UPDATE mcp_servers SET config_json = json_set(config_json, '$.allowedAuthorities', json('["member","admin"]')) WHERE id = 'priv-mcp'`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	memberCall := managementRequest(t, runtime, http.MethodPost, "/api/v1/mcp/servers/priv-mcp/call", map[string]any{
+		"toolName": "search", "arguments": map[string]any{}, "authority": "member", "approved": true,
+	}, "admin")
+	if memberCall.Code != http.StatusBadRequest {
+		t.Fatalf("admin_private_only must reject member call, got %d: %s", memberCall.Code, memberCall.Body.String())
+	}
+
+	// Concurrent discover calls coalesce into 1 upstream tools/list call.
+	var launched sync.WaitGroup
+	var wg sync.WaitGroup
+	codes := make(chan int, 4)
+	for range 4 {
+		launched.Add(1)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/mcp/servers/priv-mcp/discover", strings.NewReader("{}"))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set(adminTokenHeader, managementAdminToken)
+			rec := httptest.NewRecorder()
+			launched.Done()
+			if !runtime.handleNativeManagement(rec, req, req.URL.Path) {
+				codes <- -1
+				return
+			}
+			codes <- rec.Code
+		}()
+	}
+	launched.Wait()
+	<-started
+	time.Sleep(40 * time.Millisecond)
+	closeGate.Do(func() { close(gate) })
+	wg.Wait()
+	close(codes)
+	for code := range codes {
+		if code != http.StatusOK {
+			t.Fatalf("concurrent MCP discover failed with %d", code)
+		}
+	}
+	if got := listCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 coalesced MCP discover tools/list call, got %d", got)
 	}
 }

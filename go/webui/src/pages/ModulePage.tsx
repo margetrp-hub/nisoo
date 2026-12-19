@@ -4,7 +4,6 @@ import { CheckCircle2, CircleAlert, X } from 'lucide-react';
 import { lazy, Suspense, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { ViewId } from '../components/AppShell';
 import { Button, InfoDialog, Panel } from '../components/ui';
-import { SettingsEditor } from '../components/SettingsEditor';
 import { changedSettings, projectSettings, replacesSettings, sameSettings, settingsPayload, settingPath, submittedSettingsMatch } from '../lib/settings-contracts';
 import {
   apiRequest,
@@ -16,6 +15,7 @@ import {
 } from '../lib/api';
 import { asRecord, enabled, itemId, MetricRail, number, RecordRow, text, type RenderContext } from './modules/shared';
 
+const SettingsEditor = lazy(() => import('../components/SettingsEditor').then((m) => ({ default: m.SettingsEditor })));
 const RolesModule = lazy(() => import('./modules/RolesModules').then((m) => ({ default: m.RolesModule })));
 const AssetsModule = lazy(() => import('./modules/AssetsModule').then((m) => ({ default: m.AssetsModule })));
 const MemoriesModule = lazy(() => import('./modules/MemoriesModule').then((m) => ({ default: m.MemoriesModule })));
@@ -69,6 +69,7 @@ export function ModulePage({
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const loadSeqRef = useRef(0);
+  const resolvedFetchRef = useRef<{ view: string; personaId: string; refreshKey: number; reloadKey: number } | null>(null);
   const delayedLoadingRef = useRef<ReturnType<typeof createDelayedLoading> | null>(null);
   const [personaId, setPersonaId] = useState(activePersonaId || '');
   const [tab, setTab] = useState(initialTab);
@@ -113,29 +114,46 @@ export function ModulePage({
   }, []);
 
   useEffect(() => {
-    let alive = true;
+    const targetPersonaId = personaId || activePersonaId || '';
+    const last = resolvedFetchRef.current;
+    if (
+      last
+      && last.view === view
+      && last.personaId === targetPersonaId
+      && last.refreshKey === refreshKey
+      && last.reloadKey === reloadKey
+    ) {
+      return;
+    }
+    const ctrl = new AbortController();
     const seq = ++loadSeqRef.current;
     setLoading(true);
     delayedLoadingRef.current?.setLoading(true);
     setError('');
-    loadModuleData(view, personaId || activePersonaId)
+    loadModuleData(view, targetPersonaId, ctrl.signal)
       .then((next) => {
-        if (!alive || seq !== loadSeqRef.current) return;
+        if (ctrl.signal.aborted || seq !== loadSeqRef.current) return;
+        const resolvedPersonaId = (view === 'roles' || view === 'memories')
+          ? text(next.selectedPersonaId, targetPersonaId)
+          : targetPersonaId;
+        resolvedFetchRef.current = { view, personaId: resolvedPersonaId, refreshKey, reloadKey };
         setData(next);
-        if (view === 'roles' || view === 'memories') {
-          setPersonaId(text(next.selectedPersonaId, personaId));
+        if ((view === 'roles' || view === 'memories') && resolvedPersonaId !== personaId) {
+          setPersonaId(resolvedPersonaId);
         }
       })
       .catch((cause) => {
-        if (!alive || seq !== loadSeqRef.current) return;
+        if (ctrl.signal.aborted || seq !== loadSeqRef.current || (cause instanceof Error && cause.name === 'AbortError')) return;
         setError(cause instanceof Error ? cause.message : '加载模块失败');
       })
       .finally(() => {
-        if (!alive || seq !== loadSeqRef.current) return;
+        if (ctrl.signal.aborted || seq !== loadSeqRef.current) return;
         setLoading(false);
         delayedLoadingRef.current?.setLoading(false);
       });
-    return () => { alive = false; };
+    return () => {
+      ctrl.abort();
+    };
   }, [activePersonaId, personaId, refreshKey, reloadKey, view]);
 
   const reload = () => setReloadKey((value) => value + 1);
@@ -283,7 +301,11 @@ export function ModulePage({
       ) : null}
       {editorLoading ? <p role="status" className="module-notice">正在读取完整设置…</p> : null}
       {content}
-      <SettingsEditor editor={editor} onClose={() => { if (!savingRequest.current) setEditor(null); }} onSave={saveEditor} saving={saving} error={editorError} />
+      {editor ? (
+        <Suspense fallback={null}>
+          <SettingsEditor editor={editor} onClose={() => { if (!savingRequest.current) setEditor(null); }} onSave={saveEditor} saving={saving} error={editorError} />
+        </Suspense>
+      ) : null}
       <UiDialog
         open={Boolean(pendingDelete)}
         onOpenChange={(open) => {

@@ -48,7 +48,7 @@ func (a *AgentRuntime) taskContext() context.Context {
 
 func taskStepID(runID, kind string, step int, name, signature string) string {
 	digest := sha256.Sum256([]byte(runID + "\x00" + kind + "\x00" + name + "\x00" + signature))
-	return runID + ":" + kind + ":" + string(rune('a'+step%26)) + ":" + hex.EncodeToString(digest[:6])
+	return runID + ":" + kind + ":" + strconv.Itoa(step) + ":" + hex.EncodeToString(digest[:6])
 }
 
 func (a *AgentRuntime) beginTaskStep(runID, parentID, kind, name string, step int, input any) (string, error) {
@@ -131,6 +131,30 @@ func (a *AgentRuntime) existingCostlyOperationID(runID, name, fallback string) (
 	return id, err
 }
 
+func (a *AgentRuntime) beginPersistentOperationEncoded(runID, parentID, id, name string, step int, encoded []byte) (string, error) {
+	ciphertext, err := a.encrypt(encoded)
+	if err != nil {
+		return "", err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if !costlyTaskOperation(name) {
+		_, err = a.db.ExecContext(a.taskContext(), `INSERT INTO agent_task_steps
+			(id, run_id, parent_step_id, step_index, kind, name, status, input_cipher,
+			 attempts, started_at, created_at, updated_at)
+			VALUES (?, ?, ?, ?, 'tool', ?, 'running', ?, 1, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET status='running', attempts=agent_task_steps.attempts+1,
+			started_at=excluded.started_at, finished_at=NULL, error_code='', updated_at=excluded.updated_at`,
+			id, runID, nullable(parentID), step, name, ciphertext, now, now, now)
+		return id, err
+	}
+	_, err = a.db.ExecContext(a.taskContext(), `INSERT INTO agent_task_steps
+		(id,run_id,parent_step_id,step_index,kind,name,status,input_cipher,attempts,started_at,created_at,updated_at)
+		VALUES (?,?,?,?,'tool',?,'running',?,1,?,?,?) ON CONFLICT(id) DO UPDATE
+		SET status='running',attempts=agent_task_steps.attempts+1,updated_at=excluded.updated_at`,
+		id, runID, nullable(parentID), step, name, ciphertext, now, now, now)
+	return id, err
+}
+
 func (a *AgentRuntime) beginPersistentOperation(runID, parentID, name string, step int, input any) (string, error) {
 	if !costlyTaskOperation(name) {
 		return a.beginTaskStep(runID, parentID, "tool", name, step, input)
@@ -144,17 +168,7 @@ func (a *AgentRuntime) beginPersistentOperation(runID, parentID, name string, st
 	if err != nil {
 		return "", err
 	}
-	ciphertext, err := a.encrypt(encoded)
-	if err != nil {
-		return "", err
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err = a.db.ExecContext(a.taskContext(), `INSERT INTO agent_task_steps
-		(id,run_id,parent_step_id,step_index,kind,name,status,input_cipher,attempts,started_at,created_at,updated_at)
-		VALUES (?,?,?,?,'tool',?,'running',?,1,?,?,?) ON CONFLICT(id) DO UPDATE
-		SET status='running',attempts=agent_task_steps.attempts+1,updated_at=excluded.updated_at`,
-		id, runID, nullable(parentID), step, name, ciphertext, now, now, now)
-	return id, err
+	return a.beginPersistentOperationEncoded(runID, parentID, id, name, step, encoded)
 }
 
 func (a *AgentRuntime) claimTaskOperation(id string) (func(), bool) {
@@ -229,7 +243,7 @@ func (a *AgentRuntime) persistTaskArtifacts(runID, stepID string, artifacts []ag
 
 func (a *AgentRuntime) readTaskToolResult(id string) (toolResult, bool, error) {
 	var ciphertext []byte
-	err := a.db.QueryRow("SELECT output_cipher FROM agent_task_steps WHERE id = ? AND status = 'succeeded'", id).Scan(&ciphertext)
+	err := a.db.QueryRowContext(a.taskContext(), "SELECT output_cipher FROM agent_task_steps WHERE id = ? AND status = 'succeeded'", id).Scan(&ciphertext)
 	if errors.Is(err, sql.ErrNoRows) {
 		return toolResult{}, false, nil
 	}
@@ -252,7 +266,7 @@ func (a *AgentRuntime) readTaskToolResult(id string) (toolResult, bool, error) {
 
 func (a *AgentRuntime) taskGraphRunExists(runID string) bool {
 	var exists int
-	return a.db.QueryRow("SELECT 1 FROM agent_runs WHERE id = ?", runID).Scan(&exists) == nil
+	return a.db.QueryRowContext(a.taskContext(), "SELECT 1 FROM agent_runs WHERE id = ?", runID).Scan(&exists) == nil
 }
 
 func (a *AgentRuntime) executePersistentToolCall(
@@ -307,7 +321,7 @@ func (a *AgentRuntime) executePersistentToolCall(
 			return toolResult{Content: `{"ok":false,"error":"task_execution_uncertain"}`}
 		}
 	}
-	id, err := a.beginPersistentOperation(run.ID, parentID, call.Function.Name, step, input)
+	id, err := a.beginPersistentOperationEncoded(run.ID, parentID, id, call.Function.Name, step, encoded)
 	if err != nil {
 		body, _ := json.Marshal(map[string]any{"ok": false, "error": "task_persistence_failed"})
 		return toolResult{Content: string(body)}
@@ -366,7 +380,7 @@ func (a *AgentRuntime) executePersistentOperation(
 			return toolResult{}, err
 		}
 	}
-	id, err = a.beginPersistentOperation(run.ID, "", name, 0, input)
+	id, err = a.beginPersistentOperationEncoded(run.ID, "", id, name, 0, encoded)
 	if err != nil {
 		return toolResult{}, err
 	}
@@ -408,6 +422,10 @@ func (a *AgentRuntime) taskGraph(ctx context.Context, runID string) (map[string]
 			return nil, err
 		}
 		steps = append(steps, step)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
 	}
 	if err = rows.Close(); err != nil {
 		return nil, err
@@ -452,26 +470,43 @@ func (a *AgentRuntime) handleTaskGraphManagement(w http.ResponseWriter, r *http.
 		if r.Method != http.MethodGet {
 			return mgmtMethodNotAllowed()
 		}
-		rows, err := a.db.QueryContext(r.Context(), `SELECT run.id, run.state, run.transport,
-			count(step.id), run.created_at, run.updated_at FROM agent_runs run
-			LEFT JOIN agent_task_steps step ON step.run_id = run.id
-			GROUP BY run.id ORDER BY run.created_at DESC LIMIT 100`)
+		readDB := a.db
+		if a.readDB != nil {
+			readDB = a.readDB
+		}
+		rows, err := readDB.QueryContext(r.Context(), `SELECT run.id, run.state, run.transport,
+			(SELECT count(*) FROM agent_task_steps step WHERE step.run_id = run.id),
+			run.created_at, run.updated_at
+			FROM (
+				SELECT id, state, transport, created_at, updated_at
+				FROM agent_runs
+				ORDER BY created_at DESC
+				LIMIT 100
+			) run
+			ORDER BY run.created_at DESC`)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
 		items := []map[string]any{}
 		for rows.Next() {
 			var id, state, transport, createdAt, updatedAt string
 			var stepCount int
 			if err = rows.Scan(&id, &state, &transport, &stepCount, &createdAt, &updatedAt); err != nil {
+				rows.Close()
 				return err
 			}
 			items = append(items, map[string]any{"id": id, "state": state, "transport": transport,
 				"stepCount": stepCount, "createdAt": createdAt, "updatedAt": updatedAt})
 		}
+		if err = rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		if err = rows.Close(); err != nil {
+			return err
+		}
 		mgmtWriteData(w, http.StatusOK, items)
-		return rows.Err()
+		return nil
 	}
 	if strings.HasSuffix(path, "/feedback") {
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/tasks/"), "/feedback")
@@ -509,6 +544,10 @@ func (a *AgentRuntime) handleTaskGraphManagement(w http.ResponseWriter, r *http.
 }
 
 func (a *AgentRuntime) retryTask(ctx context.Context, runID string) error {
+	return a.retryTaskWithInput(ctx, runID, nil)
+}
+
+func (a *AgentRuntime) retryTaskWithInput(ctx context.Context, runID string, restoreInput []byte) error {
 	runID = strings.TrimSpace(runID)
 	if runID == "" {
 		return mgmtNotFound("task")
@@ -532,7 +571,7 @@ func (a *AgentRuntime) retryTask(ctx context.Context, runID string) error {
 	if retired {
 		return coreInvalid("task intent retention expired; submit a new task")
 	}
-	if len(input) == 0 {
+	if len(input) == 0 && len(restoreInput) == 0 {
 		return coreInvalid("task input is no longer available")
 	}
 	if state != "failed" && state != "cancelled" {
@@ -560,6 +599,11 @@ func (a *AgentRuntime) retryTask(ctx context.Context, runID string) error {
 	}
 	if superseded > 0 {
 		return coreInvalid("a newer task revision exists")
+	}
+	if len(input) == 0 && len(restoreInput) > 0 {
+		if _, err = tx.ExecContext(ctx, `UPDATE agent_runs SET input_cipher = COALESCE(input_cipher, ?) WHERE id = ?`, restoreInput, runID); err != nil {
+			return err
+		}
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE agent_runs SET state = 'queued', error_code = NULL, updated_at = ? WHERE id = ?`, now, runID); err != nil {
 		return err

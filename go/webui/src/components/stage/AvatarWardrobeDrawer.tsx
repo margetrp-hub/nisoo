@@ -23,8 +23,10 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { Live2DStageCanvas } from './Live2DStageCanvas';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+const Live2DStageCanvas = lazy(() =>
+  import('./Live2DStageCanvas').then((m) => ({ default: m.Live2DStageCanvas })),
+);
 import {
   SKIN_PRESETS,
   buildExportSkinJSON,
@@ -77,7 +79,7 @@ function WardrobePreviewVideo({
   className?: string;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const isPaused = useStageVisibilityPaused(videoRef, !active);
+  const isPaused = useStageVisibilityPaused(videoRef, !active, active);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -94,6 +96,7 @@ function WardrobePreviewVideo({
       ref={videoRef}
       src={src}
       autoPlay={!isPaused}
+      preload={active ? 'auto' : 'metadata'}
       loop
       muted
       playsInline
@@ -149,19 +152,54 @@ export function AvatarWardrobeDrawer({
   const [cloudItems, setCloudItems] = useState<CloudWorkshopSkinItem[]>([]);
   const [cloudLoading, setCloudLoading] = useState(false);
   const [cloudError, setCloudError] = useState('');
+  const [cloudFetchedOnce, setCloudFetchedOnce] = useState(false);
+  const [hoveredSlot, setHoveredSlot] = useState<string>('');
   const [submitOpen, setSubmitOpen] = useState(false);
   const [submitName, setSubmitName] = useState('');
   const [submitAuthor, setSubmitAuthor] = useState('');
   const [submitSummary, setSubmitSummary] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [draftAccent, setDraftAccent] = useState('');
+  const [draftOpacityPct, setDraftOpacityPct] = useState<number | null>(null);
+  const [draftBlurPx, setDraftBlurPx] = useState<number | null>(null);
+  const [draftStartupSec, setDraftStartupSec] = useState<number | null>(null);
 
-  const loadCloudWorkshop = async () => {
+  const mountedRef = useRef(true);
+  const cloudAbortRef = useRef<AbortController | null>(null);
+  const skinCommitTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cloudAbortRef.current?.abort();
+      if (skinCommitTimerRef.current !== null) {
+        window.clearTimeout(skinCommitTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (open) setActiveTab(initialTab);
+  }, [initialTab, open]);
+
+  const loadCloudWorkshop = useCallback(async () => {
+    cloudAbortRef.current?.abort();
+    const controller = new AbortController();
+    cloudAbortRef.current = controller;
     setCloudLoading(true);
     setCloudError('');
+    const timeoutId = window.setTimeout(() => controller.abort(), 12000);
     try {
-      const res = await fetch(CLOUD_WORKSHOP_INDEX_URL, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(12000), credentials: 'omit', referrerPolicy: 'no-referrer' });
+      const res = await fetch(CLOUD_WORKSHOP_INDEX_URL, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { items?: CloudWorkshopSkinItem[] };
+      if (!mountedRef.current || controller.signal.aborted) return;
       const skins = (Array.isArray(data.items) ? data.items : []).filter(
         (it) => it && (it.kind === 'nisoo-skin' || it.kind === 'erdai-skin') && it.nisooSkin,
       );
@@ -175,39 +213,61 @@ export function AvatarWardrobeDrawer({
       }
       setCloudItems([...unique.values()]);
     } catch {
-      setCloudError('云端创意工坊暂不可达，仍可正常使用本地预设与皮肤包导入');
+      if (mountedRef.current) {
+        setCloudError('云端创意工坊暂不可达，仍可正常使用本地预设与皮肤包导入');
+      }
     } finally {
-      setCloudLoading(false);
+      window.clearTimeout(timeoutId);
+      if (mountedRef.current) {
+        setCloudLoading(false);
+        setCloudFetchedOnce(true);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (!open || activeTab !== 'skin') return;
-    if (cloudItems.length > 0 || cloudLoading) return;
+    if (cloudFetchedOnce || cloudLoading) return;
     void loadCloudWorkshop();
-  }, [open, activeTab]);
+  }, [open, activeTab, cloudFetchedOnce, cloudLoading, loadCloudWorkshop]);
 
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const setFolderInputEl = useCallback((el: HTMLInputElement | null) => {
+    folderInputRef.current = el;
+    if (el) {
+      el.setAttribute('webkitdirectory', '');
+      el.setAttribute('directory', '');
+    }
+  }, []);
   const coreInputRef = useRef<HTMLInputElement | null>(null);
   const batchMediaInputRef = useRef<HTMLInputElement | null>(null);
   const importSkinInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    let alive = true;
+    const controller = new AbortController();
     setError('');
-    void fetchAvatarPack(personaId)
+    void fetchAvatarPack(personaId, controller.signal)
       .then((res) => {
-        if (!alive) return;
+        if (controller.signal.aborted || !mountedRef.current) return;
         setPack(res);
       })
       .catch((err: unknown) => {
-        if (alive) setError(err instanceof Error ? err.message : '读取形象配置失败');
+        if (!controller.signal.aborted && mountedRef.current) {
+          setError(err instanceof Error ? err.message : '读取形象配置失败');
+        }
       });
     return () => {
-      alive = false;
+      controller.abort();
     };
   }, [open, personaId]);
+
+  useEffect(() => {
+    setDraftAccent('');
+    setDraftOpacityPct(null);
+    setDraftBlurPx(null);
+    setDraftStartupSec(null);
+  }, [pack?.skin]);
 
   const currentSkin: AvatarSkinConfig = {
     presetId: pack?.skin?.presetId || '',
@@ -231,24 +291,50 @@ export function AvatarWardrobeDrawer({
   };
 
   const commitSkin = async (patch: Partial<AvatarSkinConfig>, msg?: string, action?: { label: string; onClick: () => void }, theme?: typeof activeThemeId) => {
-    setBusyMsg('正在保存皮肤设置…');
-    setError('');
+    if (mountedRef.current) {
+      setBusyMsg('正在保存皮肤设置…');
+      setError('');
+    }
     try {
       const nextSkin: AvatarSkinConfig = { ...currentSkin, ...patch };
       const res = await saveAvatarSkin(personaId, nextSkin);
-      setPack(res);
+      if (mountedRef.current) setPack(res);
       if (theme) setTheme(theme);
       if (msg) pushSuccess(msg, action);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '保存皮肤配置失败');
+      if (mountedRef.current) setError(err instanceof Error ? err.message : '保存皮肤配置失败');
     } finally {
-      setBusyMsg('');
+      if (mountedRef.current) setBusyMsg('');
     }
+  };
+
+  const scheduleSkinPatch = (patch: Partial<AvatarSkinConfig>, msg?: string) => {
+    if (skinCommitTimerRef.current !== null) {
+      window.clearTimeout(skinCommitTimerRef.current);
+    }
+    skinCommitTimerRef.current = window.setTimeout(() => {
+      skinCommitTimerRef.current = null;
+      void commitSkin(patch, msg);
+    }, 280);
+  };
+
+  const restoreSkinSnapshot = (targetPersonaId: string, prevSkin: AvatarSkinConfig, prevTheme: typeof activeThemeId, message: string) => {
+    void (async () => {
+      try {
+        const res = await saveAvatarSkin(targetPersonaId, prevSkin);
+        if (mountedRef.current) setPack(res);
+        setTheme(prevTheme);
+        pushSuccess(message);
+      } catch (err) {
+        if (mountedRef.current) setError(err instanceof Error ? err.message : '撤销失败');
+      }
+    })();
   };
 
   const handleApplyPreset = async (preset: SkinPreset) => {
     const prevTheme = activeThemeId;
     const prevSkin: AvatarSkinConfig = { ...currentSkin };
+    const targetPid = personaId;
     await commitSkin(
       {
         presetId: preset.id,
@@ -259,9 +345,7 @@ export function AvatarWardrobeDrawer({
       `已切换皮肤为「${preset.name}」并同步主舱与控制中心。`,
       {
         label: '撤销',
-        onClick: () => {
-          void commitSkin(prevSkin, '已撤销刚才的皮肤切换。', undefined, prevTheme);
-        },
+        onClick: () => restoreSkinSnapshot(targetPid, prevSkin, prevTheme, '已撤销刚才的皮肤切换。'),
       }, preset.themeId,
     );
   };
@@ -435,7 +519,7 @@ export function AvatarWardrobeDrawer({
     a.href = url;
     a.download = `${personaId || 'nisoo'}.nisoo-skin.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
     pushSuccess('已导出当前皮肤包配置（.nisoo-skin.json）。');
   };
 
@@ -444,6 +528,7 @@ export function AvatarWardrobeDrawer({
       const normalized = parseImportedSkinJSON(JSON.stringify(item));
       const prevTheme = activeThemeId;
       const prevSkin: AvatarSkinConfig = { ...currentSkin };
+      const targetPid = personaId;
       await commitSkin(
         {
           presetId: normalized.presetId || item.id,
@@ -458,9 +543,7 @@ export function AvatarWardrobeDrawer({
         `已从创意工坊应用皮肤「${item.name}」。`,
         {
           label: '撤销',
-          onClick: () => {
-            void commitSkin(prevSkin, '已撤销云端皮肤切换。', undefined, prevTheme);
-          },
+          onClick: () => restoreSkinSnapshot(targetPid, prevSkin, prevTheme, '已撤销云端皮肤切换。'),
         }, normalized.themeId,
       );
     } catch (err) {
@@ -542,9 +625,26 @@ export function AvatarWardrobeDrawer({
     }
   };
 
-  const communitySkins = cloudItems.filter(item => !SKIN_PRESETS.some(p => p.id === item.nisooSkin?.presetId && item.id === `nisoo-${p.id}`));
+  const { communitySkins, cloudByPresetId } = useMemo(() => {
+    const presetIds = new Set(SKIN_PRESETS.map((p) => p.id));
+    const byPreset = new Map<string, CloudWorkshopSkinItem>();
+    const community: CloudWorkshopSkinItem[] = [];
+    for (const item of cloudItems) {
+      const pid = item.nisooSkin?.presetId || '';
+      if (pid && presetIds.has(pid) && item.id === `nisoo-${pid}`) {
+        byPreset.set(pid, item);
+      } else {
+        community.push(item);
+      }
+    }
+    return { communitySkins: community, cloudByPresetId: byPreset };
+  }, [cloudItems]);
   const wallpaperUrl = pack?.states?.wallpaper;
   const startupUrl = pack?.states?.startup;
+  const displayAccentColor = draftAccent || currentSkin.accentColor || '#38bdf8';
+  const displayOpacityPct = draftOpacityPct ?? Math.round((currentSkin.wallpaperOpacity ?? 0.3) * 100);
+  const displayBlurPx = draftBlurPx ?? (currentSkin.wallpaperBlur ?? 6);
+  const displayStartupSec = draftStartupSec ?? (currentSkin.startupMaxSec || 5);
 
   return (
       <div className="erdai-wardrobe-body" aria-label={`${personaName}的装扮`}>
@@ -589,7 +689,7 @@ export function AvatarWardrobeDrawer({
                   const selected =
                     currentSkin.presetId === preset.id ||
                     (!currentSkin.presetId && activeThemeId === preset.themeId && (!currentSkin.accentColor || currentSkin.accentColor === preset.accentColor));
-                  const cloud = cloudItems.find(item => item.nisooSkin?.presetId === preset.id && item.id === `nisoo-${preset.id}`);
+                  const cloud = cloudByPresetId.get(preset.id);
                   return (
                     <button
                       key={preset.id}
@@ -654,9 +754,12 @@ export function AvatarWardrobeDrawer({
                   <span>自定义色值</span>
                   <input
                     type="color"
-                    value={currentSkin.accentColor || '#38bdf8'}
-                    disabled={Boolean(busyMsg)}
-                    onChange={(e) => void commitSkin({ accentColor: e.target.value, presetId: '' }, '已更新自定义点缀色')}
+                    value={displayAccentColor}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDraftAccent(val);
+                      scheduleSkinPatch({ accentColor: val, presetId: '' }, '已更新自定义点缀色');
+                    }}
                   />
                 </label>
 
@@ -836,31 +939,33 @@ export function AvatarWardrobeDrawer({
 
                 <div className="erdai-wallpaper-controls">
                   <label className="erdai-range-row">
-                    <span>壁纸可见度：{Math.round((currentSkin.wallpaperOpacity ?? 0.3) * 100)}%</span>
+                    <span>壁纸可见度：{displayOpacityPct}%</span>
                     <input
                       type="range"
                       min={5}
                       max={85}
                       step={5}
-                      value={Math.round((currentSkin.wallpaperOpacity ?? 0.3) * 100)}
-                      disabled={Boolean(busyMsg)}
-                      onChange={(e) =>
-                        void commitSkin({ wallpaperOpacity: Number(e.target.value) / 100 })
-                      }
+                      value={displayOpacityPct}
+                      onChange={(e) => {
+                        const pct = Number(e.target.value);
+                        setDraftOpacityPct(pct);
+                        scheduleSkinPatch({ wallpaperOpacity: pct / 100 });
+                      }}
                     />
                   </label>
                   <label className="erdai-range-row">
-                    <span>毛玻璃柔和度：{currentSkin.wallpaperBlur ?? 6}px</span>
+                    <span>毛玻璃柔和度：{displayBlurPx}px</span>
                     <input
                       type="range"
                       min={0}
                       max={24}
                       step={2}
-                      value={currentSkin.wallpaperBlur ?? 6}
-                      disabled={Boolean(busyMsg)}
-                      onChange={(e) =>
-                        void commitSkin({ wallpaperBlur: Number(e.target.value) })
-                      }
+                      value={displayBlurPx}
+                      onChange={(e) => {
+                        const blur = Number(e.target.value);
+                        setDraftBlurPx(blur);
+                        scheduleSkinPatch({ wallpaperBlur: blur });
+                      }}
                     />
                   </label>
                   {wallpaperUrl ? (
@@ -915,7 +1020,13 @@ export function AvatarWardrobeDrawer({
               {AVATAR_STATE_SLOTS.map((item) => {
                 const url = pack?.states?.[item.slot];
                 return (
-                  <div key={item.slot} className={`erdai-slot-card${url ? ' is-filled' : ''}`}>
+                  <div
+                    key={item.slot}
+                    className={`erdai-slot-card${url ? ' is-filled' : ''}`}
+                    onMouseEnter={() => setHoveredSlot(item.slot)}
+                    onMouseLeave={() => setHoveredSlot((cur) => (cur === item.slot ? '' : cur))}
+                    onFocus={() => setHoveredSlot(item.slot)}
+                  >
                     <label
                       className="erdai-slot-pick"
                       onDragOver={(e) => e.preventDefault()}
@@ -938,7 +1049,7 @@ export function AvatarWardrobeDrawer({
                       <div className="erdai-slot-thumb">
                         {url ? (
                           isVideoMediaURL(url) ? (
-                            <WardrobePreviewVideo src={url} active={open && activeTab === 'states'} />
+                            <WardrobePreviewVideo src={url} active={open && activeTab === 'states' && hoveredSlot === item.slot} />
                           ) : (
                             <img src={url} alt={item.label} />
                           )
@@ -1010,15 +1121,18 @@ export function AvatarWardrobeDrawer({
               </label>
 
               <label className="erdai-range-row">
-                <span>最长展示时长：{currentSkin.startupMaxSec || 5} 秒</span>
+                <span>最长展示时长：{displayStartupSec} 秒</span>
                 <input
                   type="range"
                   min={2}
                   max={12}
                   step={1}
-                  value={currentSkin.startupMaxSec || 5}
-                  disabled={Boolean(busyMsg)}
-                  onChange={(e) => void commitSkin({ startupMaxSec: Number(e.target.value) })}
+                  value={displayStartupSec}
+                  onChange={(e) => {
+                    const sec = Number(e.target.value);
+                    setDraftStartupSec(sec);
+                    scheduleSkinPatch({ startupMaxSec: sec });
+                  }}
                 />
               </label>
             </div>
@@ -1081,13 +1195,7 @@ export function AvatarWardrobeDrawer({
               description="选择含 .model3.json、.moc3 和纹理的文件夹。核心需单独导入，文件保存在当前连接的服务。"
             >
               <input
-                ref={(el) => {
-                  folderInputRef.current = el;
-                  if (el) {
-                    el.setAttribute('webkitdirectory', '');
-                    el.setAttribute('directory', '');
-                  }
-                }}
+                ref={setFolderInputEl}
                 type="file"
                 multiple
                 hidden
@@ -1108,7 +1216,16 @@ export function AvatarWardrobeDrawer({
               />
               {pack?.live2d?.modelJsonUrl && pack.live2d.hasCubismCore && (
                 <div className="studio-live-preview" aria-label="Live2D 预览">
-                  <Live2DStageCanvas {...pack.live2d} compact presenceState="idle" speakingLevel={0} isSpeaking={false}/>
+                  <Suspense fallback={null}>
+                    <Live2DStageCanvas
+                      {...pack.live2d}
+                      compact
+                      paused={!open || activeTab !== 'engines'}
+                      presenceState="idle"
+                      speakingLevel={0}
+                      isSpeaking={false}
+                    />
+                  </Suspense>
                 </div>
               )}
               <div className="erdai-l2d-card">

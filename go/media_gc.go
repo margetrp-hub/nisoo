@@ -52,7 +52,11 @@ func (a *AgentRuntime) startMediaGCWorker(ctx context.Context) {
 		defer a.workers.Done()
 		for {
 			policy := a.documentPolicy()
-			timer := time.NewTimer(time.Duration(policy.MediaGCIntervalMinutes) * time.Minute)
+			intervalMinutes := policy.MediaGCIntervalMinutes
+			if intervalMinutes < 15 {
+				intervalMinutes = 60
+			}
+			timer := time.NewTimer(time.Duration(intervalMinutes) * time.Minute)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
@@ -105,21 +109,28 @@ func (a *AgentRuntime) runMediaGCAudited(now time.Time, policy documentPolicy, d
 		return report, err
 	}
 
-	root, err := filepath.Abs(filepath.Clean(a.mediaDir))
+	mediaRoot, err := os.OpenRoot(a.mediaDir)
 	if err != nil {
 		return report, err
 	}
+	defer mediaRoot.Close()
+
+	type deleteCandidate struct {
+		name    string
+		size    int64
+		modTime time.Time
+	}
+	var deleteCandidates []deleteCandidate
 	for _, entry := range entries {
-		path := filepath.Join(root, entry.Name())
-		rel, relErr := filepath.Rel(root, path)
-		if relErr != nil || rel == "." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+		name := entry.Name()
+		if name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
 			report.SkippedNonRegular++
 			continue
 		}
-		info, infoErr := os.Lstat(path)
+		info, infoErr := mediaRoot.Lstat(name)
 		if infoErr != nil {
 			report.FailedFiles++
-			report.addError(entry.Name(), infoErr)
+			report.addError(name, infoErr)
 			continue
 		}
 		if !info.Mode().IsRegular() {
@@ -128,7 +139,7 @@ func (a *AgentRuntime) runMediaGCAudited(now time.Time, policy documentPolicy, d
 		}
 		report.ScannedFiles++
 		report.ScannedBytes += info.Size()
-		reasons := protected[entry.Name()]
+		reasons := protected[name]
 		if len(reasons) > 0 {
 			report.ProtectedFiles++
 			report.ProtectedBytes += info.Size()
@@ -154,39 +165,49 @@ func (a *AgentRuntime) runMediaGCAudited(now time.Time, policy documentPolicy, d
 		report.CandidateBytes += info.Size()
 		if len(report.Candidates) < 500 {
 			report.Candidates = append(report.Candidates, mediaGCCandidate{
-				Name: entry.Name(), Bytes: info.Size(), ModifiedAt: info.ModTime().UTC().Format(time.RFC3339Nano),
+				Name: name, Bytes: info.Size(), ModifiedAt: info.ModTime().UTC().Format(time.RFC3339Nano),
 			})
 		}
-		if dryRun {
-			continue
+		if !dryRun {
+			deleteCandidates = append(deleteCandidates, deleteCandidate{
+				name:    name,
+				size:    info.Size(),
+				modTime: info.ModTime(),
+			})
 		}
-		// Re-read references immediately before deletion so a newly queued task or delivery wins.
+	}
+	const mediaGCBatchSize = 200
+	for start := 0; start < len(deleteCandidates); start += mediaGCBatchSize {
+		end := min(start+mediaGCBatchSize, len(deleteCandidates))
+		// Re-read references once per batch before deletion so newly queued tasks/deliveries win in O(N+M).
 		currentProtected, protectionErr := a.protectedMediaFiles(now, cutoff)
 		if protectionErr != nil {
 			return report, protectionErr
 		}
-		if len(currentProtected[entry.Name()]) > 0 {
-			report.ProtectedFiles++
-			report.ProtectedBytes += info.Size()
-			report.ProtectedAfterScan++
-			continue
-		}
-		current, statErr := os.Lstat(path)
-		if statErr != nil || !current.Mode().IsRegular() || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
-			report.FailedFiles++
-			if statErr == nil {
-				statErr = fmt.Errorf("file changed during scan")
+		for _, cand := range deleteCandidates[start:end] {
+			if len(currentProtected[cand.name]) > 0 {
+				report.ProtectedFiles++
+				report.ProtectedBytes += cand.size
+				report.ProtectedAfterScan++
+				continue
 			}
-			report.addError(entry.Name(), statErr)
-			continue
+			current, statErr := mediaRoot.Lstat(cand.name)
+			if statErr != nil || !current.Mode().IsRegular() || current.Size() != cand.size || !current.ModTime().Equal(cand.modTime) {
+				report.FailedFiles++
+				if statErr == nil {
+					statErr = fmt.Errorf("file changed during scan")
+				}
+				report.addError(cand.name, statErr)
+				continue
+			}
+			if removeErr := mediaRoot.Remove(cand.name); removeErr != nil {
+				report.FailedFiles++
+				report.addError(cand.name, removeErr)
+				continue
+			}
+			report.DeletedFiles++
+			report.DeletedBytes += cand.size
 		}
-		if removeErr := os.Remove(path); removeErr != nil {
-			report.FailedFiles++
-			report.addError(entry.Name(), removeErr)
-			continue
-		}
-		report.DeletedFiles++
-		report.DeletedBytes += info.Size()
 	}
 	if !dryRun {
 		result, deleteErr := a.db.Exec("DELETE FROM agent_recent_attachments WHERE expires_at <= ?", now.Format(time.RFC3339Nano))
@@ -349,48 +370,40 @@ func (a *AgentRuntime) protectedMediaFiles(now, cutoff time.Time) (map[string]ma
 	}
 	rows.Close()
 
-	stickerRows, stickerErr := referenceDB.Query(`SELECT storage_name FROM persona_stickers WHERE enabled = 1`)
-	if stickerErr == nil {
-		for stickerRows.Next() {
-			var storageName string
-			if stickerRows.Scan(&storageName) == nil {
-				add(storageName, "persona_sticker")
-			}
-		}
-		_ = stickerRows.Close()
+	curatedTables := []struct {
+		table  string
+		reason string
+	}{
+		{table: "persona_stickers", reason: "persona_sticker"},
+		{table: "persona_preset_videos", reason: "persona_preset_video"},
+		{table: "persona_preset_photos", reason: "persona_preset_photo"},
+		{table: "persona_preset_songs", reason: "persona_preset_song"},
 	}
-
-	presetVideoRows, presetVideoErr := referenceDB.Query(`SELECT storage_name FROM persona_preset_videos WHERE enabled = 1`)
-	if presetVideoErr == nil {
-		for presetVideoRows.Next() {
-			var storageName string
-			if presetVideoRows.Scan(&storageName) == nil {
-				add(storageName, "persona_preset_video")
-			}
+	for _, ct := range curatedTables {
+		var exists int
+		if err := referenceDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, ct.table).Scan(&exists); err != nil {
+			return nil, fmt.Errorf("check curated media table %s: %w", ct.table, err)
 		}
-		_ = presetVideoRows.Close()
-	}
-
-	presetPhotoRows, presetPhotoErr := referenceDB.Query(`SELECT storage_name FROM persona_preset_photos WHERE enabled = 1`)
-	if presetPhotoErr == nil {
-		for presetPhotoRows.Next() {
-			var storageName string
-			if presetPhotoRows.Scan(&storageName) == nil {
-				add(storageName, "persona_preset_photo")
-			}
+		if exists == 0 {
+			continue
 		}
-		_ = presetPhotoRows.Close()
-	}
-
-	presetSongRows, presetSongErr := referenceDB.Query(`SELECT storage_name FROM persona_preset_songs WHERE enabled = 1`)
-	if presetSongErr == nil {
-		for presetSongRows.Next() {
-			var storageName string
-			if presetSongRows.Scan(&storageName) == nil {
-				add(storageName, "persona_preset_song")
-			}
+		cRows, cErr := referenceDB.Query(`SELECT storage_name FROM ` + ct.table + ` WHERE enabled = 1`)
+		if cErr != nil {
+			return nil, fmt.Errorf("scan %s: %w", ct.table, cErr)
 		}
-		_ = presetSongRows.Close()
+		for cRows.Next() {
+			var storageName string
+			if err := cRows.Scan(&storageName); err != nil {
+				_ = cRows.Close()
+				return nil, fmt.Errorf("read %s: %w", ct.table, err)
+			}
+			add(storageName, ct.reason)
+		}
+		if err := cRows.Err(); err != nil {
+			_ = cRows.Close()
+			return nil, fmt.Errorf("iterate %s: %w", ct.table, err)
+		}
+		_ = cRows.Close()
 	}
 	return protected, nil
 }
@@ -447,8 +460,11 @@ func (a *AgentRuntime) handleMediaGCManagement(w http.ResponseWriter, r *http.Re
 				reports = append(reports, report)
 			}
 		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
 		mgmtWriteData(w, http.StatusOK, reports)
-		return rows.Err()
+		return nil
 	}
 	if r.Method != http.MethodPost {
 		return mgmtMethodNotAllowed()

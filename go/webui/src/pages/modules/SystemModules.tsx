@@ -5,10 +5,11 @@ import { TaskDetailDialog } from '../../components/TaskDetailDialog';
 import { Button, Panel, PanelHeading } from '../../components/ui';
 import { apiRequest, collectionItems, type JsonMap, type ModuleData } from '../../lib/api';
 import { fieldSpec, humanValue } from '../../lib/settings-schema';
-import { TaskInboxPage } from '../TaskInboxPage';
 import { CredentialPanel } from './ModelsModules';
 
 const PointsPage = lazy(() => import('../PointsPage').then((m) => ({ default: m.PointsPage })));
+const TaskInboxPage = lazy(() => import('../TaskInboxPage').then((m) => ({ default: m.TaskInboxPage })));
+import { PolicyPanel } from './PolicyPanel';
 import {
   asRecord,
   CollapsiblePanel,
@@ -19,7 +20,6 @@ import {
   MetricRail,
   ModuleShell,
   number,
-  PolicyPanel,
   RecordRow,
   RecordTable,
   SectionTabs,
@@ -28,9 +28,6 @@ import {
   WorkspaceSplit,
   type RenderContext,
 } from './shared';
-
-export { MediaModule } from './MediaModule';
-export { RuntimeModule } from './RuntimeModule';
 
 const OPS_TABS = new Set(['tasks', 'runs', 'audit', 'points']);
 
@@ -84,7 +81,9 @@ export function OperationsModule({ data, ctx }: { data: ModuleData; ctx: RenderC
 
       {active === 'tasks' ? (
         <div className="ops-tasks-embed">
-          <TaskInboxPage />
+          <Suspense fallback={null}>
+            <TaskInboxPage />
+          </Suspense>
         </div>
       ) : null}
 
@@ -695,7 +694,7 @@ export function SystemModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
                 title="Nisoo Pack v1 角色包迁移"
                 description="按单个或全部角色导出结构化角色包（含音色、外观锚点、样本、世界书与专属技能），支持导入前冲突预览、三策略切换与一键撤销回滚。"
                 action={
-                  <Button variant="primary" icon={<Package size={14} />} onClick={() => { window.location.assign('/control/roles?section=cards'); }}>
+                  <Button variant="primary" icon={<Package size={14} />} onClick={() => ctx.onNavigate('roles', 'cards')}>
                     前往角色工坊导入 / 导出
                   </Button>
                 }

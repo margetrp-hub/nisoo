@@ -12,8 +12,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -812,6 +815,229 @@ func TestNativeDesktopLocalBoundary(t *testing.T) {
 			if rec.Code != tc.want {
 				t.Fatalf("%+v %d", tc, rec.Code)
 			}
+		}
+	}
+}
+
+func TestDesktopKernelSingleWaitNoRace(t *testing.T) {
+	// Build a tiny real helper executable that prints ERDAI_DESKTOP_READY and
+	// exits cleanly on its own after a short sleep (or earlier if killed).
+	srcDir := t.TempDir()
+	binName := "mock-kernel"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	binPath := filepath.Join(srcDir, binName)
+	helperSrc := `package main
+import (
+	"fmt"
+	"os"
+	"time"
+)
+func main() {
+	fmt.Println("ERDAI_DESKTOP_READY:{\"ready\":true,\"adminUrl\":\"http://127.0.0.1:1\",\"coreUrl\":\"http://127.0.0.1:2\",\"bootPath\":\"\",\"dataDir\":\"\",\"version\":\"test\"}")
+	os.Stdout.Sync()
+	if os.Getenv("MOCK_KERNEL_FAST_EXIT") == "1" {
+		time.Sleep(15 * time.Millisecond)
+		return
+	}
+	time.Sleep(5 * time.Second)
+}
+`
+	srcFile := filepath.Join(srcDir, "main.go")
+	if err := os.WriteFile(srcFile, []byte(helperSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	buildCmd := exec.Command("go", "build", "-o", binPath, srcFile)
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("build mock kernel helper failed: %v\n%s", err, string(out))
+	}
+
+	t.Setenv("NISOO_KERNEL_BIN", binPath)
+	t.Setenv("ERDAI_KERNEL_BIN", "")
+
+	// Case 1: stop() while child is alive must not hang 2s on Windows and must have single cmd.Wait() owner.
+	t.Setenv("MOCK_KERNEL_FAST_EXIT", "0")
+	km := &kernelManager{dataDir: t.TempDir()}
+	if err := km.startLocal(5 * time.Second); err != nil {
+		t.Fatalf("startLocal failed: %v", err)
+	}
+	startedStop := time.Now()
+	km.stop()
+	if elapsed := time.Since(startedStop); elapsed > 1200*time.Millisecond {
+		t.Fatalf("stopActive stalled too long (%v); expected prompt shutdown without 2s hang", elapsed)
+	}
+
+	// Case 2: concurrent stop() racing with child's natural exit under -race.
+	t.Setenv("MOCK_KERNEL_FAST_EXIT", "1")
+	for range 3 {
+		km2 := &kernelManager{dataDir: t.TempDir()}
+		if err := km2.startLocal(5 * time.Second); err != nil {
+			t.Fatalf("startLocal fast-exit failed: %v", err)
+		}
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			time.Sleep(10 * time.Millisecond)
+			km2.stop()
+		}()
+		go func() {
+			defer wg.Done()
+			time.Sleep(15 * time.Millisecond)
+			km2.stop()
+		}()
+		wg.Wait()
+	}
+}
+
+func TestMaterializeEmbeddedKernelWarmAndMetaRecovery(t *testing.T) {
+	payload := bytes.Repeat([]byte("NISOO-KERNEL-PAYLOAD-0123456789!"), 4096) // 128 KiB
+	origProvider := embeddedKernelProvider
+	embeddedKernelProvider = func() []byte { return payload }
+	t.Cleanup(func() { embeddedKernelProvider = origProvider })
+
+	dir := t.TempDir()
+	path1, err := materializeEmbeddedKernel(dir)
+	if err != nil {
+		t.Fatalf("cold materialize failed: %v", err)
+	}
+	st1, err := os.Stat(path1)
+	if err != nil || st1.Size() != int64(len(payload)) {
+		t.Fatalf("unexpected cold stat: %+v err=%v", st1, err)
+	}
+
+	// Warm path must reuse binary without rewriting.
+	path2, err := materializeEmbeddedKernel(dir)
+	if err != nil || path2 != path1 {
+		t.Fatalf("warm materialize failed: %q err=%v", path2, err)
+	}
+	st2, _ := os.Stat(path2)
+	if !st2.ModTime().Equal(st1.ModTime()) {
+		t.Fatalf("warm path rewrote kernel binary unexpectedly")
+	}
+
+	// Removing .meta must trigger streaming hash fallback without rewriting binary.
+	metaPath := path1 + ".meta"
+	_ = os.Remove(metaPath)
+	if _, err := materializeEmbeddedKernel(dir); err != nil {
+		t.Fatalf("meta-recovery materialize failed: %v", err)
+	}
+	if _, err := os.Stat(metaPath); err != nil {
+		t.Fatalf("expected .meta recreated on fallback: %v", err)
+	}
+	st3, _ := os.Stat(path1)
+	if !st3.ModTime().Equal(st1.ModTime()) {
+		t.Fatalf("fallback hash match rewrote kernel binary unexpectedly")
+	}
+
+	// Corrupting target binary with same size must trigger re-extraction.
+	corrupted := append([]byte(nil), payload...)
+	corrupted[0] ^= 0xFF
+	if err := os.WriteFile(path1, corrupted, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(metaPath)
+	if _, err := materializeEmbeddedKernel(dir); err != nil {
+		t.Fatalf("re-extract after corruption failed: %v", err)
+	}
+	restored, err := os.ReadFile(path1)
+	if err != nil || !bytes.Equal(restored, payload) {
+		t.Fatalf("expected corrupted kernel restored to exact payload")
+	}
+}
+
+func BenchmarkDesktopMaterializeKernelWarm(b *testing.B) {
+	payload := make([]byte, 32*1024*1024)
+	for i := 0; i < len(payload); i += 4096 {
+		payload[i] = byte(i / 4096)
+	}
+	origProvider := embeddedKernelProvider
+	embeddedKernelProvider = func() []byte { return payload }
+	b.Cleanup(func() { embeddedKernelProvider = origProvider })
+
+	dir := b.TempDir()
+	if _, err := materializeEmbeddedKernel(dir); err != nil {
+		b.Fatal(err)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := materializeEmbeddedKernel(dir); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestDIBToPNGDataURIBitfieldsRGBMasks(t *testing.T) {
+	t.Parallel()
+	// 1x1 32-bit BI_BITFIELDS (compression=3) with RGBA mask order (R in low byte, B in byte 2).
+	dib := make([]byte, 40+12+4)
+	binary.LittleEndian.PutUint32(dib[0:4], 40) // BITMAPINFOHEADER
+	binary.LittleEndian.PutUint32(dib[4:8], 1)  // width = 1
+	binary.LittleEndian.PutUint32(dib[8:12], 1) // height = 1
+	binary.LittleEndian.PutUint16(dib[12:14], 1)
+	binary.LittleEndian.PutUint16(dib[14:16], 32)
+	binary.LittleEndian.PutUint32(dib[16:20], 3) // BI_BITFIELDS
+	// Channel masks: R=0x000000FF, G=0x0000FF00, B=0x00FF0000
+	binary.LittleEndian.PutUint32(dib[40:44], 0x000000FF)
+	binary.LittleEndian.PutUint32(dib[44:48], 0x0000FF00)
+	binary.LittleEndian.PutUint32(dib[48:52], 0x00FF0000)
+	// Pixel: R=210, G=120, B=45 -> 0x002D78D2
+	binary.LittleEndian.PutUint32(dib[52:56], uint32(210)|(uint32(120)<<8)|(uint32(45)<<16))
+
+	uri, err := dibToPNGDataURI(dib)
+	if err != nil {
+		t.Fatalf("BI_BITFIELDS dibToPNGDataURI failed: %v", err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(uri, "data:image/png;base64,"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, g, b, _ := img.At(0, 0).RGBA()
+	if uint8(r>>8) != 210 || uint8(g>>8) != 120 || uint8(b>>8) != 45 {
+		t.Fatalf("expected RGB (210,120,45), got (%d,%d,%d)", r>>8, g>>8, b>>8)
+	}
+}
+
+func TestDesktopSessionHolderSingleFlight(t *testing.T) {
+	t.Parallel()
+	var loginCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		loginCalls.Add(1)
+		time.Sleep(25 * time.Millisecond)
+		http.SetCookie(w, &http.Cookie{Name: "erdai_admin_session", Value: "single-flight-sess", Path: "/"})
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	holder := &desktopSessionHolder{
+		remoteLoginURL: srv.URL + "/auth/login",
+		remoteOrigin:   srv.URL,
+		remoteToken:    "tok",
+		client:         srv.Client(),
+	}
+	var wg sync.WaitGroup
+	results := make([]string, 16)
+	for i := range results {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx] = holder.getOrFetch()
+		}(i)
+	}
+	wg.Wait()
+	if got := loginCalls.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 upstream login call under concurrency, got %d", got)
+	}
+	for i, s := range results {
+		if s != "single-flight-sess" {
+			t.Fatalf("goroutine %d got session %q", i, s)
 		}
 	}
 }

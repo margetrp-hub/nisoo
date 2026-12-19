@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -61,9 +63,29 @@ func (a *AgentRuntime) checkProviderHealth(ctx context.Context) {
 	if rowErr != nil || closeErr != nil {
 		return
 	}
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
 	for _, value := range endpoints {
-		_ = a.checkOneProvider(ctx, value.id, value.provider, value.model, value.executionKind, value.capabilities)
+		if ctx.Err() != nil {
+			break
+		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break
+		}
+		if ctx.Err() != nil {
+			<-sem
+			break
+		}
+		wg.Add(1)
+		go func(v endpoint) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			_ = a.checkOneProvider(ctx, v.id, v.provider, v.model, v.executionKind, v.capabilities)
+		}(value)
 	}
+	wg.Wait()
 }
 
 func (a *AgentRuntime) checkOneProvider(parent context.Context, endpointID, provider, model, executionKind, capabilities string) error {
@@ -92,6 +114,7 @@ func (a *AgentRuntime) checkOneProvider(parent context.Context, endpointID, prov
 	if configuredCapabilities != "" {
 		capabilities = configuredCapabilities
 	}
+	capList := decodeJSONStringList(capabilities)
 	apiPath := "/chat/completions"
 	method := http.MethodPost
 	requestPayload := map[string]any{"model": model, "messages": []map[string]string{{"role": "user", "content": "ping"}}, "max_tokens": 1, "stream": false}
@@ -105,17 +128,17 @@ func (a *AgentRuntime) checkOneProvider(parent context.Context, endpointID, prov
 		apiPath = "/models"
 		method = http.MethodGet
 		requestPayload = nil
-	} else if executionKind == "media" || nativeMCPListContains(decodeJSONStringList(capabilities), "web_search") {
+	} else if executionKind == "media" || nativeMCPListContains(capList, "web_search") {
 		apiPath = "/models"
 		method = http.MethodGet
 		requestPayload = nil
-	} else if nativeMCPListContains(decodeJSONStringList(capabilities), "embedding") {
+	} else if nativeMCPListContains(capList, "embedding") {
 		apiPath = "/embeddings"
 		requestPayload = map[string]any{"model": model, "input": []string{"ping"}, "encoding_format": "float"}
-	} else if nativeMCPListContains(decodeJSONStringList(capabilities), "rerank") && protocol == "cohere_rerank" {
+	} else if nativeMCPListContains(capList, "rerank") && protocol == "cohere_rerank" {
 		apiPath = "/rerank"
 		requestPayload = map[string]any{"model": model, "query": "ping", "documents": []string{"ping"}, "top_n": 1}
-	} else if nativeMCPListContains(decodeJSONStringList(capabilities), "rerank") && protocol == "openai_chat_rerank" {
+	} else if nativeMCPListContains(capList, "rerank") && protocol == "openai_chat_rerank" {
 		requestPayload = map[string]any{"model": model, "messages": []map[string]string{{"role": "user", "content": "Return {}"}}, "max_tokens": 8, "stream": false}
 	}
 	if apiPath == "/chat/completions" && a.configStore != nil && a.configStore.db != nil {
@@ -130,7 +153,7 @@ func (a *AgentRuntime) checkOneProvider(parent context.Context, endpointID, prov
 	var body io.Reader
 	if requestPayload != nil {
 		payload, _ := json.Marshal(requestPayload)
-		body = strings.NewReader(string(payload))
+		body = bytes.NewReader(payload)
 	}
 	request, err := http.NewRequestWithContext(ctx, method, providerEndpointURL(protocol, connection.APIBase, apiPath), body)
 	if err != nil {
@@ -150,7 +173,10 @@ func (a *AgentRuntime) checkOneProvider(parent context.Context, endpointID, prov
 	if err != nil {
 		return a.recordProviderHealth(endpointID, false, latency, err.Error())
 	}
-	defer response.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+		_ = response.Body.Close()
+	}()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		a.reportUpstreamIssue(endpointID, model, response.StatusCode, "")
 		return a.recordProviderHealth(endpointID, false, latency, fmt.Sprintf("provider returned HTTP %d", response.StatusCode))

@@ -167,41 +167,116 @@ func nullableBytes(value []byte) any {
 }
 
 func (s *MemoryGroupStore) ListMemories(ctx context.Context, scope string, limit int) ([]RecalledMemory, error) {
-	return s.searchMemories(ctx, scope, "", limit, false)
+	return s.searchMemoriesWithOptions(ctx, scope, "", limit, false, true)
+}
+
+func (s *MemoryGroupStore) listMemoriesReadOnly(ctx context.Context, scope string, limit int) ([]RecalledMemory, error) {
+	return s.searchMemoriesWithOptions(ctx, scope, "", limit, false, false)
 }
 
 func (s *MemoryGroupStore) SearchMemories(ctx context.Context, scope, query string, limit int) ([]RecalledMemory, error) {
-	return s.searchMemories(ctx, scope, strings.ToLower(strings.TrimSpace(query)), limit, true)
+	return s.searchMemoriesWithOptions(ctx, scope, strings.ToLower(strings.TrimSpace(query)), limit, true, true)
 }
 
 func (s *MemoryGroupStore) SearchMemoriesKeyword(ctx context.Context, scope, query string, limit int) ([]RecalledMemory, error) {
-	return s.searchMemories(ctx, scope, strings.ToLower(strings.TrimSpace(query)), limit, false)
+	return s.searchMemoriesWithOptions(ctx, scope, strings.ToLower(strings.TrimSpace(query)), limit, false, true)
 }
 
 func (s *MemoryGroupStore) searchMemories(ctx context.Context, scope, normalizedQuery string, limit int, semantic bool) ([]RecalledMemory, error) {
+	return s.searchMemoriesWithOptions(ctx, scope, normalizedQuery, limit, semantic, true)
+}
+
+func (s *MemoryGroupStore) searchMemoriesWithOptions(ctx context.Context, scope, normalizedQuery string, limit int, semantic, trackAccess bool) ([]RecalledMemory, error) {
 	if strings.TrimSpace(scope) == "" {
 		return nil, errors.New("memory scope is required")
 	}
 	limit = normalizeStoreLimit(limit)
-	rows, err := s.runtime.db.QueryContext(ctx, `
+	now := s.now().UTC()
+	scopeDigest := s.digest("scope", scope)
+	rdb := s.runtime.readOrPrimaryDB()
+	rows, err := rdb.QueryContext(ctx, `
 		SELECT id, content_cipher, source, kind, confidence, importance, access_count,
 			last_accessed_at, expires_at, created_at, updated_at
 		FROM agent_memories
 		WHERE scope_digest = ? AND (expires_at IS NULL OR expires_at > ?)
 		ORDER BY updated_at DESC, id DESC
-	`, s.digest("scope", scope), formatStoreTime(s.now().UTC()))
+	`, scopeDigest, formatStoreTime(now))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	candidates := make([]memorySearchCandidate, 0, limit)
-	for rows.Next() {
-		memory, err := s.scanMemory(rows)
-		if err != nil {
+	// Fast path for empty query (ListMemories / listMemoriesReadOnly):
+	// score purely from plaintext metadata and defer AES-GCM decryption to the
+	// top-limit rows.
+	if normalizedQuery == "" {
+		type rawCandidate struct {
+			memory     RecalledMemory
+			ciphertext []byte
+			score      float64
+		}
+		rawList := make([]rawCandidate, 0, limit)
+		for rows.Next() {
+			var memory RecalledMemory
+			var ciphertext []byte
+			var createdAt, updatedAt string
+			var lastAccessedAt, expiresAt sql.NullString
+			if err = rows.Scan(
+				&memory.ID, &ciphertext, &memory.Source, &memory.Kind, &memory.Confidence,
+				&memory.Importance, &memory.AccessCount, &lastAccessedAt, &expiresAt,
+				&createdAt, &updatedAt,
+			); err != nil {
+				return nil, err
+			}
+			if err = s.fillMemoryTimes(&memory, createdAt, updatedAt, lastAccessedAt, expiresAt); err != nil {
+				return nil, err
+			}
+			score := memoryBaseRelevanceScore(memory, now)
+			rawList = append(rawList, rawCandidate{
+				memory:     memory,
+				ciphertext: append([]byte(nil), ciphertext...),
+				score:      score,
+			})
+		}
+		if err = rows.Err(); err != nil {
 			return nil, err
 		}
-		score, matched := memoryRelevanceScore(memory, normalizedQuery, s.now().UTC())
+		if err = rows.Close(); err != nil {
+			return nil, err
+		}
+		sort.SliceStable(rawList, func(i, j int) bool {
+			if rawList[i].score == rawList[j].score {
+				return rawList[i].memory.UpdatedAt.After(rawList[j].memory.UpdatedAt)
+			}
+			return rawList[i].score > rawList[j].score
+		})
+		if len(rawList) > limit {
+			rawList = rawList[:limit]
+		}
+		memories := make([]RecalledMemory, 0, len(rawList))
+		for _, item := range rawList {
+			plain, decErr := s.runtime.decrypt(item.ciphertext)
+			if decErr != nil {
+				return nil, decErr
+			}
+			item.memory.UntrustedContent = string(plain)
+			memories = append(memories, item.memory)
+		}
+		if trackAccess && len(memories) > 0 {
+			s.touchMemoryAccessBatch(ctx, memories)
+		}
+		return memories, nil
+	}
+
+	queryTokens := memorySearchTokens(normalizedQuery)
+	isAddrQ := addressRecallQuestion(normalizedQuery)
+	candidates := make([]memorySearchCandidate, 0, limit)
+	for rows.Next() {
+		memory, scanErr := s.scanMemory(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		score, matched := memoryRelevanceScorePrepared(memory, normalizedQuery, queryTokens, isAddrQ, now)
 		candidates = append(candidates, memorySearchCandidate{memory: memory, score: score, matched: matched})
 	}
 	if err = rows.Err(); err != nil {
@@ -211,8 +286,9 @@ func (s *MemoryGroupStore) searchMemories(ctx context.Context, scope, normalized
 		return nil, err
 	}
 	var semanticScores map[string]float64
+	semanticRanRemote := false
 	if semantic {
-		semanticScores = s.semanticMemoryScores(ctx, scope, normalizedQuery, candidates)
+		semanticScores, semanticRanRemote = s.semanticMemoryScores(ctx, scope, normalizedQuery, candidates)
 	}
 	scored := make([]memorySearchCandidate, 0, len(candidates))
 	for _, item := range candidates {
@@ -234,19 +310,107 @@ func (s *MemoryGroupStore) searchMemories(ctx context.Context, scope, normalized
 		scored = scored[:limit]
 	}
 	memories := make([]RecalledMemory, 0, len(scored))
-	accessedAt := formatStoreTime(s.now().UTC())
-	for _, item := range scored {
-		// Embedding runs outside the DB read. Do not return a memory that was
-		// forgotten, edited or superseded while that request was in flight.
-		if !s.memoryStillCurrent(ctx, scope, item.memory) {
-			continue
+	if semanticRanRemote && len(scored) > 0 {
+		// Embedding runs outside the DB read. Batch-verify returned rows so a
+		// memory forgotten, edited or superseded while that request was in flight
+		// is never returned.
+		currentDigests := s.currentMemoryDigestsBatch(ctx, scopeDigest, scored)
+		for _, item := range scored {
+			storedDigest, ok := currentDigests[item.memory.ID]
+			if !ok {
+				continue
+			}
+			expectedDigest := s.digestBytes("memory", scopeDigest, []byte(item.memory.UntrustedContent))
+			if subtle.ConstantTimeCompare(expectedDigest, storedDigest) != 1 {
+				continue
+			}
+			memories = append(memories, item.memory)
 		}
-		memories = append(memories, item.memory)
-		_, _ = s.runtime.db.ExecContext(ctx, `
-			UPDATE agent_memories SET access_count = access_count + 1, last_accessed_at = ? WHERE id = ?
-		`, accessedAt, item.memory.ID)
+	} else {
+		for _, item := range scored {
+			memories = append(memories, item.memory)
+		}
+	}
+	if trackAccess && len(memories) > 0 {
+		s.touchMemoryAccessBatch(ctx, memories)
 	}
 	return memories, nil
+}
+
+func (s *MemoryGroupStore) fillMemoryTimes(memory *RecalledMemory, createdAt, updatedAt string, lastAccessedAt, expiresAt sql.NullString) error {
+	var err error
+	memory.CreatedAt, err = parseStoreTime(createdAt)
+	if err != nil {
+		return err
+	}
+	memory.UpdatedAt, err = parseStoreTime(updatedAt)
+	if err != nil {
+		return err
+	}
+	if lastAccessedAt.Valid {
+		parsed, parseErr := parseStoreTime(lastAccessedAt.String)
+		if parseErr != nil {
+			return parseErr
+		}
+		memory.LastAccessedAt = &parsed
+	}
+	if expiresAt.Valid {
+		parsed, parseErr := parseStoreTime(expiresAt.String)
+		if parseErr != nil {
+			return parseErr
+		}
+		memory.ExpiresAt = &parsed
+	}
+	return nil
+}
+
+func (s *MemoryGroupStore) currentMemoryDigestsBatch(ctx context.Context, scopeDigest []byte, scored []memorySearchCandidate) map[string][]byte {
+	result := make(map[string][]byte, len(scored))
+	if len(scored) == 0 {
+		return result
+	}
+	placeholders := make([]string, len(scored))
+	args := make([]any, 0, len(scored)+2)
+	args = append(args, scopeDigest, formatStoreTime(s.now().UTC()))
+	for i, item := range scored {
+		placeholders[i] = "?"
+		args = append(args, strings.TrimSpace(item.memory.ID))
+	}
+	rows, err := s.runtime.db.QueryContext(ctx, `
+		SELECT id, content_digest FROM agent_memories
+		WHERE scope_digest = ? AND (expires_at IS NULL OR expires_at > ?)
+		  AND id IN (`+strings.Join(placeholders, ",")+`)
+	`, args...)
+	if err != nil {
+		return result
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var digest []byte
+		if rows.Scan(&id, &digest) == nil {
+			result[id] = append([]byte(nil), digest...)
+		}
+	}
+	return result
+}
+
+func (s *MemoryGroupStore) touchMemoryAccessBatch(ctx context.Context, memories []RecalledMemory) {
+	if len(memories) == 0 {
+		return
+	}
+	accessedAt := formatStoreTime(s.now().UTC())
+	placeholders := make([]string, len(memories))
+	args := make([]any, 0, len(memories)+1)
+	args = append(args, accessedAt)
+	for i, m := range memories {
+		placeholders[i] = "?"
+		args = append(args, m.ID)
+	}
+	_, _ = s.runtime.db.ExecContext(ctx, `
+		UPDATE agent_memories SET access_count = access_count + 1, last_accessed_at = ?
+		WHERE id IN (`+strings.Join(placeholders, ",")+`)
+	`, args...)
 }
 
 func normalizeMemoryMetadata(value MemoryMetadata) MemoryMetadata {
@@ -273,9 +437,20 @@ func normalizeMemoryMetadata(value MemoryMetadata) MemoryMetadata {
 	return value
 }
 
-func memoryRelevanceScore(memory RecalledMemory, query string, now time.Time) (float64, bool) {
+func memoryBaseRelevanceScore(memory RecalledMemory, now time.Time) float64 {
 	recency := math.Exp(-math.Max(0, now.Sub(memory.UpdatedAt).Hours()) / (24 * 90))
-	base := memory.Confidence*0.12 + memory.Importance*0.18 + recency*0.10
+	return memory.Confidence*0.12 + memory.Importance*0.18 + recency*0.10
+}
+
+func memoryRelevanceScore(memory RecalledMemory, query string, now time.Time) (float64, bool) {
+	if query == "" {
+		return memoryBaseRelevanceScore(memory, now), true
+	}
+	return memoryRelevanceScorePrepared(memory, query, memorySearchTokens(query), addressRecallQuestion(query), now)
+}
+
+func memoryRelevanceScorePrepared(memory RecalledMemory, query string, queryTokens map[string]struct{}, isAddrQ bool, now time.Time) (float64, bool) {
+	base := memoryBaseRelevanceScore(memory, now)
 	if query == "" {
 		return base, true
 	}
@@ -283,10 +458,9 @@ func memoryRelevanceScore(memory RecalledMemory, query string, now time.Time) (f
 	if content == "" {
 		return 0, false
 	}
-	if memory.Kind == "address" && addressRecallQuestion(query) {
+	if memory.Kind == "address" && isAddrQ {
 		return base + 1, true
 	}
-	queryTokens := memorySearchTokens(query)
 	contentTokens := memorySearchTokens(content)
 	intersection := 0
 	for token := range queryTokens {
@@ -316,16 +490,16 @@ func memorySearchTokens(value string) map[string]struct{} {
 		}
 		ascii.Reset()
 	}
-	cjk := []rune{}
+	var cjkBuf [32]rune
+	cjk := cjkBuf[:0]
 	flushCJK := func() {
-		for index := range cjk {
-			if index+1 < len(cjk) {
-				result[string(cjk[index:index+2])] = struct{}{}
-			}
+		for index := 0; index+1 < len(cjk); index++ {
+			result[string(cjk[index:index+2])] = struct{}{}
 		}
 		cjk = cjk[:0]
 	}
-	for _, valueRune := range []rune(strings.ToLower(value)) {
+	for _, r := range value {
+		valueRune := unicode.ToLower(r)
 		switch {
 		case valueRune <= unicode.MaxASCII && (unicode.IsLetter(valueRune) || unicode.IsDigit(valueRune)):
 			flushCJK()
@@ -413,12 +587,13 @@ func (s *MemoryGroupStore) ListPersonaMemories(
 		where += " AND scope_kind = ?"
 		args = append(args, scopeKind)
 	}
+	rdb := s.runtime.readOrPrimaryDB()
 	var total int
-	if err := s.runtime.db.QueryRowContext(ctx, "SELECT count(*) FROM agent_memories WHERE "+where, args...).Scan(&total); err != nil {
+	if err := rdb.QueryRowContext(ctx, "SELECT count(*) FROM agent_memories WHERE "+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	queryArgs := append(append([]any{}, args...), limit, offset)
-	rows, err := s.runtime.db.QueryContext(ctx, `
+	rows, err := rdb.QueryContext(ctx, `
 		SELECT id, content_cipher, source, kind, confidence, importance, access_count,
 			last_accessed_at, expires_at, created_at, updated_at,
 			persona_id, scope_kind, scope_ref_cipher

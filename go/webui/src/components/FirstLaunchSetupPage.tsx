@@ -116,16 +116,7 @@ const cleanText = (raw: string) =>
 const cleanToken = (raw: string) =>
   cleanText(raw).replace(/^Bearer\s+/i, '').trim();
 
-export function FirstLaunchSetupPage({
-  needsModelSetup = false,
-  mode = 'page',
-  initialView = 'choose',
-  open = true,
-  onOpenChange,
-  onCompleted,
-  onSkip,
-  onOpenChat,
-}: {
+type FirstLaunchSetupProps = {
   needsModelSetup?: boolean;
   mode?: 'page' | 'dialog';
   initialView?: LaunchView;
@@ -134,7 +125,22 @@ export function FirstLaunchSetupPage({
   onCompleted?: () => Promise<void> | void;
   onSkip?: () => void;
   onOpenChat?: () => void;
-}) {
+};
+
+export function FirstLaunchSetupPage(props: FirstLaunchSetupProps) {
+  if ((props.mode ?? 'page') === 'dialog' && !(props.open ?? true)) return null;
+  return <FirstLaunchSetupContent {...props} />;
+}
+
+function FirstLaunchSetupContent({
+  needsModelSetup = false,
+  mode = 'page',
+  initialView = 'choose',
+  onOpenChange,
+  onCompleted,
+  onSkip,
+  onOpenChat,
+}: FirstLaunchSetupProps) {
   const desktopRuntime = isDesktopQueryOrRuntime();
   const [view, setView] = useState<LaunchView>(initialView);
   const finishAndClose = async () => {
@@ -148,7 +154,6 @@ export function FirstLaunchSetupPage({
     onSkip?.();
     onOpenChange?.(false);
   };
-  if (mode === 'dialog' && !open) return null;
 
   // Local mode state
   const [preset, setPreset] = useState<PresetId>('deepseek');

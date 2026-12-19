@@ -67,7 +67,7 @@ func (a *AgentRuntime) discoverCoreMCPToolsWithKind(
 		wg.Add(1)
 		go func(idx int, item serverCandidate) {
 			defer wg.Done()
-			tools, err := a.discoverNativeMCPTools(discoverCtx, item.server, authority, item.approved)
+			tools, err := a.discoverNativeMCPToolsWithKind(discoverCtx, item.server, authority, conversationKind, item.approved)
 			if err == nil {
 				discoveredLists[idx] = tools
 			}

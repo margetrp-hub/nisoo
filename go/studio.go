@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // The operator provisions immutable directories out of band. Clients can only
@@ -36,18 +37,81 @@ type studioItem struct {
 	Preview     string `json:"preview"`
 }
 
+type studioCatalogCacheEntry struct {
+	modTime int64
+	size    int64
+	catalog map[string]string
+}
+
+type studioReleaseCacheKey struct {
+	dir     string
+	pid     string
+	rev     string
+	modTime int64
+	size    int64
+}
+
+type studioReleaseCacheEntry struct {
+	rel           studioRelease
+	mediaVerified bool
+	lastUsed      int64
+}
+
+const maxStudioReleaseCache = 64
+
+var (
+	studioCacheMu       sync.Mutex
+	studioCatalogCache  = map[string]studioCatalogCacheEntry{}
+	studioReleaseCache  = map[studioReleaseCacheKey]studioReleaseCacheEntry{}
+	studioReleaseSeqGen int64
+)
+
 func (a *AgentRuntime) studioDir() string {
 	return filepath.Join(filepath.Dir(a.nisooPackRollbackDir()), "workshop")
 }
+
 func (a *AgentRuntime) studioCatalog() (map[string]string, error) {
-	var catalog map[string]string
-	data, err := os.ReadFile(filepath.Join(a.studioDir(), "catalog.json"))
+	catPath := filepath.Join(a.studioDir(), "catalog.json")
+	info, err := os.Stat(catPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	if err != nil || json.Unmarshal(data, &catalog) != nil {
+	if err != nil {
 		return nil, coreInvalid("内测目录无法读取，请检查内容包")
 	}
+	modNano := info.ModTime().UnixNano()
+	sz := info.Size()
+	studioCacheMu.Lock()
+	if cached, ok := studioCatalogCache[catPath]; ok && cached.modTime == modNano && cached.size == sz {
+		out := make(map[string]string, len(cached.catalog))
+		for k, v := range cached.catalog {
+			out[k] = v
+		}
+		studioCacheMu.Unlock()
+		return out, nil
+	}
+	studioCacheMu.Unlock()
+
+	var catalog map[string]string
+	f, err := os.Open(catPath)
+	if err != nil {
+		return nil, coreInvalid("内测目录无法读取，请检查内容包")
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, 1<<20+1))
+	_ = f.Close()
+	if readErr != nil || len(data) > 1<<20 || json.Unmarshal(data, &catalog) != nil {
+		return nil, coreInvalid("内测目录无法读取，请检查内容包")
+	}
+	studioCacheMu.Lock()
+	if len(studioCatalogCache) >= 32 {
+		clear(studioCatalogCache)
+	}
+	copyCat := make(map[string]string, len(catalog))
+	for k, v := range catalog {
+		copyCat[k] = v
+	}
+	studioCatalogCache[catPath] = studioCatalogCacheEntry{modTime: modNano, size: sz, catalog: copyCat}
+	studioCacheMu.Unlock()
 	return catalog, nil
 }
 
@@ -57,12 +121,42 @@ func (a *AgentRuntime) readStudioRelease(pid, rev string, verifyMedia bool) (stu
 	if studioNames[pid] == "" || !studioDigest.MatchString(rev) {
 		return rel, invalid
 	}
-	dir, err := os.OpenRoot(filepath.Join(a.studioDir(), rev))
+	baseDir := a.studioDir()
+	dir, err := os.OpenRoot(filepath.Join(baseDir, rev))
 	if err != nil {
 		return rel, invalid
 	}
 	defer dir.Close()
-	raw, err := dir.ReadFile("release.json")
+	relFile, err := dir.Open("release.json")
+	if err != nil {
+		return rel, invalid
+	}
+	relStat, statErr := relFile.Stat()
+	if statErr != nil || !relStat.Mode().IsRegular() || relStat.Size() > nisooPackMaxBytes {
+		_ = relFile.Close()
+		return rel, invalid
+	}
+	cacheKey := studioReleaseCacheKey{
+		dir:     baseDir,
+		pid:     pid,
+		rev:     rev,
+		modTime: relStat.ModTime().UnixNano(),
+		size:    relStat.Size(),
+	}
+	if !verifyMedia {
+		studioCacheMu.Lock()
+		if cached, ok := studioReleaseCache[cacheKey]; ok {
+			studioReleaseSeqGen++
+			cached.lastUsed = studioReleaseSeqGen
+			studioReleaseCache[cacheKey] = cached
+			studioCacheMu.Unlock()
+			_ = relFile.Close()
+			return cached.rel, nil
+		}
+		studioCacheMu.Unlock()
+	}
+	raw, err := io.ReadAll(io.LimitReader(relFile, nisooPackMaxBytes+1))
+	_ = relFile.Close()
 	if err != nil || len(raw) > nisooPackMaxBytes || fmt.Sprintf("%x", sha256.Sum256(raw)) != rev || json.Unmarshal(raw, &rel) != nil || rel.Schema != 1 {
 		return rel, invalid
 	}
@@ -111,6 +205,27 @@ func (a *AgentRuntime) readStudioRelease(pid, rev string, verifyMedia bool) (stu
 			return rel, invalid
 		}
 	}
+	studioCacheMu.Lock()
+	if len(studioReleaseCache) >= maxStudioReleaseCache {
+		var oldestKey studioReleaseCacheKey
+		var oldestSeq int64
+		first := true
+		for k, v := range studioReleaseCache {
+			if first || v.lastUsed < oldestSeq {
+				oldestKey = k
+				oldestSeq = v.lastUsed
+				first = false
+			}
+		}
+		delete(studioReleaseCache, oldestKey)
+	}
+	studioReleaseSeqGen++
+	studioReleaseCache[cacheKey] = studioReleaseCacheEntry{
+		rel:           rel,
+		mediaVerified: verifyMedia,
+		lastUsed:      studioReleaseSeqGen,
+	}
+	studioCacheMu.Unlock()
 	return rel, nil
 }
 
@@ -119,10 +234,13 @@ const studioSchema = `CREATE TABLE IF NOT EXISTS companion_studio_installs(perso
 func (a *AgentRuntime) studioInstalled(pid string) (string, string, error) {
 	var rev, prev string
 	db := a.configStore.db
-	if _, err := db.Exec(studioSchema); err != nil {
-		return "", "", err
+	if !isSchemaReady(db, "studio_schema") {
+		if _, err := db.Exec(studioSchema); err != nil {
+			return "", "", err
+		}
+		markSchemaReady(db, "studio_schema")
 	}
-	err := db.QueryRow(`SELECT revision,previous FROM companion_studio_installs WHERE persona_id=?`, pid).Scan(&rev, &prev)
+	err := a.configStore.readOrPrimaryDB().QueryRow(`SELECT revision,previous FROM companion_studio_installs WHERE persona_id=?`, pid).Scan(&rev, &prev)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
@@ -180,9 +298,18 @@ func (a *AgentRuntime) handleStudio(w http.ResponseWriter, r *http.Request) erro
 	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req) != nil || studioNames[req.ID] == "" {
 		return coreInvalid("请选择有效角色")
 	}
-	avatarPackMu.Lock()
-	defer avatarPackMu.Unlock()
 	pid := req.ID
+	var rel studioRelease
+	if req.Revision != "" && (req.Action == "install" || req.Action == "rollback") {
+		var err error
+		rel, err = a.readStudioRelease(pid, req.Revision, true)
+		if err != nil {
+			return err
+		}
+	}
+	mu := avatarPackLock(pid)
+	mu.Lock()
+	defer mu.Unlock()
 	current, previous, err := a.studioInstalled(pid)
 	if err != nil {
 		return err
@@ -210,13 +337,6 @@ func (a *AgentRuntime) handleStudio(w http.ResponseWriter, r *http.Request) erro
 		}
 	default:
 		return coreInvalid("不支持的操作")
-	}
-	var rel studioRelease
-	if next != "" {
-		rel, err = a.readStudioRelease(pid, next, true)
-		if err != nil {
-			return err
-		}
 	}
 	db := a.configStore.db
 	if err := ensureCompanionSchema(db); err != nil {

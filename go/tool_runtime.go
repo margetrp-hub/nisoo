@@ -850,7 +850,8 @@ func compactToolResultForContext(toolName, raw string, maxRunes int) string {
 }
 
 func mediaQualityToolWarning(adapter string, result toolResult) string {
-	if len(result.Attachments) == 0 || (!isImageGenerationAdapter(adapter) && adapter != "grok_generate_video") {
+	canonical := canonicalToolAdapter(adapter)
+	if len(result.Attachments) == 0 || (!isImageGenerationAdapter(canonical) && canonical != "generate_video") {
 		return ""
 	}
 	var content struct {
@@ -862,7 +863,7 @@ func mediaQualityToolWarning(adapter string, result toolResult) string {
 		return ""
 	}
 	label := "图片"
-	if adapter == "grok_generate_video" {
+	if canonical == "generate_video" {
 		label = "视频"
 	}
 	switch content.MediaQuality.Status {
@@ -1053,7 +1054,7 @@ func trimReplyAtNaturalBoundary(text string, limit int) string {
 	}
 	units := naturalReplyUnits(prefix)
 	if len(units) <= 1 {
-		return text
+		return prefix
 	}
 	return strings.TrimSpace(strings.Join(units[:len(units)-1], ""))
 }
@@ -1101,7 +1102,7 @@ func progressMessageOptions(policy runtimeMessagePolicy, calls []chatToolCall, m
 			documentTask = true
 		}
 	}
-	if searchTask && (policy.ToolProgressSearchEnabled == nil || !*policy.ToolProgressSearchEnabled) {
+	if searchTask && !videoTask && !imageTask && !documentTask && (policy.ToolProgressSearchEnabled == nil || !*policy.ToolProgressSearchEnabled) {
 		return "", nil
 	}
 	if !imageTask && !videoTask && !documentTask && !searchTask {
@@ -1208,10 +1209,10 @@ func plainChatProviderBudgetApplies(message string, hasAttachments bool) bool {
 }
 
 const (
-	plainChatProviderBudget          = 55 * time.Second
-	plainChatProviderAttemptBudget   = 25
-	plainChatFallbackReserveSeconds  = 15
-	plainChatProviderTargetLimit     = 3
+	plainChatProviderBudget         = 55 * time.Second
+	plainChatProviderAttemptBudget  = 25
+	plainChatFallbackReserveSeconds = 15
+	plainChatProviderTargetLimit    = 3
 	// nonChatModelStepBudget bounds a single agent-loop model call (with all
 	// its provider fallbacks) outside the plain-chat lane. Tool and media
 	// execution time is budgeted separately and is not covered by this cap.

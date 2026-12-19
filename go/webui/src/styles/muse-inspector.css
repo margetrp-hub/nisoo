@@ -32,69 +32,6 @@
   gap: 8px;
 }
 
-.muse-persona-switcher-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-inline-size: 0;
-}
-
-.muse-persona-switcher {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface, var(--panel));
-  color: var(--muse-text, var(--text));
-  font-size: 12.5px;
-  font-weight: 550;
-  white-space: nowrap;
-  cursor: pointer;
-  max-width: 152px;
-  min-inline-size: 0;
-  transition: background 140ms ease, border-color 140ms ease;
-}
-
-.muse-persona-switcher:hover:not(:disabled) {
-  background: var(--muse-surface-muted, var(--panel-raised));
-  border-color: var(--muse-border-strong, var(--line));
-}
-
-.muse-persona-switcher-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.muse-persona-switcher select {
-  -webkit-appearance: none !important;
-  -moz-appearance: none !important;
-  appearance: none !important;
-  background-image: none !important;
-  border: 0;
-  background: transparent;
-  color: var(--muse-text, var(--text));
-  font: inherit;
-  font-weight: 500;
-  cursor: pointer;
-  outline: none;
-  max-width: 112px;
-  text-overflow: ellipsis;
-}
-
-.muse-persona-add-btn {
-  border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface, var(--panel));
-  flex-shrink: 0;
-}
-
-.muse-persona-add-btn:hover {
-  border-color: var(--muse-border-strong, var(--line));
-}
-
 .muse-inspector-top-ops {
   display: inline-flex;
   align-items: center;
@@ -210,13 +147,6 @@
   color: var(--muse-text-secondary, var(--muted));
 }
 
-.muse-status-indicator {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--muse-status-online, #16a34a);
-}
-
 .muse-gallery-strip {
   display: flex;
   align-items: center;
@@ -286,9 +216,7 @@
   gap: 12px;
 }
 
-.muse-tasks-panel,
-.muse-memory-panel,
-.muse-card-panel {
+.muse-tasks-panel {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -311,18 +239,6 @@
 
 .muse-section-head-static {
   cursor: default;
-}
-
-.muse-inline-link {
-  border: 0;
-  background: transparent;
-  color: var(--muse-text-secondary, var(--muted));
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.muse-inline-link:hover {
-  color: var(--muse-text, var(--text));
 }
 
 .muse-task-list {
@@ -413,48 +329,6 @@
   line-height: 1.5;
 }
 
-.muse-meta-box {
-  padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface-muted, var(--panel-raised));
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.muse-meta-kv {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12.5px;
-}
-
-.muse-meta-kv span {
-  color: var(--muse-text-secondary, var(--muted));
-}
-
-.muse-meta-kv strong {
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.muse-persona-bio {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.muse-persona-bio p {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--muse-text-secondary, var(--muted));
-}
-
 .muse-chip-subtle {
   font-style: normal;
   font-size: 11px;
@@ -462,12 +336,6 @@
   border-radius: 999px;
   background: var(--muse-surface-muted, var(--panel-raised));
   color: var(--muse-text-secondary, var(--muted));
-}
-
-.muse-action-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
 }
 
 .muse-soft-btn {
@@ -785,17 +653,6 @@ dialog::backdrop {
 }
 
 @media (max-width: 760px) {
-  .erdai-studio-topbar {
-    grid-template-columns: 1fr auto;
-    padding: 0 8px 0 10px;
-  }
-  .erdai-topbar-center {
-    position: fixed;
-    left: 50%;
-    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
-    transform: translateX(-50%);
-    z-index: 30;
-  }
   .erdai-presence-view {
     padding-bottom: 72px;
   }
@@ -803,9 +660,7 @@ dialog::backdrop {
     width: 210px;
     height: 210px;
   }
-  .agent-starter-grid,
-  .erdai-slot-grid,
-  .erdai-prefs-btn-grid {
+  .erdai-slot-grid {
     grid-template-columns: 1fr;
   }
 }
@@ -1277,60 +1132,5 @@ dialog::backdrop {
 @keyframes museDotBounce {
   0%, 80%, 100% { transform: scale(0.8); opacity: 0.45; }
   40% { transform: scale(1.1); opacity: 1; }
-}
-
-.muse-inline-approval-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: min(360px, 76dvw);
-}
-
-.muse-inline-approval-copy strong {
-  display: block;
-  font-size: 14px;
-  margin-bottom: 4px;
-}
-
-.muse-inline-approval-copy p {
-  font-size: 13.5px;
-  line-height: 1.55;
-}
-
-.muse-inline-approval-options {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.muse-approval-opt {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  padding: 10px 14px;
-  border-radius: 12px;
-  font-size: 13.5px;
-  font-weight: 500;
-  cursor: pointer;
-  text-align: left;
-  transition: background 140ms ease, transform 120ms ease;
-}
-
-.muse-approval-opt.is-primary {
-  border: 1.5px solid var(--muse-text, #111827);
-  background: var(--muse-surface, #ffffff);
-  color: var(--muse-text, #111827);
-}
-
-.muse-approval-opt.is-muted {
-  border: 1px dashed var(--muse-border-strong, #d4d4d8);
-  background: color-mix(in srgb, var(--muse-surface, #ffffff) 60%, transparent);
-  color: var(--muse-text-secondary, var(--muted));
-}
-
-.muse-approval-opt:hover:not(:disabled) {
-  transform: translateY(-1px);
 }
 

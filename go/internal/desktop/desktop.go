@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -9,6 +8,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // ReadyPrefix is printed by the Go kernel in --desktop mode once HTTP listeners
@@ -58,9 +58,26 @@ func ListenAddr(addr string) (net.Listener, string, error) {
 	return ln, ln.Addr().String(), nil
 }
 
-// AcquireInstanceLock creates a PID lockfile inside dataDir to guard against
-// duplicate desktop kernel instances sharing one SQLite database. If a previous
-// lockfile belongs to a dead PID, the stale lock is cleaned and reclaimed.
+var (
+	activeInstanceLocksMu sync.Mutex
+	activeInstanceLocks   = map[string]struct{}{}
+)
+
+func lockMapKey(lockPath string) string {
+	if abs, err := filepath.Abs(lockPath); err == nil {
+		lockPath = abs
+	}
+	lockPath = filepath.Clean(lockPath)
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(lockPath)
+	}
+	return lockPath
+}
+
+// AcquireInstanceLock acquires an OS-enforced advisory file lock inside dataDir
+// to guard against duplicate desktop kernel instances sharing one SQLite database.
+// Because the OS releases the lock automatically on process crash, stale lockfiles
+// from dead processes are reclaimed atomically without PID-reuse races.
 func AcquireInstanceLock(dataDir string) (release func(), alreadyRunning bool, err error) {
 	cleanDir := filepath.Clean(strings.TrimSpace(dataDir))
 	if cleanDir == "" || cleanDir == "." {
@@ -70,30 +87,52 @@ func AcquireInstanceLock(dataDir string) (release func(), alreadyRunning bool, e
 		return nil, false, fmt.Errorf("create lock directory: %w", err)
 	}
 	lockPath := filepath.Join(cleanDir, "erdai-desktop.lock")
-	for attempt := 0; attempt < 2; attempt++ {
-		f, openErr := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if openErr == nil {
-			_, _ = f.WriteString(strconv.Itoa(os.Getpid()))
-			_ = f.Close()
-			return func() {
-				_ = os.Remove(lockPath)
-			}, false, nil
-		}
-		if !errors.Is(openErr, os.ErrExist) {
-			return nil, false, fmt.Errorf("acquire lockfile: %w", openErr)
-		}
-		raw, readErr := os.ReadFile(lockPath)
-		if readErr == nil {
-			if pid, parseErr := strconv.Atoi(strings.TrimSpace(string(raw))); parseErr == nil && pid > 0 {
-				if processExists(pid) {
-					return nil, true, nil
-				}
-			}
-		}
-		// Previous holder died without cleanup; remove stale lock and retry once.
-		_ = os.Remove(lockPath)
+	key := lockMapKey(lockPath)
+
+	activeInstanceLocksMu.Lock()
+	if _, held := activeInstanceLocks[key]; held {
+		activeInstanceLocksMu.Unlock()
+		return nil, true, nil
 	}
-	return nil, false, fmt.Errorf("failed to acquire desktop instance lock at %s", lockPath)
+	activeInstanceLocks[key] = struct{}{}
+	activeInstanceLocksMu.Unlock()
+
+	releaseKey := func() {
+		activeInstanceLocksMu.Lock()
+		delete(activeInstanceLocks, key)
+		activeInstanceLocksMu.Unlock()
+	}
+
+	f, openErr := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if openErr != nil {
+		releaseKey()
+		return nil, false, fmt.Errorf("acquire lockfile: %w", openErr)
+	}
+	locked, lockErr := tryLockFile(f)
+	if lockErr != nil {
+		_ = f.Close()
+		releaseKey()
+		return nil, false, fmt.Errorf("lock instance file: %w", lockErr)
+	}
+	if !locked {
+		_ = f.Close()
+		releaseKey()
+		return nil, true, nil
+	}
+
+	_ = f.Truncate(0)
+	_, _ = f.Seek(0, 0)
+	_, _ = f.WriteString(strconv.Itoa(os.Getpid()))
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			unlockFile(f)
+			_ = f.Close()
+			_ = os.Remove(lockPath)
+			releaseKey()
+		})
+	}, false, nil
 }
 
 func processExists(pid int) bool {

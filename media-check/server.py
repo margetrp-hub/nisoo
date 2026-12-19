@@ -8,8 +8,9 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT", "/media"))
@@ -20,18 +21,74 @@ MAX_SILK_BYTES = 8 * 1024 * 1024
 DEADLINE_SECONDS = 35
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,160}\.(?:mp3|wav|ogg|m4a|flac)\Z")
 VIDEO_NAME = re.compile(r"[A-Za-z0-9_-]{1,160}\.mp4\Z")
+WORK_SEM = threading.Semaphore(max(1, int(os.environ.get("ERDAI_MEDIA_CHECK_CONCURRENCY", "2") or "2")))
+HAS_PROC_FD = os.name != "nt" and os.path.isdir("/proc/self/fd")
+
+
+class MediaHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 8
 
 
 def run_process(command, fd, deadline, limit):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise TimeoutError("inspection deadline exceeded")
-    result = subprocess.run(command, pass_fds=(fd,), stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            timeout=remaining, check=True)
-    if len(result.stdout) > limit:
-        raise ValueError("inspection output exceeds limit")
-    return result.stdout
+    popen_kwargs = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.DEVNULL,
+    }
+    if fd is not None and os.name != "nt":
+        popen_kwargs["pass_fds"] = (fd,)
+    proc = subprocess.Popen(command, **popen_kwargs)
+    timed_out = threading.Event()
+
+    def _on_timeout():
+        timed_out.set()
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    timer = threading.Timer(remaining, _on_timeout)
+    timer.daemon = True
+    timer.start()
+    chunks = []
+    total = 0
+    try:
+        assert proc.stdout is not None
+        while True:
+            to_read = min(65536, (limit + 1) - total)
+            chunk = proc.stdout.read(to_read)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > limit:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                proc.wait()
+                raise ValueError("inspection output exceeds limit")
+        rc = proc.wait()
+    finally:
+        timer.cancel()
+        if proc.stdout is not None:
+            proc.stdout.close()
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            proc.wait()
+    if timed_out.is_set():
+        raise TimeoutError("inspection deadline exceeded")
+    if rc != 0:
+        raise subprocess.CalledProcessError(rc, command)
+    return b"".join(chunks)
 
 
 def inspect_video(name):
@@ -89,7 +146,7 @@ def encode_silk(name):
     import pilk
 
     fd = os.open(MEDIA_ROOT / name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    tmp_dir = tempfile.mkdtemp(prefix="silk-", dir="/tmp")
+    tmp_dir = tempfile.mkdtemp(prefix="silk-")
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size < 12 or info.st_size > MAX_AUDIO_BYTES:
@@ -139,30 +196,38 @@ def trim_audio(name, start_sec=0.0, duration_sec=20.0):
         raise ValueError("invalid durationSec")
 
     fd = os.open(MEDIA_ROOT / name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    tmp_dir = tempfile.mkdtemp(prefix="trim-", dir="/tmp")
+    tmp_dir = None
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size < 12 or info.st_size > MAX_AUDIO_BYTES:
             raise ValueError("invalid audio size or type")
-        # Copy via already-opened safe fd into tmp_dir so ffprobe/ffmpeg can seek cleanly.
-        ext = os.path.splitext(name)[1].lower() or ".mp3"
-        src_path = os.path.join(tmp_dir, "input" + ext)
-        out_path = os.path.join(tmp_dir, "trimmed.mp3")
-        with os.fdopen(os.dup(fd), "rb") as rf, open(src_path, "wb") as wf:
-            shutil.copyfileobj(rf, wf)
+        deadline = time.monotonic() + DEADLINE_SECONDS
+        if HAS_PROC_FD:
+            # Linux regular-file FDs are directly seekable via /proc/self/fd/{fd},
+            # avoiding a full 24 MiB copy into /tmp.
+            src_ref = f"/proc/self/fd/{fd}"
+            pass_fd = fd
+        else:
+            tmp_dir = tempfile.mkdtemp(prefix="trim-")
+            ext = os.path.splitext(name)[1].lower() or ".mp3"
+            src_ref = os.path.join(tmp_dir, "input" + ext)
+            with os.fdopen(os.dup(fd), "rb") as rf, open(src_ref, "wb") as wf:
+                shutil.copyfileobj(rf, wf)
+            pass_fd = None
 
         orig_dur = 0.0
         try:
-            probe_out = subprocess.check_output(
+            probe_bytes = run_process(
                 [
-                    "ffprobe", "-v", "error", "-show_entries", "format=duration",
-                    "-of", "default=noprint_wrappers=1:nokey=1", src_path,
+                    "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+                    "-show_entries", "format=duration",
+                    "-of", "default=noprint_wrappers=1:nokey=1", src_ref,
                 ],
-                stdin=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=10,
-            ).decode("utf-8", "replace").strip()
-            parsed_dur = float(probe_out)
+                pass_fd,
+                min(deadline, time.monotonic() + 10),
+                4096,
+            )
+            parsed_dur = float(probe_bytes.decode("utf-8", "replace").strip())
             if math.isfinite(parsed_dur) and parsed_dur > 0:
                 orig_dur = parsed_dur
         except Exception:
@@ -179,22 +244,22 @@ def trim_audio(name, start_sec=0.0, duration_sec=20.0):
             fade_out_start = max(0.2, actual_dur - 0.8)
             filters.append(f"afade=t=in:st=0:d=0.15,afade=t=out:st={fade_out_start:.3f}:d=0.8")
         cmd = [
-            "ffmpeg", "-v", "error", "-nostdin", "-threads", "1", "-y",
-            "-ss", f"{start_val:.3f}", "-i", src_path,
+            "ffmpeg", "-v", "error", "-xerror", "-nostdin", "-threads", "1",
+            "-protocol_whitelist", "file,pipe",
+            "-ss", f"{start_val:.3f}", "-i", src_ref,
             "-t", f"{actual_dur:.3f}", "-vn",
         ]
         if filters:
             cmd.extend(["-af", ",".join(filters)])
-        cmd.extend(["-ar", "44100", "-ac", "2", "-b:a", "128k", "-f", "mp3", out_path])
-        subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=25, check=True)
-        with open(out_path, "rb") as out_f:
-            mp3_bytes = out_f.read(MAX_AUDIO_BYTES + 1)
+        cmd.extend(["-ar", "44100", "-ac", "2", "-b:a", "128k", "-f", "mp3", "pipe:1"])
+        mp3_bytes = run_process(cmd, pass_fd, deadline, MAX_AUDIO_BYTES)
         if len(mp3_bytes) < 256 or len(mp3_bytes) > MAX_AUDIO_BYTES:
             raise ValueError("invalid trimmed mp3 output")
         return mp3_bytes, round(actual_dur, 2)
     finally:
         os.close(fd)
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+        if tmp_dir:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -202,7 +267,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def setup(self):
         super().setup()
-        self.connection.settimeout(25)
+        self.connection.settimeout(DEADLINE_SECONDS + 10)
 
     def log_message(self, *_args):
         pass
@@ -245,19 +310,24 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/trim-audio":
                 if not set(body).issubset({"name", "startSec", "durationSec"}) or "name" not in body:
                     return self.reply(400, {"error": "invalid_request"})
-                trimmed, dur = trim_audio(
-                    body["name"],
-                    body.get("startSec", 0.0),
-                    body.get("durationSec", 20.0),
-                )
+                with WORK_SEM:
+                    trimmed, dur = trim_audio(
+                        body["name"],
+                        body.get("startSec", 0.0),
+                        body.get("durationSec", 20.0),
+                    )
                 self.reply_bytes(200, trimmed, "audio/mpeg", {"X-Audio-Duration": f"{dur:.2f}"})
                 return
             if set(body) != {"name"}:
                 return self.reply(400, {"error": "invalid_request"})
             if self.path == "/encode-silk":
-                self.reply_bytes(200, encode_silk(body["name"]))
+                with WORK_SEM:
+                    silk = encode_silk(body["name"])
+                self.reply_bytes(200, silk)
             else:
-                self.reply(200, inspect_video(body["name"]))
+                with WORK_SEM:
+                    inspected = inspect_video(body["name"])
+                self.reply(200, inspected)
         except (ValueError, json.JSONDecodeError):
             self.reply(400, {"error": "invalid_request"})
         except (TimeoutError, subprocess.TimeoutExpired):
@@ -269,6 +339,5 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     if not TOKEN:
         raise SystemExit("ERDAI_MEDIA_CHECK_TOKEN is required")
-    # A single request is processed at a time; the socket backlog is bounded.
-    HTTPServer.request_queue_size = 4
-    HTTPServer(("0.0.0.0", 8091), Handler).serve_forever()
+    # Concurrent requests keep /healthz responsive while WORK_SEM bounds FFmpeg jobs.
+    MediaHTTPServer(("0.0.0.0", 8091), Handler).serve_forever()

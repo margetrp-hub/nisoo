@@ -59,35 +59,70 @@ func (a *AgentRuntime) findPreferredExternalMCPToolWithTarget(
 			excluded[trimmed] = true
 		}
 	}
-	rows, err := a.configStore.db.QueryContext(ctx, `SELECT id FROM mcp_servers WHERE enabled = 1 ORDER BY id`)
+	rdb := a.configStore.readOrPrimaryDB()
+	rows, err := rdb.QueryContext(ctx, `
+		SELECT id, name, transport, endpoint, command, args_json, tool_prefix, enabled, config_json, updated_at
+		FROM mcp_servers WHERE enabled = 1 ORDER BY id`)
 	if err != nil {
 		return externalMCPToolCandidate{}, false
 	}
-	var serverIDs []string
+	defer rows.Close()
+	configs := make([]nativeMCPServerConfig, 0)
 	for rows.Next() {
-		var id string
-		if scanErr := rows.Scan(&id); scanErr == nil && strings.TrimSpace(id) != "" && !excluded[strings.TrimSpace(id)] {
-			serverIDs = append(serverIDs, strings.TrimSpace(id))
-		}
-	}
-	_ = rows.Close()
-	if len(serverIDs) == 0 {
-		return externalMCPToolCandidate{}, false
-	}
-
-	configs := make([]nativeMCPServerConfig, 0, len(serverIDs))
-	for _, id := range serverIDs {
-		cfg, cfgErr := a.configStore.nativeMCPServer(id)
-		if cfgErr != nil || !cfg.Enabled {
+		var cfg nativeMCPServerConfig
+		var enabled int
+		var configJSON, argsJSON string
+		if scanErr := rows.Scan(
+			&cfg.ID, &cfg.Name, &cfg.Transport, &cfg.Endpoint, &cfg.Command, &argsJSON,
+			&cfg.ToolPrefix, &enabled, &configJSON, &cfg.UpdatedAt,
+		); scanErr != nil {
 			continue
 		}
-		if cfg.Transport != "http" && cfg.Transport != "sse" && cfg.Transport != "stdio" {
+		cfg.ID = strings.TrimSpace(cfg.ID)
+		if cfg.ID == "" || excluded[cfg.ID] {
 			continue
 		}
+		cfg.Enabled = enabled == 1
+		if !cfg.Enabled || (cfg.Transport != "http" && cfg.Transport != "sse" && cfg.Transport != "stdio") {
+			continue
+		}
+		cfg.Args = decodeJSONStringList(argsJSON)
+		var parsed struct {
+			SecretRef          string            `json:"secretRef"`
+			EnvHeaderRefs      map[string]string `json:"envHeaderRefs"`
+			AllowedTools       []string          `json:"allowedTools"`
+			AllowedAuthorities []string          `json:"allowedAuthorities"`
+			ApprovalMode       string            `json:"approvalMode"`
+			TimeoutSeconds     int               `json:"timeoutSeconds"`
+		}
+		if json.Unmarshal([]byte(configJSON), &parsed) != nil {
+			continue
+		}
+		cfg.SecretRef = strings.TrimSpace(parsed.SecretRef)
+		cfg.EnvHeaderRefs = parsed.EnvHeaderRefs
+		cfg.AllowedTools = normalizedNativeMCPList(parsed.AllowedTools)
+		cfg.AllowedAuthorities = normalizedNativeMCPList(parsed.AllowedAuthorities)
+		if len(cfg.AllowedAuthorities) == 0 {
+			cfg.AllowedAuthorities = []string{"admin"}
+		}
+		cfg.ApprovalMode = strings.TrimSpace(parsed.ApprovalMode)
+		if cfg.ApprovalMode == "" {
+			cfg.ApprovalMode = "admin_only"
+		}
+		if parsed.TimeoutSeconds == 0 {
+			parsed.TimeoutSeconds = 30
+		}
+		if parsed.TimeoutSeconds < 1 || parsed.TimeoutSeconds > 300 {
+			continue
+		}
+		cfg.Timeout = time.Duration(parsed.TimeoutSeconds) * time.Second
 		if strings.TrimSpace(targetURL) != "" && !canExternalMCPServerReachURL(cfg, targetURL) {
 			continue
 		}
 		configs = append(configs, cfg)
+	}
+	if len(configs) == 0 {
+		return externalMCPToolCandidate{}, false
 	}
 	for _, wantTool := range preferredToolNames {
 		for _, cfg := range configs {
@@ -229,8 +264,18 @@ func parseMCPReaderOutput(rawText, fallbackURL string) (title string, markdown s
 }
 
 func isXOrTwitterURL(rawURL string) bool {
-	return strings.Contains(strings.ToLower(strings.TrimSpace(rawURL)), "x.com/") ||
-		strings.Contains(strings.ToLower(strings.TrimSpace(rawURL)), "twitter.com/")
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(parsed.Hostname())) {
+	case "x.com", "www.x.com", "mobile.x.com",
+		"twitter.com", "www.twitter.com", "mobile.twitter.com",
+		"fxtwitter.com", "vxtwitter.com":
+		return true
+	default:
+		return false
+	}
 }
 
 func isMicrosoftDocsURL(rawURL string) bool {
@@ -296,11 +341,10 @@ func (a *AgentRuntime) executeUnifiedMCPWebRead(
 
 	buildResult := func(title, md, finalURL, contentType, via string) (webReadResult, string, error) {
 		charCount := utf8.RuneCountInString(md)
-		runes := []rune(md)
 		truncated := false
 		excerpt := md
-		if len(runes) > maxChars {
-			excerpt = string(runes[:maxChars]) + "\n...(正文已按长度上限截断)"
+		if charCount > maxChars {
+			excerpt = truncateRunesExact(md, maxChars) + "\n...(正文已按长度上限截断)"
 			truncated = true
 		}
 		out := webReadResult{
@@ -348,8 +392,8 @@ func (a *AgentRuntime) executeUnifiedMCPWebRead(
 		}
 	}
 
-	// Builtin local MCP hub web_read fallback.
-	out, err := a.extractWebPageDocumentNative(ctx, rawURL, maxChars, saveToKnowledge, namespace)
+	// Builtin local MCP hub web_read fallback (avoid re-fetching FxTwitter if already attempted above).
+	out, err := a.extractWebPageDocumentNativeWithOptions(ctx, rawURL, maxChars, saveToKnowledge, namespace, isXOrTwitterURL(rawURL))
 	if err != nil {
 		return webReadResult{}, "", err
 	}
@@ -455,27 +499,39 @@ func (a *AgentRuntime) executeUnifiedMCPOPSStatus(ctx context.Context, groupName
 		return toolResult{}, errors.New("runtime is unavailable")
 	}
 	if strings.TrimSpace(groupName) == "" {
-		if res, matched, mcpErr := a.callPreferredExternalMCPTool(
-			ctx,
-			[]string{"cluster_overview"},
-			nil,
-			map[string]any{},
-			10*time.Second,
-		); matched && mcpErr == nil && strings.TrimSpace(res.Text) != "" {
-			if policyErr := error(nil); policyErr == nil {
-				// Only return cluster_overview when local ops_policy is disabled or supplementary;
-				// keep ops_policy output intact when enabled so pricing/group rules remain authoritative.
-				var policy opsPolicy
-				if err := a.integrationConfig(ctx, "ops_policy", &policy); err != nil || !policy.Enabled {
-					encoded, _ := json.Marshal(map[string]any{
-						"ok":     true,
-						"via":    fmt.Sprintf("mcp:%s:%s", res.ServerID, res.ToolName),
-						"result": res.Text,
-					})
-					return toolResult{Content: string(encoded)}, nil
-				}
+		// Check local ops_policy FIRST so enabled local pricing/group rules stay
+		// authoritative without paying an external MCP round-trip that would be discarded.
+		var policy opsPolicy
+		if err := a.integrationConfig(ctx, "ops_policy", &policy); err != nil || !policy.Enabled {
+			if res, matched, mcpErr := a.callPreferredExternalMCPTool(
+				ctx,
+				[]string{"cluster_overview"},
+				nil,
+				map[string]any{},
+				10*time.Second,
+			); matched && mcpErr == nil && strings.TrimSpace(res.Text) != "" {
+				encoded, _ := json.Marshal(map[string]any{
+					"ok":     true,
+					"via":    fmt.Sprintf("mcp:%s:%s", res.ServerID, res.ToolName),
+					"result": res.Text,
+				})
+				return toolResult{Content: string(encoded)}, nil
 			}
 		}
 	}
 	return a.queryOPSNative(ctx, groupName)
+}
+
+func truncateRunesExact(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	count := 0
+	for i := range s {
+		if count == maxRunes {
+			return s[:i]
+		}
+		count++
+	}
+	return s
 }

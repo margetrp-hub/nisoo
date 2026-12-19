@@ -3,25 +3,26 @@ package workbench
 import (
 	"bufio"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
 var sensitiveDirSegments = map[string]bool{
-	".git":          true,
-	".svn":          true,
-	".hg":           true,
-	"node_modules":  true,
-	"dist":          true,
-	"build":         true,
-	"__pycache__":   true,
-	".venv":         true,
-	"venv":          true,
-	"go-build":      true,
-	"go-tmp":        true,
-	".obsidian":     true,
-	".erdai":        true,
+	".git":         true,
+	".svn":         true,
+	".hg":          true,
+	"node_modules": true,
+	"dist":         true,
+	"build":        true,
+	"__pycache__":  true,
+	".venv":        true,
+	"venv":         true,
+	"go-build":     true,
+	"go-tmp":       true,
+	".obsidian":    true,
+	".erdai":       true,
 }
 
 var sensitiveFileExts = map[string]bool{
@@ -46,25 +47,24 @@ func IsSensitiveRelPath(rel string) bool {
 	parts := strings.Split(cleaned, "/")
 	for idx, seg := range parts {
 		lower := strings.ToLower(strings.TrimSpace(seg))
-		if lower == "" || lower == ".." {
+		if lower == "" || lower == "." || lower == ".." || strings.HasPrefix(lower, ".") {
 			return true
 		}
 		if sensitiveDirSegments[lower] {
 			return true
 		}
+		if lower == "managed-credentials.env" ||
+			lower == "credentials.json" ||
+			strings.HasPrefix(lower, "id_rsa") ||
+			strings.HasPrefix(lower, "id_ed25519") ||
+			strings.Contains(lower, "secret") ||
+			strings.Contains(lower, "credential") ||
+			strings.Contains(lower, "password") ||
+			strings.Contains(lower, "token.json") ||
+			strings.Contains(lower, "private_key") {
+			return true
+		}
 		if idx == len(parts)-1 {
-			if strings.HasPrefix(lower, ".env") ||
-				lower == "managed-credentials.env" ||
-				lower == "credentials.json" ||
-				strings.HasPrefix(lower, "id_rsa") ||
-				strings.HasPrefix(lower, "id_ed25519") ||
-				strings.Contains(lower, "secret") ||
-				strings.Contains(lower, "credential") ||
-				strings.Contains(lower, "password") ||
-				strings.Contains(lower, "token.json") ||
-				strings.Contains(lower, "private_key") {
-				return true
-			}
 			ext := strings.ToLower(filepath.Ext(lower))
 			if sensitiveFileExts[ext] {
 				return true
@@ -76,7 +76,20 @@ func IsSensitiveRelPath(rel string) bool {
 
 // LoadIgnoreRules loads optional patterns from <root>/.erdaiignore.
 func LoadIgnoreRules(rootDir string) []string {
-	raw, err := os.ReadFile(filepath.Join(rootDir, ".erdaiignore"))
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	if info, err := root.Lstat(".erdaiignore"); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil
+	}
+	f, err := root.Open(".erdaiignore")
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, 64*1024))
 	if err != nil {
 		return nil
 	}
@@ -147,6 +160,24 @@ func HasLocalOnlyFrontmatter(meta map[string]string) bool {
 	return false
 }
 
+func checkBlockedWorkspacePath(cleaned string) error {
+	vol := filepath.VolumeName(cleaned)
+	rest := strings.TrimPrefix(cleaned, vol)
+	if rest == "" || rest == string(filepath.Separator) || rest == "/" {
+		return errors.New("refusing to mount filesystem root as workspace")
+	}
+	lower := strings.ToLower(cleaned)
+	for _, blocked := range []string{
+		`c:\windows`, `c:\program files`, `c:\program files (x86)`,
+		`/etc`, `/private/etc`, `/usr`, `/bin`, `/sbin`, `/var`, `/root`, `/proc`, `/sys`, `/dev`,
+	} {
+		if lower == blocked || strings.HasPrefix(lower, blocked+string(filepath.Separator)) {
+			return errors.New("refusing to mount protected system directory")
+		}
+	}
+	return nil
+}
+
 // ValidateExternalWorkspaceDir ensures a user-supplied directory is safe and not a filesystem root.
 func ValidateExternalWorkspaceDir(dir string) (string, error) {
 	trimmed := strings.TrimSpace(dir)
@@ -158,31 +189,28 @@ func ValidateExternalWorkspaceDir(dir string) (string, error) {
 		return "", err
 	}
 	cleaned := filepath.Clean(abs)
-	vol := filepath.VolumeName(cleaned)
-	rest := strings.TrimPrefix(cleaned, vol)
-	if rest == "" || rest == string(filepath.Separator) || rest == "/" {
-		return "", errors.New("refusing to mount filesystem root as workspace")
+	if err := checkBlockedWorkspacePath(cleaned); err != nil {
+		return "", err
 	}
-	lower := strings.ToLower(cleaned)
-	for _, blocked := range []string{
-		`c:\windows`, `c:\program files`, `c:\program files (x86)`,
-		`/etc`, `/usr`, `/bin`, `/sbin`, `/var`, `/root`,
-	} {
-		if lower == blocked || strings.HasPrefix(lower, blocked+string(filepath.Separator)) {
-			return "", errors.New("refusing to mount protected system directory")
-		}
+	realPath, err := filepath.EvalSymlinks(cleaned)
+	if err != nil {
+		return "", err
 	}
-	info, err := os.Stat(cleaned)
+	realPath = filepath.Clean(realPath)
+	if err := checkBlockedWorkspacePath(realPath); err != nil {
+		return "", err
+	}
+	info, err := os.Stat(realPath)
 	if err != nil {
 		return "", err
 	}
 	if !info.IsDir() {
 		return "", errors.New("workspace path must be a directory")
 	}
-	return cleaned, nil
+	return realPath, nil
 }
 
-// SafeResolveReadPath resolves a workspace-relative file safely, rejecting traversal and sensitive files.
+// SafeResolveReadPath resolves a workspace-relative file safely, rejecting traversal, symlinks, and sensitive files.
 func SafeResolveReadPath(rootDir, reqPath string) (string, string, error) {
 	cleaned := strings.TrimSpace(strings.ReplaceAll(reqPath, "\\", "/"))
 	cleaned = strings.TrimLeft(cleaned, "/")
@@ -205,6 +233,23 @@ func SafeResolveReadPath(rootDir, reqPath string) (string, string, error) {
 	rules := LoadIgnoreRules(absRoot)
 	if MatchIgnoreRules(cleanRel, rules) {
 		return "", "", errors.New("file excluded by .erdaiignore")
+	}
+	if realRoot, rErr := filepath.EvalSymlinks(absRoot); rErr == nil {
+		realRoot = filepath.Clean(realRoot)
+		if realTarget, tErr := filepath.EvalSymlinks(absTarget); tErr == nil {
+			realTarget = filepath.Clean(realTarget)
+			realRel, relErr := filepath.Rel(realRoot, realTarget)
+			if relErr != nil || realRel == "." || strings.HasPrefix(realRel, "..") {
+				return "", "", errors.New("path escapes workspace root")
+			}
+			realCleanRel := filepath.ToSlash(realRel)
+			if IsSensitiveRelPath(realCleanRel) {
+				return "", "", errors.New("sensitive file access is denied")
+			}
+			if MatchIgnoreRules(realCleanRel, rules) {
+				return "", "", errors.New("file excluded by .erdaiignore")
+			}
+		}
 	}
 	return absTarget, cleanRel, nil
 }

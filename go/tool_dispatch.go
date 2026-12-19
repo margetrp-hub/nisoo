@@ -14,8 +14,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
+
+var sseScannerBufPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, 64*1024)
+		return &buf
+	},
+}
 
 func authorizedToolDefinitions(policy runtimeToolPolicy, isAdmin bool, message string, hasDocument bool) []map[string]any {
 	return authorizedToolDefinitionsInConversation(policy, isAdmin, "", message, hasDocument)
@@ -108,12 +116,13 @@ func (a *AgentRuntime) executeToolCall(
 		}
 	}
 	if selected == nil {
-		requestedCanonical := canonicalToolAdapter(call.Function.Name)
-		for index := range policy.Tools {
-			if canonicalToolAdapter(policy.Tools[index].Name) == requestedCanonical ||
-				canonicalToolAdapter(policy.Tools[index].AdapterRef) == requestedCanonical {
-				selected = &policy.Tools[index]
-				break
+		if requestedCanonical := canonicalToolAdapter(call.Function.Name); requestedCanonical != "" {
+			for index := range policy.Tools {
+				if canonicalToolAdapter(policy.Tools[index].Name) == requestedCanonical ||
+					canonicalToolAdapter(policy.Tools[index].AdapterRef) == requestedCanonical {
+					selected = &policy.Tools[index]
+					break
+				}
 			}
 		}
 	}
@@ -176,7 +185,7 @@ func (a *AgentRuntime) executeToolCall(
 	}
 	toolContext, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	result, err := a.executeBuiltIn(toolContext, run, *selected, arguments)
+	result, err := a.executeBuiltInWithMessage(toolContext, run, message, *selected, arguments)
 	if err != nil {
 		var exceeded *mediaQuotaExceededError
 		if errors.As(err, &exceeded) {
@@ -315,6 +324,10 @@ func toolPermittedInConversation(tool runtimeTool, isAdmin bool, conversationKin
 }
 
 func (a *AgentRuntime) executeBuiltIn(ctx context.Context, run runRecord, tool runtimeTool, arguments map[string]any) (toolResult, error) {
+	return a.executeBuiltInWithMessage(ctx, run, "", tool, arguments)
+}
+
+func (a *AgentRuntime) executeBuiltInWithMessage(ctx context.Context, run runRecord, userMessage string, tool runtimeTool, arguments map[string]any) (toolResult, error) {
 	adapter := normalizeAdapterRef(tool.AdapterRef)
 	switch adapter {
 	case "web_search", "grok_web_search":
@@ -343,7 +356,7 @@ func (a *AgentRuntime) executeBuiltIn(ctx context.Context, run runRecord, tool r
 		})
 	case "generate_video", "grok_generate_video":
 		prompt := stringArgument(arguments, "prompt")
-		if a.nonAdminVideoBlocked(run, prompt, prompt) {
+		if a.nonAdminVideoBlocked(run, firstNonEmpty(userMessage, prompt), prompt) {
 			return toolResult{Content: "blocked by non-admin video policy", UserMessage: personaNonAdminVideoRefusal(run.PersonaID)}, nil
 		}
 		if boundaryPolicy, policyErr := a.configStore.contentBoundaryPolicy(); policyErr == nil {
@@ -600,14 +613,24 @@ func (a *AgentRuntime) postProviderJSONWithLimit(ctx context.Context, endpoint, 
 	}
 	request.Header.Set("Authorization", "Bearer "+key)
 	request.Header.Set("Content-Type", "application/json")
-	var options struct {
-		Stream *bool `json:"stream"`
+	var streamOption *bool
+	if m, ok := effectivePayload.(map[string]any); ok {
+		if raw, exists := m["stream"]; exists {
+			if b, ok := raw.(bool); ok {
+				streamOption = &b
+			}
+		}
+	} else {
+		var options struct {
+			Stream *bool `json:"stream"`
+		}
+		_ = json.Unmarshal(body, &options)
+		streamOption = options.Stream
 	}
-	_ = json.Unmarshal(body, &options)
 	request.Header.Set("Accept", "application/json")
-	if options.Stream != nil && *options.Stream {
+	if streamOption != nil && *streamOption {
 		request.Header.Set("Accept", "text/event-stream")
-	} else if options.Stream != nil && !*options.Stream {
+	} else if streamOption != nil && !*streamOption {
 		// Background/internal callers requesting stream=false must never forward
 		// upstream SSE chunks into the caller's live user SSE delta sink.
 		request = request.WithContext(withoutStreamEventSink(request.Context()))
@@ -696,12 +719,17 @@ func decodeChatCompletionStreamWithContext(ctx context.Context, body io.Reader, 
 		Usage *chatUsage `json:"usage"`
 	}
 	scanner := bufio.NewScanner(io.LimitReader(body, maxToolBody))
-	scanner.Buffer(make([]byte, 64*1024), maxToolBody)
+	bufPtr := sseScannerBufPool.Get().(*[]byte)
+	scanner.Buffer(*bufPtr, maxToolBody)
+	defer sseScannerBufPool.Put(bufPtr)
 	var content strings.Builder
 	var reasoningContent strings.Builder
 	var reasoning strings.Builder
 	thoughtSignature := ""
+	const maxStreamToolCalls = 64
 	toolCalls := []chatToolCall{}
+	toolNameBuilders := []strings.Builder{}
+	toolArgBuilders := []strings.Builder{}
 	sawChoice := false
 	sink := streamEventSinkFromContext(ctx)
 	var thinkFilter streamingThinkFilter
@@ -747,8 +775,13 @@ func decodeChatCompletionStreamWithContext(ctx context.Context, body io.Reader, 
 			thoughtSignature = sig
 		}
 		for _, delta := range deltaMsg.ToolCalls {
+			if delta.Index < 0 || delta.Index >= maxStreamToolCalls {
+				continue
+			}
 			for len(toolCalls) <= delta.Index {
 				toolCalls = append(toolCalls, chatToolCall{})
+				toolNameBuilders = append(toolNameBuilders, strings.Builder{})
+				toolArgBuilders = append(toolArgBuilders, strings.Builder{})
 			}
 			call := &toolCalls[delta.Index]
 			if delta.ID != "" {
@@ -763,8 +796,12 @@ func decodeChatCompletionStreamWithContext(ctx context.Context, body io.Reader, 
 			if sig := strings.TrimSpace(delta.ThoughtSignature); sig != "" {
 				call.ThoughtSignature = sig
 			}
-			call.Function.Name += delta.Function.Name
-			call.Function.Arguments += delta.Function.Arguments
+			if delta.Function.Name != "" {
+				toolNameBuilders[delta.Index].WriteString(delta.Function.Name)
+			}
+			if delta.Function.Arguments != "" {
+				toolArgBuilders[delta.Index].WriteString(delta.Function.Arguments)
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -772,6 +809,10 @@ func decodeChatCompletionStreamWithContext(ctx context.Context, body io.Reader, 
 	}
 	if !sawChoice {
 		return errors.New("provider stream returned no completion choices")
+	}
+	for i := range toolCalls {
+		toolCalls[i].Function.Name = toolNameBuilders[i].String()
+		toolCalls[i].Function.Arguments = toolArgBuilders[i].String()
 	}
 	toolCalls = compactStreamToolCalls(toolCalls)
 	if sink != nil && sink.OnDelta != nil && len(toolCalls) == 0 {
@@ -853,7 +894,32 @@ func (a *AgentRuntime) downloadImage(ctx context.Context, rawURL, providerBase s
 	if err != nil {
 		return nil, err
 	}
-	response, err := a.client.Do(request)
+	var client *http.Client
+	if sameOrigin(base, parsed) && mgmtPrivateHost(base.Hostname()) {
+		baseClient := a.httpClient()
+		cloned := *baseClient
+		cloned.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			if len(via) >= maxWebFetchRedirectHops {
+				return errors.New("too many image redirects")
+			}
+			if !sameOrigin(base, next.URL) {
+				return errors.New("blocked_private_network")
+			}
+			return nil
+		}
+		client = &cloned
+	} else {
+		allowLoopback := a != nil && a.webFetchAllowLoopbackForTest
+		if _, valErr := validateSafePublicURLSyntax(parsed.String(), allowLoopback); valErr != nil {
+			return nil, valErr
+		}
+		timeout := 30 * time.Second
+		if a != nil && a.client != nil && a.client.Timeout > 0 {
+			timeout = a.client.Timeout
+		}
+		client = a.safePublicHTTPClient(timeout)
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, err
 	}

@@ -122,21 +122,31 @@ func (s *coreConfigStore) listVisualScenes(namespace string) ([]visualSceneRecor
 }
 
 func (s *coreConfigStore) listActiveVisualScenes(namespace, personaID string, isEnsemble bool) ([]visualSceneRecord, error) {
-	all, err := s.listVisualScenes(namespace)
+	ns, err := normalizeCoreNamespace(namespace)
 	if err != nil {
 		return nil, err
 	}
+	excludedCategory := "ensemble"
+	if isEnsemble {
+		excludedCategory = "solo"
+	}
+	rows, err := s.readOrPrimaryDB().Query(`
+		SELECT id, namespace, name, category, scene_prompt, lighting_hint, action_hint, camera_hint, mood_hint,
+		       tags_json, persona_ids_json, enabled, priority, created_at, updated_at
+		FROM visual_scenes
+		WHERE namespace = ? AND enabled = 1 AND category <> ?
+		ORDER BY priority DESC, updated_at DESC, id
+	`, ns, excludedCategory)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 	pid := strings.ToLower(strings.TrimSpace(personaID))
-	filtered := make([]visualSceneRecord, 0, len(all))
-	for _, sc := range all {
-		if !sc.Enabled {
-			continue
-		}
-		if isEnsemble && sc.Category == "solo" {
-			continue
-		}
-		if !isEnsemble && sc.Category == "ensemble" {
-			continue
+	filtered := make([]visualSceneRecord, 0, 16)
+	for rows.Next() {
+		sc, scanErr := scanVisualScene(rows)
+		if scanErr != nil {
+			return nil, scanErr
 		}
 		if len(sc.PersonaIDs) > 0 && pid != "" {
 			matched := false
@@ -152,7 +162,7 @@ func (s *coreConfigStore) listActiveVisualScenes(namespace, personaID string, is
 		}
 		filtered = append(filtered, sc)
 	}
-	return filtered, nil
+	return filtered, rows.Err()
 }
 
 func (s *coreConfigStore) visualSceneByID(namespace, id string) (visualSceneRecord, bool, error) {

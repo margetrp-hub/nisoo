@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -202,6 +203,15 @@ func (s *coreConfigStore) mgmtSkills() ([]mgmtSkill, error) {
 		return nil, err
 	}
 	values = append(values, s.fileSkillCatalog()...)
+	sort.SliceStable(values, func(i, j int) bool {
+		if values[i].Priority != values[j].Priority {
+			return values[i].Priority > values[j].Priority
+		}
+		if values[i].Name != values[j].Name {
+			return values[i].Name < values[j].Name
+		}
+		return values[i].ID < values[j].ID
+	})
 	return values, nil
 }
 
@@ -225,22 +235,28 @@ func (s *coreConfigStore) skillCatalog(query string, limit int) ([]skillCatalogE
 			continue
 		}
 		values = append(values, value)
-		if len(values) >= limit {
-			break
-		}
 	}
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
 	for _, fileSkill := range s.fileSkillCatalog() {
-		if len(values) >= limit {
-			break
-		}
 		entry := fileSkill.catalogEntry()
 		if needle != "" && !strings.Contains(strings.ToLower(entry.ID+" "+entry.Name+" "+entry.Description+" "+strings.Join(entry.Triggers, " ")), needle) {
 			continue
 		}
 		values = append(values, entry)
+	}
+	sort.SliceStable(values, func(i, j int) bool {
+		if values[i].Priority != values[j].Priority {
+			return values[i].Priority > values[j].Priority
+		}
+		if values[i].Name != values[j].Name {
+			return values[i].Name < values[j].Name
+		}
+		return values[i].ID < values[j].ID
+	})
+	if len(values) > limit {
+		values = values[:limit]
 	}
 	return values, nil
 }
@@ -469,12 +485,19 @@ func (s *coreConfigStore) handleManagementSkills(w http.ResponseWriter, r *http.
 	if err != nil {
 		return err
 	}
-	id, err = mgmtIdentifier(id, "id")
-	if err != nil {
-		return err
-	}
-	if strings.HasPrefix(id, "file:") && (r.Method == http.MethodPut || r.Method == http.MethodDelete) {
-		return coreInvalid("file-based SKILL.md entries are read-only via API; edit the SKILL.md file directly")
+	if strings.HasPrefix(id, "file:") {
+		slug := strings.TrimPrefix(id, "file:")
+		if !skillSlugPattern.MatchString(slug) {
+			return coreInvalid("id must be a valid file skill identifier")
+		}
+		if r.Method == http.MethodPut || r.Method == http.MethodDelete {
+			return coreInvalid("file-based SKILL.md entries are read-only via API; edit the SKILL.md file directly")
+		}
+	} else {
+		id, err = mgmtIdentifier(id, "id")
+		if err != nil {
+			return err
+		}
 	}
 	switch r.Method {
 	case http.MethodGet:
@@ -654,6 +677,12 @@ func (s *coreConfigStore) matchedRuntimeSkillCatalog(
 			matched = append(matched, fileSkill.catalogEntry())
 		}
 	}
+	sort.SliceStable(matched, func(i, j int) bool {
+		if matched[i].Priority != matched[j].Priority {
+			return matched[i].Priority > matched[j].Priority
+		}
+		return matched[i].ID < matched[j].ID
+	})
 	return matched, enabled, nil
 }
 
@@ -689,6 +718,12 @@ func (s *coreConfigStore) allEnabledSkillSummaries(authority, personaID string) 
 		}
 		entries = append(entries, fileSkill.catalogEntry())
 	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].Priority != entries[j].Priority {
+			return entries[i].Priority > entries[j].Priority
+		}
+		return entries[i].ID < entries[j].ID
+	})
 	return entries, nil
 }
 

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"regexp"
 	"sort"
@@ -26,6 +27,21 @@ type platformConnectorHealth struct {
 	LastDeliveryAt *string        `json:"lastDeliveryAt"`
 	LastError      string         `json:"lastError,omitempty"`
 	Details        map[string]any `json:"details,omitempty"`
+}
+
+func clonePlatformConnectorHealth(h platformConnectorHealth) platformConnectorHealth {
+	if h.LastEventAt != nil {
+		v := *h.LastEventAt
+		h.LastEventAt = &v
+	}
+	if h.LastDeliveryAt != nil {
+		v := *h.LastDeliveryAt
+		h.LastDeliveryAt = &v
+	}
+	if h.Details != nil {
+		h.Details = maps.Clone(h.Details)
+	}
+	return h
 }
 
 type platformReplyRoute struct {
@@ -454,7 +470,9 @@ func (a *AgentRuntime) markPlatformDeliveryPartSent(ctx context.Context, deliver
 		return nil
 	}
 	_, err := a.db.ExecContext(ctx, `INSERT OR IGNORE INTO platform_sent_delivery_parts
-		(delivery_id, part_key, sent_at) VALUES (?, ?, ?)`, deliveryID, part, time.Now().UTC().Format(time.RFC3339Nano))
+		(delivery_id, part_key, sent_at)
+		SELECT id, ?, ? FROM agent_deliveries WHERE id = ?`,
+		part, time.Now().UTC().Format(time.RFC3339Nano), deliveryID)
 	return err
 }
 

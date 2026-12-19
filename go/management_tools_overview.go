@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -73,7 +75,11 @@ func scanMgmtTool(scanner interface{ Scan(...any) error }) (mgmtTool, error) {
 }
 
 func (s *coreConfigStore) mgmtTool(id string) (mgmtTool, bool, error) {
-	value, err := scanMgmtTool(s.db.QueryRow(`
+	return s.mgmtToolContext(context.Background(), id)
+}
+
+func (s *coreConfigStore) mgmtToolContext(ctx context.Context, id string) (mgmtTool, bool, error) {
+	value, err := scanMgmtTool(s.readOrPrimaryDB().QueryRowContext(ctx, `
 		SELECT id, name, description, capabilities_json, risk_level, enabled,
 			config_json, created_at, updated_at FROM tools WHERE id = ?
 	`, id))
@@ -84,7 +90,11 @@ func (s *coreConfigStore) mgmtTool(id string) (mgmtTool, bool, error) {
 }
 
 func (s *coreConfigStore) mgmtTools() ([]mgmtTool, error) {
-	rows, err := s.db.Query(`
+	return s.mgmtToolsContext(context.Background())
+}
+
+func (s *coreConfigStore) mgmtToolsContext(ctx context.Context) ([]mgmtTool, error) {
+	rows, err := s.readOrPrimaryDB().QueryContext(ctx, `
 		SELECT id, name, description, capabilities_json, risk_level, enabled,
 			config_json, created_at, updated_at FROM tools ORDER BY name, id
 	`)
@@ -345,7 +355,7 @@ func (s *coreConfigStore) handleManagementTools(w http.ResponseWriter, r *http.R
 	if path == "/api/v1/tools" {
 		switch r.Method {
 		case http.MethodGet:
-			values, err := s.mgmtTools()
+			values, err := s.mgmtToolsContext(r.Context())
 			if err == nil {
 				mgmtWriteData(w, http.StatusOK, values)
 			}
@@ -370,7 +380,7 @@ func (s *coreConfigStore) handleManagementTools(w http.ResponseWriter, r *http.R
 	}
 	switch r.Method {
 	case http.MethodGet:
-		value, found, err := s.mgmtTool(id)
+		value, found, err := s.mgmtToolContext(r.Context(), id)
 		if err != nil {
 			return err
 		}
@@ -426,56 +436,74 @@ type overviewNorthStarMetrics struct {
 
 func (a *AgentRuntime) collectOverviewNorthStar(r *http.Request) overviewNorthStarMetrics {
 	metrics := overviewNorthStarMetrics{WindowHours: 24}
-	if a == nil || a.db == nil {
+	db := a.readOrPrimaryDB()
+	if a == nil || db == nil {
 		return metrics
 	}
+	ctx := r.Context()
 	since := time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339Nano)
 
-	// 1. Latency P50 / P95 (ms)
-	if rows, err := a.db.QueryContext(r.Context(), `
-		SELECT COALESCE(NULLIF(first_response_ms, 0), total_duration_ms) AS ms
+	// Single index-backed pass over 24h agent_runs for latency, group fallback, and model fallback.
+	var latencies []int64
+	var totalGroup, deliveredGroup int
+	var totalModelCalls, fallbackRuns int
+	if rows, err := db.QueryContext(ctx, `
+		SELECT COALESCE(NULLIF(first_response_ms, 0), COALESCE(total_duration_ms, 0)),
+			COALESCE(conversation_kind, ''), COALESCE(conversation_ref, ''),
+			COALESCE(state, ''), COALESCE(provider_calls, 0), COALESCE(route_reason, '')
 		FROM agent_runs
-		WHERE created_at >= ? AND COALESCE(NULLIF(first_response_ms, 0), total_duration_ms) > 0
-		ORDER BY ms ASC
+		WHERE created_at >= ?
 	`, since); err == nil {
-		var latencies []int64
 		for rows.Next() {
 			var ms int64
-			if rows.Scan(&ms) == nil && ms > 0 {
+			var convKind, convRef, state, routeReason string
+			var providerCalls int
+			if rows.Scan(&ms, &convKind, &convRef, &state, &providerCalls, &routeReason) != nil {
+				continue
+			}
+			if ms > 0 {
 				latencies = append(latencies, ms)
+			}
+			if convKind == "group" || strings.HasPrefix(convRef, "group:") {
+				totalGroup++
+				if state == "delivered" {
+					deliveredGroup++
+				}
+			}
+			if providerCalls > 0 {
+				totalModelCalls++
+				if providerCalls > 1 || strings.Contains(strings.ToLower(routeReason), "fallback") || strings.Contains(routeReason, "回退") {
+					fallbackRuns++
+				}
 			}
 		}
 		_ = rows.Close()
-		metrics.Samples.Latency = len(latencies)
-		if n := len(latencies); n > 0 {
-			p50 := latencies[(n-1)*50/100]
-			p95 := latencies[(n-1)*95/100]
-			metrics.LatencyP50Ms = &p50
-			metrics.LatencyP95Ms = &p95
-		}
+	}
+
+	// 1. Latency P50 / P95 (ms)
+	if n := len(latencies); n > 0 {
+		slices.Sort(latencies)
+		metrics.Samples.Latency = n
+		p50 := latencies[(n-1)*50/100]
+		p95 := latencies[(n-1)*95/100]
+		metrics.LatencyP50Ms = &p50
+		metrics.LatencyP95Ms = &p95
 	}
 
 	// 2. Group reply rate
-	if obs, err := a.groupParticipationObservability(r.Context()); err == nil && obs.Attempts > 0 {
+	if obs, err := a.groupParticipationObservability(ctx); err == nil && obs.Attempts > 0 {
 		metrics.Samples.Group = obs.Attempts
 		rate := float64(obs.Replies) / float64(obs.Attempts)
 		metrics.GroupReplyRate = &rate
-	} else {
-		var totalGroup, deliveredGroup int
-		if err := a.db.QueryRowContext(r.Context(), `
-			SELECT count(*), coalesce(sum(CASE WHEN state = 'delivered' THEN 1 ELSE 0 END), 0)
-			FROM agent_runs
-			WHERE created_at >= ? AND (conversation_kind = 'group' OR conversation_ref LIKE 'group:%')
-		`, since).Scan(&totalGroup, &deliveredGroup); err == nil && totalGroup > 0 {
-			metrics.Samples.Group = totalGroup
-			rate := float64(deliveredGroup) / float64(totalGroup)
-			metrics.GroupReplyRate = &rate
-		}
+	} else if totalGroup > 0 {
+		metrics.Samples.Group = totalGroup
+		rate := float64(deliveredGroup) / float64(totalGroup)
+		metrics.GroupReplyRate = &rate
 	}
 
 	// 3. Media first-pass rate
 	var totalMedia, firstPassMedia int
-	if err := a.db.QueryRowContext(r.Context(), `
+	if err := db.QueryRowContext(ctx, `
 		SELECT count(*), coalesce(sum(CASE WHEN status = 'succeeded' AND attempts <= 1 THEN 1 ELSE 0 END), 0)
 		FROM agent_task_steps
 		WHERE created_at >= ? AND name IN ('media_quality:image', 'media_quality:video') AND status IN ('succeeded', 'failed')
@@ -486,13 +514,7 @@ func (a *AgentRuntime) collectOverviewNorthStar(r *http.Request) overviewNorthSt
 	}
 
 	// 4. Model fallback rate
-	var totalModelCalls, fallbackRuns int
-	if err := a.db.QueryRowContext(r.Context(), `
-		SELECT count(*),
-			coalesce(sum(CASE WHEN provider_calls > 1 OR lower(route_reason) LIKE '%fallback%' OR route_reason LIKE '%回退%' THEN 1 ELSE 0 END), 0)
-		FROM agent_runs
-		WHERE created_at >= ? AND provider_calls > 0
-	`, since).Scan(&totalModelCalls, &fallbackRuns); err == nil && totalModelCalls > 0 {
+	if totalModelCalls > 0 {
 		metrics.Samples.Model = totalModelCalls
 		rate := float64(fallbackRuns) / float64(totalModelCalls)
 		metrics.ModelFallbackRate = &rate
@@ -505,7 +527,10 @@ func (a *AgentRuntime) handleManagementOverview(w http.ResponseWriter, r *http.R
 	if r.Method != http.MethodGet {
 		return mgmtMethodNotAllowed()
 	}
+	ctx := r.Context()
 	s := a.configStore
+	configReadDB := s.readOrPrimaryDB()
+	runtimeReadDB := a.readOrPrimaryDB()
 	tables := map[string]string{
 		"model_endpoints": "model_endpoints", "personas": "personas", "worldbook_entries": "worldbook_entries",
 		"knowledge_documents": "knowledge_documents", "tools": "tools", "skills": "skills", "mcp_servers": "mcp_servers",
@@ -522,22 +547,22 @@ func (a *AgentRuntime) handleManagementOverview(w http.ResponseWriter, r *http.R
 	counts := make(map[string]int64, len(tables))
 	for key, table := range tables {
 		var count int64
-		targetDB := s.db
-		if runtimeTables[key] && a != nil && a.db != nil {
-			targetDB = a.db
+		targetDB := configReadDB
+		if runtimeTables[key] && runtimeReadDB != nil {
+			targetDB = runtimeReadDB
 		}
 		var err error
 		if key == "knowledge_candidates" {
-			err = targetDB.QueryRow("SELECT count(*) FROM knowledge_candidates WHERE status = 'pending'").Scan(&count)
+			err = targetDB.QueryRowContext(ctx, "SELECT count(*) FROM knowledge_candidates WHERE status = 'pending'").Scan(&count)
 			if err != nil {
-				err = targetDB.QueryRow("SELECT count(*) FROM " + table).Scan(&count)
+				err = targetDB.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&count)
 			}
 		} else {
-			err = targetDB.QueryRow("SELECT count(*) FROM " + table).Scan(&count)
+			err = targetDB.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&count)
 		}
 		if err != nil {
-			if runtimeTables[key] && targetDB != s.db {
-				if err2 := s.db.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err2 == nil {
+			if runtimeTables[key] && targetDB != configReadDB {
+				if err2 := configReadDB.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&count); err2 == nil {
 					counts[key] = count
 					continue
 				}
@@ -547,7 +572,7 @@ func (a *AgentRuntime) handleManagementOverview(w http.ResponseWriter, r *http.R
 		counts[key] = count
 	}
 	var schemaVersion int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&schemaVersion); err != nil {
+	if err := configReadDB.QueryRowContext(ctx, "PRAGMA user_version").Scan(&schemaVersion); err != nil {
 		return err
 	}
 	models := struct {
@@ -557,7 +582,7 @@ func (a *AgentRuntime) handleManagementOverview(w http.ResponseWriter, r *http.R
 		Unknown      int64 `json:"unknown"`
 		Unconfigured int64 `json:"unconfigured"`
 	}{}
-	mRows, err := s.db.Query(`
+	mRows, err := configReadDB.QueryContext(ctx, `
 		SELECT e.id, e.provider, e.execution_kind, e.adapter_ref,
 			h.endpoint_id IS NOT NULL, COALESCE(h.healthy, 0),
 			COALESCE(c.api_base, pc.api_base, ''),
@@ -598,7 +623,7 @@ func (a *AgentRuntime) handleManagementOverview(w http.ResponseWriter, r *http.R
 		return err
 	}
 	_ = mRows.Close()
-	routing, err := s.mgmtRoutingControl()
+	routing, err := s.mgmtRoutingControlContext(ctx)
 	if err != nil {
 		return err
 	}
@@ -641,7 +666,7 @@ func (s *coreConfigStore) handleManagementAudit(w http.ResponseWriter, r *http.R
 	if limit > 100 {
 		limit = 100
 	}
-	rows, err := s.db.Query(`
+	rows, err := s.readOrPrimaryDB().QueryContext(r.Context(), `
 		SELECT id, actor, action, target_type, target_id, created_at
 		FROM audit_events ORDER BY id DESC LIMIT ?
 	`, limit)

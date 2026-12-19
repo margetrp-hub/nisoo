@@ -1,4 +1,5 @@
 import { trackDualSpringIndicator } from '@ai-design-system/effects';
+import '../styles/personal-space.css';
 import {
   Activity,
   BookOpen,
@@ -234,10 +235,11 @@ export const PersonalSpaceDrawer = memo(function PersonalSpaceDrawer({
   const [tab, setTab] = useState<SpaceTabId>('feed');
 
   useEffect(() => {
+    if (!open) return;
     const el = spaceTabsRef.current;
     if (!el) return;
     return trackDualSpringIndicator(el, { selector: '[aria-selected="true"]' });
-  }, []);
+  }, [open]);
   const [overview, setOverview] = useState<SpaceOverview | null>(null);
   const [graph, setGraph] = useState<GraphPayload | null>(null);
   const [notes, setNotes] = useState<NoteSummary[]>([]);
@@ -255,22 +257,51 @@ export const PersonalSpaceDrawer = memo(function PersonalSpaceDrawer({
   const [savingNote, setSavingNote] = useState(false);
   const [approvingId, setApprovingId] = useState('');
 
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const loadCtrlRef = useRef<AbortController | null>(null);
+  const notesCtrlRef = useRef<AbortController | null>(null);
+  const didInitNotesRef = useRef(false);
+
+  const loadNotes = useCallback(async (searchText: string) => {
+    notesCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    notesCtrlRef.current = ctrl;
+    try {
+      const hitsRes = await apiRequest<{ items?: NoteSummary[] }>(
+        `/api/v1/workbench/notes?q=${encodeURIComponent(searchText.trim())}&limit=50`,
+        { signal: ctrl.signal },
+      );
+      if (ctrl.signal.aborted) return;
+      setNotes(hitsRes.items || []);
+    } catch (cause) {
+      if (ctrl.signal.aborted || (cause instanceof Error && cause.name === 'AbortError')) return;
+      setError(cause instanceof Error ? cause.message : '搜索笔记失败');
+    }
+  }, []);
+
   const loadAll = useCallback(async (forceRefresh = false) => {
+    loadCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    loadCtrlRef.current = ctrl;
     setLoading(true);
     setError('');
     try {
-      const ov = await apiRequest<SpaceOverview>(`/api/v1/workbench/overview${forceRefresh ? '?refresh=1' : ''}`);
+      const ov = await apiRequest<SpaceOverview>(`/api/v1/workbench/overview${forceRefresh ? '?refresh=1' : ''}`, { signal: ctrl.signal });
+      if (ctrl.signal.aborted) return;
       setOverview(ov);
       const [hitsRes, runsRes, bridgeRes] = await Promise.allSettled([
         apiRequest<{ items?: NoteSummary[] }>(
-          `/api/v1/workbench/notes?q=${encodeURIComponent(query.trim())}&limit=50`,
+          `/api/v1/workbench/notes?q=${encodeURIComponent(queryRef.current.trim())}&limit=50`,
+          { signal: ctrl.signal },
         ),
-        apiRequest<unknown>('/api/v1/runs'),
+        apiRequest<unknown>('/api/v1/runs', { signal: ctrl.signal }),
         apiRequest<{
           configured?: boolean;
           jobsRaw?: { jobs?: BridgeJobItem[] };
-        }>('/api/v1/workbench/bridge-jobs'),
+        }>('/api/v1/workbench/bridge-jobs', { signal: ctrl.signal }),
       ]);
+      if (ctrl.signal.aborted) return;
       if (hitsRes.status === 'fulfilled') {
         setNotes(hitsRes.value.items || []);
       }
@@ -280,7 +311,8 @@ export const PersonalSpaceDrawer = memo(function PersonalSpaceDrawer({
         setRecentRuns([]);
       }
       if (ov.facets.graph) {
-        const gr = await apiRequest<GraphPayload>('/api/v1/workbench/graph').catch(() => null);
+        const gr = await apiRequest<GraphPayload>('/api/v1/workbench/graph', { signal: ctrl.signal }).catch(() => null);
+        if (ctrl.signal.aborted) return;
         setGraph(gr);
       } else {
         setGraph(null);
@@ -294,17 +326,35 @@ export const PersonalSpaceDrawer = memo(function PersonalSpaceDrawer({
         jobsList.filter((j) => j.status === 'awaiting_approval').length,
       );
     } catch (cause) {
+      if (ctrl.signal.aborted || (cause instanceof Error && cause.name === 'AbortError')) return;
       setError(cause instanceof Error ? cause.message : '加载个人空间失败');
     } finally {
-      setLoading(false);
+      if (loadCtrlRef.current === ctrl) setLoading(false);
     }
-  }, [query]);
+  }, []);
 
   useEffect(() => {
-    if (open) {
-      void loadAll(false);
+    if (!open) {
+      didInitNotesRef.current = false;
+      loadCtrlRef.current?.abort();
+      notesCtrlRef.current?.abort();
+      return;
     }
+    didInitNotesRef.current = true;
+    void loadAll(false);
+    return () => {
+      loadCtrlRef.current?.abort();
+      notesCtrlRef.current?.abort();
+    };
   }, [open, loadAll]);
+
+  useEffect(() => {
+    if (!open || !didInitNotesRef.current) return;
+    const timer = window.setTimeout(() => {
+      void loadNotes(query);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [open, query, loadNotes]);
 
   const openNoteDetail = async (relPath: string) => {
     try {
@@ -586,7 +636,7 @@ export const PersonalSpaceDrawer = memo(function PersonalSpaceDrawer({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') void loadAll(false);
+                    if (e.key === 'Enter') void loadNotes(query);
                   }}
                   placeholder="搜索笔记、标签或关键词…"
                 />

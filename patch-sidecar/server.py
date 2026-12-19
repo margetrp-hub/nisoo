@@ -36,6 +36,9 @@ class OnnxModelRunner:
         self.max_length = max_length
         self._cache_lock = threading.Lock()
         self._rerank_cache: OrderedDict[str, tuple[float, list[dict[str, Any]]]] = OrderedDict()
+        self._classify_cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+        self._max_rerank_docs = int(os.environ.get("ERDAI_RERANK_MAX_DOCS", "12") or "12")
+        self._cache_ttl_sec = float(os.environ.get("ERDAI_RERANK_CACHE_TTL_SEC", "60") or "60")
         cfg_path = model_dir / "config.json"
         self.config: dict[str, Any] = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {}
 
@@ -56,12 +59,14 @@ class OnnxModelRunner:
         threads = int(os.environ.get("ERDAI_PATCH_ORT_THREADS", "2") or "2")
         opts.intra_op_num_threads = threads
         opts.inter_op_num_threads = 1
+        # Always keep ORT_ENABLE_ALL graph optimizations (attention/LayerNorm/GELU/INT8 fusion);
+        # low-mem mode only disables arena preallocation and memory pattern pinning.
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         low_mem = os.environ.get("ERDAI_PATCH_MEM_ARENA", "0").strip() != "1"
         if low_mem:
             opts.enable_cpu_mem_arena = False
             opts.enable_mem_pattern = False
             opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
         self.session = ort.InferenceSession(
             str(model_dir / onnx_name),
             sess_options=opts,
@@ -88,7 +93,8 @@ class OnnxModelRunner:
         }
         if "token_type_ids" in self.input_names:
             feed["token_type_ids"] = np.array([e.type_ids for e in encs], dtype=np.int64)
-        return self.session.run(self.output_names, feed)
+        with INFER_SEM:
+            return self.session.run(self.output_names, feed)
 
     def _run_encodings(self, encs: list[Any]) -> np.ndarray:
         return self._run_encodings_multi(encs)[0]
@@ -106,6 +112,24 @@ class OnnxModelRunner:
 
     def classify(self, text: str, context: str = "") -> dict[str, Any]:
         ctx_clean = str(context or "").strip()
+        ttl_sec = self._cache_ttl_sec
+        cache_key = ""
+        if ttl_sec > 0 and len(text) <= 512 and len(ctx_clean) <= 512:
+            h = hashlib.sha256()
+            h.update(ctx_clean.encode("utf-8"))
+            h.update(b"\x00")
+            h.update(text.encode("utf-8"))
+            cache_key = h.hexdigest()
+            now = time.monotonic()
+            with self._cache_lock:
+                entry = self._classify_cache.get(cache_key)
+                if entry is not None:
+                    expires_at, cached = entry
+                    if expires_at > now:
+                        self._classify_cache.move_to_end(cache_key)
+                        return dict(cached)
+                    self._classify_cache.pop(cache_key, None)
+
         if ctx_clean and (self.multi_task_heads or self.supports_context_pair):
             encs = self.tokenizer.encode_batch([(ctx_clean, text)])
         else:
@@ -132,20 +156,30 @@ class OnnxModelRunner:
             result["memory_worth"] = mw_lbl
             result["memory_worth_confidence"] = mw_conf
             result["memory_worth_scores"] = mw_scores
+        if ttl_sec > 0 and cache_key:
+            expires_at = time.monotonic() + ttl_sec
+            with self._cache_lock:
+                self._classify_cache[cache_key] = (expires_at, dict(result))
+                self._classify_cache.move_to_end(cache_key)
+                while len(self._classify_cache) > 256:
+                    self._classify_cache.popitem(last=False)
         return result
 
     def rerank(self, query: str, documents: list[str], top_n: int) -> list[dict[str, Any]]:
         if not documents:
             return []
-        max_docs = int(os.environ.get("ERDAI_RERANK_MAX_DOCS", "12") or "12")
+        max_docs = self._max_rerank_docs
         if max_docs > 0 and len(documents) > max_docs:
             documents = documents[:max_docs]
-        ttl_sec = float(os.environ.get("ERDAI_RERANK_CACHE_TTL_SEC", "60") or "60")
+        ttl_sec = self._cache_ttl_sec
         cache_key = ""
         if ttl_sec > 0:
-            cache_key = hashlib.sha256(
-                json.dumps([query, documents, top_n], ensure_ascii=False).encode("utf-8")
-            ).hexdigest()
+            h = hashlib.sha256()
+            h.update(query.encode("utf-8"))
+            for doc in documents:
+                h.update(b"\x00")
+                h.update(doc.encode("utf-8"))
+            cache_key = h.hexdigest()
             now = time.monotonic()
             with self._cache_lock:
                 entry = self._rerank_cache.get(cache_key)
@@ -153,32 +187,37 @@ class OnnxModelRunner:
                     expires_at, cached_results = entry
                     if expires_at > now:
                         self._rerank_cache.move_to_end(cache_key)
-                        return [{**item} for item in cached_results]
+                        sliced = cached_results[:top_n] if (top_n > 0 and top_n < len(cached_results)) else cached_results
+                        return [{**item} for item in sliced]
                     self._rerank_cache.pop(cache_key, None)
 
-        pairs = [(query, doc) for doc in documents]
+        # Length-sorted batching reduces O(L^2) self-attention padding waste across mixed-length snippets.
+        order = sorted(range(len(documents)), key=lambda i: len(documents[i]))
         batch_size = 4
-        logit_chunks: list[np.ndarray] = []
-        for start in range(0, len(pairs), batch_size):
-            encs = self.tokenizer.encode_batch(pairs[start : start + batch_size])
-            logit_chunks.append(self._run_encodings(encs).reshape(-1))
-        logits = np.concatenate(logit_chunks, axis=0) if len(logit_chunks) > 1 else logit_chunks[0]
+        logits = np.empty(len(documents), dtype=np.float32)
+        for start in range(0, len(order), batch_size):
+            batch_indices = order[start : start + batch_size]
+            pairs = [(query, documents[i]) for i in batch_indices]
+            encs = self.tokenizer.encode_batch(pairs)
+            batch_logits = self._run_encodings(encs).reshape(-1)
+            for pos, orig_idx in enumerate(batch_indices):
+                logits[orig_idx] = batch_logits[pos]
         probs = _sigmoid(logits)
-        results = [
+        full_results = [
             {"index": idx, "relevance_score": round(float(probs[idx]), 6)}
             for idx in range(len(documents))
         ]
-        results.sort(key=lambda item: item["relevance_score"], reverse=True)
-        if top_n > 0 and top_n < len(results):
-            results = results[:top_n]
+        full_results.sort(key=lambda item: item["relevance_score"], reverse=True)
         if ttl_sec > 0 and cache_key:
             expires_at = time.monotonic() + ttl_sec
             with self._cache_lock:
-                self._rerank_cache[cache_key] = (expires_at, [{**item} for item in results])
+                self._rerank_cache[cache_key] = (expires_at, [{**item} for item in full_results])
                 self._rerank_cache.move_to_end(cache_key)
                 while len(self._rerank_cache) > 128:
                     self._rerank_cache.popitem(last=False)
-        return results
+        if top_n > 0 and top_n < len(full_results):
+            return full_results[:top_n]
+        return full_results
 
 
 def _resolve_router_model(models_dir: Path) -> tuple[Path, str]:
@@ -267,6 +306,7 @@ ROUTER: OnnxModelRunner
 RERANKER: OnnxModelRunner
 HUMAN_GUARD: OnnxModelRunner
 LOW_MEM_MODE = os.environ.get("ERDAI_PATCH_MEM_ARENA", "0").strip() != "1"
+INFER_SEM = threading.Semaphore(max(1, int(os.environ.get("ERDAI_PATCH_MAX_CONCURRENCY", "2") or "2")))
 
 
 class PatchHTTPServer(ThreadingHTTPServer):
@@ -281,20 +321,40 @@ class PatchHTTPServer(ThreadingHTTPServer):
 
 
 class PatchHandler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.0"
-    timeout = 10
+    protocol_version = "HTTP/1.1"
+    timeout = 30
 
     def log_message(self, format: str, *args: Any) -> None:
         return
 
-    def _send_json(self, code: int, payload: dict[str, Any]) -> None:
-        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    def _send_json(self, code: int, payload: dict[str, Any], force_close: bool = False) -> None:
+        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        client_conn = (self.headers.get("Connection") or "").lower()
+        should_close = force_close or code >= 500 or "close" in client_conn or self.request_version == "HTTP/1.0"
+        self.close_connection = should_close
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Connection", "close")
+        if should_close:
+            self.send_header("Connection", "close")
+        else:
+            self.send_header("Connection", "keep-alive")
         self.end_headers()
         self.wfile.write(raw)
+        self.wfile.flush()
+
+    def _drain_small_body(self, max_bytes: int = 65536) -> None:
+        if self.headers.get("Transfer-Encoding"):
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            return
+        if 0 < length <= max_bytes:
+            try:
+                self.rfile.read(length)
+            except OSError:
+                pass
 
     def _authorized(self) -> bool:
         values = self.headers.get_all("Authorization", [])
@@ -303,10 +363,14 @@ class PatchHandler(BaseHTTPRequestHandler):
         return hmac.compare_digest(values[0].strip().encode("latin-1"), f"Bearer {AUTH_KEY}".encode())
 
     def _read_json(self) -> dict[str, Any]:
+        if self.headers.get("Transfer-Encoding"):
+            raise ValueError("chunked transfer encoding not supported")
         length = int(self.headers.get("Content-Length") or "0")
         if length <= 0 or length > 4 * 1024 * 1024:
             raise ValueError("invalid content length")
         body = self.rfile.read(length)
+        if len(body) != length:
+            raise ValueError("incomplete request body")
         data = json.loads(body.decode("utf-8"))
         if not isinstance(data, dict):
             raise ValueError("json body must be object")
@@ -345,12 +409,15 @@ class PatchHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         if not self._authorized():
-            self._send_json(401, {"error": "unauthorized"})
+            # Drain small unread POST bodies before closing so Winsock/TCP does not emit RST (WinError 10053)
+            # before the client reads the 401 response; never parses JSON or invokes models.
+            self._drain_small_body()
+            self._send_json(401, {"error": "unauthorized"}, force_close=True)
             return
         try:
             body = self._read_json()
         except (ValueError, OSError):
-            self._send_json(400, {"error": "invalid request body"})
+            self._send_json(400, {"error": "invalid request body"}, force_close=True)
             return
 
         try:
@@ -379,7 +446,15 @@ class PatchHandler(BaseHTTPRequestHandler):
                     self._send_json(400, {"error": "documents must be a list"})
                     return
                 doc_strs = [str(d) for d in docs]
-                top_n = int(body.get("top_n") or len(doc_strs) or 0)
+                raw_top_n = body.get("top_n")
+                try:
+                    top_n = int(raw_top_n) if raw_top_n is not None else len(doc_strs)
+                except (TypeError, ValueError):
+                    self._send_json(400, {"error": "top_n must be an integer"})
+                    return
+                if top_n < 0:
+                    self._send_json(400, {"error": "top_n must be non-negative"})
+                    return
                 self._send_json(200, {"results": RERANKER.rerank(query, doc_strs, top_n)})
                 return
         except Exception as exc:

@@ -76,9 +76,9 @@ func captureScreenNative() (string, error) {
 	defer procDeleteObject.Call(hBitmap)
 
 	oldObj, _, _ := procSelectObject.Call(hdcMem, hBitmap)
-	defer procSelectObject.Call(hdcMem, oldObj)
-
 	ok, _, err := procBitBlt.Call(hdcMem, 0, 0, uintptr(width), uintptr(height), hdcScreen, 0, 0, srcCopy)
+	// MSDN requires the bitmap not be selected into any DC during GetDIBits.
+	_, _, _ = procSelectObject.Call(hdcMem, oldObj)
 	if ok == 0 {
 		return "", err
 	}

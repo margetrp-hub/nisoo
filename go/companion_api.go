@@ -7,12 +7,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"testing"
+	"sync"
 	"time"
 
 	"erdai-agent-core/internal/voice"
@@ -221,7 +222,7 @@ func (a *AgentRuntime) handleCompanionManagement(w http.ResponseWriter, r *http.
 		return a.handleCompanionSTT(w, r)
 
 	case strings.HasPrefix(path, "/api/v1/companion/media/"):
-		if r.Method != http.MethodGet {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			return mgmtMethodNotAllowed()
 		}
 		return a.handleCompanionAudioMedia(w, r, path)
@@ -336,8 +337,12 @@ func (a *AgentRuntime) handleCompanionState(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	mood, moodLabel := a.currentCompanionMood(r.Context(), personaID, sessionID)
-	sessions, _ := a.configStore.listCompanionSessions("", "", 200)
-	memories, _ := a.configStore.listRelationshipMemories("", "", 200)
+	var sessionCount, memoryCount int
+	if a.configStore != nil && a.configStore.db != nil {
+		rdb := a.configStore.readOrPrimaryDB()
+		_ = rdb.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM companion_sessions`).Scan(&sessionCount)
+		_ = rdb.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM relationship_memories WHERE COALESCE(valid_until, '') = ''`).Scan(&memoryCount)
+	}
 	convRef := ""
 	if sessionID != "" {
 		convRef = "mobile:" + sessionID
@@ -349,8 +354,8 @@ func (a *AgentRuntime) handleCompanionState(w http.ResponseWriter, r *http.Reque
 		"timeOfDay":       timeOfDayLabel(time.Now()),
 		"activePersonaId": personaID,
 		"activeStyleId":   activeStyleID,
-		"sessionCount":    len(sessions),
-		"memoryCount":     len(memories),
+		"sessionCount":    sessionCount,
+		"memoryCount":     memoryCount,
 		"liveState":       card.LiveState,
 		"voiceMode":       a.isConversationVoiceModeActive("mobile:" + firstNonEmpty(sessionID, "owner")),
 		"desktopMode":     isTruthyEnvFlag("ERDAI_DESKTOP_MODE") || strings.TrimSpace(os.Getenv("ERDAI_LITE_MODE")) == "1",
@@ -936,13 +941,42 @@ func (a *AgentRuntime) handleCompanionVoices(w http.ResponseWriter, r *http.Requ
 	}
 }
 
-func (a *AgentRuntime) voiceRouteClient() *http.Client {
-	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	if a.client != nil {
-		client.Transport = a.client.Transport
-		client.Timeout = a.client.Timeout
+var (
+	voiceRouteClientMu    sync.RWMutex
+	voiceRouteClientCache = map[*http.Client]*http.Client{}
+	defaultVoiceRouteHTTP = &http.Client{
+		Timeout:       voice.DefaultTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return &client
+)
+
+func (a *AgentRuntime) voiceRouteClient() *http.Client {
+	if a == nil || a.client == nil {
+		return defaultVoiceRouteHTTP
+	}
+	base := a.client
+	voiceRouteClientMu.RLock()
+	cached := voiceRouteClientCache[base]
+	voiceRouteClientMu.RUnlock()
+	if cached != nil && cached.Transport == base.Transport {
+		return cached
+	}
+	timeout := base.Timeout
+	if timeout <= 0 {
+		timeout = voice.DefaultTimeout
+	}
+	wrapped := &http.Client{
+		Transport:     base.Transport,
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	voiceRouteClientMu.Lock()
+	if len(voiceRouteClientCache) >= 32 {
+		clear(voiceRouteClientCache)
+	}
+	voiceRouteClientCache[base] = wrapped
+	voiceRouteClientMu.Unlock()
+	return wrapped
 }
 
 func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request) error {
@@ -980,26 +1014,7 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 		presetProf = &vp
 	}
 	var route voiceRouteView
-	writeTTSResult := func(engineName, mimeType, usedVoice string, audioData []byte) error {
-		if err := os.MkdirAll(a.mediaDir, 0o700); err != nil {
-			return err
-		}
-		id, err := randomID("cvoice")
-		if err != nil {
-			return err
-		}
-		ext := ".mp3"
-		switch {
-		case strings.Contains(mimeType, "wav"):
-			ext = ".wav"
-		case strings.Contains(mimeType, "ogg"):
-			ext = ".ogg"
-		}
-		fileName := id + ext
-		dest := filepath.Join(a.mediaDir, fileName)
-		if err := os.WriteFile(dest, audioData, 0o600); err != nil {
-			return err
-		}
+	writeTTSFileResponse := func(engineName, mimeType, usedVoice, fileName string) error {
 		result := map[string]any{
 			"ok":       true,
 			"engine":   engineName,
@@ -1014,6 +1029,9 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 		}
 		mgmtWriteData(w, http.StatusOK, result)
 		return nil
+	}
+	withSubBudget := func(budget time.Duration) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(r.Context(), budget)
 	}
 
 	// Chat playback obeys its private slot. Explicit engine auditions still preview their own presets.
@@ -1039,13 +1057,23 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 			if !route.Ready || strings.TrimSpace(a.mediaDir) == "" {
 				return unavailable("朗读连接不可用，请检查凭据、模型和音色。")
 			}
-			audio, mime, err := voice.Synthesize(r.Context(), a.voiceRouteClient(), voice.TTSConfig{
+			subCtx, cancel := withSubBudget(12 * time.Second)
+			audioBytes, mime, err := voice.Synthesize(subCtx, a.voiceRouteClient(), voice.TTSConfig{
 				Engine: "openai", APIBase: cfg.APIBase, APIKey: cfg.APIKey, Model: cfg.Model, Voice: route.Effective.Voice, Format: "mp3", TimeoutSeconds: cfg.TimeoutSeconds,
 			}, text)
+			cancel()
 			if err != nil {
 				return unavailable("朗读失败，请确认所选连接支持该模型和音色。")
 			}
-			return writeTTSResult("openai", mime, route.Effective.Voice, audio)
+			ext := ttsExtForMime(mime)
+			fileName := fmt.Sprintf("cvoice_%s%s", nextCompanionEventID(), ext)
+			if err := os.MkdirAll(a.mediaDir, 0o750); err != nil {
+				return unavailable("媒体目录不可用。")
+			}
+			if err := os.WriteFile(filepath.Join(a.mediaDir, fileName), audioBytes, 0o600); err != nil {
+				return unavailable("语音缓存写入失败。")
+			}
+			return writeTTSFileResponse("openai", mime, route.Effective.Voice, fileName)
 		}
 	}
 	if strings.TrimSpace(a.mediaDir) == "" {
@@ -1124,8 +1152,9 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 	var policy grokTTSPolicy
 	policy, _ = a.loadVoicePolicy(r.Context())
 	globalEngine := strings.ToLower(strings.TrimSpace(policy.Engine))
-	hasGemini := len(a.resolveGeminiTTSCandidates(policy)) > 0
-	_, fishKeyProbe := a.resolveFishTTSCredential(policy)
+	geminiCandidates := a.resolveGeminiTTSCandidates(policy)
+	hasGemini := len(geminiCandidates) > 0
+	fishBaseProbe, fishKeyProbe := a.resolveFishTTSCredential(policy)
 	hasFish := fishKeyProbe != ""
 	if strings.TrimSpace(payload.Engine) == "" {
 		switch reqEngine {
@@ -1164,33 +1193,38 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 		if pitch == "" || pitch == "+0Hz" {
 			pitch = prof.EdgePitch
 		}
-		sum := sha256.Sum256([]byte("edge:" + edgeVoice + ":" + text))
-		edgeCfg := voice.EdgeTTSConfig{
-			EndpointURL: strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_WSS_URL")),
-			HTTPProxy:   strings.TrimSpace(a.effectiveEdgeTTSProxy()),
-			GECVersion:  strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_GEC_VERSION")),
-			Voice:       edgeVoice,
-			Rate:        rate,
-			Pitch:       pitch,
-			RequestID:   hex.EncodeToString(sum[:16]),
-		}
-		audioData, mimeType, edgeErr := voice.SynthesizeEdge(r.Context(), edgeCfg, text)
-		if edgeErr != nil && voice.IsEdgeUnsupportedVoiceError(edgeErr) && !strings.EqualFold(edgeVoice, voice.FallbackEdgeVoice) {
-			fallbackSum := sha256.Sum256([]byte("edge:" + voice.FallbackEdgeVoice + ":" + text))
-			edgeVoice = voice.FallbackEdgeVoice
-			edgeCfg.Voice = edgeVoice
-			edgeCfg.RequestID = hex.EncodeToString(fallbackSum[:16])
-			audioData, mimeType, edgeErr = voice.SynthesizeEdge(r.Context(), edgeCfg, text)
-		}
+		hashHex := ttsContentHashHex("edge", edgeVoice, rate, pitch, text)
+		fileName, mimeType, edgeErr := a.lookupOrSynthesizeCachedTTS("cvoice", hashHex, []string{".mp3", ".wav", ".ogg"}, func() ([]byte, string, error) {
+			subCtx, cancel := withSubBudget(8 * time.Second)
+			defer cancel()
+			sum := sha256.Sum256([]byte("edge:" + edgeVoice + ":" + text))
+			edgeCfg := voice.EdgeTTSConfig{
+				EndpointURL: strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_WSS_URL")),
+				HTTPProxy:   strings.TrimSpace(a.effectiveEdgeTTSProxy()),
+				GECVersion:  strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_GEC_VERSION")),
+				Voice:       edgeVoice,
+				Rate:        rate,
+				Pitch:       pitch,
+				RequestID:   hex.EncodeToString(sum[:16]),
+			}
+			audioData, mt, err := voice.SynthesizeEdge(subCtx, edgeCfg, text)
+			if err != nil && voice.IsEdgeUnsupportedVoiceError(err) && !strings.EqualFold(edgeVoice, voice.FallbackEdgeVoice) {
+				fallbackSum := sha256.Sum256([]byte("edge:" + voice.FallbackEdgeVoice + ":" + text))
+				edgeVoice = voice.FallbackEdgeVoice
+				edgeCfg.Voice = edgeVoice
+				edgeCfg.RequestID = hex.EncodeToString(fallbackSum[:16])
+				audioData, mt, err = voice.SynthesizeEdge(subCtx, edgeCfg, text)
+			}
+			return audioData, mt, err
+		})
 		if edgeErr != nil {
 			return false, edgeErr
 		}
-		return true, writeTTSResult("edge", mimeType, edgeVoice, audioData)
+		return true, writeTTSFileResponse("edge", mimeType, edgeVoice, fileName)
 	}
 
 	tryFishTTS := func() (bool, error) {
-		fishBase, fishKey := a.resolveFishTTSCredential(policy)
-		if fishKey == "" {
+		if fishKeyProbe == "" {
 			return false, errors.New("未配置 ERDAI_FISH_API_KEY")
 		}
 		fishVoice := chosenVoice
@@ -1219,33 +1253,38 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 			spokenFish = text
 		}
 		chunkLen, temp, topP, repPenalty, speed, vol := resolveFishAcousticParams(pid, prof, rawText)
-		audioData, mimeType, fishErr := voice.SynthesizeFish(r.Context(), a.client, voice.FishTTSConfig{
-			APIBase:                   fishBase,
-			APIKey:                    fishKey,
-			Model:                     fishModel,
-			ReferenceID:               fishVoice,
-			Language:                  fishLang,
-			Format:                    "mp3",
-			Latency:                   "normal",
-			ChunkLength:               chunkLen,
-			Temperature:               temp,
-			TopP:                      topP,
-			RepetitionPenalty:         repPenalty,
-			MaxNewTokens:              1024,
-			ProsodySpeed:              speed,
-			ProsodyVolume:             vol,
-			SampleRate:                44100,
-			PreferProWithFreeFallback: strings.EqualFold(fishModel, voice.PreferredFishTTSProModel),
-			TimeoutSeconds:            policy.TimeoutSeconds,
-		}, spokenFish)
+		hashHex := ttsContentHashHex("fish", fishBaseProbe, fishModel, fishVoice, fishLang, spokenFish)
+		fileName, mimeType, fishErr := a.lookupOrSynthesizeCachedTTS("cvoice", hashHex, []string{".mp3", ".wav", ".ogg"}, func() ([]byte, string, error) {
+			subCtx, cancel := withSubBudget(12 * time.Second)
+			defer cancel()
+			return voice.SynthesizeFish(subCtx, a.client, voice.FishTTSConfig{
+				APIBase:                   fishBaseProbe,
+				APIKey:                    fishKeyProbe,
+				Model:                     fishModel,
+				ReferenceID:               fishVoice,
+				Language:                  fishLang,
+				Format:                    "mp3",
+				Latency:                   "normal",
+				ChunkLength:               chunkLen,
+				Temperature:               temp,
+				TopP:                      topP,
+				RepetitionPenalty:         repPenalty,
+				MaxNewTokens:              1024,
+				ProsodySpeed:              speed,
+				ProsodyVolume:             vol,
+				SampleRate:                44100,
+				PreferProWithFreeFallback: strings.EqualFold(fishModel, voice.PreferredFishTTSProModel),
+				TimeoutSeconds:            policy.TimeoutSeconds,
+			}, spokenFish)
+		})
 		if fishErr != nil {
 			return false, fishErr
 		}
-		return true, writeTTSResult("fish", mimeType, fishVoice, audioData)
+		return true, writeTTSFileResponse("fish", mimeType, fishVoice, fileName)
 	}
 
 	tryGeminiTTS := func() (bool, error) {
-		if len(a.resolveGeminiTTSCandidates(policy)) == 0 {
+		if len(geminiCandidates) == 0 {
 			return false, errors.New("未配置 ERDAI_GEMINI_API_KEY")
 		}
 		gemVoice := chosenVoice
@@ -1268,12 +1307,17 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 			spokenText = text
 		}
 		tunedStyle := buildGeminiDynamicStyleHint(styleHint, rawText, spokenText)
-		seed := pid + ":" + gemVoice + ":" + spokenText
-		audioData, mimeType, gemErr := a.synthesizeGeminiWithFailover(r.Context(), policy, seed, gemModel, gemVoice, tunedStyle, spokenText)
+		hashHex := ttsContentHashHex("gemini", gemModel, gemVoice, tunedStyle, spokenText)
+		fileName, mimeType, gemErr := a.lookupOrSynthesizeCachedTTS("cvoice", hashHex, []string{".wav", ".mp3", ".ogg"}, func() ([]byte, string, error) {
+			subCtx, cancel := withSubBudget(12 * time.Second)
+			defer cancel()
+			seed := pid + ":" + gemVoice + ":" + spokenText
+			return a.synthesizeGeminiWithCandidates(subCtx, policy, geminiCandidates, seed, gemModel, gemVoice, tunedStyle, spokenText)
+		})
 		if gemErr != nil {
 			return false, gemErr
 		}
-		return true, writeTTSResult("gemini", mimeType, gemVoice, audioData)
+		return true, writeTTSFileResponse("gemini", mimeType, gemVoice, fileName)
 	}
 
 	tryGrokTTS := func() (bool, error) {
@@ -1303,20 +1347,25 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 			lang = defaultTTSLanguage
 		}
 		spokenText := voice.FormatGrokExpressiveText(pid, text)
-		sum := sha256.Sum256([]byte("grok:" + grokVoice + ":" + spokenText))
-		audioData, mimeType, grokErr := voice.Synthesize(r.Context(), a.client, voice.TTSConfig{
-			Engine:         "grok",
-			APIBase:        grokBase,
-			APIKey:         grokKey,
-			Voice:          grokVoice,
-			Language:       lang,
-			TimeoutSeconds: policy.TimeoutSeconds,
-			RequestID:      "erdai-cvoice-" + hex.EncodeToString(sum[:8]),
-		}, spokenText)
+		hashHex := ttsContentHashHex("grok", grokBase, grokVoice, lang, spokenText)
+		fileName, mimeType, grokErr := a.lookupOrSynthesizeCachedTTS("cvoice", hashHex, []string{".mp3", ".wav", ".ogg"}, func() ([]byte, string, error) {
+			subCtx, cancel := withSubBudget(10 * time.Second)
+			defer cancel()
+			sum := sha256.Sum256([]byte("grok:" + grokVoice + ":" + spokenText))
+			return voice.Synthesize(subCtx, a.client, voice.TTSConfig{
+				Engine:         "grok",
+				APIBase:        grokBase,
+				APIKey:         grokKey,
+				Voice:          grokVoice,
+				Language:       lang,
+				TimeoutSeconds: policy.TimeoutSeconds,
+				RequestID:      "erdai-cvoice-" + hex.EncodeToString(sum[:8]),
+			}, spokenText)
+		})
 		if grokErr != nil {
 			return false, grokErr
 		}
-		return true, writeTTSResult("grok", mimeType, grokVoice, audioData)
+		return true, writeTTSFileResponse("grok", mimeType, grokVoice, fileName)
 	}
 
 	if reqEngine == "fish" {
@@ -1367,7 +1416,7 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 		if ok, err := tryGrokTTS(); ok {
 			return err
 		}
-		if !testing.Testing() && !a.effectiveEdgeTTSDisabled() {
+		if !isTestRun && !a.effectiveEdgeTTSDisabled() {
 			if ok, err := tryEdgeTTS(); ok {
 				return err
 			}
@@ -1398,19 +1447,24 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 		if sidecarURL == "" {
 			return false, errors.New("未配置 ERDAI_EMOTION_TTS_URL")
 		}
-		audioData, mimeType, sidecarErr := voice.SynthesizeEmotionSidecar(
-			r.Context(),
-			a.client,
-			sidecarURL,
-			strings.TrimSpace(os.Getenv("ERDAI_EMOTION_TTS_TOKEN")),
-			chosenVoice,
-			pid,
-			rawText,
-		)
+		hashHex := ttsContentHashHex("sidecar", sidecarURL, pid, chosenVoice, rawText)
+		fileName, mimeType, sidecarErr := a.lookupOrSynthesizeCachedTTS("cvoice", hashHex, []string{".wav", ".mp3", ".ogg"}, func() ([]byte, string, error) {
+			subCtx, cancel := withSubBudget(12 * time.Second)
+			defer cancel()
+			return voice.SynthesizeEmotionSidecar(
+				subCtx,
+				a.client,
+				sidecarURL,
+				strings.TrimSpace(os.Getenv("ERDAI_EMOTION_TTS_TOKEN")),
+				chosenVoice,
+				pid,
+				rawText,
+			)
+		})
 		if sidecarErr != nil {
 			return false, sidecarErr
 		}
-		return true, writeTTSResult("sidecar", mimeType, chosenVoice, audioData)
+		return true, writeTTSFileResponse("sidecar", mimeType, chosenVoice, fileName)
 	}
 	if reqEngine == "sidecar" || (sidecarURL != "" && (reqEngine == "" || reqEngine == "auto")) {
 		if ok, err := trySidecarTTS(); ok {
@@ -1457,7 +1511,7 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 		// In live desktop/server runs without paid cloud voice keys, use free Edge-TTS
 		// automatically unless explicitly disabled or running inside offline unit tests without mock WSS URL.
 		edgeMockURL := strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_WSS_URL"))
-		edgeAllowed := edgeMockURL != "" || (!testing.Testing() && !a.effectiveEdgeTTSDisabled())
+		edgeAllowed := edgeMockURL != "" || (!isTestRun && !a.effectiveEdgeTTSDisabled())
 		if edgeAllowed {
 			if ok, err := tryEdgeTTS(); ok {
 				return err
@@ -1478,20 +1532,26 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 	if chosenLang == "" {
 		chosenLang = defLang
 	}
-	sum := sha256.Sum256([]byte(engine + ":" + chosenVoice + ":" + text))
-	audioData, mimeType, err := voice.Synthesize(r.Context(), a.client, voice.TTSConfig{
-		Engine:         engine,
-		APIBase:        apiBase,
-		APIKey:         apiKey,
-		Model:          strings.TrimSpace(payload.Model),
-		Voice:          chosenVoice,
-		Format:         "mp3",
-		Language:       chosenLang,
-		TimeoutSeconds: timeoutSec,
-		RequestID:      "erdai-tts-" + hex.EncodeToString(sum[:8]),
-	}, text)
+	chosenModel := strings.TrimSpace(payload.Model)
+	hashHex := ttsContentHashHex(engine, apiBase, chosenModel, chosenVoice, chosenLang, text)
+	fileName, mimeType, err := a.lookupOrSynthesizeCachedTTS("cvoice", hashHex, []string{".mp3", ".wav", ".ogg"}, func() ([]byte, string, error) {
+		subCtx, cancel := withSubBudget(12 * time.Second)
+		defer cancel()
+		sum := sha256.Sum256([]byte(engine + ":" + chosenVoice + ":" + text))
+		return voice.Synthesize(subCtx, a.client, voice.TTSConfig{
+			Engine:         engine,
+			APIBase:        apiBase,
+			APIKey:         apiKey,
+			Model:          chosenModel,
+			Voice:          chosenVoice,
+			Format:         "mp3",
+			Language:       chosenLang,
+			TimeoutSeconds: timeoutSec,
+			RequestID:      "erdai-tts-" + hex.EncodeToString(sum[:8]),
+		}, text)
+	})
 	if err != nil {
-		if !testing.Testing() && !a.effectiveEdgeTTSDisabled() {
+		if !isTestRun && !a.effectiveEdgeTTSDisabled() {
 			if ok, edgeWriteErr := tryEdgeTTS(); ok {
 				return edgeWriteErr
 			}
@@ -1503,7 +1563,7 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 		})
 		return nil
 	}
-	return writeTTSResult(engine, mimeType, chosenVoice, audioData)
+	return writeTTSFileResponse(engine, mimeType, chosenVoice, fileName)
 }
 
 func (a *AgentRuntime) handleCompanionSTT(w http.ResponseWriter, r *http.Request) error {
@@ -1512,8 +1572,12 @@ func (a *AgentRuntime) handleCompanionSTT(w http.ResponseWriter, r *http.Request
 
 	ctype := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
 	if strings.HasPrefix(ctype, "multipart/form-data") {
-		if err := r.ParseMultipartForm(voice.MaxSTTBytes); err != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, voice.MaxSTTBytes+2<<20)
+		if err := r.ParseMultipartForm(8 << 20); err != nil {
 			return coreInvalid("invalid audio upload: " + err.Error())
+		}
+		if r.MultipartForm != nil {
+			defer r.MultipartForm.RemoveAll()
 		}
 		file, header, err := r.FormFile("file")
 		if err != nil {
@@ -1551,8 +1615,11 @@ func (a *AgentRuntime) handleCompanionSTT(w http.ResponseWriter, r *http.Request
 		if idx := strings.Index(rawB64, "base64,"); idx >= 0 {
 			rawB64 = rawB64[idx+len("base64,"):]
 		}
+		if base64.StdEncoding.DecodedLen(len(rawB64)) > voice.MaxSTTBytes {
+			return coreInvalid("audio file is too large")
+		}
 		decoded, err := base64.StdEncoding.DecodeString(rawB64)
-		if err != nil || len(decoded) == 0 {
+		if err != nil || len(decoded) == 0 || len(decoded) > voice.MaxSTTBytes {
 			return coreInvalid("valid audioBase64 is required")
 		}
 		audioBytes = decoded
@@ -1564,7 +1631,7 @@ func (a *AgentRuntime) handleCompanionSTT(w http.ResponseWriter, r *http.Request
 	}
 
 	persona = strings.TrimSpace(persona)
-	if persona == "" {
+	if persona == "" && a.configStore != nil {
 		runtime, err := a.configStore.runtimeConfig()
 		if err != nil {
 			return err
@@ -1627,6 +1694,8 @@ func (a *AgentRuntime) handleCompanionAudioMedia(w http.ResponseWriter, r *http.
 		}
 	case ".mp4":
 		mimeType = "video/mp4"
+	case ".mov":
+		mimeType = "video/quicktime"
 	case ".png":
 		mimeType = "image/png"
 	case ".jpg", ".jpeg":
@@ -1653,7 +1722,12 @@ func (a *AgentRuntime) handleCompanionAudioMedia(w http.ResponseWriter, r *http.
 		return mgmtNotFound("media")
 	}
 	w.Header().Set("Content-Type", mimeType)
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("ETag", fmt.Sprintf("\"%x-%x\"", info.Size(), info.ModTime().UnixNano()))
+	if strings.HasPrefix(name, "cvoice_") || strings.HasPrefix(name, "psong_silk_") {
+		w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, name, info.ModTime(), file)
 	return nil

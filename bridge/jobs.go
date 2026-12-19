@@ -47,10 +47,14 @@ type DevJob struct {
 	CreatedAt     string    `json:"createdAt"`
 	UpdatedAt     string    `json:"updatedAt"`
 
-	runnerStatus RunnerStatus
-	cancelFn     context.CancelFunc
-	worktreeUsed bool
+	runnerStatus    RunnerStatus
+	cancelFn        context.CancelFunc
+	doneCh          chan struct{}
+	worktreeUsed    bool
+	worktreeCleaned bool
 }
+
+const maxRetainedJobs = 200
 
 type BridgeManager struct {
 	Repos         *RepoWhitelist
@@ -63,6 +67,7 @@ type BridgeManager struct {
 
 	mu   sync.RWMutex
 	jobs map[string]*DevJob
+	bgWG sync.WaitGroup
 }
 
 func NewBridgeManager(
@@ -135,6 +140,7 @@ func (m *BridgeManager) SubmitTask(ctx context.Context, runnerRaw, repoRaw, goal
 	}
 
 	jobCtx, cancel := context.WithTimeout(context.Background(), m.TaskTimeout)
+	doneCh := make(chan struct{})
 	job := &DevJob{
 		ID:           jobID,
 		Runner:       runnerStatus.ID,
@@ -148,81 +154,103 @@ func (m *BridgeManager) SubmitTask(ctx context.Context, runnerRaw, repoRaw, goal
 		UpdatedAt:    now,
 		runnerStatus: runnerStatus,
 		cancelFn:     cancel,
+		doneCh:       doneCh,
 		worktreeUsed: worktreeUsed,
 	}
 
 	m.mu.Lock()
 	m.jobs[jobID] = job
+	m.evictOldJobsLocked()
+	snapshot := m.cloneJobLocked(job)
 	m.mu.Unlock()
 
-	go m.runInitialPhase(jobCtx, job)
-	return m.cloneJob(job), nil
+	m.bgWG.Add(1)
+	go m.runInitialPhase(jobCtx, cancel, doneCh, snapshot, runnerStatus, worktreeUsed)
+	return snapshot, nil
 }
 
-func (m *BridgeManager) runInitialPhase(ctx context.Context, job *DevJob) {
-	m.updateJob(job.ID, func(j *DevJob) {
+func (m *BridgeManager) runInitialPhase(ctx context.Context, cancel context.CancelFunc, doneCh chan struct{}, snap *DevJob, runnerStatus RunnerStatus, worktreeUsed bool) {
+	defer m.bgWG.Done()
+	defer close(doneCh)
+	defer cancel()
+
+	if !m.updateJobIfActive(snap.ID, func(j *DevJob) {
 		if j.Mode == "edit" || j.Mode == "plan" {
 			j.Status = JobPlanning
 		} else {
 			j.Status = JobRunning
 		}
-	})
+	}) {
+		return
+	}
 
 	phase := "execute"
-	prompt := job.Goal
-	if job.Mode == "edit" {
+	prompt := snap.Goal
+	if snap.Mode == "edit" {
 		phase = "plan"
-		prompt = "请先做只读分析并给出简洁的执行计划（不要修改文件）：" + job.Goal
-	} else if job.Mode == "plan" {
+		prompt = "请先做只读分析并给出简洁的执行计划（不要修改文件）：" + snap.Goal
+	} else if snap.Mode == "plan" {
 		phase = "plan"
 	}
 
-	res, err := executeRunnerCommand(ctx, job.runnerStatus, RunnerExecRequest{
-		Runner:  job.Runner,
-		WorkDir: job.WorkDir,
-		Mode:    job.Mode,
+	res, err := executeRunnerCommand(ctx, runnerStatus, RunnerExecRequest{
+		Runner:  snap.Runner,
+		WorkDir: snap.WorkDir,
+		Mode:    snap.Mode,
 		Phase:   phase,
 		Prompt:  prompt,
-		JobID:   job.ID,
+		JobID:   snap.ID,
 	})
 
 	if ctx.Err() == context.Canceled {
-		m.updateJob(job.ID, func(j *DevJob) {
+		m.updateJob(snap.ID, func(j *DevJob) {
 			j.Status = JobCancelled
 			j.ErrorText = "task cancelled"
 		})
+		if worktreeUsed && m.claimWorktreeCleanup(snap.ID) {
+			runner.RemoveIsolatedWorktree(snap.RepoRoot, snap.WorkDir, snap.Branch)
+		}
 		return
 	}
 	if err != nil {
-		m.updateJob(job.ID, func(j *DevJob) {
+		updated := m.updateJobIfActive(snap.ID, func(j *DevJob) {
 			j.Status = JobFailed
 			j.ErrorText = err.Error()
 			j.Summary = res.Summary
 		})
-		m.notify(job.Runner, "任务失败", fmt.Sprintf("[%s] 任务 %s 执行失败：%s", job.Runner, job.ID, err.Error()))
+		if worktreeUsed && m.claimWorktreeCleanup(snap.ID) {
+			runner.RemoveIsolatedWorktree(snap.RepoRoot, snap.WorkDir, snap.Branch)
+		}
+		if updated {
+			m.notify(snap.Runner, "任务失败", fmt.Sprintf("[%s] 任务 %s 执行失败：%s", snap.Runner, snap.ID, err.Error()))
+		}
 		return
 	}
 
-	if job.Mode == "edit" {
-		m.updateJob(job.ID, func(j *DevJob) {
+	if snap.Mode == "edit" {
+		if !m.updateJobIfActive(snap.ID, func(j *DevJob) {
 			j.Status = JobAwaitingApproval
 			j.PlanText = res.Summary
 			j.Summary = res.Summary
-		})
-		snap := m.cloneJob(job)
-		m.notifyJobEvent("bridge_approval", "方案待批准", fmt.Sprintf("[%s] 任务 %s（分支 %s）已完成规划，请确认是否批准执行：\n%s", job.Runner, job.ID, job.Branch, res.Summary), snap, true)
+		}) {
+			return
+		}
+		latest, _ := m.GetTask(snap.ID)
+		m.notifyJobEvent("bridge_approval", "方案待批准", fmt.Sprintf("[%s] 任务 %s（分支 %s）已完成规划，请确认是否批准执行：\n%s", snap.Runner, snap.ID, snap.Branch, res.Summary), latest, true)
 		return
 	}
 
-	m.updateJob(job.ID, func(j *DevJob) {
+	if !m.updateJobIfActive(snap.ID, func(j *DevJob) {
 		j.Status = JobCompleted
 		j.Summary = res.Summary
 		if j.Mode == "plan" {
 			j.PlanText = res.Summary
 		}
-	})
-	snap := m.cloneJob(job)
-	m.notifyJobEvent("job_completed", "任务完成", fmt.Sprintf("[%s] 任务 %s 已完成：\n%s", job.Runner, job.ID, res.Summary), snap, false)
+	}) {
+		return
+	}
+	latest, _ := m.GetTask(snap.ID)
+	m.notifyJobEvent("job_completed", "任务完成", fmt.Sprintf("[%s] 任务 %s 已完成：\n%s", snap.Runner, snap.ID, res.Summary), latest, false)
 }
 
 func (m *BridgeManager) ApproveTask(jobID string, allow bool, note string) (*DevJob, error) {
@@ -245,65 +273,87 @@ func (m *BridgeManager) ApproveTask(jobID string, allow bool, note string) (*Dev
 		if job.cancelFn != nil {
 			job.cancelFn()
 		}
-		repoRoot, wtPath, branch, wtUsed := job.RepoRoot, job.WorkDir, job.Branch, job.worktreeUsed
+		repoRoot, wtPath, branch := job.RepoRoot, job.WorkDir, job.Branch
+		shouldClean := job.worktreeUsed && !job.worktreeCleaned
+		if shouldClean {
+			job.worktreeCleaned = true
+		}
+		prevDone := job.doneCh
 		snapshot := m.cloneJobLocked(job)
 		m.mu.Unlock()
-		if wtUsed {
+		if shouldClean {
+			if prevDone != nil {
+				<-prevDone
+			}
 			runner.RemoveIsolatedWorktree(repoRoot, wtPath, branch)
 		}
 		m.notify(snapshot.Runner, "任务已驳回", fmt.Sprintf("[%s] 任务 %s 已按要求取消。", snapshot.Runner, snapshot.ID))
 		return snapshot, nil
 	}
 
+	if job.cancelFn != nil {
+		job.cancelFn()
+	}
 	execCtx, cancel := context.WithTimeout(context.Background(), m.TaskTimeout)
+	doneCh := make(chan struct{})
 	job.cancelFn = cancel
+	job.doneCh = doneCh
 	job.Status = JobRunning
 	job.ApprovalNote = strings.TrimSpace(note)
 	job.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	runnerStatus := job.runnerStatus
 	snapshot := m.cloneJobLocked(job)
 	m.mu.Unlock()
 
-	go m.runApprovedEdit(execCtx, job)
+	m.bgWG.Add(1)
+	go m.runApprovedEdit(execCtx, cancel, doneCh, snapshot, runnerStatus)
 	return snapshot, nil
 }
 
-func (m *BridgeManager) runApprovedEdit(ctx context.Context, job *DevJob) {
-	prompt := job.Goal
-	if job.ApprovalNote != "" {
-		prompt += "\n补充审批意见：" + job.ApprovalNote
+func (m *BridgeManager) runApprovedEdit(ctx context.Context, cancel context.CancelFunc, doneCh chan struct{}, snap *DevJob, runnerStatus RunnerStatus) {
+	defer m.bgWG.Done()
+	defer close(doneCh)
+	defer cancel()
+
+	prompt := snap.Goal
+	if snap.ApprovalNote != "" {
+		prompt += "\n补充审批意见：" + snap.ApprovalNote
 	}
-	res, err := executeRunnerCommand(ctx, job.runnerStatus, RunnerExecRequest{
-		Runner:  job.Runner,
-		WorkDir: job.WorkDir,
+	res, err := executeRunnerCommand(ctx, runnerStatus, RunnerExecRequest{
+		Runner:  snap.Runner,
+		WorkDir: snap.WorkDir,
 		Mode:    "edit",
 		Phase:   "execute",
 		Prompt:  prompt,
-		JobID:   job.ID,
+		JobID:   snap.ID,
 	})
 	if ctx.Err() == context.Canceled {
-		m.updateJob(job.ID, func(j *DevJob) {
+		m.updateJob(snap.ID, func(j *DevJob) {
 			j.Status = JobCancelled
 			j.ErrorText = "task cancelled"
 		})
 		return
 	}
 	if err != nil {
-		m.updateJob(job.ID, func(j *DevJob) {
+		if m.updateJobIfActive(snap.ID, func(j *DevJob) {
 			j.Status = JobFailed
 			j.ErrorText = err.Error()
 			j.Summary = res.Summary
-		})
-		m.notify(job.Runner, "任务执行失败", fmt.Sprintf("[%s] 任务 %s 失败：%s", job.Runner, job.ID, err.Error()))
+		}) {
+			m.notify(snap.Runner, "任务执行失败", fmt.Sprintf("[%s] 任务 %s 失败：%s", snap.Runner, snap.ID, err.Error()))
+		}
 		return
 	}
-	_, diffStat, changed := runner.CollectGitSummary(job.WorkDir)
-	m.updateJob(job.ID, func(j *DevJob) {
+	_, diffStat, changed := runner.CollectGitSummary(snap.WorkDir)
+	if !m.updateJobIfActive(snap.ID, func(j *DevJob) {
 		j.Status = JobCompleted
 		j.Summary = res.Summary
 		j.ChangedFiles = changed
 		j.DiffStat = diffStat
-	})
-	m.notify(job.Runner, "代码改动已完成", fmt.Sprintf("[%s] 任务 %s 在分支 %s 完成，改动文件：%v\n%s", job.Runner, job.ID, job.Branch, changed, res.Summary))
+	}) {
+		return
+	}
+	m.notify(snap.Runner, "代码改动已完成", fmt.Sprintf("[%s] 任务 %s 在分支 %s 完成，改动文件：%v\n%s", snap.Runner, snap.ID, snap.Branch, changed, res.Summary))
 }
 
 func (m *BridgeManager) CancelTask(jobID string) (*DevJob, error) {
@@ -316,13 +366,47 @@ func (m *BridgeManager) CancelTask(jobID string) (*DevJob, error) {
 	if job.cancelFn != nil {
 		job.cancelFn()
 	}
+	shouldClean := false
+	var repoRoot, wtPath, branch string
+	var doneCh chan struct{}
 	if job.Status == JobQueued || job.Status == JobPlanning || job.Status == JobAwaitingApproval || job.Status == JobRunning {
 		job.Status = JobCancelled
 		job.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		if job.worktreeUsed && !job.worktreeCleaned {
+			job.worktreeCleaned = true
+			shouldClean = true
+			repoRoot, wtPath, branch = job.RepoRoot, job.WorkDir, job.Branch
+			doneCh = job.doneCh
+		}
 	}
 	snapshot := m.cloneJobLocked(job)
 	m.mu.Unlock()
+
+	if shouldClean {
+		m.bgWG.Add(1)
+		go func() {
+			defer m.bgWG.Done()
+			if doneCh != nil {
+				<-doneCh
+			}
+			runner.RemoveIsolatedWorktree(repoRoot, wtPath, branch)
+		}()
+	}
 	return snapshot, nil
+}
+
+func (m *BridgeManager) Shutdown() {
+	m.mu.Lock()
+	for _, job := range m.jobs {
+		if job.cancelFn != nil {
+			job.cancelFn()
+		}
+	}
+	m.mu.Unlock()
+	m.bgWG.Wait()
+	if m.Callback != nil {
+		m.Callback.Close()
+	}
 }
 
 func (m *BridgeManager) GetTask(jobID string) (*DevJob, error) {
@@ -397,6 +481,7 @@ func (m *BridgeManager) IDEContext(repoRaw, actionRaw, jobID string) (map[string
 		if err := cmd.Start(); err != nil {
 			return nil, fmt.Errorf("failed to launch IDE command %q: %w", m.IDECommand, err)
 		}
+		go func() { _ = cmd.Wait() }()
 		return map[string]any{
 			"action":  action,
 			"opened":  true,
@@ -417,6 +502,51 @@ func (m *BridgeManager) updateJob(jobID string, fn func(*DevJob)) {
 	}
 }
 
+func (m *BridgeManager) updateJobIfActive(jobID string, fn func(*DevJob)) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	job, ok := m.jobs[jobID]
+	if !ok || job.Status == JobCancelled {
+		return false
+	}
+	fn(job)
+	job.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	return true
+}
+
+func (m *BridgeManager) claimWorktreeCleanup(jobID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	job, ok := m.jobs[jobID]
+	if !ok || !job.worktreeUsed || job.worktreeCleaned {
+		return false
+	}
+	job.worktreeCleaned = true
+	return true
+}
+
+func (m *BridgeManager) evictOldJobsLocked() {
+	if len(m.jobs) <= maxRetainedJobs {
+		return
+	}
+	type candidate struct {
+		id        string
+		createdAt string
+	}
+	var terminal []candidate
+	for id, j := range m.jobs {
+		if j.Status == JobCompleted || j.Status == JobFailed || j.Status == JobCancelled {
+			terminal = append(terminal, candidate{id: id, createdAt: j.CreatedAt})
+		}
+	}
+	sort.Slice(terminal, func(i, j int) bool { return terminal[i].createdAt < terminal[j].createdAt })
+	toRemove := len(m.jobs) - maxRetainedJobs
+	for i := 0; i < len(terminal) && toRemove > 0; i++ {
+		delete(m.jobs, terminal[i].id)
+		toRemove--
+	}
+}
+
 func (m *BridgeManager) cloneJob(job *DevJob) *DevJob {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -428,6 +558,7 @@ func (m *BridgeManager) cloneJobLocked(job *DevJob) *DevJob {
 	cp.ChangedFiles = append([]string(nil), job.ChangedFiles...)
 	cp.PipelineSteps = append([]string(nil), job.PipelineSteps...)
 	cp.cancelFn = nil
+	cp.doneCh = nil
 	return &cp
 }
 
@@ -435,7 +566,7 @@ func (m *BridgeManager) notify(runner RunnerID, title, message string) {
 	if m.Callback == nil {
 		return
 	}
-	go m.Callback.Notify(context.Background(), "dev_bridge_"+string(runner), title, message)
+	m.Callback.Enqueue("dev_bridge_"+string(runner), title, message)
 }
 
 func (m *BridgeManager) notifyJobEvent(eventType, title, message string, job *DevJob, requiresApproval bool) {
@@ -454,7 +585,7 @@ func (m *BridgeManager) notifyJobEvent(eventType, title, message string, job *De
 			"requiresApproval": requiresApproval,
 		}
 	}
-	go m.Callback.NotifyWithData(context.Background(), eventType, title, message, data)
+	m.Callback.EnqueueWithData(eventType, title, message, data)
 }
 
 func mustJSONString(v any) string {

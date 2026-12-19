@@ -3,6 +3,7 @@ package textguard
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestMaskSecretsRedactsSensitivePatterns(t *testing.T) {
@@ -33,5 +34,20 @@ func TestSanitizeCommandReceiptTruncatesHeadOneThirdTailTwoThirds(t *testing.T) 
 	}
 	if !strings.HasSuffix(out, strings.Repeat("T", 60)) {
 		t.Fatalf("expected 2/3 tail preserved, got suffix %q", out[len(out)-60:])
+	}
+}
+
+func TestTextguardTruncatePreservesUTF8Chinese(t *testing.T) {
+	t.Parallel()
+	// Each Chinese rune is 3 UTF-8 bytes; choose maxBytes values that land mid-rune.
+	input := strings.Repeat("你好世界阿栖测试", 40)
+	for _, maxBytes := range []int{10, 11, 13, 14, 17, 25, 31, 64, 100} {
+		_, out, truncated := SanitizeCommandReceipt("echo test", input, maxBytes)
+		if !truncated {
+			t.Fatalf("maxBytes=%d: expected truncation", maxBytes)
+		}
+		if !utf8.ValidString(out) {
+			t.Fatalf("maxBytes=%d: truncated output has invalid UTF-8: %q", maxBytes, out)
+		}
 	}
 }

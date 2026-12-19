@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type nativePlatformInbound struct {
@@ -44,17 +45,18 @@ func (a *AgentRuntime) acceptNativePlatformInbound(ctx context.Context, inbound 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	for name, value := range map[string]string{
-		"connector":    inbound.ConnectorID,
-		"transport":    inbound.Transport,
-		"message":      inbound.MessageID,
-		"route kind":   inbound.RouteKind,
-		"target":       inbound.TargetID,
-		"conversation": inbound.ConversationID,
-		"sender":       inbound.SenderID,
-	} {
-		if strings.TrimSpace(value) == "" {
-			return fmt.Errorf("platform inbound %s is empty", name)
+	requiredFields := [7]struct{ name, value string }{
+		{"connector", inbound.ConnectorID},
+		{"transport", inbound.Transport},
+		{"message", inbound.MessageID},
+		{"route kind", inbound.RouteKind},
+		{"target", inbound.TargetID},
+		{"conversation", inbound.ConversationID},
+		{"sender", inbound.SenderID},
+	}
+	for _, field := range requiredFields {
+		if strings.TrimSpace(field.value) == "" {
+			return fmt.Errorf("platform inbound %s is empty", field.name)
 		}
 	}
 	if inbound.ConversationKind == "" {
@@ -198,10 +200,12 @@ func (s *nativeConnectorState) markDelivery() {
 	s.mu.Unlock()
 }
 
+var platformTypeEnvReplacer = strings.NewReplacer("-", "_", ".", "_")
+
 func nativePlatformAdminIDs(platform mgmtPlatform) map[string]struct{} {
 	values := map[string]struct{}{}
 	raw, _ := platform.Settings["admin_ids"].(string)
-	envName := "ERDAI_" + strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(platform.Type)) + "_ADMIN_IDS"
+	envName := "ERDAI_" + strings.ToUpper(platformTypeEnvReplacer.Replace(platform.Type)) + "_ADMIN_IDS"
 	if fromEnv := strings.TrimSpace(os.Getenv(envName)); fromEnv != "" {
 		if raw != "" {
 			raw += ","
@@ -225,7 +229,7 @@ func nativePlatformIsAdmin(adminIDs map[string]struct{}, senderID string) bool {
 
 func nativePlatformIsCommand(text string) bool {
 	text = strings.TrimSpace(text)
-	return strings.HasPrefix(text, "/") && !strings.ContainsAny(text, "\r\n") && len([]rune(text)) <= 120
+	return strings.HasPrefix(text, "/") && !strings.ContainsAny(text, "\r\n") && utf8.RuneCountInString(text) <= 120
 }
 
 func nativeAttachmentOnlyPrompt(attachments []transportAttachment) string {

@@ -1,295 +1,6 @@
+@import './muse-workshop-primitives.css';
+
 /* 7. 双栏大圆角极简设置弹窗 */
-.muse-settings-dialog {
-  inset: 0;
-  width: auto;
-  height: auto;
-  max-width: none;
-  max-height: none;
-  margin: auto;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
-.muse-settings-dialog[open] {
-  display: grid;
-  place-items: center;
-}
-
-.muse-settings-frame {
-  width: min(840px, 94dvw);
-  height: min(580px, 88svh);
-  border-radius: 24px;
-  border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface, #ffffff);
-  color: var(--muse-text, #111827);
-  box-shadow: 0 24px 72px rgba(15, 23, 42, 0.22);
-  display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
-  overflow: hidden;
-  contain: layout style;
-}
-
-.muse-settings-sidebar {
-  border-inline-end: 1px solid var(--muse-border, var(--line-soft));
-  background: var(--muse-surface, #ffffff);
-  padding: 18px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.muse-settings-sidebar-title {
-  padding: 0 12px 6px;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.muse-settings-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.muse-settings-nav-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 9px 12px;
-  border: 0;
-  border-radius: 11px;
-  background: transparent;
-  color: var(--muse-text-secondary, var(--muted));
-  font-size: 13.5px;
-  font-weight: 500;
-  cursor: pointer;
-  text-align: left;
-  transition: background 130ms ease, color 130ms ease;
-}
-
-.muse-settings-nav-btn:hover {
-  background: var(--muse-surface-muted, #f4f4f5);
-  color: var(--muse-text, var(--text));
-}
-
-.muse-settings-nav-btn.is-active {
-  background: color-mix(in srgb, #71947a 16%, var(--muse-surface, var(--panel)));
-  color: var(--muse-text, var(--text));
-  font-weight: 600;
-}
-
-.muse-settings-logout {
-  margin-top: auto;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 9px 12px;
-  border: 0;
-  border-radius: 11px;
-  background: transparent;
-  color: var(--muse-text-secondary, var(--muted));
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.muse-settings-logout:hover {
-  background: #fee2e2;
-  color: #dc2626;
-}
-
-.muse-settings-main {
-  min-inline-size: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--muse-surface, #ffffff);
-}
-
-.muse-settings-header {
-  padding: 16px 20px 10px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.muse-settings-header h2 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-}
-
-.muse-settings-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 6px 22px 24px;
-}
-
-.muse-settings-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.muse-settings-group-label {
-  margin-top: 6px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--muse-text-secondary, var(--muted));
-}
-
-.muse-settings-card {
-  padding: 14px 16px;
-  border-radius: 16px;
-  background: var(--muse-surface-muted, #f4f4f6);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.muse-settings-card-row,
-.muse-settings-list-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  font-size: 13.5px;
-}
-
-.muse-settings-card-row.is-clickable,
-.muse-settings-list-row.is-clickable {
-  cursor: pointer;
-}
-
-.muse-settings-card-row strong,
-.muse-settings-list-row strong {
-  display: block;
-  font-size: 13.5px;
-  font-weight: 500;
-}
-
-.muse-settings-card-row small,
-.muse-settings-list-row small {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--muse-text-secondary, var(--muted));
-}
-
-.muse-settings-divider {
-  height: 1px;
-  background: var(--muse-border, rgba(0, 0, 0, 0.06));
-}
-
-.muse-pill-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--muse-surface, #ffffff);
-  color: var(--muse-text-secondary, var(--muted));
-  font-size: 12px;
-  flex-shrink: 0;
-}
-
-.muse-pill-badge.is-ok {
-  color: #16a34a;
-}
-
-.muse-mode-segment {
-  display: inline-flex;
-  padding: 3px;
-  border-radius: 999px;
-  background: var(--muse-surface, #ffffff);
-  border: 1px solid var(--muse-border, var(--line));
-  gap: 2px;
-}
-
-.muse-mode-segment button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 10px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--muse-text-secondary, var(--muted));
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.muse-mode-segment button.is-active {
-  background: var(--muse-surface-muted, #f4f4f5);
-  color: var(--muse-text, #111827);
-  font-weight: 600;
-}
-
-.muse-swatch-row {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.muse-swatch-dot {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: 2px solid transparent;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28), 0 0 0 1px rgba(15, 23, 42, 0.16);
-  cursor: pointer;
-  transition: transform 120ms ease, box-shadow 120ms ease;
-}
-
-.muse-swatch-dot.is-active {
-  border-color: var(--muse-surface, #ffffff);
-  box-shadow: 0 0 0 2px var(--muse-text, #18181b);
-  transform: scale(1.08);
-}
-
-.muse-native-select {
-  max-width: 220px;
-  padding: 6px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface, #ffffff);
-  color: var(--muse-text, var(--text));
-  font-size: 12.5px;
-}
-
-.muse-primary-pill-sm,
-.muse-soft-pill-sm {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 13px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.muse-primary-pill-sm {
-  border: 0;
-  background: #18181b;
-  color: #ffffff;
-}
-
-.muse-soft-pill-sm {
-  border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface, #ffffff);
-  color: var(--muse-text, var(--text));
-}
-
-.muse-inline-btn-pair {
-  display: inline-flex;
-  gap: 6px;
-}
 
 .muse-import-row {
   display: flex;
@@ -302,39 +13,12 @@
   padding: 7px 12px;
   border-radius: 999px;
   border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface, #ffffff);
+  background: var(--muse-surface, var(--panel));
   color: var(--muse-text, var(--text));
   font-size: 13px;
 }
 
-.muse-settings-alert {
-  padding: 9px 12px;
-  border-radius: 12px;
-  font-size: 12.5px;
-}
-
-.muse-settings-alert.is-ok {
-  background: rgba(22, 163, 74, 0.1);
-  color: #15803d;
-}
-
-.muse-settings-alert.is-err {
-  background: rgba(220, 38, 38, 0.1);
-  color: #dc2626;
-}
-
 /* 8. 快捷键提示窗 */
-.muse-shortcut-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  background: rgba(15, 23, 42, 0.34);
-  backdrop-filter: blur(2px);
-  display: grid;
-  place-items: center;
-  padding: 16px;
-}
-
 .muse-shortcut-card {
   width: min(360px, 100%);
   padding: 16px 18px;
@@ -375,44 +59,6 @@
   font-family: inherit;
   font-size: 11.5px;
   color: var(--muse-text-secondary, var(--muted));
-}
-
-@media (max-width: 767px) {
-  .muse-settings-frame {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
-    height: 88svh;
-    border-radius: 22px;
-  }
-  .muse-settings-sidebar {
-    border-inline-end: 0;
-    border-bottom: 1px solid var(--muse-border, var(--line-soft));
-    padding: 12px 12px 10px;
-  }
-  .muse-settings-sidebar-title {
-    display: none;
-  }
-  .muse-settings-nav {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .muse-settings-nav .muse-settings-nav-btn {
-    min-height: 42px;
-    padding: 5px 2px;
-    justify-content: center;
-    gap: 4px;
-  }
-  .muse-settings-sidebar > .muse-settings-nav-btn { padding-block: 2px; }
-  .muse-settings-sidebar { gap: 4px; display: grid; grid-template-columns: 1fr auto; }
-  .muse-settings-nav { grid-column: 1 / -1; }
-  .muse-settings-sidebar .muse-settings-logout { width: auto; margin: 0; padding: 6px; }
-
-  .muse-settings-nav-btn {
-    width: auto;
-    white-space: nowrap;
-    padding: 7px 11px;
-    font-size: 12.5px;
-  }
 }
 
 /* 9. 分享我的虚拟形象轮播弹窗 */
@@ -727,19 +373,6 @@
 }
 
 /* 11. 扩展新角色卡工坊弹窗（精选角色库 / SillyTavern 导入 / 快速捏角色） */
-@keyframes museGallerySpin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.muse-spin {
-  animation: museGallerySpin 0.9s linear infinite;
-}
-
 .muse-gallery-dialog {
   inset: 0;
   width: auto;
@@ -759,14 +392,13 @@
 
 @media (prefers-reduced-transparency: reduce) {
   dialog::backdrop,
-  .muse-shortcut-backdrop,
-  .muse-share-dialog::backdrop,
-  .muse-gallery-dialog::backdrop {
+.muse-share-dialog::backdrop,
+.muse-gallery-dialog::backdrop {
     backdrop-filter: none;
   }
 }
 
-html[data-page-hidden="true"] :is(dialog::backdrop, .muse-shortcut-backdrop, .muse-share-dialog::backdrop, .muse-gallery-dialog::backdrop) {
+html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop, .muse-gallery-dialog::backdrop) {
   backdrop-filter: none !important;
 }
 
@@ -886,12 +518,6 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-shortcut-backdrop, .mu
   padding: 16px 22px 22px;
 }
 
-.muse-gallery-pane {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
 .muse-gallery-filter-bar {
   display: flex;
   align-items: center;
@@ -905,42 +531,6 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-shortcut-backdrop, .mu
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-}
-
-.muse-gallery-filter-chip {
-  padding: 5px 11px;
-  border-radius: 999px;
-  border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface, #ffffff);
-  color: var(--muse-text-secondary, var(--muted));
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
-}
-
-.muse-gallery-filter-chip:hover {
-  color: var(--muse-text, var(--text));
-  background: var(--muse-surface-muted, #f4f4f6);
-}
-
-.muse-gallery-filter-chip.is-active {
-  background: var(--muse-text, #18181b);
-  border-color: var(--muse-text, #18181b);
-  color: var(--muse-surface, #ffffff);
-}
-
-.muse-gallery-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 46px 20px;
-  border-radius: 18px;
-  background: var(--muse-surface-muted, #f4f4f6);
-  color: var(--muse-text-secondary, var(--muted));
-  font-size: 13px;
 }
 
 .muse-gallery-grid {
@@ -974,19 +564,6 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-shortcut-backdrop, .mu
   display: flex;
   align-items: flex-start;
   gap: 11px;
-}
-
-.muse-archetype-avatar {
-  width: 40px;
-  height: 40px;
-  border-radius: 13px;
-  color: #ffffff;
-  font-size: 16px;
-  font-weight: 700;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.14);
 }
 
 .muse-archetype-avatar.is-lg {
@@ -1070,21 +647,6 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-shortcut-backdrop, .mu
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-
-.muse-archetype-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.muse-archetype-tag {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--muse-surface, #ffffff);
-  border: 1px solid var(--muse-border, var(--line-soft));
-  color: var(--muse-text-secondary, var(--muted));
-  font-size: 11px;
 }
 
 .muse-archetype-footer {
@@ -1247,52 +809,6 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-shortcut-backdrop, .mu
   color: var(--muse-text-secondary, var(--muted));
 }
 
-.muse-custom-form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.muse-custom-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.muse-custom-field span {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--muse-text, var(--text));
-}
-
-.muse-custom-field em {
-  font-style: normal;
-  color: #ef4444;
-}
-
-.muse-custom-field input,
-.muse-custom-field textarea {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 9px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface-muted, #f4f4f6);
-  color: var(--muse-text, var(--text));
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  resize: vertical;
-  transition: border-color 140ms ease, background 140ms ease;
-}
-
-.muse-custom-field input:focus,
-.muse-custom-field textarea:focus {
-  outline: none;
-  border-color: var(--muse-text, #18181b);
-  background: var(--muse-surface, #ffffff);
-}
-
 .muse-custom-form-footer {
   display: flex;
   align-items: center;
@@ -1346,19 +862,6 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-shortcut-backdrop, .mu
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-}
-
-/* =========================================================================
-   产品级交互减负样式（Modern Web Guidance：原生 dialog、灯箱、速切、触屏）
-   ========================================================================= */
-
-dialog:modal {
-  overscroll-behavior: contain;
-}
-
-dialog::backdrop {
-  overflow: hidden;
-  overscroll-behavior: contain;
 }
 
 /* 1. 顶栏 1 步角色速切胶囊与悬浮菜单 */
@@ -1870,44 +1373,7 @@ dialog::backdrop {
   width: 100%;
 }
 
-/* 6. 全屏拖拽文件浮层与回到底部未读提示点 */
-.muse-drop-overlay {
-  position: absolute;
-  inset: 12px;
-  z-index: 45;
-  display: grid;
-  place-items: center;
-  border-radius: 22px;
-  border: 2px dashed var(--ui-accent, var(--cyan));
-  background: color-mix(in srgb, var(--muse-surface, #ffffff) 86%, transparent);
-  backdrop-filter: blur(8px);
-  pointer-events: none;
-}
-
-.muse-drop-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 24px 32px;
-  border-radius: 18px;
-  background: var(--muse-surface, #ffffff);
-  border: 1px solid var(--muse-border, var(--line));
-  color: var(--muse-text, var(--text));
-  box-shadow: 0 18px 42px -12px rgba(15, 23, 42, 0.16);
-  text-align: center;
-}
-
-.muse-drop-card strong {
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.muse-drop-card span {
-  font-size: 12.5px;
-  color: var(--muse-text-secondary, var(--muted));
-}
-
+/* 6. 回到底部未读提示点（拖拽蒙层已合并至 muse-composer-chat.css） */
 .assistant-jump-latest-btn.has-unread {
   border-color: var(--ui-accent, var(--cyan));
 }
@@ -1931,4 +1397,3 @@ dialog::backdrop {
     animation: none;
   }
 }
-

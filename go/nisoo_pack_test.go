@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func nisooPackAdminRequest(t *testing.T, rt *AgentRuntime, method, path string, body any) *httptest.ResponseRecorder {
@@ -454,5 +455,40 @@ func TestNisooPackStablePreview(t *testing.T) {
 	}
 	if validate().Personas[0].Exists {
 		t.Fatal("undo failed")
+	}
+}
+
+func TestExportNisooPackNoDeadlockSingleConn(t *testing.T) {
+	rt := newCompleteManagementRuntime(t)
+
+	// Force a single SQLite connection on both writer and reader pools to catch any nested-rows deadlock.
+	rt.configStore.db.SetMaxOpenConns(1)
+	if rt.configStore.readDB != nil {
+		rt.configStore.readDB.SetMaxOpenConns(1)
+	}
+
+	type result struct {
+		pack nisooPackDocument
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		pack, err := rt.exportNisooPack([]string{"doubao"})
+		done <- result{pack: pack, err: err}
+	}()
+
+	select {
+	case res := <-done:
+		if res.err != nil {
+			t.Fatalf("exportNisooPack failed under MaxOpenConns(1): %v", res.err)
+		}
+		if len(res.pack.Personas) != 1 || res.pack.Personas[0].ID != "doubao" {
+			t.Fatalf("expected doubao exported, got %+v", res.pack.Personas)
+		}
+		if len(res.pack.AppearanceLibraries) == 0 {
+			t.Fatalf("expected appearance libraries exported cleanly under MaxOpenConns(1)")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("exportNisooPack deadlocked under MaxOpenConns(1)")
 	}
 }

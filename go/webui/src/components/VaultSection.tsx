@@ -1,5 +1,5 @@
 import { AlertTriangle, CalendarClock, KeyRound, Lock, Plus, ShieldCheck, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../lib/api';
 
 export type VaultItem = {
@@ -57,21 +57,28 @@ export function VaultSection({
   const [remindDays, setRemindDays] = useState(14);
   const [note, setNote] = useState('');
 
-  const loadVault = useCallback(async () => {
+  const onFeedbackRef = useRef(onFeedback);
+  onFeedbackRef.current = onFeedback;
+
+  const loadVault = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
-      const res = await apiRequest<{ items?: VaultItem[]; expiringSoon?: VaultItem[] }>('/api/v1/companion/vault');
+      const res = await apiRequest<{ items?: VaultItem[]; expiringSoon?: VaultItem[] }>('/api/v1/companion/vault', { signal });
+      if (signal?.aborted) return;
       setItems(Array.isArray(res.items) ? res.items : []);
       setExpiringSoon(Array.isArray(res.expiringSoon) ? res.expiringSoon : []);
     } catch (err) {
-      onFeedback?.(err instanceof Error ? err.message : '读取保险柜失败', true);
+      if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+      onFeedbackRef.current?.(err instanceof Error ? err.message : '读取保险柜失败', true);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }, [onFeedback]);
+  }, []);
 
   useEffect(() => {
-    void loadVault();
+    const ctrl = new AbortController();
+    void loadVault(ctrl.signal);
+    return () => ctrl.abort();
   }, [loadVault]);
 
   const handleSave = async () => {

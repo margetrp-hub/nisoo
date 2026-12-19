@@ -104,7 +104,7 @@ func TestInboundImageIsInlinedForVisionProvider(t *testing.T) {
 	}))
 	defer server.Close()
 
-	runtime := &AgentRuntime{client: server.Client()}
+	runtime := &AgentRuntime{client: server.Client(), webFetchAllowLoopbackForTest: true}
 	sourceURL := strings.Replace(server.URL, "127.0.0.1", "localhost", 1) + "/image.png"
 	content := runtime.multimodalUserContent(context.Background(), "看看这张图", []transportAttachment{{
 		Kind: "image", SourceURL: sourceURL,

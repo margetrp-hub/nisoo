@@ -46,25 +46,26 @@ export function RemindersDialog({
   const [dailyTime, setDailyTime] = useState('22:30');
   const [quietRespect, setQuietRespect] = useState(true);
 
-  const loadReminders = useCallback(async () => {
+  const loadReminders = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError('');
     try {
       const qs = personaId ? `?personaId=${encodeURIComponent(personaId)}` : '';
-      const res = await apiRequest<{ items?: CompanionReminderItem[] }>(`/api/v1/companion/reminders${qs}`);
-      setItems(Array.isArray(res.items) ? res.items : []);
+      const res = await apiRequest<{ items?: CompanionReminderItem[] }>(`/api/v1/companion/reminders${qs}`, { signal });
+      if (!signal?.aborted) setItems(Array.isArray(res.items) ? res.items : []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '读取提醒列表失败');
+      if (!signal?.aborted) setError(err instanceof Error ? err.message : '读取提醒列表失败');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [personaId]);
 
   useEffect(() => {
-    if (open) {
-      setNotice('');
-      void loadReminders();
-    }
+    if (!open) return;
+    const controller = new AbortController();
+    setNotice('');
+    void loadReminders(controller.signal);
+    return () => controller.abort();
   }, [open, loadReminders]);
 
   const createReminder = async () => {

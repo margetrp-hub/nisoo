@@ -278,9 +278,6 @@ func (a *AgentRuntime) generateVideo(ctx context.Context, run runRecord, prompt 
 	}
 	result, err := a.executeMediaQuality(ctx, run, mediaQualityRequest{MediaType: "video", Prompt: plan.UserPrompt,
 		Reference: plan.Reference, OperationID: plan.OperationID}, func(attemptCtx context.Context, attempt int, correction string) (toolResult, error) {
-		if err := a.validateVisualGeneration(attemptCtx, run, plan); err != nil {
-			return toolResult{}, err
-		}
 		attemptPlan := plan
 		if attempt > 0 {
 			var err error
@@ -288,9 +285,13 @@ func (a *AgentRuntime) generateVideo(ctx context.Context, run runRecord, prompt 
 			if err != nil {
 				return toolResult{}, err
 			}
-		}
-		if err := a.validateVisualGeneration(attemptCtx, run, attemptPlan); err != nil {
-			return toolResult{}, err
+			if err := a.validateVisualGeneration(attemptCtx, run, attemptPlan); err != nil {
+				return toolResult{}, err
+			}
+		} else {
+			if err := a.validateVisualGeneration(attemptCtx, run, plan); err != nil {
+				return toolResult{}, err
+			}
 		}
 		compiled, err := compileVisualGenerationPrompt(attemptPlan, correction)
 		if err != nil {
@@ -531,6 +532,7 @@ func (a *AgentRuntime) generateVideoAttempt(ctx context.Context, run runRecord, 
 		if next.ID == "" {
 			next.ID = task.ID
 		}
+		changed := next != task
 		if next.Status != task.Status {
 			_ = a.recordRunStage(run.ID, "media_poll", time.Now(), map[string]any{
 				"kind": "video", "taskId": next.ID, "status": next.Status,
@@ -538,8 +540,10 @@ func (a *AgentRuntime) generateVideoAttempt(ctx context.Context, run runRecord, 
 		}
 		task = next
 		receipt.Task = task
-		if err = a.saveMediaReceipt(videoContext, receiptID, "running", receipt); err != nil {
-			return toolResult{}, err
+		if changed {
+			if err = a.saveMediaReceipt(videoContext, receiptID, "running", receipt); err != nil {
+				return toolResult{}, err
+			}
 		}
 	}
 	if task.Status == "failed" {
@@ -812,7 +816,12 @@ func (a *AgentRuntime) videoJSON(
 }
 
 func (a *AgentRuntime) doVideoRequest(request *http.Request) (*http.Response, error) {
-	client := *a.client
+	var client http.Client
+	if a != nil && a.client != nil {
+		client = *a.client
+	} else {
+		client = http.Client{Timeout: 30 * time.Second}
+	}
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
@@ -1019,6 +1028,9 @@ func resolveVideoAssetURL(providerBase string, raw string) (*url.URL, error) {
 	if resolved.Host == "" || resolved.User != nil || (resolved.Scheme != "https" && !privateHTTP) {
 		return nil, errors.New("video asset URL must use HTTPS or the configured private provider origin")
 	}
+	if resolved.Scheme == "https" && mgmtPrivateHost(resolved.Hostname()) && !sameOrigin(base, resolved) {
+		return nil, errors.New("video asset URL cannot target a different private host")
+	}
 	return resolved, nil
 }
 
@@ -1031,8 +1043,9 @@ func (a *AgentRuntime) resolveVideoCredentialForRoute(ctx context.Context, targe
 	if err == nil {
 		if candidates, cErr := a.mediaProviderCandidates(ctx, policy.MediaConnectionIDs, "video_generation"); cErr == nil {
 			for _, candidate := range candidates {
-				if base, bErr := secureServiceBase(candidate.Connection.APIBase); bErr == nil && base == targetBase {
-					if candidate.Model == targetModel || targetModel == "" {
+				if base, bErr := secureServiceBase(candidate.Connection.APIBase); bErr == nil {
+					base = normalizeProviderAPIBase(candidate.Connection.Protocol, base)
+					if base == targetBase && (candidate.Model == targetModel || targetModel == "") {
 						if cred := a.resolveCredential(candidate.Connection.CredentialRef, ""); cred != "" {
 							return cred
 						}
@@ -1159,6 +1172,14 @@ func (a *AgentRuntime) executeDurableVideoPoll(ctx context.Context, job durableJ
 	}
 	encoded, _ := json.Marshal(map[string]any{"ok": true, "result": "video_generated"})
 	tRes := toolResult{Content: string(encoded), Attachments: []agentAttachment{attachment}}
+	if sourceRunID != "" && a != nil && a.db != nil {
+		if artID, idErr := randomID("art"); idErr == nil {
+			_, _ = a.db.ExecContext(ctx, `
+				INSERT OR IGNORE INTO agent_task_artifacts (id, run_id, step_id, kind, name, local_path, mime_type, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			`, artID, sourceRunID, receiptID, attachment.Kind, attachment.Name, attachment.LocalPath, attachment.MimeType, time.Now().UTC().Format(time.RFC3339Nano))
+		}
+	}
 	if receiptID != "" {
 		_ = a.saveMediaReceipt(ctx, receiptID, "succeeded", videoGenerationReceipt{
 			RequestID: requestID, Phase: "completed", Base: base, Model: model, Task: task, Result: &tRes,

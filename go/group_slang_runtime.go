@@ -3,7 +3,6 @@
 package main
 
 import (
-	"database/sql"
 	"errors"
 	"net/http"
 	"regexp"
@@ -52,7 +51,7 @@ func (s *coreConfigStore) listGroupSlang(groupRef string, limit int) ([]groupSla
 	}
 	query += ` ORDER BY hit_count DESC, updated_at DESC LIMIT ?`
 	args = append(args, limit)
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.readOrPrimaryDB().Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -99,47 +98,54 @@ func (s *coreConfigStore) upsertGroupSlang(input groupSlangEntry) (groupSlangEnt
 		hitCount = 1
 	}
 
-	var existingID string
-	var existingCreated string
-	var existingHits int
-	err := s.db.QueryRow(`
-		SELECT id, created_at, hit_count FROM group_slang_lexicon
-		WHERE group_ref = ? AND term = ?
-	`, groupRef, term).Scan(&existingID, &existingCreated, &existingHits)
-	if err == nil && existingID != "" {
-		id = existingID
-		if hitCount <= 1 {
-			hitCount = existingHits + 1
-		}
-	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return groupSlangEntry{}, err
-	}
-	if id == "" {
-		gen, genErr := randomID("slang")
-		if genErr != nil {
-			return groupSlangEntry{}, genErr
-		}
-		id = gen
-	}
-	createdAt := firstNonEmpty(existingCreated, strings.TrimSpace(input.CreatedAt), now)
-
-	_, err = s.db.Exec(`
-		INSERT INTO group_slang_lexicon (id, group_ref, term, meaning, example, hit_count, status, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-			group_ref = excluded.group_ref,
-			term = excluded.term,
-			meaning = excluded.meaning,
-			example = excluded.example,
-			hit_count = excluded.hit_count,
-			status = excluded.status,
-			updated_at = excluded.updated_at
-	`, id, groupRef, term, meaning, example, hitCount, status, createdAt, now)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return groupSlangEntry{}, err
 	}
+	defer tx.Rollback()
+
+	createdAt := firstNonEmpty(strings.TrimSpace(input.CreatedAt), now)
+	updatedExistingByID := false
+	if id != "" {
+		res, updateErr := tx.Exec(`
+			UPDATE group_slang_lexicon
+			SET group_ref = ?, term = ?, meaning = ?, example = ?, hit_count = ?, status = ?, updated_at = ?
+			WHERE id = ?
+		`, groupRef, term, meaning, example, hitCount, status, now, id)
+		if updateErr == nil {
+			if affected, _ := res.RowsAffected(); affected > 0 {
+				updatedExistingByID = true
+				_ = tx.QueryRow(`SELECT created_at FROM group_slang_lexicon WHERE id = ?`, id).Scan(&createdAt)
+			}
+		}
+	}
+	if !updatedExistingByID {
+		if id == "" {
+			gen, genErr := randomID("slang")
+			if genErr != nil {
+				return groupSlangEntry{}, genErr
+			}
+			id = gen
+		}
+		if err = tx.QueryRow(`
+			INSERT INTO group_slang_lexicon (id, group_ref, term, meaning, example, hit_count, status, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(group_ref, term) DO UPDATE SET
+				meaning = excluded.meaning,
+				example = excluded.example,
+				hit_count = CASE
+					WHEN excluded.hit_count <= 1 THEN group_slang_lexicon.hit_count + 1
+					ELSE excluded.hit_count
+				END,
+				status = excluded.status,
+				updated_at = excluded.updated_at
+			RETURNING id, hit_count, created_at
+		`, id, groupRef, term, meaning, example, hitCount, status, createdAt, now).Scan(&id, &hitCount, &createdAt); err != nil {
+			return groupSlangEntry{}, err
+		}
+	}
 	// Enforce hard per-group cap (60) by evicting lowest-hit / oldest entries.
-	_, _ = s.db.Exec(`
+	if _, err = tx.Exec(`
 		DELETE FROM group_slang_lexicon
 		WHERE group_ref = ? AND id NOT IN (
 			SELECT id FROM group_slang_lexicon
@@ -147,7 +153,12 @@ func (s *coreConfigStore) upsertGroupSlang(input groupSlangEntry) (groupSlangEnt
 			ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC, hit_count DESC, updated_at DESC
 			LIMIT ?
 		)
-	`, groupRef, groupRef, maxGroupSlangPerGroup)
+	`, groupRef, groupRef, maxGroupSlangPerGroup); err != nil {
+		return groupSlangEntry{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return groupSlangEntry{}, err
+	}
 
 	return groupSlangEntry{
 		ID: id, GroupRef: groupRef, Term: term, Meaning: meaning, Example: example,
@@ -158,6 +169,9 @@ func (s *coreConfigStore) upsertGroupSlang(input groupSlangEntry) (groupSlangEnt
 func (s *coreConfigStore) deleteGroupSlang(id string) error {
 	if s == nil || s.db == nil {
 		return errors.New("configuration store is unavailable")
+	}
+	if err := ensureCompanionSchema(s.db); err != nil {
+		return err
 	}
 	res, err := s.db.Exec(`DELETE FROM group_slang_lexicon WHERE id = ?`, strings.TrimSpace(id))
 	if err != nil {
@@ -214,6 +228,7 @@ func (s *coreConfigStore) compileGroupSlangPromptSection(groupRef, message strin
 	}
 	lowerMsg := strings.ToLower(strings.TrimSpace(message))
 	var matched []groupSlangEntry
+	var matchedIDs []string
 	var popular []groupSlangEntry
 	for _, entry := range entries {
 		if entry.Status != "active" {
@@ -221,10 +236,23 @@ func (s *coreConfigStore) compileGroupSlangPromptSection(groupRef, message strin
 		}
 		if lowerMsg != "" && strings.Contains(lowerMsg, strings.ToLower(entry.Term)) {
 			matched = append(matched, entry)
-			_, _ = s.db.Exec(`UPDATE group_slang_lexicon SET hit_count = hit_count + 1, updated_at = ? WHERE id = ?`, companionNowISO(), entry.ID)
+			matchedIDs = append(matchedIDs, entry.ID)
 		} else if entry.HitCount >= 2 {
 			popular = append(popular, entry)
 		}
+	}
+	if len(matchedIDs) > 0 {
+		placeholders := strings.Repeat("?,", len(matchedIDs))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, 0, len(matchedIDs)+1)
+		args = append(args, companionNowISO())
+		for _, id := range matchedIDs {
+			args = append(args, id)
+		}
+		_, _ = s.db.Exec(
+			`UPDATE group_slang_lexicon SET hit_count = hit_count + 1, updated_at = ? WHERE id IN (`+placeholders+`)`,
+			args...,
+		)
 	}
 	chosen := append(matched, popular...)
 	if len(chosen) == 0 {

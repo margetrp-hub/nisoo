@@ -9,7 +9,7 @@ esac
 
 root=${ERDAI_INSTALL_ROOT:-/opt/erdai-agent}
 env_file=$root/.env
-admin_token=$(sed -n 's/^ERDAI_ADMIN_TOKEN=//p' "$env_file" | tail -n 1)
+admin_token=$(sed -n 's/^ERDAI_ADMIN_TOKEN=//p' "$env_file" | tail -n 1 | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")
 test "${#admin_token}" -ge 32
 
 output=$(mktemp /tmp/erdai-channel-mode.XXXXXX)

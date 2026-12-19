@@ -208,10 +208,7 @@ func resolveGeminiTTSEndpoint(rawBase, model string) (string, error) {
 	return base + "/models/" + url.PathEscape(m) + ":generateContent", nil
 }
 
-func wrapPCM16MonoAsWAV(pcm []byte, sampleRate int) ([]byte, error) {
-	if len(pcm) == 0 {
-		return nil, errors.New("pcm audio payload is empty")
-	}
+func writeWAVHeaderInPlace(dst []byte, dataSize, sampleRate int) {
 	if sampleRate <= 0 {
 		sampleRate = 24000
 	}
@@ -221,26 +218,31 @@ func wrapPCM16MonoAsWAV(pcm []byte, sampleRate int) ([]byte, error) {
 	)
 	byteRate := sampleRate * numChannels * bitsPerSample / 8
 	blockAlign := numChannels * bitsPerSample / 8
-	dataSize := len(pcm)
 	riffSize := 36 + dataSize
 
-	var buf bytes.Buffer
-	buf.Grow(44 + dataSize)
-	buf.WriteString("RIFF")
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(riffSize))
-	buf.WriteString("WAVE")
-	buf.WriteString("fmt ")
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(16))
-	_ = binary.Write(&buf, binary.LittleEndian, uint16(1))
-	_ = binary.Write(&buf, binary.LittleEndian, uint16(numChannels))
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(sampleRate))
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(byteRate))
-	_ = binary.Write(&buf, binary.LittleEndian, uint16(blockAlign))
-	_ = binary.Write(&buf, binary.LittleEndian, uint16(bitsPerSample))
-	buf.WriteString("data")
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(dataSize))
-	buf.Write(pcm)
-	return buf.Bytes(), nil
+	copy(dst[0:4], "RIFF")
+	binary.LittleEndian.PutUint32(dst[4:8], uint32(riffSize))
+	copy(dst[8:12], "WAVE")
+	copy(dst[12:16], "fmt ")
+	binary.LittleEndian.PutUint32(dst[16:20], 16)
+	binary.LittleEndian.PutUint16(dst[20:22], 1)
+	binary.LittleEndian.PutUint16(dst[22:24], numChannels)
+	binary.LittleEndian.PutUint32(dst[24:28], uint32(sampleRate))
+	binary.LittleEndian.PutUint32(dst[28:32], uint32(byteRate))
+	binary.LittleEndian.PutUint16(dst[32:34], uint16(blockAlign))
+	binary.LittleEndian.PutUint16(dst[34:36], bitsPerSample)
+	copy(dst[36:40], "data")
+	binary.LittleEndian.PutUint32(dst[40:44], uint32(dataSize))
+}
+
+func wrapPCM16MonoAsWAV(pcm []byte, sampleRate int) ([]byte, error) {
+	if len(pcm) == 0 {
+		return nil, errors.New("pcm audio payload is empty")
+	}
+	out := make([]byte, 44+len(pcm))
+	writeWAVHeaderInPlace(out, len(pcm), sampleRate)
+	copy(out[44:], pcm)
+	return out, nil
 }
 
 func parseSampleRateFromMime(mimeType string) int {
@@ -332,12 +334,10 @@ func SynthesizeGemini(ctx context.Context, client *http.Client, cfg GeminiTTSCon
 	}
 	defer resp.Body.Close()
 
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, MaxTTSBytes*2))
-	if err != nil {
-		return nil, "", err
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, "", fmt.Errorf("gemini tts returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+		errBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return nil, "", fmt.Errorf("gemini tts returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(errBytes)))
 	}
 
 	var parsed struct {
@@ -352,34 +352,50 @@ func SynthesizeGemini(ctx context.Context, client *http.Client, cfg GeminiTTSCon
 			} `json:"content"`
 		} `json:"candidates"`
 	}
-	if err := json.Unmarshal(respBytes, &parsed); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, MaxTTSBytes*2)).Decode(&parsed); err != nil {
 		return nil, "", fmt.Errorf("decode gemini tts response: %w", err)
 	}
 
 	for _, cand := range parsed.Candidates {
 		for _, part := range cand.Content.Parts {
-			if part.InlineData == nil || strings.TrimSpace(part.InlineData.Data) == "" {
+			if part.InlineData == nil {
 				continue
 			}
-			decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(part.InlineData.Data))
-			if err != nil {
-				return nil, "", fmt.Errorf("decode gemini inline audio: %w", err)
+			b64 := strings.TrimSpace(part.InlineData.Data)
+			if b64 == "" {
+				continue
 			}
-			if len(decoded) == 0 || len(decoded) > MaxTTSBytes {
+			maxDecoded := base64.StdEncoding.DecodedLen(len(b64))
+			if maxDecoded > MaxTTSBytes+4 {
 				return nil, "", errors.New("gemini tts returned invalid audio size")
 			}
 			mimeLower := strings.ToLower(strings.TrimSpace(part.InlineData.MimeType))
-			if mimeLower == "" || strings.Contains(mimeLower, "pcm") || strings.Contains(mimeLower, "l16") {
-				wavBytes, wErr := wrapPCM16MonoAsWAV(decoded, parseSampleRateFromMime(part.InlineData.MimeType))
-				if wErr != nil {
-					return nil, "", wErr
+			isPCM := mimeLower == "" || strings.Contains(mimeLower, "pcm") || strings.Contains(mimeLower, "l16")
+			if isPCM {
+				// Decode directly into out[44:] and stamp the 44-byte WAV header in place.
+				out := make([]byte, 44+maxDecoded)
+				n, err := base64.StdEncoding.Decode(out[44:], []byte(b64))
+				if err != nil {
+					return nil, "", fmt.Errorf("decode gemini inline audio: %w", err)
 				}
-				return wavBytes, "audio/wav", nil
+				if n == 0 || n > MaxTTSBytes {
+					return nil, "", errors.New("gemini tts returned invalid audio size")
+				}
+				writeWAVHeaderInPlace(out[:44], n, parseSampleRateFromMime(part.InlineData.MimeType))
+				return out[:44+n], "audio/wav", nil
+			}
+			decoded := make([]byte, maxDecoded)
+			n, err := base64.StdEncoding.Decode(decoded, []byte(b64))
+			if err != nil {
+				return nil, "", fmt.Errorf("decode gemini inline audio: %w", err)
+			}
+			if n == 0 || n > MaxTTSBytes {
+				return nil, "", errors.New("gemini tts returned invalid audio size")
 			}
 			if semi := strings.IndexByte(mimeLower, ';'); semi >= 0 {
 				mimeLower = strings.TrimSpace(mimeLower[:semi])
 			}
-			return decoded, mimeLower, nil
+			return decoded[:n], mimeLower, nil
 		}
 	}
 	return nil, "", errors.New("gemini tts response contained no audio data")

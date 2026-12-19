@@ -36,7 +36,8 @@ type providerConnectionPayload struct {
 }
 
 func (s *coreConfigStore) listProviderConnections() ([]providerConnectionView, error) {
-	rows, err := s.db.Query(`SELECT id, provider, protocol, api_base, credential_ref, pricing_url,
+	rdb := s.readOrPrimaryDB()
+	rows, err := rdb.Query(`SELECT id, provider, protocol, api_base, credential_ref, pricing_url,
 		timeout_seconds, enabled, created_at, updated_at FROM provider_connections ORDER BY provider`)
 	if err != nil {
 		return nil, err
@@ -60,12 +61,16 @@ func (s *coreConfigStore) listProviderConnections() ([]providerConnectionView, e
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	usageByConn, err := providerUsageByConnectionMap(s.db, rdb)
+	if err != nil {
+		return nil, err
+	}
 	for index := range values {
-		usage, err := providerUsageForConnection(s.db, values[index].ID)
-		if err != nil {
-			return nil, err
+		if usage, ok := usageByConn[values[index].ID]; ok {
+			values[index].Usage = usage
+		} else {
+			values[index].Usage = providerUsageSummary{Source: "runtime_observed"}
 		}
-		values[index].Usage = usage
 	}
 	return values, nil
 }

@@ -40,21 +40,23 @@ export function ReplyStyleDraftPanel({
   const [samplesText, setSamplesText] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const loadPresets = async () => {
+  const loadPresets = async (signal?: AbortSignal) => {
     setLoading(true);
     setError('');
     try {
-      const res = await apiRequest<{ presets?: ReplyStyleItem[] }>('/api/v1/runtime/style-presets');
-      setPresets(Array.isArray(res.presets) ? res.presets : []);
+      const res = await apiRequest<{ presets?: ReplyStyleItem[] }>('/api/v1/runtime/style-presets', { signal });
+      if (!signal?.aborted) setPresets(Array.isArray(res.presets) ? res.presets : []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '读取说话风格列表失败');
+      if (!signal?.aborted) setError(err instanceof Error ? err.message : '读取说话风格列表失败');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    void loadPresets();
+    const controller = new AbortController();
+    void loadPresets(controller.signal);
+    return () => controller.abort();
   }, []);
 
   const handleApply = async (id: string) => {

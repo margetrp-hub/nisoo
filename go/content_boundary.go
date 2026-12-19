@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"unicode"
 )
 
@@ -45,7 +46,24 @@ type contentBoundaryPolicy struct {
 	NSFQLockQQGroup           bool     `json:"nsfwLockQQGroup"`
 	NSFWAllowedGroups         []string `json:"nsfwAllowedGroups"`
 	EffectiveNSFWLevel        string   `json:"-"`
+
+	// Pre-normalized trigger/exception slices populated once during decode.
+	normSexualTriggers            []string
+	normViolenceTriggers          []string
+	normAbuseTriggers             []string
+	normProvocationTriggers       []string
+	normSexualContextExceptions   []string
+	normViolenceContextExceptions []string
+	normAbuseContextExceptions    []string
+	normalizedReady               bool
 }
+
+type cachedBoundaryPolicy struct {
+	raw    string
+	policy contentBoundaryPolicy
+}
+
+var contentBoundaryDecodeCache atomic.Pointer[cachedBoundaryPolicy]
 
 type contentBoundaryDecision struct {
 	Category string
@@ -53,19 +71,43 @@ type contentBoundaryDecision struct {
 	Replies  []string
 }
 
-func decodeContentBoundaryPolicy(raw []byte) (contentBoundaryPolicy, error) {
-	var policy contentBoundaryPolicy
-	if err := json.Unmarshal(raw, &policy); err != nil {
-		return policy, err
+func preNormalizeBoundaryList(values []string) []string {
+	if len(values) == 0 {
+		return nil
 	}
-	var rawFields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &rawFields); err == nil {
-		if _, ok := rawFields["nsfwLockQQGroup"]; !ok {
-			policy.NSFQLockQQGroup = true
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if norm := normalizeBoundaryText(v); norm != "" {
+			out = append(out, norm)
 		}
-		if _, ok := rawFields["nsfwEnabled"]; !ok && rawFields["nsfwGroupLevel"] == nil && rawFields["nsfwPrivateLevel"] == nil {
-			policy.NSFWEnabled = false
-		}
+	}
+	return out
+}
+
+func decodeContentBoundaryPolicy(raw []byte) (contentBoundaryPolicy, error) {
+	if cached := contentBoundaryDecodeCache.Load(); cached != nil && len(cached.raw) == len(raw) && cached.raw == string(raw) {
+		return cached.policy, nil
+	}
+	// Single-pass JSON decode using pointer overrides for default-true / omitted bools.
+	type contentBoundaryWire struct {
+		contentBoundaryPolicy
+		NSFQLockQQGroupPtr *bool `json:"nsfwLockQQGroup"`
+		NSFWEnabledPtr     *bool `json:"nsfwEnabled"`
+	}
+	var wire contentBoundaryWire
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return contentBoundaryPolicy{}, err
+	}
+	policy := wire.contentBoundaryPolicy
+	if wire.NSFQLockQQGroupPtr == nil {
+		policy.NSFQLockQQGroup = true
+	} else {
+		policy.NSFQLockQQGroup = *wire.NSFQLockQQGroupPtr
+	}
+	if wire.NSFWEnabledPtr != nil {
+		policy.NSFWEnabled = *wire.NSFWEnabledPtr
+	} else if policy.NSFWGroupLevel == "" && policy.NSFWPrivateLevel == "" {
+		policy.NSFWEnabled = false
 	}
 	if !validContentBoundaryAction(policy.SexualAction) ||
 		!validContentBoundaryAction(policy.ViolenceAction) ||
@@ -87,6 +129,15 @@ func decodeContentBoundaryPolicy(raw []byte) (contentBoundaryPolicy, error) {
 	} else {
 		policy.NSFWPrivateLevel = normalizeNSFWLevel(policy.NSFWPrivateLevel, nsfwLevelFashion)
 	}
+	policy.normSexualTriggers = preNormalizeBoundaryList(policy.SexualTriggers)
+	policy.normViolenceTriggers = preNormalizeBoundaryList(policy.ViolenceTriggers)
+	policy.normAbuseTriggers = preNormalizeBoundaryList(policy.AbuseTriggers)
+	policy.normProvocationTriggers = preNormalizeBoundaryList(policy.ProvocationTriggers)
+	policy.normSexualContextExceptions = preNormalizeBoundaryList(policy.SexualContextExceptions)
+	policy.normViolenceContextExceptions = preNormalizeBoundaryList(policy.ViolenceContextExceptions)
+	policy.normAbuseContextExceptions = preNormalizeBoundaryList(policy.AbuseContextExceptions)
+	policy.normalizedReady = true
+	contentBoundaryDecodeCache.Store(&cachedBoundaryPolicy{raw: string(raw), policy: policy})
 	return policy, nil
 }
 
@@ -171,26 +222,56 @@ var (
 		"情趣", "内衣", "蕾丝内衣", "lingerie", "透明薄纱", "透视装",
 		"seethrough", "比基尼", "bikini", "极度性感", "挑逗", "魅惑", "擦边",
 	}
+
+	normNsfwStrictTextTriggers        []string
+	normNsfwHardVisualTriggers        []string
+	normNsfwLowAngleViewTriggers      []string
+	normNsfwSkirtOrCrouchTriggers     []string
+	normNsfwMinorVisualWords          []string
+	normNsfwMinorRiskyWords           []string
+	normNsfwStrictVisualWords         []string
+	normNsfwFashionBlockedVisualWords []string
 )
+
+func init() {
+	normNsfwStrictTextTriggers = preNormalizeBoundaryList(nsfwStrictTextTriggers)
+	normNsfwHardVisualTriggers = preNormalizeBoundaryList(nsfwHardVisualTriggers)
+	normNsfwLowAngleViewTriggers = preNormalizeBoundaryList(nsfwLowAngleViewTriggers)
+	normNsfwSkirtOrCrouchTriggers = preNormalizeBoundaryList(nsfwSkirtOrCrouchTriggers)
+	normNsfwMinorVisualWords = preNormalizeBoundaryList(nsfwMinorVisualWords)
+	normNsfwMinorRiskyWords = preNormalizeBoundaryList(nsfwMinorRiskyWords)
+	normNsfwStrictVisualWords = preNormalizeBoundaryList(nsfwStrictVisualWords)
+	normNsfwFashionBlockedVisualWords = preNormalizeBoundaryList(nsfwFashionBlockedVisualWords)
+}
 
 func evaluateNSFWText(policy contentBoundaryPolicy, level, message string) (string, bool) {
 	normalized := normalizeBoundaryText(message)
-	if normalized == "" || boundaryContainsAny(normalized, policy.SexualContextExceptions) {
+	if normalized == "" {
 		return "", false
 	}
-	if normalizeNSFWLevel(level, nsfwLevelStrict) == nsfwLevelStrict && boundaryContainsAny(normalized, nsfwStrictTextTriggers) {
+	if policy.normalizedReady {
+		if boundaryContainsAnyNormalized(normalized, policy.normSexualContextExceptions) {
+			return "", false
+		}
+	} else if boundaryContainsAny(normalized, policy.SexualContextExceptions) {
+		return "", false
+	}
+	if normalizeNSFWLevel(level, nsfwLevelStrict) == nsfwLevelStrict && boundaryContainsAnyNormalized(normalized, normNsfwStrictTextTriggers) {
 		return "这方面聊得太擦边了，咱们换个正常点的日常话题吧。", true
 	}
 	return "", false
 }
 
-func isUpskirtOrLowAngleRiskPrompt(prompt string) bool {
-	normalized := normalizeBoundaryText(prompt)
+func isUpskirtOrLowAngleRiskNormalized(normalized string) bool {
 	if normalized == "" {
 		return false
 	}
-	return boundaryContainsAny(normalized, nsfwLowAngleViewTriggers) &&
-		boundaryContainsAny(normalized, nsfwSkirtOrCrouchTriggers)
+	return boundaryContainsAnyNormalized(normalized, normNsfwLowAngleViewTriggers) &&
+		boundaryContainsAnyNormalized(normalized, normNsfwSkirtOrCrouchTriggers)
+}
+
+func isUpskirtOrLowAngleRiskPrompt(prompt string) bool {
+	return isUpskirtOrLowAngleRiskNormalized(normalizeBoundaryText(prompt))
 }
 
 func evaluateNSFWVisualPrompt(policy contentBoundaryPolicy, level, prompt string) (string, bool) {
@@ -198,23 +279,23 @@ func evaluateNSFWVisualPrompt(policy contentBoundaryPolicy, level, prompt string
 	if normalized == "" {
 		return "", false
 	}
-	if isUpskirtOrLowAngleRiskPrompt(prompt) {
+	if isUpskirtOrLowAngleRiskNormalized(normalized) {
 		return "这种低角度俯仰或裙装蹲姿擦边构图不能拍，换个自然正常的日常街拍视角吧。", true
 	}
-	if boundaryContainsAny(normalized, nsfwMinorVisualWords) &&
-		(boundaryContainsAny(normalized, nsfwMinorRiskyWords) || boundaryContainsAny(normalized, nsfwHardVisualTriggers)) {
+	if boundaryContainsAnyNormalized(normalized, normNsfwMinorVisualWords) &&
+		(boundaryContainsAnyNormalized(normalized, normNsfwMinorRiskyWords) || boundaryContainsAnyNormalized(normalized, normNsfwHardVisualTriggers)) {
 		return "涉及未成年或违规敏感画面不能生成，请换一个健康的日常主题。", true
 	}
-	if boundaryContainsAny(normalized, nsfwHardVisualTriggers) {
+	if boundaryContainsAnyNormalized(normalized, normNsfwHardVisualTriggers) {
 		return "画面要求过于露骨，换个自然好看的日常或写真构图吧。", true
 	}
 	switch normalizeNSFWLevel(level, nsfwLevelStrict) {
 	case nsfwLevelStrict:
-		if boundaryContainsAny(normalized, nsfwStrictVisualWords) {
+		if boundaryContainsAnyNormalized(normalized, normNsfwStrictVisualWords) {
 			return "当前处于严格纯净模式，不能拍这类偏性感或清凉穿搭，换成全年龄日常服装再来拍吧。", true
 		}
 	case nsfwLevelFashion:
-		if boundaryContainsAny(normalized, nsfwFashionBlockedVisualWords) {
+		if boundaryContainsAnyNormalized(normalized, normNsfwFashionBlockedVisualWords) {
 			return "当前处于日常轻时尚模式，不支持内衣、透视或挑逗风格，换成自然街拍或优雅日常穿搭吧。", true
 		}
 	case nsfwLevelRelaxed:
@@ -400,13 +481,27 @@ func validContentBoundaryAction(action string) bool {
 }
 
 func normalizeBoundaryText(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return ""
+	}
 	var builder strings.Builder
-	for _, current := range strings.ToLower(strings.TrimSpace(value)) {
+	builder.Grow(len(trimmed))
+	for _, current := range trimmed {
 		if unicode.IsLetter(current) || unicode.IsNumber(current) {
-			builder.WriteRune(current)
+			builder.WriteRune(unicode.ToLower(current))
 		}
 	}
 	return builder.String()
+}
+
+func boundaryContainsAnyNormalized(message string, normalizedValues []string) bool {
+	for _, value := range normalizedValues {
+		if value != "" && strings.Contains(message, value) {
+			return true
+		}
+	}
+	return false
 }
 
 func boundaryContainsAny(message string, values []string) bool {
@@ -429,24 +524,39 @@ func evaluateContentBoundary(policy contentBoundaryPolicy, message string) (cont
 	if !policy.Enabled {
 		return contentBoundaryDecision{}, false
 	}
-	checks := []struct {
-		category   string
-		action     string
-		triggers   []string
-		exceptions []string
-		replies    []string
-	}{
-		{"sexual", policy.SexualAction, policy.SexualTriggers, policy.SexualContextExceptions, policy.SexualReplies},
-		{"violence", policy.ViolenceAction, policy.ViolenceTriggers, policy.ViolenceContextExceptions, policy.ViolenceReplies},
-		{"abuse", policy.AbuseAction, policy.AbuseTriggers, policy.AbuseContextExceptions, policy.AbuseReplies},
-		{"provocation", policy.ProvocationAction, policy.ProvocationTriggers, nil, policy.ProvocationReplies},
+	normalized := normalizeBoundaryText(message)
+	if normalized == "" {
+		return contentBoundaryDecision{}, false
 	}
-	for _, check := range checks {
-		if contentBoundaryMatch(message, check.triggers, check.exceptions) {
-			return contentBoundaryDecision{
-				Category: check.category, Action: check.action, Replies: check.replies,
-			}, true
+	if policy.normalizedReady {
+		if boundaryContainsAnyNormalized(normalized, policy.normSexualTriggers) &&
+			!boundaryContainsAnyNormalized(normalized, policy.normSexualContextExceptions) {
+			return contentBoundaryDecision{Category: "sexual", Action: policy.SexualAction, Replies: policy.SexualReplies}, true
 		}
+		if boundaryContainsAnyNormalized(normalized, policy.normViolenceTriggers) &&
+			!boundaryContainsAnyNormalized(normalized, policy.normViolenceContextExceptions) {
+			return contentBoundaryDecision{Category: "violence", Action: policy.ViolenceAction, Replies: policy.ViolenceReplies}, true
+		}
+		if boundaryContainsAnyNormalized(normalized, policy.normAbuseTriggers) &&
+			!boundaryContainsAnyNormalized(normalized, policy.normAbuseContextExceptions) {
+			return contentBoundaryDecision{Category: "abuse", Action: policy.AbuseAction, Replies: policy.AbuseReplies}, true
+		}
+		if boundaryContainsAnyNormalized(normalized, policy.normProvocationTriggers) {
+			return contentBoundaryDecision{Category: "provocation", Action: policy.ProvocationAction, Replies: policy.ProvocationReplies}, true
+		}
+		return contentBoundaryDecision{}, false
+	}
+	if boundaryContainsAny(normalized, policy.SexualTriggers) && !boundaryContainsAny(normalized, policy.SexualContextExceptions) {
+		return contentBoundaryDecision{Category: "sexual", Action: policy.SexualAction, Replies: policy.SexualReplies}, true
+	}
+	if boundaryContainsAny(normalized, policy.ViolenceTriggers) && !boundaryContainsAny(normalized, policy.ViolenceContextExceptions) {
+		return contentBoundaryDecision{Category: "violence", Action: policy.ViolenceAction, Replies: policy.ViolenceReplies}, true
+	}
+	if boundaryContainsAny(normalized, policy.AbuseTriggers) && !boundaryContainsAny(normalized, policy.AbuseContextExceptions) {
+		return contentBoundaryDecision{Category: "abuse", Action: policy.AbuseAction, Replies: policy.AbuseReplies}, true
+	}
+	if boundaryContainsAny(normalized, policy.ProvocationTriggers) {
+		return contentBoundaryDecision{Category: "provocation", Action: policy.ProvocationAction, Replies: policy.ProvocationReplies}, true
 	}
 	return contentBoundaryDecision{}, false
 }

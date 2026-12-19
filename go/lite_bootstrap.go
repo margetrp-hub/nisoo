@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"erdai-agent-core/internal/desktop"
+	"erdai-agent-core/internal/netguard"
 )
 
 type liteBootstrapSummary struct {
@@ -580,9 +581,8 @@ func (a *AgentRuntime) handleQuickSetupTestAPI(w http.ResponseWriter, r *http.Re
 	if apiBase == "" {
 		apiBase = spec.DefaultBase
 	}
-	parsedURL, pErr := url.Parse(apiBase)
-	if pErr != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
-		return coreInvalid("apiBase must be a valid http(s) URL")
+	if _, pErr := netguard.ValidateQuickSetupBaseURL(r.Context(), apiBase); pErr != nil {
+		return coreInvalid("apiBase must be a valid http(s) URL (metadata/link-local addresses are blocked)")
 	}
 	apiKey := strings.TrimSpace(payload.APIKey)
 	if apiKey == "" {
@@ -652,23 +652,20 @@ func applyQuickStartupModelIfPresent(runtime *AgentRuntime) {
 	if runtime == nil || runtime.configStore == nil {
 		return
 	}
-	var configuredEnabled int
-	if err := runtime.configStore.db.QueryRow(`SELECT count(*) FROM provider_connections WHERE enabled = 1`).Scan(&configuredEnabled); err == nil {
-		// Check if any enabled connection already has an active credential env value
-		rows, qErr := runtime.configStore.db.Query(`SELECT credential_ref FROM provider_connections WHERE enabled = 1 AND trim(credential_ref) <> ''`)
-		if qErr == nil {
-			hasReadyConn := false
-			for rows.Next() {
-				var ref string
-				if rows.Scan(&ref) == nil && strings.TrimSpace(os.Getenv(strings.TrimSpace(ref))) != "" {
-					hasReadyConn = true
-					break
-				}
+	// Check if any enabled connection already has an active credential env value.
+	rows, qErr := runtime.configStore.readOrPrimaryDB().Query(`SELECT credential_ref FROM provider_connections WHERE enabled = 1 AND trim(credential_ref) <> ''`)
+	if qErr == nil {
+		hasReadyConn := false
+		for rows.Next() {
+			var ref string
+			if rows.Scan(&ref) == nil && strings.TrimSpace(os.Getenv(strings.TrimSpace(ref))) != "" {
+				hasReadyConn = true
+				break
 			}
-			_ = rows.Close()
-			if hasReadyConn {
-				return
-			}
+		}
+		_ = rows.Close()
+		if hasReadyConn {
+			return
 		}
 	}
 

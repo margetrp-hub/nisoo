@@ -1,5 +1,5 @@
 import { trackDualSpringIndicator } from '@ai-design-system/effects';
-import { UiBadge, UiDropdownMenu, UiMetadataList, UiRadioGroup, useToast } from '@ai-design-system/react';
+import { UiBadge, UiMetadataList, UiRadioGroup, useToast } from '@ai-design-system/react';
 import {
   AudioLines,
   CalendarClock,
@@ -17,7 +17,6 @@ import {
   Pencil,
   Share,
   ShieldCheck,
-  UserPlus,
   UserRoundCog,
   Wrench,
   X,
@@ -28,6 +27,7 @@ import { projectSettings } from '../../lib/settings-contracts';
 import type { CompanionReminderItem } from '../RemindersDialog';
 import {
   AVATAR_PACK_UPDATED_EVENT,
+  DEFAULT_AVATAR_PERSONA_ID,
   type AvatarPackInfo,
   type PresenceMeta,
 } from '../stage/avatarPackApi';
@@ -36,6 +36,12 @@ import type { CompanionActivityItem } from './types';
 import type { PersonaVisualCardData } from './usePersonaVisualCard';
 
 export type InspectorTabId = 'tasks' | 'shield' | 'identity';
+
+const BOUNDARY_OPTIONS = [
+  { value: 'strict', label: '克制纯净' },
+  { value: 'fashion', label: '轻时尚' },
+  { value: 'relaxed', label: '轻松亲密' },
+];
 
 function formatShortTime(raw: string): string {
   const dt = new Date(raw);
@@ -65,13 +71,12 @@ function formatCardDate(): string {
 export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
   variant = 'sidebar',
   personaId,
-  personas,
   currentPersona,
   visualCard,
   presence,
   sending = false,
   connected = true,
-  speakingLevel = 0,
+  speakingLevel,
   isSpeaking = false,
   isListening = false,
   memoryCount = 0,
@@ -81,7 +86,6 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
   refreshKey = 0,
   activeTab,
   onTabChange,
-  onPersonaChange,
   onClose,
   onOpenWardrobe,
   onOpenReminders,
@@ -90,17 +94,14 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
   onOpenSpace,
   onOpenPreferences,
   onOpenShareModal,
-  onOpenPersonaGallery,
   onPersonaUpdated,
   onQuickFillPrompt,
 }: {
   variant?: 'sidebar' | 'sheet';
   personaId: string;
-  personas: Persona[];
   currentPersona?: Persona;
   visualCard: PersonaVisualCardData;
   presence: PresenceMeta;
-  moodLabel: string;
   sending?: boolean;
   connected?: boolean;
   speakingLevel?: number;
@@ -108,28 +109,21 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
   isListening?: boolean;
   memoryCount?: number;
   messageCount?: number;
-  partyMode?: boolean;
   activeStyleName?: string;
   voiceName?: string;
   refreshKey?: number;
   activeTab: InspectorTabId;
   onTabChange: (tab: InspectorTabId) => void;
-  onPersonaChange: (id: string) => void;
   onClose: () => void;
   onOpenWardrobe: () => void;
   onOpenReminders: () => void;
   onOpenMemories: () => void;
   onOpenStyleStudio: () => void;
   onOpenSpace: () => void;
-  onTogglePartyMode: () => void;
-  onOpenQuickSetup: () => void;
   onOpenPreferences: () => void;
   onOpenShareModal?: () => void;
-  onOpenPersonaGallery?: () => void;
-  onExportMarkdown: () => void;
   onPersonaUpdated?: () => void;
   onQuickFillPrompt?: (prefix: string) => void;
-  onOpenAdmin: () => void;
 }) {
   const toast = useToast();
   const [cardMode, setCardMode] = useState<'avatar' | 'portrait'>('avatar');
@@ -153,6 +147,16 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
   const [savingIdentity, setSavingIdentity] = useState(false);
   const [identityMsg, setIdentityMsg] = useState('');
   const segTabsRef = useRef<HTMLDivElement | null>(null);
+  const identityAbortRef = useRef<AbortController | null>(null);
+  const activePersonaIdRef = useRef(personaId);
+  activePersonaIdRef.current = personaId;
+
+  useEffect(
+    () => () => {
+      identityAbortRef.current?.abort();
+    },
+    [],
+  );
 
   useEffect(() => {
     const el = segTabsRef.current;
@@ -161,6 +165,8 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
   }, []);
 
   useEffect(() => {
+    identityAbortRef.current?.abort();
+    identityAbortRef.current = null;
     setPreviewOverrideUrl('');
     setEditingIdentity(false);
     setIdentityMsg('');
@@ -168,7 +174,7 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
   }, [personaId]);
 
   useEffect(() => {
-    const pid = personaId || 'erdai';
+    const pid = personaId || DEFAULT_AVATAR_PERSONA_ID;
     const onUpdated = (ev: Event) => {
       const detail = (ev as CustomEvent<AvatarPackInfo>).detail;
       if (detail && detail.personaId === pid) {
@@ -200,15 +206,20 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
   }, [avatarMenuOpen]);
 
   useEffect(() => {
-    let alive = true;
-    const pid = encodeURIComponent(personaId || 'erdai');
+    if (activeTab !== 'tasks') return;
+    const controller = new AbortController();
+    const pid = encodeURIComponent(personaId || DEFAULT_AVATAR_PERSONA_ID);
     setLoadingTasks(true);
     void Promise.allSettled([
-      apiRequest<{ items?: CompanionReminderItem[] }>(`/api/v1/companion/reminders?personaId=${pid}`),
-      apiRequest<unknown>('/api/v1/runs'),
-      apiRequest<{ items?: CompanionActivityItem[] }>(`/api/v1/companion/activity?personaId=${pid}`),
+      apiRequest<{ items?: CompanionReminderItem[] }>(`/api/v1/companion/reminders?personaId=${pid}`, {
+        signal: controller.signal,
+      }),
+      apiRequest<unknown>('/api/v1/runs', { signal: controller.signal }),
+      apiRequest<{ items?: CompanionActivityItem[] }>(`/api/v1/companion/activity?personaId=${pid}`, {
+        signal: controller.signal,
+      }),
     ]).then(([remRes, runsRes, actRes]) => {
-      if (!alive) return;
+      if (controller.signal.aborted) return;
       if (remRes.status === 'fulfilled') {
         setReminders(Array.isArray(remRes.value?.items) ? remRes.value.items : []);
       } else {
@@ -227,16 +238,18 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
       setLoadingTasks(false);
     });
     return () => {
-      alive = false;
+      controller.abort();
     };
-  }, [personaId, refreshKey]);
+  }, [activeTab, personaId, refreshKey]);
 
   useEffect(() => {
     if (activeTab !== 'shield') return;
-    let alive = true;
-    void apiRequest<JsonMap>('/api/v1/integrations/content_boundary_policy')
+    const controller = new AbortController();
+    void apiRequest<JsonMap>('/api/v1/integrations/content_boundary_policy', {
+      signal: controller.signal,
+    })
       .then((res) => {
-        if (!alive || !res) return;
+        if (controller.signal.aborted || !res) return;
         const cfg = (res.config && typeof res.config === 'object' ? res.config : res) as JsonMap;
         setBoundaryPolicy(cfg);
         const lv = String(cfg.nsfwPrivateLevel || cfg.nsfwGroupLevel || 'fashion');
@@ -246,7 +259,7 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
       })
       .catch(() => {});
     return () => {
-      alive = false;
+      controller.abort();
     };
   }, [activeTab]);
 
@@ -270,16 +283,26 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
 
   const openIdentityEditor = async () => {
     if (editingIdentity) {
+      identityAbortRef.current?.abort();
+      identityAbortRef.current = null;
       setEditingIdentity(false);
       return;
     }
+    identityAbortRef.current?.abort();
+    const controller = new AbortController();
+    identityAbortRef.current = controller;
+    const targetPid = personaId;
     setIdentityMsg('');
     setDraftName(currentPersona?.name || personaName);
     setDraftDesc(currentPersona?.description || '');
     setDraftPrompt(currentPersona?.systemPrompt || '');
     setEditingIdentity(true);
     try {
-      const detail = await apiRequest<Persona>(`/api/v1/personas/${encodeURIComponent(personaId)}?namespace=default`);
+      const detail = await apiRequest<Persona>(
+        `/api/v1/personas/${encodeURIComponent(targetPid)}?namespace=default`,
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted || activePersonaIdRef.current !== targetPid) return;
       if (detail) {
         setDraftName(detail.name || personaName);
         setDraftDesc(detail.description || '');
@@ -339,6 +362,15 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
       setSavingBoundary(false);
     }
   };
+
+  const metadataItems = useMemo(
+    () => [
+      { id: 'approval', label: '高风险审批', value: '运行前询问确认' },
+      { id: 'style', label: '说话风格', value: activeStyleName || '默认口吻' },
+      { id: 'voice', label: '伴侣音色', value: voiceName || '默认音色' },
+    ],
+    [activeStyleName, voiceName],
+  );
 
   const todayDate = formatCardDate();
 
@@ -744,22 +776,14 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
               label="互动尺度策略"
               value={nsfwLevel}
               onValueChange={(value) => void handleBoundaryLevelChange(value as 'strict' | 'fashion' | 'relaxed')}
-              options={[
-                { value: 'strict', label: '克制纯净' },
-                { value: 'fashion', label: '轻时尚' },
-                { value: 'relaxed', label: '轻松亲密' },
-              ]}
+              options={BOUNDARY_OPTIONS}
               className="muse-boundary-segment"
             />
 
             <UiMetadataList
               label="伴侣策略摘要"
               className="muse-meta-list"
-              items={[
-                { id: 'approval', label: '高风险审批', value: '运行前询问确认' },
-                { id: 'style', label: '说话风格', value: activeStyleName || '默认口吻' },
-                { id: 'voice', label: '伴侣音色', value: voiceName || '默认音色' },
-              ]}
+              items={metadataItems}
             />
 
             <div className="muse-action-group" role="group" aria-label="快捷配置入口">

@@ -66,8 +66,11 @@ func (a *AgentRuntime) handleManagementMemories(w http.ResponseWriter, r *http.R
 			if created {
 				status = http.StatusCreated
 			}
+			if err = a.configStore.mgmtAudit("memory_created", "persona_memory", memory.ID, []string{"personaId", "scopeKind"}); err != nil {
+				return err
+			}
 			mgmtWriteData(w, status, memory)
-			return a.configStore.mgmtAudit("memory_created", "persona_memory", memory.ID, []string{"personaId", "scopeKind"})
+			return nil
 		default:
 			return mgmtMethodNotAllowed()
 		}
@@ -78,12 +81,14 @@ func (a *AgentRuntime) handleManagementMemories(w http.ResponseWriter, r *http.R
 	}
 	switch r.Method {
 	case http.MethodGet:
-		personaID, kind, ref := r.URL.Query().Get("personaId"), r.URL.Query().Get("scopeKind"), r.URL.Query().Get("scopeReference")
+		personaID := strings.TrimSpace(r.URL.Query().Get("personaId"))
+		kind := strings.TrimSpace(r.URL.Query().Get("scopeKind"))
+		ref := strings.TrimSpace(r.URL.Query().Get("scopeReference"))
 		if err = a.validateManagedMemoryScope(r.Context(), personaID, kind, ref); err != nil {
 			return err
 		}
 		scope := a.memory.digest("scope", personaMemoryScope(personaID, kind, ref))
-		v, err := a.memory.scanManagedMemory(a.memory.runtime.db.QueryRowContext(r.Context(), `SELECT id,content_cipher,source,kind,confidence,importance,access_count,last_accessed_at,expires_at,created_at,updated_at,persona_id,scope_kind,scope_ref_cipher FROM agent_memories WHERE id=? AND scope_digest=? AND (expires_at IS NULL OR expires_at>?)`, id, scope, formatStoreTime(a.memory.now())))
+		v, err := a.memory.scanManagedMemory(a.memory.runtime.readOrPrimaryDB().QueryRowContext(r.Context(), `SELECT id,content_cipher,source,kind,confidence,importance,access_count,last_accessed_at,expires_at,created_at,updated_at,persona_id,scope_kind,scope_ref_cipher FROM agent_memories WHERE id=? AND scope_digest=? AND (expires_at IS NULL OR expires_at>?)`, id, scope, formatStoreTime(a.memory.now())))
 		if errors.Is(err, sql.ErrNoRows) {
 			return mgmtNotFound("memory")
 		}
@@ -105,8 +110,11 @@ func (a *AgentRuntime) handleManagementMemories(w http.ResponseWriter, r *http.R
 		if !found {
 			return mgmtNotFound("memory")
 		}
+		if err = a.configStore.mgmtAudit("memory_corrected", "persona_memory", id, []string{"personaId", "scopeKind"}); err != nil {
+			return err
+		}
 		mgmtWriteData(w, http.StatusOK, memory)
-		return a.configStore.mgmtAudit("memory_corrected", "persona_memory", id, []string{"personaId", "scopeKind"})
+		return nil
 	case http.MethodDelete:
 		personaID := strings.TrimSpace(r.URL.Query().Get("personaId"))
 		scopeKind := strings.TrimSpace(r.URL.Query().Get("scopeKind"))
@@ -121,8 +129,11 @@ func (a *AgentRuntime) handleManagementMemories(w http.ResponseWriter, r *http.R
 		if !deleted {
 			return mgmtNotFound("memory")
 		}
+		if err = a.configStore.mgmtAudit("memory_deleted", "persona_memory", id, []string{"personaId", "scopeKind"}); err != nil {
+			return err
+		}
 		mgmtWriteData(w, http.StatusOK, map[string]any{"deleted": true})
-		return a.configStore.mgmtAudit("memory_deleted", "persona_memory", id, []string{"personaId", "scopeKind"})
+		return nil
 	default:
 		return mgmtMethodNotAllowed()
 	}
@@ -183,8 +194,11 @@ func (a *AgentRuntime) handleManagementRelationships(w http.ResponseWriter, r *h
 		if !found {
 			return mgmtNotFound("relationship")
 		}
+		if err = a.configStore.mgmtAudit("relationship_adjusted", "persona_relationship", id, []string{"intimacy", "locked"}); err != nil {
+			return err
+		}
 		mgmtWriteData(w, http.StatusOK, item)
-		return a.configStore.mgmtAudit("relationship_adjusted", "persona_relationship", id, []string{"intimacy", "locked"})
+		return nil
 	case http.MethodDelete:
 		deleted, deleteErr := a.memory.DeleteRelationship(r.Context(), id)
 		if deleteErr != nil {
@@ -193,8 +207,11 @@ func (a *AgentRuntime) handleManagementRelationships(w http.ResponseWriter, r *h
 		if !deleted {
 			return mgmtNotFound("relationship")
 		}
+		if err = a.configStore.mgmtAudit("relationship_deleted", "persona_relationship", id, nil); err != nil {
+			return err
+		}
 		mgmtWriteData(w, http.StatusOK, map[string]any{"deleted": true})
-		return a.configStore.mgmtAudit("relationship_deleted", "persona_relationship", id, nil)
+		return nil
 	default:
 		return mgmtMethodNotAllowed()
 	}
@@ -264,7 +281,7 @@ func (a *AgentRuntime) validateManagedMemoryPersona(ctx context.Context, persona
 		return coreInvalid("personaId is required")
 	}
 	var exists int
-	err := a.configStore.db.QueryRowContext(ctx, "SELECT count(*) FROM personas WHERE id = ?", personaID).Scan(&exists)
+	err := a.configStore.readOrPrimaryDB().QueryRowContext(ctx, "SELECT count(*) FROM personas WHERE id = ?", personaID).Scan(&exists)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}

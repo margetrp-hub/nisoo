@@ -103,29 +103,63 @@ func writeManagedSkillMarkdown(skillsRoot string, spec managedSkillWriteSpec) (m
 	md.WriteString(instructions)
 	md.WriteByte('\n')
 
+	if md.Len() > maxFileSkillBytes {
+		return mgmtSkill{}, fmt.Errorf("rendered SKILL.md exceeds %d bytes limit", maxFileSkillBytes)
+	}
+
 	if err = os.MkdirAll(skillsRoot, 0o755); err != nil {
 		return mgmtSkill{}, err
 	}
 	realRoot, err := filepath.EvalSymlinks(skillsRoot)
 	if err != nil {
-		realRoot = skillsRoot
+		return mgmtSkill{}, fmt.Errorf("failed to resolve skills root directory: %w", err)
 	}
 	skillDir := filepath.Join(realRoot, slug)
 	if !isPathWithinRoot(realRoot, skillDir) {
 		return mgmtSkill{}, errors.New("skill path escapes skills directory")
 	}
+	if dirInfo, statErr := os.Lstat(skillDir); statErr == nil {
+		if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
+			return mgmtSkill{}, errors.New("skill directory must not be a symlink or non-directory")
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return mgmtSkill{}, statErr
+	}
 	if err = os.MkdirAll(skillDir, 0o755); err != nil {
 		return mgmtSkill{}, err
 	}
-	targetFile := filepath.Join(skillDir, "SKILL.md")
-	tmp := targetFile + ".tmp"
-	if err = os.WriteFile(tmp, []byte(md.String()), 0o600); err != nil {
+	realSkillDir, err := filepath.EvalSymlinks(skillDir)
+	if err != nil || !isPathWithinRoot(realRoot, realSkillDir) {
+		return mgmtSkill{}, errors.New("skill directory escapes skills root")
+	}
+	targetFile := filepath.Join(realSkillDir, "SKILL.md")
+	tmpFile, err := os.CreateTemp(realSkillDir, ".SKILL.md-*.tmp")
+	if err != nil {
 		return mgmtSkill{}, err
 	}
-	if err = os.Rename(tmp, targetFile); err != nil {
-		_ = os.Remove(tmp)
+	tmpPath := tmpFile.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err = tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
 		return mgmtSkill{}, err
 	}
+	if _, err = tmpFile.WriteString(md.String()); err != nil {
+		_ = tmpFile.Close()
+		return mgmtSkill{}, err
+	}
+	if err = tmpFile.Close(); err != nil {
+		return mgmtSkill{}, err
+	}
+	if err = os.Rename(tmpPath, targetFile); err != nil {
+		return mgmtSkill{}, err
+	}
+	cleanupTmp = false
+	invalidateFileSkillCache()
 	loaded, ok := loadSingleFileSkill(realRoot, slug, targetFile)
 	if !ok {
 		return mgmtSkill{}, errors.New("failed to reload written SKILL.md")
@@ -138,8 +172,8 @@ func resolveRemoteSkillURL(rawInput, clawhubBase string) (string, string, error)
 	if trimmed == "" {
 		return "", "", errors.New("skill url is required")
 	}
-	if strings.HasPrefix(strings.ToLower(trimmed), "clawhub:") {
-		slug := strings.TrimSpace(strings.ToLower(strings.TrimPrefix(trimmed, "clawhub:")))
+	if lowerTrimmed := strings.ToLower(trimmed); strings.HasPrefix(lowerTrimmed, "clawhub:") {
+		slug := strings.TrimSpace(strings.TrimPrefix(lowerTrimmed, "clawhub:"))
 		slug = strings.TrimPrefix(slug, "@")
 		if idx := strings.LastIndex(slug, "/"); idx >= 0 {
 			slug = slug[idx+1:]

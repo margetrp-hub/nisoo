@@ -7,6 +7,7 @@ import {
 } from '../../lib/api';
 import {
   AVATAR_PACK_UPDATED_EVENT,
+  DEFAULT_AVATAR_PERSONA_ID,
   fetchAvatarPack,
   isVideoMediaURL,
   type AvatarPackInfo,
@@ -47,7 +48,7 @@ export function usePersonaVisualCard(
   }, []);
 
   useEffect(() => {
-    const pid = personaId || 'erdai';
+    const pid = personaId || DEFAULT_AVATAR_PERSONA_ID;
     if (pid === '__direct__') {
       setPack(null);
       setLibrary(undefined);
@@ -55,18 +56,19 @@ export function usePersonaVisualCard(
       setLoading(false);
       return;
     }
-    let alive = true;
+    const controller = new AbortController();
     setLoading(true);
 
     const load = async () => {
       const [bindingRes, packRes] = await Promise.allSettled([
         apiRequest<{ libraryId?: string; library?: AppearanceLibrary }>(
           `/api/v1/personas/${encodeURIComponent(pid)}/appearance-library?namespace=default`,
+          { signal: controller.signal },
         ),
-        fetchAvatarPack(pid),
+        fetchAvatarPack(pid, controller.signal),
       ]);
 
-      if (!alive) return;
+      if (controller.signal.aborted) return;
 
       if (packRes.status === 'fulfilled' && packRes.value) {
         setPack(packRes.value);
@@ -82,14 +84,15 @@ export function usePersonaVisualCard(
           try {
             const refRes = await apiRequest<{ items?: PersonaVisualReference[] }>(
               `/api/v1/appearance-libraries/${encodeURIComponent(libId)}/references?namespace=default`,
+              { signal: controller.signal },
             );
-            if (!alive) return;
+            if (controller.signal.aborted) return;
             const list = Array.isArray(refRes?.items)
               ? refRes.items.filter((item) => item.enabled !== false)
               : [];
             setReferences(list);
           } catch {
-            if (alive) setReferences([]);
+            if (!controller.signal.aborted) setReferences([]);
           }
         } else {
           setReferences([]);
@@ -99,7 +102,7 @@ export function usePersonaVisualCard(
         setReferences([]);
       }
 
-      if (alive) setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     };
 
     void load();
@@ -113,7 +116,7 @@ export function usePersonaVisualCard(
     window.addEventListener(AVATAR_PACK_UPDATED_EVENT, onUpdated);
 
     return () => {
-      alive = false;
+      controller.abort();
       window.removeEventListener(AVATAR_PACK_UPDATED_EVENT, onUpdated);
     };
   }, [personaId, nonce]);
@@ -176,17 +179,32 @@ export function usePersonaVisualCard(
     return '';
   }, [galleryImages, library?.previewUrl, pack, persona?.avatarDataUri, personaId, presenceState]);
 
-  return {
-    library,
-    references,
-    galleryImages,
-    videoReferences,
-    pack,
-    primaryImageUrl,
-    liveMediaUrl,
-    liveMediaIsVideo,
-    hasLive2D,
-    loading,
-    refresh,
-  };
+  return useMemo(
+    () => ({
+      library,
+      references,
+      galleryImages,
+      videoReferences,
+      pack,
+      primaryImageUrl,
+      liveMediaUrl,
+      liveMediaIsVideo,
+      hasLive2D,
+      loading,
+      refresh,
+    }),
+    [
+      galleryImages,
+      hasLive2D,
+      library,
+      liveMediaIsVideo,
+      liveMediaUrl,
+      loading,
+      pack,
+      primaryImageUrl,
+      references,
+      refresh,
+      videoReferences,
+    ],
+  );
 }

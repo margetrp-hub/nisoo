@@ -514,10 +514,7 @@ func (a *AgentRuntime) resumeTaskAfterContinue(ctx context.Context, runID string
 	if err != nil {
 		return false, err
 	}
-	if _, err = a.db.ExecContext(ctx, "UPDATE agent_runs SET input_cipher=COALESCE(input_cipher,?) WHERE id=? AND state='failed'", input, runID); err != nil {
-		return false, err
-	}
-	if err = a.retryTask(ctx, runID); err != nil {
+	if err = a.retryTaskWithInput(ctx, runID, input); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -626,21 +623,22 @@ func (a *AgentRuntime) pruneTaskIntentMetadata(ctx context.Context, cutoff strin
 			return err
 		}
 		intent, decodeErr := a.decodeTaskIntent(ciphertext)
+		var retired TaskIntent
 		if decodeErr != nil {
-			rows.Close()
-			return decodeErr
+			// Corrupt ciphertext or JSON must not permanently head-of-line block
+			// retention pruning; replace with a minimal retired tombstone.
+			retired = TaskIntent{Version: 1, TaskID: runID, Retired: true}
+		} else {
+			retired = TaskIntent{Version: intent.Version, TaskID: intent.TaskID, Revision: intent.Revision,
+				Action: intent.Action, ParsedBy: intent.ParsedBy, ExpiresAt: intent.ExpiresAt, Retired: true}
 		}
-		retired := TaskIntent{Version: intent.Version, TaskID: intent.TaskID, Revision: intent.Revision,
-			Action: intent.Action, ParsedBy: intent.ParsedBy, ExpiresAt: intent.ExpiresAt, Retired: true}
 		encoded, marshalErr := json.Marshal(retired)
 		if marshalErr != nil {
-			rows.Close()
-			return marshalErr
+			continue
 		}
 		encrypted, encryptErr := a.encrypt(encoded)
 		if encryptErr != nil {
-			rows.Close()
-			return encryptErr
+			continue
 		}
 		updates = append(updates, update{runID: runID, output: encrypted})
 	}

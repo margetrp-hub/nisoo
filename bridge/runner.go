@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -115,7 +116,28 @@ func runnerDisplayName(id RunnerID) string {
 	}
 }
 
+type runnerDetectCacheEntry struct {
+	statuses  []RunnerStatus
+	expiresAt time.Time
+}
+
+const runnerDetectCacheTTL = 15 * time.Second
+
+var (
+	runnerDetectCacheMu sync.Mutex
+	runnerDetectCache   = map[RunnerConfig]runnerDetectCacheEntry{}
+)
+
 func DetectRunners(cfg RunnerConfig) []RunnerStatus {
+	now := time.Now()
+	runnerDetectCacheMu.Lock()
+	if entry, ok := runnerDetectCache[cfg]; ok && now.Before(entry.expiresAt) {
+		out := append([]RunnerStatus(nil), entry.statuses...)
+		runnerDetectCacheMu.Unlock()
+		return out
+	}
+	runnerDetectCacheMu.Unlock()
+
 	statuses := make([]RunnerStatus, 0, len(allSupportedRunners))
 	for _, id := range allSupportedRunners {
 		st := RunnerStatus{ID: id, Label: runnerDisplayName(id)}
@@ -149,6 +171,16 @@ func DetectRunners(cfg RunnerConfig) []RunnerStatus {
 		}
 		statuses = append(statuses, st)
 	}
+
+	runnerDetectCacheMu.Lock()
+	if len(runnerDetectCache) > 32 {
+		clear(runnerDetectCache)
+	}
+	runnerDetectCache[cfg] = runnerDetectCacheEntry{
+		statuses:  append([]RunnerStatus(nil), statuses...),
+		expiresAt: time.Now().Add(runnerDetectCacheTTL),
+	}
+	runnerDetectCacheMu.Unlock()
 	return statuses
 }
 

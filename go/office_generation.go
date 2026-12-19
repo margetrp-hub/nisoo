@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const maxOfficeContentRunes = 50000
@@ -111,12 +112,13 @@ func createXLSX(title, content string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var sheet strings.Builder
+	var sheet bytes.Buffer
 	for rowIndex, row := range rows {
-		sheet.WriteString(fmt.Sprintf(`<row r="%d">`, rowIndex+1))
+		fmt.Fprintf(&sheet, `<row r="%d">`, rowIndex+1)
 		for columnIndex, cell := range row {
-			reference := spreadsheetColumn(columnIndex) + fmt.Sprint(rowIndex+1)
-			sheet.WriteString(`<c r="` + reference + `" t="inlineStr"><is><t xml:space="preserve">` + escapeOfficeXML(cell) + `</t></is></c>`)
+			fmt.Fprintf(&sheet, `<c r="%s%d" t="inlineStr"><is><t xml:space="preserve">`, spreadsheetColumn(columnIndex), rowIndex+1)
+			_ = xml.EscapeText(&sheet, []byte(cell))
+			sheet.WriteString(`</t></is></c>`)
 		}
 		sheet.WriteString(`</row>`)
 	}
@@ -200,7 +202,7 @@ func createPPTX(title, content string) ([]byte, error) {
 		"ppt/presentation.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>` + func() string {
 			var value strings.Builder
 			for index := range slides {
-				value.WriteString(fmt.Sprintf(`<p:sldId id="%d" r:id="rId%d"/>`, 256+index, index+2))
+				fmt.Fprintf(&value, `<p:sldId id="%d" r:id="rId%d"/>`, 256+index, index+2)
 			}
 			return value.String()
 		}() + `</p:sldIdLst><p:sldSz cx="12192000" cy="6858000" type="screen16x9"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`,
@@ -218,8 +220,8 @@ func createPPTX(title, content string) ([]byte, error) {
 		number := index + 1
 		files[fmt.Sprintf("ppt/slides/slide%d.xml", number)] = pptSlideXML(slide)
 		files[fmt.Sprintf("ppt/slides/_rels/slide%d.xml.rels", number)] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>`
-		contentTypes.WriteString(fmt.Sprintf(`<Override PartName="/ppt/slides/slide%d.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`, number))
-		presentationRels.WriteString(fmt.Sprintf(`<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide%d.xml"/>`, number+1, number))
+		fmt.Fprintf(&contentTypes, `<Override PartName="/ppt/slides/slide%d.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`, number)
+		fmt.Fprintf(&presentationRels, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide%d.xml"/>`, number+1, number)
 	}
 	contentTypes.WriteString(`</Types>`)
 	presentationRels.WriteString(`</Relationships>`)
@@ -287,7 +289,7 @@ func (a *AgentRuntime) createOfficeDocument(ctx context.Context, arguments map[s
 	title := strings.TrimSpace(stringArgument(arguments, "title"))
 	content := strings.TrimSpace(stringArgument(arguments, "content"))
 	filename := strings.TrimSpace(stringArgument(arguments, "filename"))
-	if title == "" || content == "" || len([]rune(content)) > maxOfficeContentRunes {
+	if title == "" || content == "" || utf8.RuneCountInString(content) > maxOfficeContentRunes {
 		return toolResult{}, errors.New("document title or content is invalid")
 	}
 	var data []byte

@@ -253,6 +253,7 @@ func (c *qqOfficialConnector) Start(parent context.Context) error {
 	c.registerRawMessageParsers(ctx)
 	accessPoint, err := c.api.WS(ctx, nil, "")
 	if err != nil {
+		unregisterQQOfficialConnector(c)
 		cancel()
 		c.setError(err)
 		return err
@@ -392,7 +393,11 @@ func parseQQOfficialRawMessage(raw []byte) (qqOfficialRawMessage, error) {
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return qqOfficialRawMessage{}, fmt.Errorf("decode QQ event envelope: %w", err)
 	}
-	if len(envelope.Data) == 0 || string(envelope.Data) == "null" {
+	return parseQQOfficialRawData(envelope.Data)
+}
+
+func parseQQOfficialRawData(raw json.RawMessage) (qqOfficialRawMessage, error) {
+	if len(raw) == 0 || string(raw) == "null" {
 		return qqOfficialRawMessage{}, errors.New("QQ event data is missing")
 	}
 
@@ -400,7 +405,7 @@ func parseQQOfficialRawMessage(raw []byte) (qqOfficialRawMessage, error) {
 	// across API revisions; one unfamiliar mention or quote must not drop the
 	// entire addressed message.
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(envelope.Data, &fields); err != nil {
+	if err := json.Unmarshal(raw, &fields); err != nil {
 		return qqOfficialRawMessage{}, fmt.Errorf("decode QQ event data: %w", err)
 	}
 	message := qqOfficialRawMessage{MessageType: fields["message_type"]}
@@ -440,7 +445,7 @@ func (c *qqOfficialConnector) Close() error {
 func (c *qqOfficialConnector) Health() platformConnectorHealth {
 	c.healthMu.RLock()
 	defer c.healthMu.RUnlock()
-	return c.health
+	return clonePlatformConnectorHealth(c.health)
 }
 
 // SendDirect sends a proactive plain text notification via QQ Official OpenAPI.
@@ -612,11 +617,11 @@ func (c *qqOfficialConnector) watchGateway(ctx context.Context) {
 				continue
 			}
 			if c.requestReconnect == nil {
-				c.setError(errors.New("QQ gateway reconnect is unavailable"))
+				c.setReconnecting(errors.New("QQ gateway reconnect is unavailable"))
 				continue
 			}
 			if err := c.requestReconnect(); err != nil {
-				c.setError(fmt.Errorf("QQ gateway reconnect failed: %w", err))
+				c.setReconnecting(fmt.Errorf("QQ gateway reconnect failed: %w", err))
 			}
 		}
 	}
@@ -969,7 +974,7 @@ func (c *qqOfficialConnector) isOutboundMessage(messageID string) bool {
 		JOIN agent_deliveries delivery ON delivery.id = part.delivery_id
 		JOIN agent_runs run ON run.id = delivery.run_id
 		WHERE part.message_id = ? AND run.transport = ? AND run.transport_instance = ?
-		AND julianday(part.sent_at) >= julianday(?) LIMIT 1`, messageID, qqOfficialTransport, c.ID(),
+		AND julianday(part.sent_at) >= julianday(?) LIMIT 1`, messageID, c.Type(), c.ID(),
 		now.UTC().Add(-6*time.Hour).Format(time.RFC3339Nano)).Scan(&exists)
 	return err == nil && exists == 1
 }
@@ -992,9 +997,13 @@ func qqTransportAttachments(values []*dto.MessageAttachment) []transportAttachme
 		default:
 			kind = qqAttachmentKindFromName(firstNonEmpty(value.FileName, value.URL))
 		}
+		sourceURL := normalizeQQAttachmentURL(value.URL)
+		if !isSafeInboundAttachmentURL(sourceURL) {
+			continue
+		}
 		attachments = append(attachments, transportAttachment{
 			ID: fmt.Sprintf("attachment-%d", len(attachments)+1), Kind: kind,
-			SourceURL: normalizeQQAttachmentURL(value.URL), Name: value.FileName,
+			SourceURL: sourceURL, Name: value.FileName,
 		})
 		if len(attachments) == 3 {
 			break
@@ -1016,10 +1025,15 @@ func normalizeQQAttachmentURL(raw string) string {
 }
 
 func qqAttachmentKindFromName(raw string) string {
-	parsed, _ := url.Parse(strings.TrimSpace(raw))
-	extension := strings.ToLower(path.Ext(parsed.Path))
-	if extension == "" {
-		extension = strings.ToLower(path.Ext(parsed.Host))
+	trimmed := strings.TrimSpace(raw)
+	extension := ""
+	if parsed, err := url.Parse(trimmed); err == nil && parsed != nil {
+		extension = strings.ToLower(path.Ext(parsed.Path))
+		if extension == "" {
+			extension = strings.ToLower(path.Ext(parsed.Host))
+		}
+	} else {
+		extension = strings.ToLower(path.Ext(trimmed))
 	}
 	switch extension {
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp":

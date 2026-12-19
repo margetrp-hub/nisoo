@@ -114,7 +114,11 @@ func (preview *preview) String() string {
 		return strings.TrimSpace(strings.ToValidUTF8(string(p.head)+string(p.tail), "�"))
 	}
 	h, t := p.head, append(append([]byte(nil), p.tail[p.next:]...), p.tail[:p.next]...)
-	for len(h) > 0 && !utf8.Valid(h) && len(p.head)-len(h) < 3 {
+	for i := 0; i < 3 && len(h) > 0; i++ {
+		r, size := utf8.DecodeLastRune(h)
+		if r != utf8.RuneError || size != 1 {
+			break
+		}
 		h = h[:len(h)-1]
 	}
 	for len(t) > 0 && !utf8.RuneStart(t[0]) {

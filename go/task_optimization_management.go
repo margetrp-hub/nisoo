@@ -291,16 +291,20 @@ type taskQualityObservability struct {
 func (a *AgentRuntime) taskQualityObservability(ctx context.Context) (taskQualityObservability, error) {
 	value := taskQualityObservability{WindowHours: 24}
 	cutoff := time.Now().UTC().Add(-24 * time.Hour).Format(time.RFC3339Nano)
-	if err := a.db.QueryRowContext(ctx, `SELECT count(DISTINCT run_id) FROM agent_task_artifacts
+	readDB := a.db
+	if a.readDB != nil {
+		readDB = a.readDB
+	}
+	if err := readDB.QueryRowContext(ctx, `SELECT count(DISTINCT run_id) FROM agent_task_artifacts
 		WHERE kind IN ('image', 'video') AND created_at >= ?`, cutoff).Scan(&value.GeneratedRuns); err != nil {
 		return value, err
 	}
-	if err := a.db.QueryRowContext(ctx, `SELECT count(DISTINCT d.run_id) FROM agent_deliveries d
+	if err := readDB.QueryRowContext(ctx, `SELECT count(DISTINCT d.run_id) FROM agent_deliveries d
 		WHERE d.phase = 'terminal' AND d.status = 'delivered' AND d.updated_at >= ?
 		AND EXISTS (SELECT 1 FROM agent_task_artifacts ar WHERE ar.run_id = d.run_id AND ar.kind IN ('image','video'))`, cutoff).Scan(&value.DeliveredRuns); err != nil {
 		return value, err
 	}
-	rows, err := a.db.QueryContext(ctx, `SELECT name, output_cipher FROM agent_task_steps
+	rows, err := readDB.QueryContext(ctx, `SELECT name, output_cipher FROM agent_task_steps
 		WHERE kind = 'tool' AND updated_at >= ? AND output_cipher IS NOT NULL
 		AND (name LIKE 'media_quality:%' OR name LIKE 'task_feedback:%')
 		ORDER BY updated_at DESC, id LIMIT 10001`, cutoff)
@@ -320,12 +324,12 @@ func (a *AgentRuntime) taskQualityObservability(ctx context.Context) (taskQualit
 		}
 		plain, decodeErr := a.decrypt(ciphertext)
 		if decodeErr != nil {
-			return value, decodeErr
+			continue
 		}
 		if strings.HasPrefix(name, taskFeedbackPrefix) {
 			var event taskFeedbackEvent
-			if err = json.Unmarshal(plain, &event); err != nil {
-				return value, err
+			if json.Unmarshal(plain, &event) != nil {
+				continue
 			}
 			if event.Source == "admin" {
 				value.AdminFeedback++
@@ -344,8 +348,8 @@ func (a *AgentRuntime) taskQualityObservability(ctx context.Context) (taskQualit
 			continue
 		}
 		var record mediaQualityReport
-		if err = json.Unmarshal(plain, &record); err != nil {
-			return value, err
+		if json.Unmarshal(plain, &record) != nil {
+			continue
 		}
 		for _, attempt := range record.Attempts {
 			if attempt.GenerationStatus == "completed" {

@@ -226,3 +226,19 @@ func TestAllSevenPersonasCrossTalkGuardAndRoleSwitchStickerSuppression(t *testin
 		t.Fatalf("expected 露娜 switch greeting without legacy coffee residue, got %+v err=%v", rqReply, rqErr)
 	}
 }
+
+func TestIdentityGuardDetectsMixedCaseLuna(t *testing.T) {
+	for _, reply := range []string{
+		"你好，我是Luna，很高兴认识你！",
+		"叫我LUNA就行啦。",
+		"我就是luna本人。",
+		"本Luna今天心情不错。",
+	} {
+		if !replyLeaksWrongPersonaIdentity("aqi", reply) {
+			t.Fatalf("expected mixed-case Luna leak to be detected for aqi: %q", reply)
+		}
+		if replyLeaksWrongPersonaIdentity("luna-lab", reply) {
+			t.Fatalf("luna-lab introducing itself as Luna must not trigger leak guard: %q", reply)
+		}
+	}
+}

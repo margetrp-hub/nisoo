@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, CornerDownLeft, GitBranch, Sparkles, Square, X } fr
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { buildClientAuthHeaders, resolveApiUrl } from '../../lib/api';
 import { MarkdownText } from '../MarkdownText';
+import { createStreamDeltaCoalescer } from './streamCoalescer';
 
 export type SideChatAnchor = {
   id: string;
@@ -40,6 +41,13 @@ export const SideChatDrawer = memo(function SideChatDrawer({
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const scrollRafRef = useRef(0);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
 
   useEffect(() => {
     abortRef.current?.abort();
@@ -74,9 +82,19 @@ export const SideChatDrawer = memo(function SideChatDrawer({
   }, [anchor, onClose]);
 
   useEffect(() => {
-    const el = listRef.current;
-    if (!el || !nearBottom) return;
-    el.scrollTop = el.scrollHeight;
+    if (!nearBottom) return;
+    if (scrollRafRef.current) return;
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = 0;
+      const el = listRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+    return () => {
+      if (scrollRafRef.current) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = 0;
+      }
+    };
   }, [messages, busy, nearBottom]);
 
   const handleListScroll = useCallback(() => {
@@ -101,19 +119,35 @@ export const SideChatDrawer = memo(function SideChatDrawer({
 
   const sendSide = useCallback(
     async (override?: string) => {
-      if (!anchor || busy) return;
-      const text = (override ?? draft).trim();
+      if (!anchor || busyRef.current) return;
+      const text = (override ?? draftRef.current).trim();
       if (!text) return;
       const userMsg: SideChatMessage = { id: `su_${Date.now()}`, role: 'user', text };
       const assistantId = `sa_${Date.now() + 1}`;
-      const nextHistory = [...messages, userMsg];
+      const nextHistory = [...messagesRef.current, userMsg];
       setMessages([...nextHistory, { id: assistantId, role: 'assistant', text: '' }]);
       if (!override) setDraft('');
+      busyRef.current = true;
       setBusy(true);
       setErr('');
 
       const controller = new AbortController();
       abortRef.current = controller;
+      let acc = '';
+      const applyAssistantText = (nextText: string) => {
+        setMessages((prev) => {
+          if (prev.length > 0 && prev[prev.length - 1].id === assistantId) {
+            const next = prev.slice();
+            next[next.length - 1] = { ...next[next.length - 1], text: nextText };
+            return next;
+          }
+          return prev.map((m) => (m.id === assistantId ? { ...m, text: nextText } : m));
+        });
+      };
+      const coalescer = createStreamDeltaCoalescer((pending) => {
+        acc += pending;
+        applyAssistantText(acc);
+      });
 
       try {
         const anchorPreview = anchor.text.replace(/\s+/g, ' ').trim().slice(0, 320);
@@ -146,7 +180,6 @@ export const SideChatDrawer = memo(function SideChatDrawer({
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
-        let acc = '';
 
         while (true) {
           const { value, done } = await reader.read();
@@ -169,28 +202,33 @@ export const SideChatDrawer = memo(function SideChatDrawer({
               continue;
             }
             if (evName === 'delta' && typeof parsed.delta === 'string') {
-              acc += parsed.delta;
-              setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, text: acc } : m)));
+              coalescer.push(parsed.delta);
             } else if (evName === 'done') {
+              coalescer.flush();
               const reply = typeof parsed.reply === 'string' ? parsed.reply : acc;
               acc = reply;
-              setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, text: reply } : m)));
+              applyAssistantText(reply);
             } else if (evName === 'error') {
+              coalescer.flush();
               throw new Error(typeof parsed.message === 'string' ? parsed.message : '支线回复异常');
             }
           }
         }
+        coalescer.flush();
       } catch (cause) {
+        coalescer.cancel();
         if ((cause as { name?: string })?.name !== 'AbortError') {
           setErr(cause instanceof Error ? cause.message : '支线请求失败');
           setMessages((prev) => prev.filter((m) => m.id !== assistantId || Boolean(m.text)));
         }
       } finally {
+        coalescer.cancel();
         abortRef.current = null;
+        busyRef.current = false;
         setBusy(false);
       }
     },
-    [anchor, busy, draft, messages, personaId, personaName, styleId],
+    [anchor, personaId, personaName, styleId],
   );
 
   if (!anchor) return null;
@@ -201,7 +239,13 @@ export const SideChatDrawer = memo(function SideChatDrawer({
     '给我一句能直接用的结论',
   ];
 
-  const lastReply = [...messages].reverse().find((m) => m.role === 'assistant' && m.text.trim());
+  let lastReply: SideChatMessage | undefined;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].role === 'assistant' && messages[i].text.trim()) {
+      lastReply = messages[i];
+      break;
+    }
+  }
 
   return (
     <aside className="muse-sidechat-drawer" aria-label="支线小聊">

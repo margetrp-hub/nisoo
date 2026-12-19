@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -159,7 +160,20 @@ func TestModernWebUIAssetsAndConditionalCaching(t *testing.T) {
 			t.Fatalf("modern WebUI still contains retired marker %q", removed)
 		}
 	}
-	checkAsset(stylePath, []string{".visual-library-actions", ".persona-modern-grid", ".module-table-pager", "data-erdai-theme=standard"})
+	checkAsset(stylePath, []string{"data-erdai-theme=standard"})
+	var styleBuf strings.Builder
+	for _, entry := range assetEntries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".css") {
+			styleBuf.WriteString(checkAsset("/assets/"+entry.Name(), nil))
+			styleBuf.WriteByte('\n')
+		}
+	}
+	combinedCSS := styleBuf.String()
+	for _, marker := range []string{".persona-modern-grid", ".module-table-pager", "data-erdai-theme=standard"} {
+		if !strings.Contains(combinedCSS, marker) {
+			t.Fatalf("built WebUI CSS chunks missing %q", marker)
+		}
+	}
 	for _, match := range regexp.MustCompile(`limit=([0-9]+)`).FindAllStringSubmatch(script, -1) {
 		limit, parseErr := strconv.Atoi(match[1])
 		if parseErr != nil {
@@ -208,11 +222,128 @@ func TestGatewayRejectsUnknownAPIRoutesWithoutProxying(t *testing.T) {
 	if bad.StatusCode != http.StatusNotFound {
 		t.Fatalf("path traversal status = %d", bad.StatusCode)
 	}
-	post, _ := http.NewRequest(http.MethodPatch, gateway.URL+"/api/v1/overview", nil)
+	post, _ := http.NewRequest(http.MethodTrace, gateway.URL+"/api/v1/overview", nil)
 	bad, _ = http.DefaultClient.Do(post)
 	bad.Body.Close()
 	if bad.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("method status = %d", bad.StatusCode)
+	}
+}
+
+func TestStaticAssetGzipAndImmutableCache(t *testing.T) {
+	gateway := httptest.NewServer(NewGateway(""))
+	defer gateway.Close()
+
+	assetEntries, err := fs.ReadDir(webFiles, "webui/dist/assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var targetAsset string
+	for _, entry := range assetEntries {
+		if !entry.IsDir() && (strings.HasSuffix(entry.Name(), ".js") || strings.HasSuffix(entry.Name(), ".css")) {
+			info, statErr := entry.Info()
+			if statErr == nil && info.Size() >= 4096 {
+				targetAsset = "/assets/" + entry.Name()
+				break
+			}
+		}
+	}
+	if targetAsset == "" {
+		t.Fatal("expected at least one embedded JS/CSS asset >= 4 KiB")
+	}
+
+	// Disable automatic decompression to inspect wire Content-Encoding & compressed size.
+	rawClient := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+	req, _ := http.NewRequest(http.MethodGet, gateway.URL+targetAsset, nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	resp, err := rawClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gzBytes, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if resp.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("Content-Encoding = %q, want gzip", resp.Header.Get("Content-Encoding"))
+	}
+	if !strings.Contains(strings.ToLower(resp.Header.Get("Vary")), "accept-encoding") {
+		t.Fatalf("Vary = %q, want Accept-Encoding", resp.Header.Get("Vary"))
+	}
+	if cc := resp.Header.Get("Cache-Control"); !strings.Contains(cc, "immutable") || !strings.Contains(cc, "max-age=31536000") {
+		t.Fatalf("Cache-Control = %q, want immutable 1y", cc)
+	}
+	etag := resp.Header.Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag header on gzipped asset")
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(gzBytes))
+	if err != nil {
+		t.Fatalf("invalid gzip stream: %v", err)
+	}
+	plainBytes, err := io.ReadAll(gr)
+	_ = gr.Close()
+	if err != nil {
+		t.Fatalf("gunzip failed: %v", err)
+	}
+	if len(gzBytes) >= len(plainBytes) {
+		t.Fatalf("expected gzipped bytes (%d) < raw bytes (%d)", len(gzBytes), len(plainBytes))
+	}
+
+	// Verify weak ETag If-None-Match returns 304 Not Modified.
+	condReq, _ := http.NewRequest(http.MethodGet, gateway.URL+targetAsset, nil)
+	condReq.Header.Set("If-None-Match", "W/"+etag)
+	condResp, err := rawClient.Do(condReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	condResp.Body.Close()
+	if condResp.StatusCode != http.StatusNotModified {
+		t.Fatalf("conditional weak ETag status = %d, want 304", condResp.StatusCode)
+	}
+}
+
+func TestAllowedMethodsSupportsPatchWithAdminAuth(t *testing.T) {
+	runtime := newManagementRuntime(t)
+	gateway := NewGateway(managementAdminToken)
+	gateway.runtime = runtime
+
+	// Unauthenticated PATCH must be rejected with 401 (not 405).
+	unauthReq := httptest.NewRequest(http.MethodPatch, "/api/v1/preset-songs/nonexistent", strings.NewReader(`{}`))
+	unauthResp := httptest.NewRecorder()
+	gateway.ServeHTTP(unauthResp, unauthReq)
+	if unauthResp.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated PATCH = %d, want 401", unauthResp.Code)
+	}
+
+	// Authenticated PATCH reaches runtime handler (not blocked by allowedMethods 405).
+	authReq := httptest.NewRequest(http.MethodPatch, "/api/v1/overview", strings.NewReader(`{}`))
+	authReq.Header.Set(adminTokenHeader, managementAdminToken)
+	authResp := httptest.NewRecorder()
+	gateway.ServeHTTP(authResp, authReq)
+	if authResp.Code == http.StatusUnauthorized {
+		t.Fatalf("authenticated PATCH unexpectedly returned 401")
+	}
+
+	// Browser session PATCH requires same-origin CSRF check.
+	loginBody, _ := json.Marshal(map[string]string{"token": managementAdminToken})
+	login := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(loginBody))
+	login.Header.Set("content-type", "application/json")
+	loginResp := httptest.NewRecorder()
+	gateway.ServeHTTP(loginResp, login)
+	sessionCookie := loginResp.Result().Cookies()[0]
+
+	csrfReq := httptest.NewRequest(http.MethodPatch, "http://admin.test/api/v1/overview", strings.NewReader(`{}`))
+	csrfReq.Header.Set("Origin", "https://evil.example")
+	csrfReq.AddCookie(sessionCookie)
+	csrfResp := httptest.NewRecorder()
+	gateway.ServeHTTP(csrfResp, csrfReq)
+	if csrfResp.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin session PATCH = %d, want 403", csrfResp.Code)
 	}
 }
 

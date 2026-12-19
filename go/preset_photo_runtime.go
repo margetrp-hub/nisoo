@@ -81,19 +81,14 @@ func validatePresetPhotoStorageName(raw string) (string, error) {
 	return clean, nil
 }
 
-func (a *AgentRuntime) verifyPresetPhotoFile(storageName string) (string, string, bool) {
-	if a == nil || strings.TrimSpace(a.mediaDir) == "" {
+func verifyPresetPhotoFileInRoot(root *os.Root, storageName string) (string, string, bool) {
+	if root == nil {
 		return "", "", false
 	}
 	cleanName, err := validatePresetPhotoStorageName(storageName)
 	if err != nil {
 		return "", "", false
 	}
-	root, err := os.OpenRoot(a.mediaDir)
-	if err != nil {
-		return "", "", false
-	}
-	defer root.Close()
 	info, err := root.Stat(cleanName)
 	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxPresetPhotoBytes {
 		return "", "", false
@@ -101,7 +96,27 @@ func (a *AgentRuntime) verifyPresetPhotoFile(storageName string) (string, string
 	return cleanName, presetPhotoMimeFromExt(filepath.Ext(cleanName)), true
 }
 
+func (a *AgentRuntime) verifyPresetPhotoFile(storageName string) (string, string, bool) {
+	if a == nil || strings.TrimSpace(a.mediaDir) == "" {
+		return "", "", false
+	}
+	root, err := os.OpenRoot(a.mediaDir)
+	if err != nil {
+		return "", "", false
+	}
+	defer root.Close()
+	return verifyPresetPhotoFileInRoot(root, storageName)
+}
+
 func (s *coreConfigStore) listPersonaPresetPhotos(personaID string) ([]personaPresetPhotoRecord, error) {
+	return s.listPersonaPresetPhotosFilter(personaID, false)
+}
+
+func (s *coreConfigStore) listEnabledPersonaPresetPhotos(personaID string) ([]personaPresetPhotoRecord, error) {
+	return s.listPersonaPresetPhotosFilter(personaID, true)
+}
+
+func (s *coreConfigStore) listPersonaPresetPhotosFilter(personaID string, enabledOnly bool) ([]personaPresetPhotoRecord, error) {
 	if s == nil || s.db == nil {
 		return []personaPresetPhotoRecord{}, nil
 	}
@@ -111,12 +126,15 @@ func (s *coreConfigStore) listPersonaPresetPhotos(personaID string) ([]personaPr
 	query := `SELECT id, persona_id, title, scene, triggers_json, tags_json, storage_name, mime_type, caption, source, usage_count, enabled, created_at
 		FROM persona_preset_photos WHERE 1=1`
 	var args []any
+	if enabledOnly {
+		query += ` AND enabled = 1`
+	}
 	if pid := strings.TrimSpace(personaID); pid != "" {
 		query += ` AND (persona_id = ? OR persona_id = '*')`
 		args = append(args, pid)
 	}
 	query += ` ORDER BY usage_count ASC, created_at DESC LIMIT 200`
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.readOrPrimaryDB().Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -307,7 +325,7 @@ func (a *AgentRuntime) tryServePresetPhoto(
 		return agentReply{}, false
 	}
 
-	items, err := a.configStore.listPersonaPresetPhotos(targetPersona)
+	items, err := a.configStore.listEnabledPersonaPresetPhotos(targetPersona)
 	if err != nil || len(items) == 0 {
 		return agentReply{}, false
 	}
@@ -337,6 +355,12 @@ func (a *AgentRuntime) tryServePresetPhoto(
 		score      int
 		matchedCue bool
 	}
+	mediaRoot, rootErr := os.OpenRoot(a.mediaDir)
+	if rootErr != nil {
+		return agentReply{}, false
+	}
+	defer mediaRoot.Close()
+
 	var best *candidateMatch
 	for _, item := range items {
 		if !item.Enabled {
@@ -350,7 +374,7 @@ func (a *AgentRuntime) tryServePresetPhoto(
 		if !strings.EqualFold(item.PersonaID, targetPersona) && item.PersonaID != "*" {
 			continue
 		}
-		cleanName, mimeType, ok := a.verifyPresetPhotoFile(item.StorageName)
+		cleanName, mimeType, ok := verifyPresetPhotoFileInRoot(mediaRoot, item.StorageName)
 		if !ok {
 			continue
 		}
@@ -548,6 +572,9 @@ func (a *AgentRuntime) handlePresetPhotosAPI(w http.ResponseWriter, r *http.Requ
 				if err := r.ParseMultipartForm(8 * 1024 * 1024); err != nil {
 					return coreInvalid("failed to parse preset photo upload: " + err.Error())
 				}
+				if r.MultipartForm != nil {
+					defer r.MultipartForm.RemoveAll()
+				}
 				file, header, err := r.FormFile("file")
 				if err != nil {
 					return coreInvalid("file field is required")
@@ -576,7 +603,7 @@ func (a *AgentRuntime) handlePresetPhotosAPI(w http.ResponseWriter, r *http.Requ
 					return err
 				}
 				rec, err := a.configStore.upsertPersonaPresetPhoto(personaPresetPhotoRecord{
-					ID:          rawID,
+					ID:          baseID,
 					PersonaID:   r.FormValue("personaId"),
 					Title:       firstNonEmpty(strings.TrimSpace(r.FormValue("title")), strings.TrimSuffix(filepath.Base(header.Filename), ext)),
 					Scene:       r.FormValue("scene"),
@@ -659,9 +686,12 @@ func (a *AgentRuntime) handlePresetPhotosAPI(w http.ResponseWriter, r *http.Requ
 	}
 	cleanName := strings.TrimSpace(storageName)
 	if (strings.HasPrefix(cleanName, "artphoto_") || strings.HasPrefix(cleanName, "artphoto-")) && presetPhotoFilePattern.MatchString(cleanName) && strings.TrimSpace(a.mediaDir) != "" {
-		if root, rootErr := os.OpenRoot(a.mediaDir); rootErr == nil {
-			_ = root.Remove(cleanName)
-			_ = root.Close()
+		var refs int
+		if a.configStore.db.QueryRow(`SELECT COUNT(*) FROM persona_preset_photos WHERE storage_name = ?`, cleanName).Scan(&refs) == nil && refs == 0 {
+			if root, rootErr := os.OpenRoot(a.mediaDir); rootErr == nil {
+				_ = root.Remove(cleanName)
+				_ = root.Close()
+			}
 		}
 	}
 	mgmtWriteData(w, http.StatusOK, map[string]any{"deleted": true, "id": id})

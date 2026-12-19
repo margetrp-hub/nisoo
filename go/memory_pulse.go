@@ -35,6 +35,19 @@ func (s *MemoryGroupStore) relationshipPulse(
 	policy runtimeMemoryPolicy,
 	conversationRefs ...string,
 ) *RelationshipPulse {
+	return s.relationshipPulseWithEvents(ctx, personaID, senderRef, conversationDigest, senderDigest, state, policy, nil, false, conversationRefs...)
+}
+
+func (s *MemoryGroupStore) relationshipPulseWithEvents(
+	ctx context.Context,
+	personaID, senderRef string,
+	conversationDigest, senderDigest []byte,
+	state RelationshipState,
+	policy runtimeMemoryPolicy,
+	prefetchedEvents []RecalledGroupEvent,
+	hasPrefetched bool,
+	conversationRefs ...string,
+) *RelationshipPulse {
 	pulse := &RelationshipPulse{PreferredHour: -1, ReplyCount: state.ReplyCount}
 	if !policy.RelationshipPulseEnabled {
 		pulse.Evidence = "关系脉动已关闭"
@@ -65,7 +78,12 @@ func (s *MemoryGroupStore) relationshipPulse(
 	}
 
 	if policy.OutputFeedbackEnabled && len(conversationRefs) > 0 && conversationRefs[0] != "" {
-		if events, err := s.RecentPersonaGroupEvents(ctx, conversationRefs[0], personaID, policy.RhythmWindowEvents); err == nil {
+		events := prefetchedEvents
+		var err error
+		if !hasPrefetched {
+			events, err = s.RecentPersonaGroupEvents(ctx, conversationRefs[0], personaID, policy.RhythmWindowEvents)
+		}
+		if err == nil {
 			feedback := dialogueOutputFeedbackSummary(events, senderRef, s.now())
 			pulse.QuestionsObserved, pulse.QuestionsAnswered = feedback.QuestionsObserved, feedback.QuestionsAnswered
 			pulse.Corrections, pulse.Accepted = feedback.Corrections, feedback.Accepted
@@ -106,7 +124,7 @@ func (s *MemoryGroupStore) relationshipEventTimes(ctx context.Context, conversat
 	if limit < 10 {
 		limit = 60
 	}
-	rows, err := s.runtime.db.QueryContext(ctx, `
+	rows, err := s.runtime.readOrPrimaryDB().QueryContext(ctx, `
 		SELECT occurred_at FROM relationship_events
 		WHERE conversation_digest = ? AND sender_digest = ?
 		ORDER BY occurred_at DESC LIMIT ?
@@ -132,7 +150,7 @@ func (s *MemoryGroupStore) relationshipMemoryStats(ctx context.Context, personaI
 	if strings.TrimSpace(personaID) == "" || strings.TrimSpace(senderRef) == "" {
 		return
 	}
-	err := s.runtime.db.QueryRowContext(ctx, `
+	err := s.runtime.readOrPrimaryDB().QueryRowContext(ctx, `
 		SELECT count(*), count(DISTINCT kind), COALESCE(sum(access_count), 0),
 			COALESCE(avg(importance), 0), COALESCE(avg(confidence), 0)
 		FROM agent_memories

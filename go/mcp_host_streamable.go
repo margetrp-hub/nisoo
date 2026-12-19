@@ -54,7 +54,8 @@ func (g *Gateway) authorizeMCPRequest(r *http.Request, path string) bool {
 
 func (h *localMCPHub) hostTools() []nativeMCPTool {
 	base := localMCPTools()
-	if h == nil || h.runtime == nil {
+	_, rt := h.snapshot()
+	if rt == nil {
 		return base
 	}
 	extended := []nativeMCPTool{
@@ -203,7 +204,8 @@ func (h *localMCPHub) hostTools() []nativeMCPTool {
 }
 
 func (h *localMCPHub) hostResources() []map[string]any {
-	if h == nil || h.runtime == nil {
+	_, rt := h.snapshot()
+	if rt == nil {
 		return []map[string]any{}
 	}
 	return []map[string]any{
@@ -234,19 +236,54 @@ func (h *localMCPHub) hostResources() []map[string]any {
 	}
 }
 
+func countActiveRelationshipMemories(s *coreConfigStore, personaID string) int {
+	if s == nil || s.db == nil {
+		return 0
+	}
+	if err := ensureCompanionSchema(s.db); err != nil {
+		return 0
+	}
+	rdb := s.readOrPrimaryDB()
+	var count int
+	if pid := strings.TrimSpace(personaID); pid != "" {
+		_ = rdb.QueryRow(`SELECT COUNT(*) FROM relationship_memories WHERE (persona_id = ? OR persona_id = '') AND COALESCE(valid_until, '') = ''`, pid).Scan(&count)
+	} else {
+		_ = rdb.QueryRow(`SELECT COUNT(*) FROM relationship_memories WHERE COALESCE(valid_until, '') = ''`).Scan(&count)
+	}
+	return count
+}
+
+func countPendingCompanionReminders(s *coreConfigStore, personaID string) int {
+	if s == nil || s.db == nil {
+		return 0
+	}
+	if err := ensureCompanionSchema(s.db); err != nil {
+		return 0
+	}
+	rdb := s.readOrPrimaryDB()
+	var count int
+	if pid := strings.TrimSpace(personaID); pid != "" {
+		_ = rdb.QueryRow(`SELECT COUNT(*) FROM companion_reminders WHERE (persona_id = ? OR persona_id = '') AND status = 'pending'`, pid).Scan(&count)
+	} else {
+		_ = rdb.QueryRow(`SELECT COUNT(*) FROM companion_reminders WHERE status = 'pending'`).Scan(&count)
+	}
+	return count
+}
+
 func (h *localMCPHub) readHostResource(ctx context.Context, uri string) (map[string]any, error) {
-	if h == nil || h.runtime == nil || h.runtime.configStore == nil {
+	_, rt := h.snapshot()
+	if rt == nil || rt.configStore == nil {
 		return nil, errors.New("runtime store is unavailable")
 	}
 	switch strings.TrimSpace(uri) {
 	case "erdai://companion/state":
-		mood, moodLabel := h.runtime.currentCompanionMood(ctx, "", "")
-		items, _ := h.runtime.configStore.listRelationshipMemories("", "", 100)
+		mood, moodLabel := rt.currentCompanionMood(ctx, "", "")
+		memCount := countActiveRelationshipMemories(rt.configStore, "")
 		encoded, _ := json.Marshal(map[string]any{
 			"mood":        mood,
 			"moodLabel":   moodLabel,
 			"timeOfDay":   timeOfDayLabel(time.Now()),
-			"memoryCount": len(items),
+			"memoryCount": memCount,
 			"version":     erdaiRuntimeVersion,
 		})
 		return map[string]any{
@@ -254,7 +291,7 @@ func (h *localMCPHub) readHostResource(ctx context.Context, uri string) (map[str
 		}, nil
 
 	case "erdai://companion/memories":
-		items, err := h.runtime.configStore.listRelationshipMemoriesWithOptions("", "", false, 60)
+		items, err := rt.configStore.listRelationshipMemoriesWithOptions("", "", false, 60)
 		if err != nil {
 			return nil, err
 		}
@@ -264,7 +301,7 @@ func (h *localMCPHub) readHostResource(ctx context.Context, uri string) (map[str
 		}, nil
 
 	case "erdai://companion/reminders":
-		items, err := h.runtime.configStore.listCompanionReminders("", "", 50)
+		items, err := rt.configStore.listCompanionReminders("", "", 50)
 		if err != nil {
 			return nil, err
 		}
@@ -274,10 +311,10 @@ func (h *localMCPHub) readHostResource(ctx context.Context, uri string) (map[str
 		}, nil
 
 	case "ui://erdai/companion-card":
-		mood, moodLabel := h.runtime.currentCompanionMood(ctx, "", "")
-		mems, _ := h.runtime.configStore.listRelationshipMemories("", "", 60)
-		rems, _ := h.runtime.configStore.listCompanionReminders("", "pending", 50)
-		cardHTML := buildCompanionMCPAppHTML(moodLabel, timeOfDayLabel(time.Now()), len(mems), len(rems), mood)
+		mood, moodLabel := rt.currentCompanionMood(ctx, "", "")
+		memCount := countActiveRelationshipMemories(rt.configStore, "")
+		remCount := countPendingCompanionReminders(rt.configStore, "")
+		cardHTML := buildCompanionMCPAppHTML(moodLabel, timeOfDayLabel(time.Now()), memCount, remCount, mood)
 		return map[string]any{
 			"contents": []map[string]any{{"uri": uri, "mimeType": "text/html;profile=mcp-app", "text": cardHTML}},
 		}, nil
@@ -328,13 +365,13 @@ func buildCompanionMCPAppHTML(moodLabel, timeLabel string, memCount, reminderCou
 
 func (h *localMCPHub) executeHostTool(ctx context.Context, name string, args map[string]any) (any, error) {
 	trimmed := strings.TrimSpace(name)
-	if h == nil || h.runtime == nil {
-		return executeLocalMCPTool(h.db, trimmed, args)
+	db, rt := h.snapshot()
+	if rt == nil {
+		return executeLocalMCPTool(db, trimmed, args)
 	}
-	rt := h.runtime
 	switch trimmed {
 	case "time_now", "knowledge_search", "task_status":
-		return executeLocalMCPTool(h.db, trimmed, args)
+		return executeLocalMCPTool(db, trimmed, args)
 
 	case "memory_recall":
 		pid, _ := args["personaId"].(string)
@@ -412,13 +449,13 @@ func (h *localMCPHub) executeHostTool(ctx context.Context, name string, args map
 		pid, _ := args["personaId"].(string)
 		sid, _ := args["sessionId"].(string)
 		mood, moodLabel := rt.currentCompanionMood(ctx, pid, sid)
-		mems, _ := rt.configStore.listRelationshipMemories(pid, "", 100)
+		memCount := countActiveRelationshipMemories(rt.configStore, pid)
 		return map[string]any{
 			"personaId":   pid,
 			"mood":        mood,
 			"moodLabel":   moodLabel,
 			"timeOfDay":   timeOfDayLabel(time.Now()),
-			"memoryCount": len(mems),
+			"memoryCount": memCount,
 			"version":     erdaiRuntimeVersion,
 		}, nil
 
@@ -559,7 +596,7 @@ func (h *localMCPHub) dispatchStreamableRequest(ctx context.Context, req localMC
 		caps := map[string]any{
 			"tools": map[string]any{"listChanged": false},
 		}
-		if h != nil && h.runtime != nil {
+		if _, rt := h.snapshot(); rt != nil {
 			caps["resources"] = map[string]any{"subscribe": false, "listChanged": false}
 		}
 		return localMCPResponse(req.ID, map[string]any{

@@ -87,4 +87,48 @@ func TestWorkspaceProjectGrantsReadSubmitAndImmediateRevocation(t *testing.T) {
 	if _, err := mcpProjectContextRead(context.Background(), rt.configStore.db, map[string]any{"projectId": "default", "clientId": "codex-ext"}); err == nil {
 		t.Fatalf("revoked client was still able to read project context")
 	}
+
+	// 6. Invalid RootPath (filesystem root / blocked system dir) rejected on POST & PUT.
+	badRootBody, _ := json.Marshal(map[string]any{
+		"name":     "Unsafe Root",
+		"rootPath": "/",
+	})
+	brReq := httptest.NewRequest(http.MethodPost, workspaceProjectsPath, bytes.NewReader(badRootBody))
+	brReq.Header.Set(adminTokenHeader, rt.adminToken)
+	brRec := httptest.NewRecorder()
+	rt.handleNativeManagement(brRec, brReq, workspaceProjectsPath)
+	if brRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 rejecting filesystem rootPath, got %d: %s", brRec.Code, brRec.Body.String())
+	}
+
+	// 7. Mixed-case clientId normalized to lowercase on grant upsert & MCP read.
+	mixedGrant, _ := json.Marshal(map[string]any{"clientId": "Codex-Mixed", "clientName": "Codex Mixed", "accessMode": "candidate_write"})
+	mReq := httptest.NewRequest(http.MethodPost, workspaceProjectsPath+"/default/grants", bytes.NewReader(mixedGrant))
+	mReq.Header.Set(adminTokenHeader, rt.adminToken)
+	mRec := httptest.NewRecorder()
+	rt.handleNativeManagement(mRec, mReq, mReq.URL.Path)
+	if mRec.Code != http.StatusOK {
+		t.Fatalf("mixed-case grant failed: %d %s", mRec.Code, mRec.Body.String())
+	}
+	if _, err := mcpProjectContextRead(context.Background(), rt.configStore.db, map[string]any{"projectId": "default", "clientId": "CODEX-MIXED"}); err != nil {
+		t.Fatalf("case-normalized MCP read failed: %v", err)
+	}
+
+	// 8. Candidate content exceeding 32000 runes is rejected on MCP & HTTP.
+	oversized := strings.Repeat("甲", 32001)
+	if _, err := mcpProjectCandidateSubmit(context.Background(), rt.configStore.db, map[string]any{
+		"projectId": "default", "clientId": "codex-mixed", "kind": "artifact", "title": "超大候选", "content": oversized,
+	}); err == nil {
+		t.Fatalf("expected oversized MCP candidate content to be rejected")
+	}
+	candBody, _ := json.Marshal(map[string]any{
+		"action": "create", "kind": "artifact", "title": "超大候选", "content": oversized,
+	})
+	cReq := httptest.NewRequest(http.MethodPost, workspaceProjectsPath+"/default/candidates", bytes.NewReader(candBody))
+	cReq.Header.Set(adminTokenHeader, rt.adminToken)
+	cRec := httptest.NewRecorder()
+	rt.handleNativeManagement(cRec, cReq, cReq.URL.Path)
+	if cRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 rejecting >32000-rune candidate content, got %d: %s", cRec.Code, cRec.Body.String())
+	}
 }

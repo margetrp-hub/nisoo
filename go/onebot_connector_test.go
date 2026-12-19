@@ -57,9 +57,9 @@ func TestOneBotGuardrailsQuietHoursRateLimitAndDedupe(t *testing.T) {
 
 func TestOneBotForwardWebSocketAndBlockGroupMedia(t *testing.T) {
 	var (
-		mu          sync.Mutex
-		authHeader  string
-		sentActions []string
+		mu           sync.Mutex
+		authHeader   string
+		sentActions  []string
 		sentPayloads []string
 	)
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
@@ -439,5 +439,101 @@ func TestOneBotModerationOnlyGroupPokeAndSnowLumaCompat(t *testing.T) {
 	}
 	if totalRuns != 1 {
 		t.Fatalf("expected exactly 1 run (single non-cooled-down private poke, #sl ignored), got %d", totalRuns)
+	}
+}
+
+func TestOneBotReverseWSRejectsUnauthNonLoopback(t *testing.T) {
+	rt := newDormantRuntime(t)
+	defer rt.Close()
+
+	// Explicit non-loopback hosts without ws_reverse_token must be rejected.
+	for _, host := range []string{"0.0.0.0", "::", "192.168.1.10"} {
+		if _, err := newOneBotConnector(rt, mgmtPlatform{
+			ID: "onebot-unauth", Type: oneBotTransport,
+			Settings: map[string]any{
+				"connection_mode": "ws_reverse",
+				"ws_reverse_host": host,
+				"ws_reverse_port": float64(6199),
+			},
+			CredentialRefs: map[string]any{},
+		}); err == nil {
+			t.Fatalf("expected unauthenticated ws_reverse on %q to be rejected", host)
+		}
+	}
+
+	// Loopback host without token is allowed, but authorized() must still reject non-loopback RemoteAddr.
+	loopConn, err := newOneBotConnector(rt, mgmtPlatform{
+		ID: "onebot-loopback", Type: oneBotTransport,
+		Settings: map[string]any{
+			"connection_mode": "ws_reverse",
+			"ws_reverse_host": "127.0.0.1",
+		},
+		CredentialRefs: map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("expected loopback ws_reverse without token to succeed, got %v", err)
+	}
+	remoteReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	remoteReq.RemoteAddr = "203.0.113.5:54321"
+	if loopConn.authorized(remoteReq) {
+		t.Fatal("expected unauthenticated OneBot connector to reject non-loopback RemoteAddr")
+	}
+	localReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	localReq.RemoteAddr = "127.0.0.1:54321"
+	if !loopConn.authorized(localReq) {
+		t.Fatal("expected unauthenticated OneBot connector to allow loopback RemoteAddr")
+	}
+
+	// Non-empty token requires matching secret via constant-time compare.
+	t.Setenv("ERDAI_ONEBOT_AUTH_TOKEN", "onebot-secret-xyz")
+	authConn, err := newOneBotConnector(rt, mgmtPlatform{
+		ID: "onebot-auth", Type: oneBotTransport,
+		Settings:       map[string]any{"connection_mode": "ws_reverse", "ws_reverse_host": "0.0.0.0"},
+		CredentialRefs: map[string]any{"ws_reverse_token": "ERDAI_ONEBOT_AUTH_TOKEN"},
+	})
+	if err != nil {
+		t.Fatalf("expected authenticated ws_reverse on 0.0.0.0 to succeed, got %v", err)
+	}
+	badAuthReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	badAuthReq.Header.Set("Authorization", "Bearer wrong-secret")
+	if authConn.authorized(badAuthReq) {
+		t.Fatal("expected wrong Bearer token to be rejected")
+	}
+	goodAuthReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	goodAuthReq.Header.Set("Authorization", "Bearer onebot-secret-xyz")
+	if !authConn.authorized(goodAuthReq) {
+		t.Fatal("expected valid Bearer token to be accepted")
+	}
+
+	// CheckOrigin rejects cross-site browser Origins while permitting non-browser (empty Origin) and same-host.
+	evilOriginReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:6199/", nil)
+	evilOriginReq.Header.Set("Origin", "https://evil.example")
+	if authConn.upgrader.CheckOrigin(evilOriginReq) {
+		t.Fatal("expected cross-site browser Origin to be rejected")
+	}
+	bridgeReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:6199/", nil)
+	if !authConn.upgrader.CheckOrigin(bridgeReq) {
+		t.Fatal("expected non-browser bridge without Origin header to be accepted")
+	}
+}
+
+func TestOneBotNormalizeMessagePreservesTrailingTextAndMentionAfterThreeAttachments(t *testing.T) {
+	raw, err := json.Marshal([]oneBotSegment{
+		{Type: "image", Data: map[string]any{"url": "https://img.example.com/1.png"}},
+		{Type: "image", Data: map[string]any{"url": "https://img.example.com/2.png"}},
+		{Type: "image", Data: map[string]any{"url": "https://img.example.com/3.png"}},
+		{Type: "image", Data: map[string]any{"url": "https://img.example.com/4.png"}},
+		{Type: "at", Data: map[string]any{"qq": "999888"}},
+		{Type: "text", Data: map[string]any{"text": " 帮我看下这几张图"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, atts, mentionBot, atOthers, atAll := normalizeOneBotMessage(raw, "", "999888")
+	if len(atts) != 3 {
+		t.Fatalf("expected capped 3 attachments, got %d", len(atts))
+	}
+	if !mentionBot || atOthers || atAll || text != "帮我看下这几张图" {
+		t.Fatalf("trailing mention/text dropped after 3 attachments: text=%q mentionBot=%v atOthers=%v atAll=%v", text, mentionBot, atOthers, atAll)
 	}
 }

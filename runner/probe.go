@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -114,6 +115,95 @@ func (x executable) isolatedCommand(ctx context.Context, home string, args ...st
 	return cmd
 }
 
+type versionCacheEntry struct {
+	size      int64
+	modTimeNs int64
+	output    string
+}
+
+var (
+	versionCacheMu sync.RWMutex
+	versionCache   = map[string]versionCacheEntry{}
+)
+
+func cachedVersionOutput(ctx context.Context, x executable, home string) (string, error) {
+	info, statErr := os.Stat(x.path)
+	cacheKey := x.path + "\x00" + strings.Join(x.prefix, "\x00")
+	if statErr == nil && !info.IsDir() {
+		size := info.Size()
+		mtime := info.ModTime().UnixNano()
+		versionCacheMu.RLock()
+		ent, ok := versionCache[cacheKey]
+		versionCacheMu.RUnlock()
+		if ok && ent.size == size && ent.modTimeNs == mtime {
+			return ent.output, nil
+		}
+		cmd := x.isolatedCommand(ctx, home, "--version")
+		out := newPreview(256)
+		cmd.Stdout = out
+		if err := cmd.Run(); err != nil {
+			return "", err
+		}
+		text := out.String()
+		versionCacheMu.Lock()
+		if len(versionCache) > 64 {
+			clear(versionCache)
+		}
+		versionCache[cacheKey] = versionCacheEntry{size: size, modTimeNs: mtime, output: text}
+		versionCacheMu.Unlock()
+		return text, nil
+	}
+	cmd := x.isolatedCommand(ctx, home, "--version")
+	out := newPreview(256)
+	cmd.Stdout = out
+	if err := cmd.Run(); err != nil {
+		return "", err
+	}
+	return out.String(), nil
+}
+
+func parseSemverTriplet(raw string) ([3]int, bool) {
+	clean := strings.TrimPrefix(strings.TrimSpace(raw), "v")
+	if idx := strings.IndexAny(clean, "-+"); idx >= 0 {
+		clean = clean[:idx]
+	}
+	parts := strings.Split(clean, ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return [3]int{}, false
+	}
+	var out [3]int
+	for i := 0; i < len(parts); i++ {
+		n, err := strconv.Atoi(parts[i])
+		if err != nil || n < 0 {
+			return [3]int{}, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+func versionSatisfies(actual, expected string) bool {
+	expected = strings.TrimSpace(expected)
+	if expected == "" {
+		return true
+	}
+	if strings.HasPrefix(expected, ">=") {
+		minStr := strings.TrimSpace(strings.TrimPrefix(expected, ">="))
+		got, okA := parseSemverTriplet(actual)
+		want, okB := parseSemverTriplet(minStr)
+		if !okA || !okB {
+			return false
+		}
+		for i := 0; i < 3; i++ {
+			if got[i] != want[i] {
+				return got[i] > want[i]
+			}
+		}
+		return true
+	}
+	return actual == expected
+}
+
 var versionPattern = regexp.MustCompile(`^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(-[a-z]{1,12}(\.[0-9]{1,5})?)?$`)
 var embeddedSemverPattern = regexp.MustCompile(`[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(?:-[a-zA-Z0-9.-]{1,20})?`)
 
@@ -169,13 +259,11 @@ func inspect(ctx context.Context, spec adapter, x executable, handshake bool, fa
 		return
 	}
 	defer os.RemoveAll(home)
-	cmd := x.isolatedCommand(ctx, home, "--version")
-	version := newPreview(128)
-	cmd.Stdout = version
-	if cmd.Run() != nil {
+	versionText, verErr := cachedVersionOutput(ctx, x, home)
+	if verErr != nil {
 		return
 	}
-	v := extractVersionToken(spec, version.String())
+	v := extractVersionToken(spec, versionText)
 	if v == "" {
 		return
 	}
@@ -185,11 +273,11 @@ func inspect(ctx context.Context, spec adapter, x executable, handshake bool, fa
 			a.Status = "unverified"
 			return
 		}
-	} else if spec.version != "" && !strings.HasPrefix(spec.version, ">=") && v != spec.version {
+	} else if !versionSatisfies(v, spec.version) {
 		a.Status = "unverified"
 		return
 	}
-	cmd = x.isolatedCommand(ctx, home, spec.args...)
+	cmd := x.isolatedCommand(ctx, home, spec.args...)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return
@@ -216,7 +304,32 @@ func inspect(ctx context.Context, spec adapter, x executable, handshake bool, fa
 	a.Status = "initialized"
 	return
 }
-func cancelChild(cmd *exec.Cmd) { _ = cmd.Process.Kill(); _ = cmd.Wait() }
+func cancelChild(cmd *exec.Cmd) {
+	if cmd == nil {
+		return
+	}
+	killProcessTree(cmd)
+	_ = cmd.Wait()
+}
+
+func waitOrKillChild(cmd *exec.Cmd, grace time.Duration) error {
+	if cmd == nil {
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- cmd.Wait()
+	}()
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		killProcessTree(cmd)
+		return <-done
+	}
+}
 
 func initialize(id string, out io.Reader, in io.Writer) ([]string, bool) {
 	client := map[string]string{"name": "nisoo_probe", "version": "0.1.0"}
@@ -232,6 +345,7 @@ func initialize(id string, out io.Reader, in io.Writer) ([]string, bool) {
 		return nil, false
 	}
 	lines := bufio.NewScanner(io.LimitReader(out, 256<<10))
+	lines.Buffer(make([]byte, 8192), 256<<10)
 	for lines.Scan() {
 		var frame struct {
 			ID      *int            `json:"id"`

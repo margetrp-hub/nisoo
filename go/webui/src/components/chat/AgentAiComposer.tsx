@@ -15,7 +15,6 @@ import {
   ListPlus,
   Mic,
   MicOff,
-  Phone,
   Plus,
   Radio,
   SlidersHorizontal,
@@ -24,7 +23,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { type Dispatch, memo, type RefObject, type SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
+import { type Dispatch, memo, type RefObject, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSpeakingLevel } from './speakingLevelStore';
 
 export type ReplyToneMode = 'natural' | 'concise' | 'deep';
 
@@ -51,6 +51,64 @@ const REPLY_TONE_META: Record<ReplyToneMode, { label: string; hint: string; next
 
 const VOICE_WAVE_WEIGHTS = [0.32, 0.56, 0.84, 0.62, 1, 0.74, 0.92, 0.48, 0.78, 0.64, 0.44, 0.28] as const;
 
+const ComposerVoiceWaveRow = memo(function ComposerVoiceWaveRow({
+  speakingLevelProp,
+  active,
+  label,
+  durationLabel,
+  callMode,
+  recordingAudio,
+  minimal,
+  onToggleCallMode,
+  onToggleAudioRecording,
+  onToggleVoiceInput,
+}: {
+  speakingLevelProp?: number;
+  active: boolean;
+  label: string;
+  durationLabel: string;
+  callMode: boolean;
+  recordingAudio: boolean;
+  minimal: boolean;
+  onToggleCallMode?: () => void;
+  onToggleAudioRecording: () => Promise<void> | void;
+  onToggleVoiceInput: () => void;
+}) {
+  const storeLevel = useSpeakingLevel(speakingLevelProp === undefined);
+  const speakingLevel = speakingLevelProp ?? storeLevel;
+  const voiceLevels = useMemo(() => {
+    const scale = 0.35 + Math.min(1, Math.max(0, speakingLevel)) * 0.95;
+    return VOICE_WAVE_WEIGHTS.map((weight) => Math.min(1, Math.max(0.14, weight * scale)));
+  }, [speakingLevel]);
+
+  return (
+    <div className="muse-voice-wave-row" role="status">
+      <UiVoiceWaveBar
+        active={active}
+        levels={voiceLevels}
+        label={label}
+        durationLabel={durationLabel}
+        className="muse-voice-wave"
+      />
+      {callMode && onToggleCallMode ? (
+        <button type="button" className="muse-voice-stop-pill" onClick={onToggleCallMode}>
+          挂断
+        </button>
+      ) : minimal ? (
+        recordingAudio ? (
+          <button type="button" className="muse-voice-stop-pill" onClick={() => void onToggleAudioRecording()}>
+            停止录音
+          </button>
+        ) : (
+          <button type="button" className="muse-voice-stop-pill" onClick={onToggleVoiceInput}>
+            停止聆听
+          </button>
+        )
+      ) : null}
+    </div>
+  );
+});
+
 export const AgentAiComposer = memo(function AgentAiComposer({
   error,
   pendingImages,
@@ -65,7 +123,7 @@ export const AgentAiComposer = memo(function AgentAiComposer({
   recordingAudio,
   callMode = false,
   vadHint = '',
-  speakingLevel = 0,
+  speakingLevel,
   suggestions,
   contextLabel,
   quotedSnippet,
@@ -148,6 +206,14 @@ export const AgentAiComposer = memo(function AgentAiComposer({
   const [mentionActiveIdx, setMentionActiveIdx] = useState(0);
   const localTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const menuWrapRef = useRef<HTMLDivElement | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const mentionMatch = useMemo(() => {
     if (!mentionOptions || mentionOptions.length === 0) return null;
@@ -181,12 +247,15 @@ export const AgentAiComposer = memo(function AgentAiComposer({
     window.setTimeout(() => localTextareaRef.current?.focus(), 20);
   };
 
-  const setTextareaEl = (el: HTMLTextAreaElement | null) => {
-    localTextareaRef.current = el;
-    if (composerInputRef && 'current' in composerInputRef) {
-      (composerInputRef as { current: HTMLTextAreaElement | null }).current = el;
-    }
-  };
+  const setTextareaEl = useCallback(
+    (el: HTMLTextAreaElement | null) => {
+      localTextareaRef.current = el;
+      if (composerInputRef && 'current' in composerInputRef) {
+        (composerInputRef as { current: HTMLTextAreaElement | null }).current = el;
+      }
+    },
+    [composerInputRef],
+  );
 
   useEffect(() => {
     const el = localTextareaRef.current;
@@ -237,6 +306,7 @@ export const AgentAiComposer = memo(function AgentAiComposer({
         if (file) {
           const reader = new FileReader();
           reader.onload = () => {
+            if (!mountedRef.current) return;
             if (typeof reader.result === 'string') {
               setPendingImages((prev) => (prev.length >= 4 ? prev : [...prev, reader.result as string]));
             }
@@ -252,11 +322,6 @@ export const AgentAiComposer = memo(function AgentAiComposer({
   const slashQuery = slashOpen ? input.slice(1) : '';
   const toneInfo = REPLY_TONE_META[replyToneMode] || REPLY_TONE_META.natural;
   const voiceActive = Boolean(!callMode && (listening || recordingAudio));
-  const voiceLevels = useMemo(() => {
-    if (!voiceActive) return undefined;
-    const scale = 0.35 + Math.min(1, Math.max(0, speakingLevel)) * 0.95;
-    return VOICE_WAVE_WEIGHTS.map((weight) => Math.min(1, Math.max(0.14, weight * scale)));
-  }, [speakingLevel, voiceActive]);
   const voiceLabel = callMode
     ? sending
       ? '语音通话 · 正在生成并合成回复'
@@ -273,28 +338,18 @@ export const AgentAiComposer = memo(function AgentAiComposer({
     return (
       <div className="muse-composer-wrap" onPaste={handlePaste}>
         {voiceActive ? (
-          <div className="muse-voice-wave-row" role="status">
-            <UiVoiceWaveBar
-              active={Boolean(listening || recordingAudio || sending)}
-              levels={voiceLevels}
-              label={voiceLabel}
-              durationLabel={callMode ? '通话中' : recordingAudio ? '录音中' : '聆听中'}
-              className="muse-voice-wave"
-            />
-            {callMode && onToggleCallMode ? (
-              <button type="button" className="muse-voice-stop-pill" onClick={onToggleCallMode}>
-                挂断
-              </button>
-            ) : recordingAudio ? (
-              <button type="button" className="muse-voice-stop-pill" onClick={() => void onToggleAudioRecording()}>
-                停止录音
-              </button>
-            ) : (
-              <button type="button" className="muse-voice-stop-pill" onClick={onToggleVoiceInput}>
-                停止聆听
-              </button>
-            )}
-          </div>
+          <ComposerVoiceWaveRow
+            speakingLevelProp={speakingLevel}
+            active={Boolean(listening || recordingAudio || sending)}
+            label={voiceLabel}
+            durationLabel={callMode ? '通话中' : recordingAudio ? '录音中' : '聆听中'}
+            callMode={callMode}
+            recordingAudio={recordingAudio}
+            minimal
+            onToggleCallMode={onToggleCallMode}
+            onToggleAudioRecording={onToggleAudioRecording}
+            onToggleVoiceInput={onToggleVoiceInput}
+          />
         ) : null}
 
         {slashOpen && slashCommands ? (
@@ -721,20 +776,18 @@ export const AgentAiComposer = memo(function AgentAiComposer({
   return (
     <div className="erdai-composer-wrap" onPaste={handlePaste}>
       {voiceActive ? (
-        <div className="muse-voice-wave-row" role="status">
-          <UiVoiceWaveBar
-            active={Boolean(listening || recordingAudio || sending)}
-            levels={voiceLevels}
-            label={voiceLabel}
-            durationLabel={callMode ? '通话中' : recordingAudio ? '录音中' : '聆听中'}
-            className="muse-voice-wave"
-          />
-          {callMode && onToggleCallMode ? (
-            <button type="button" className="muse-voice-stop-pill" onClick={onToggleCallMode}>
-              挂断
-            </button>
-          ) : null}
-        </div>
+        <ComposerVoiceWaveRow
+          speakingLevelProp={speakingLevel}
+          active={Boolean(listening || recordingAudio || sending)}
+          label={voiceLabel}
+          durationLabel={callMode ? '通话中' : recordingAudio ? '录音中' : '聆听中'}
+          callMode={callMode}
+          recordingAudio={recordingAudio}
+          minimal={false}
+          onToggleCallMode={onToggleCallMode}
+          onToggleAudioRecording={onToggleAudioRecording}
+          onToggleVoiceInput={onToggleVoiceInput}
+        />
       ) : null}
 
       {slashOpen && slashCommands ? (

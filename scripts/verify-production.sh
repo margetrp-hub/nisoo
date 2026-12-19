@@ -16,22 +16,27 @@ case "$expected_schema:$expected_memory_total" in *[!0-9:]*|:*) echo "invalid nu
 curl -fsS http://127.0.0.1:6280/healthz >/dev/null
 curl -fsS http://127.0.0.1:6282/healthz >/dev/null
 index_html=$(curl -fsS http://127.0.0.1:6282/)
-web_asset=$(printf '%s' "$index_html" | sed -n 's/.*<script[^>]*src="\([^"]*\.js\)"[^>]*>.*/\1/p' | head -n 1)
-if [ -n "$web_asset" ]; then
-  case "$web_asset" in /*) ;; *) web_asset=/$web_asset;; esac
-else
-  web_asset=/app.js
-fi
-web_js=$(curl -fsS "http://127.0.0.1:6282$web_asset")
-for marker in /api/v1/runtime/media-quotas /api/v1/mcp/servers /api/v1/skills /api/v1/integrations/content_boundary_policy /api/v1/agent-instances /api/v1/credentials /api/v1/update/status /api/v1/update/request '/api/v1/usage/stats?hours=24'; do
-  case "$web_js" in
-    *"$marker"*) ;;
-    *) echo "WebUI marker missing: $marker" >&2; exit 1 ;;
-  esac
-done
+case "$index_html" in
+  *'"headless_cloud"'*) ;;
+  *)
+    web_asset=$(printf '%s' "$index_html" | sed -n 's/.*<script[^>]*src="\([^"]*\.js\)"[^>]*>.*/\1/p' | head -n 1)
+    if [ -n "$web_asset" ]; then
+      case "$web_asset" in /*) ;; *) web_asset=/$web_asset;; esac
+    else
+      web_asset=/app.js
+    fi
+    web_js=$(curl -fsS "http://127.0.0.1:6282$web_asset")
+    for marker in /api/v1/runtime/media-quotas /api/v1/mcp/servers /api/v1/skills /api/v1/integrations/content_boundary_policy /api/v1/agent-instances /api/v1/credentials /api/v1/update/status /api/v1/update/request '/api/v1/usage/stats?hours=24'; do
+      case "$web_js" in
+        *"$marker"*) ;;
+        *) echo "WebUI marker missing: $marker" >&2; exit 1 ;;
+      esac
+    done
+    ;;
+esac
 
-runtime_token=$(sed -n 's/^ERDAI_RUNTIME_TOKEN=//p' "$env_file" | tail -n 1)
-admin_token=$(sed -n 's/^ERDAI_ADMIN_TOKEN=//p' "$env_file" | tail -n 1)
+runtime_token=$(sed -n 's/^ERDAI_RUNTIME_TOKEN=//p' "$env_file" | tail -n 1 | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")
+admin_token=$(sed -n 's/^ERDAI_ADMIN_TOKEN=//p' "$env_file" | tail -n 1 | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")
 test "${#runtime_token}" -ge 32
 test "${#admin_token}" -ge 32
 stamp=$(date -u +%Y%m%d-%H%M%S)

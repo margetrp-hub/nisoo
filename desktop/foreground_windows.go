@@ -5,6 +5,7 @@ package main
 import (
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -30,10 +31,13 @@ type fgRect struct {
 	Bottom int32
 }
 
+const fgProcCacheTTL = 5 * time.Second
+
 var fgProcCache struct {
 	mu       sync.Mutex
 	lastPID  uint32
 	procPath string
+	cachedAt time.Time
 }
 
 func readForegroundWindowNative() (string, string) {
@@ -54,8 +58,9 @@ func readForegroundWindowNative() (string, string) {
 		return title, ""
 	}
 
+	now := time.Now()
 	fgProcCache.mu.Lock()
-	if fgProcCache.lastPID == pid && fgProcCache.procPath != "" {
+	if fgProcCache.lastPID == pid && fgProcCache.procPath != "" && now.Sub(fgProcCache.cachedAt) < fgProcCacheTTL {
 		cached := fgProcCache.procPath
 		fgProcCache.mu.Unlock()
 		return title, cached
@@ -76,6 +81,7 @@ func readForegroundWindowNative() (string, string) {
 	fgProcCache.mu.Lock()
 	fgProcCache.lastPID = pid
 	fgProcCache.procPath = procPath
+	fgProcCache.cachedAt = now
 	fgProcCache.mu.Unlock()
 
 	return title, procPath

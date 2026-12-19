@@ -1,7 +1,17 @@
 import { Check, ChevronDown, Code2, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { apiCollection, apiRequest, collectionItems, type JsonMap } from '../lib/api';
-import { fieldSpec, humanValue, settingsDefaults, type FieldSpec } from '../lib/settings-schema';
+import { fieldSpec as rawFieldSpec, humanValue, settingsDefaults, type FieldSpec } from '../lib/settings-schema';
+
+const fieldSpecCache = new Map<string, FieldSpec>();
+function fieldSpec(path: string, key: string, parent = ''): FieldSpec {
+  const cacheKey = `${path}\0${parent}\0${key}`;
+  const cached = fieldSpecCache.get(cacheKey);
+  if (cached) return cached;
+  const spec = rawFieldSpec(path, key, parent);
+  fieldSpecCache.set(cacheKey, spec);
+  return spec;
+}
 import { writableFields } from '../lib/settings-contracts';
 import { Button, InfoDialog } from './ui';
 import './settings-editor.css';
@@ -363,26 +373,37 @@ const retiredRuntimeConfigFields = new Set([
   'lastCollectedAt',
 ]);
 
+const FIELD_DEPENDS_ON: ReadonlyArray<[string, ReadonlySet<string>]> = [
+  ['segmentedReplyEnabled', new Set(['segmentMinChars', 'segmentMaxChars', 'maxReplySegments', 'segmentMinDelaySeconds', 'segmentMaxDelaySeconds'])],
+  ['humanPacingEnabled', new Set(['humanPacingMaxSeconds'])],
+  ['imageProcessingEnabled', new Set(['imageScope', 'imageProviderId', 'imagePrompt', 'imageTimeoutSeconds', 'maxImagesPerMessage', 'imageCacheEnabled'])],
+  ['replyDensityEnabled', new Set(['replyDensityWindowSeconds', 'replyDensityMaxReplies', 'replyDensitySoftLimitRatio', 'replyDensityAiHint'])],
+  ['typingSimulatorEnabled', new Set(['typingSpeedCharsPerSecond', 'typingMaxDelaySeconds'])],
+  ['messageQualityEnabled', new Set(['questionBoost', 'waterReduce'])],
+  ['ignoreLowValueMedia', new Set(['lowValueMediaMarkers', 'lowValueMinTextChars'])],
+  ['locked', new Set(['intimacy'])],
+];
+
+const GROUP_CHAT_PROACTIVE_FIELDS = new Set([
+  'initialProbability',
+  'afterReplyProbability',
+  'probabilityDurationSeconds',
+  'proactiveCooldownSeconds',
+  'suppressProactiveWhileBusy',
+]);
+
 function fieldActive(key: string, value: JsonMap, path: string) {
   if (path === '/api/v1/runtime/config' && retiredRuntimeConfigFields.has(key)) {
     return false;
   }
   if (path.includes('/mcp/servers')) {
-    if (['command', 'args'].includes(key)) return value.transport === 'stdio';
-    if (['endpoint', 'secretRef'].includes(key)) return value.transport !== 'stdio';
+    if (key === 'command' || key === 'args') return value.transport === 'stdio';
+    if (key === 'endpoint' || key === 'secretRef') return value.transport !== 'stdio';
   }
-  const dependsOn: Record<string, string[]> = {
-    segmentedReplyEnabled: ['segmentMinChars', 'segmentMaxChars', 'maxReplySegments', 'segmentMinDelaySeconds', 'segmentMaxDelaySeconds'],
-    humanPacingEnabled: ['humanPacingMaxSeconds'],
-    imageProcessingEnabled: ['imageScope', 'imageProviderId', 'imagePrompt', 'imageTimeoutSeconds', 'maxImagesPerMessage', 'imageCacheEnabled'],
-    replyDensityEnabled: ['replyDensityWindowSeconds', 'replyDensityMaxReplies', 'replyDensitySoftLimitRatio', 'replyDensityAiHint'],
-    typingSimulatorEnabled: ['typingSpeedCharsPerSecond', 'typingMaxDelaySeconds'],
-    messageQualityEnabled: ['questionBoost', 'waterReduce'],
-    ignoreLowValueMedia: ['lowValueMediaMarkers', 'lowValueMinTextChars'],
-    locked: ['intimacy'],
-  };
-  if (Object.entries(dependsOn).some(([toggle, fields]) => value[toggle] === false && fields.includes(key))) return false;
-  if (path.endsWith('/group_chat_policy') && value.participationMode === 'addressed_only' && ['initialProbability', 'afterReplyProbability', 'probabilityDurationSeconds', 'proactiveCooldownSeconds', 'suppressProactiveWhileBusy'].includes(key)) return false;
+  for (const [toggle, fields] of FIELD_DEPENDS_ON) {
+    if (value[toggle] === false && fields.has(key)) return false;
+  }
+  if (path.endsWith('/group_chat_policy') && value.participationMode === 'addressed_only' && GROUP_CHAT_PROACTIVE_FIELDS.has(key)) return false;
   return true;
 }
 
@@ -490,7 +511,33 @@ export function SettingsEditor({ editor, onClose, onSave, saving, error = '' }: 
     window.addEventListener('keydown', onSaveShortcut);
     return () => window.removeEventListener('keydown', onSaveShortcut);
   }, [editor, saving]);
-  const dirty = rawMode ? rawValue !== JSON.stringify(JSON.parse(initial), null, 2) : JSON.stringify(draft) !== initial;
+  const initialPretty = useMemo(() => {
+    try {
+      return JSON.stringify(JSON.parse(initial), null, 2);
+    } catch {
+      return initial;
+    }
+  }, [initial]);
+  const initialParsed = useMemo<JsonMap>(() => {
+    try {
+      const parsed: unknown = JSON.parse(initial);
+      return isObject(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }, [initial]);
+  const dirty = useMemo(
+    () => (rawMode ? rawValue !== initialPretty : JSON.stringify(draft) !== initial),
+    [rawMode, rawValue, initialPretty, draft, initial],
+  );
+  const matchedPlatform = useMemo(
+    () => options.catalog.find((row) => (row.id || row.type) === (draft.type || editor?.context?.type)),
+    [options.catalog, draft.type, editor?.context?.type],
+  );
+  const fieldContext = useMemo<FieldContext | null>(
+    () => (editor ? { path: editor.path, method: editor.method, choices: options.choices, disabled: saving, search, platform: matchedPlatform } : null),
+    [editor, options.choices, saving, search, matchedPlatform],
+  );
   const close = () => { if (saving) return; if (dirty) setDiscard(true); else onClose(); };
   const parseRaw = (): JsonMap | null => {
     try { const parsed: unknown = JSON.parse(rawValue); if (!isObject(parsed)) throw new Error(); return parsed; }
@@ -512,14 +559,14 @@ export function SettingsEditor({ editor, onClose, onSave, saving, error = '' }: 
             Object.values(value.locks).some(id => typeof id !== 'string' || !id.trim() || id !== id.trim())) {
           setLocalError('请检查路由模式和锁定的模型。'); return;
         }
-        if (!routingChanges(JSON.parse(initial), value).length) { setLocalError('路由设置没有变化。'); return; }
+        if (!routingChanges(initialParsed, value).length) { setLocalError('路由设置没有变化。'); return; }
         setLocalError(''); setPreview({ target: value, undo: false }); return;
       }
       setLocalError(''); onSave(JSON.stringify(value));
     }}>
       {preview ? <section className="routing-review" aria-label="路由变更预览">
         <strong>{preview.undo ? '撤销后将恢复以下设置' : '核对即将生效的全局设置'}</strong>
-        {routingChanges(JSON.parse(initial), preview.target).map(([lane, from, to]) => (
+        {routingChanges(initialParsed, preview.target).map(([lane, from, to]) => (
           <div key={lane}><span>{lane}</span><span>{from}</span><span aria-hidden="true">→</span><strong>{to}</strong></div>
         ))}
         <p className="settings-help">{preview.undo ? '确认后将清除这条撤销记录。' : '仅保留最近一次路由修改供撤销。'}</p>
@@ -531,7 +578,7 @@ export function SettingsEditor({ editor, onClose, onSave, saving, error = '' }: 
       {options.loading ? <p className="settings-help" role="status">正在加载选项…</p> : null}
       {options.error ? <div className="settings-warning" role="status">{options.error}<Button type="button" variant="ghost" onClick={options.retry}>重试</Button></div> : null}
       {rawMode ? <label className="settings-raw"><span>开发者配置</span><textarea spellCheck={false} value={rawValue} rows={18} disabled={saving} onChange={(event) => { setRawValue(event.target.value); setLocalError(''); }} /><span className="settings-help">保存时仍按接口规则校验。原始结构中的只读字段不能修改。</span></label>
-        : editor ? <ObjectFields value={draft} context={{ path: editor.path, method: editor.method, choices: options.choices, disabled: saving, search, platform: options.catalog.find((row) => (row.id || row.type) === (draft.type || editor.context?.type)) }} onChange={(next) => { setDraft(next); setLocalError(''); setDiscard(false); }} /> : null}
+        : fieldContext ? <ObjectFields value={draft} context={fieldContext} onChange={(next) => { setDraft(next); setLocalError(''); setDiscard(false); }} /> : null}
       </>}
       {error || localError ? <div className="settings-error" role="alert">{localError || error}</div> : null}
       {discard ? <div className="settings-discard" role="alert"><span>还有未保存的修改。</span><Button type="button" onClick={() => setDiscard(false)}>继续编辑</Button><Button type="button" variant="ghost" onClick={onClose}>放弃修改</Button></div> : null}

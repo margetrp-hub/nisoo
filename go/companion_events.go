@@ -6,12 +6,42 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 )
 
-const companionEventHistoryLimit = 20
+const (
+	companionEventHistoryLimit   = 20
+	maxCompanionSSESubscribers   = 128
+	companionSSEWriteTimeout     = 10 * time.Second
+)
+
+var companionEventTypeRe = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,64}$`)
+
+func isValidCompanionEventType(eventType string) bool {
+	return companionEventTypeRe.MatchString(eventType)
+}
+
+func formatCompanionSSEFrame(evt companionEvent) ([]byte, error) {
+	payload, err := json.Marshal(evt)
+	if err != nil {
+		return nil, err
+	}
+	frame := make([]byte, 0, len("event: ")+len(evt.Type)+len("\ndata: ")+len(payload)+2)
+	frame = append(frame, "event: "...)
+	frame = append(frame, evt.Type...)
+	frame = append(frame, "\ndata: "...)
+	frame = append(frame, payload...)
+	frame = append(frame, '\n', '\n')
+	return frame, nil
+}
+
+type companionEventEnvelope struct {
+	evt   companionEvent
+	frame []byte
+}
 
 type companionEvent struct {
 	ID        string         `json:"id"`
@@ -27,13 +57,15 @@ type companionEvent struct {
 
 type companionEventHub struct {
 	mu          sync.Mutex
-	subscribers map[chan companionEvent]struct{}
-	recent      []companionEvent
+	subscribers map[chan companionEventEnvelope]struct{}
+	rawSubs     map[chan companionEvent]struct{}
+	recent      []companionEventEnvelope
 }
 
 func newCompanionEventHub() *companionEventHub {
 	return &companionEventHub{
-		subscribers: make(map[chan companionEvent]struct{}),
+		subscribers: make(map[chan companionEventEnvelope]struct{}),
+		rawSubs:     make(map[chan companionEvent]struct{}),
 	}
 }
 
@@ -45,32 +77,67 @@ func nextCompanionEventID() string {
 	return "evt_" + hex.EncodeToString(raw[:])
 }
 
+func cloneEventDataShallow(in map[string]any) map[string]any {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
 func (h *companionEventHub) Publish(evt companionEvent) companionEvent {
 	if strings.TrimSpace(evt.ID) == "" {
 		evt.ID = nextCompanionEventID()
 	}
-	if strings.TrimSpace(evt.Type) == "" {
+	evt.Type = strings.TrimSpace(evt.Type)
+	if !isValidCompanionEventType(evt.Type) {
 		evt.Type = "proactive_message"
 	}
 	if strings.TrimSpace(evt.CreatedAt) == "" {
 		evt.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	h.mu.Lock()
-	h.recent = append(h.recent, evt)
-	if len(h.recent) > companionEventHistoryLimit {
-		h.recent = append([]companionEvent(nil), h.recent[len(h.recent)-companionEventHistoryLimit:]...)
+	// Pre-marshal the SSE frame once synchronously on Publish so concurrent
+	// subscribers never race on evt.Data and avoid N× JSON marshaling.
+	frame, err := formatCompanionSSEFrame(evt)
+	if err != nil {
+		return evt
 	}
-	targets := make([]chan companionEvent, 0, len(h.subscribers))
+	snapshotEvt := evt
+	snapshotEvt.Data = cloneEventDataShallow(evt.Data)
+	env := companionEventEnvelope{
+		evt:   snapshotEvt,
+		frame: frame,
+	}
+
+	h.mu.Lock()
+	h.recent = append(h.recent, env)
+	if len(h.recent) > companionEventHistoryLimit {
+		h.recent = append([]companionEventEnvelope(nil), h.recent[len(h.recent)-companionEventHistoryLimit:]...)
+	}
+	envTargets := make([]chan companionEventEnvelope, 0, len(h.subscribers))
 	for ch := range h.subscribers {
-		targets = append(targets, ch)
+		envTargets = append(envTargets, ch)
+	}
+	rawTargets := make([]chan companionEvent, 0, len(h.rawSubs))
+	for ch := range h.rawSubs {
+		rawTargets = append(rawTargets, ch)
 	}
 	h.mu.Unlock()
 
-	for _, ch := range targets {
+	for _, ch := range envTargets {
 		select {
-		case ch <- evt:
+		case ch <- env:
 		default:
 			// Drop for slow consumers rather than stalling runtime workers.
+		}
+	}
+	for _, ch := range rawTargets {
+		select {
+		case ch <- snapshotEvt:
+		default:
 		}
 	}
 	return evt
@@ -79,21 +146,48 @@ func (h *companionEventHub) Publish(evt companionEvent) companionEvent {
 func (h *companionEventHub) Subscribe() (<-chan companionEvent, func()) {
 	ch := make(chan companionEvent, 32)
 	h.mu.Lock()
+	if h.rawSubs == nil {
+		h.rawSubs = make(map[chan companionEvent]struct{})
+	}
+	h.rawSubs[ch] = struct{}{}
+	h.mu.Unlock()
+	unsubscribe := func() {
+		h.mu.Lock()
+		delete(h.rawSubs, ch)
+		h.mu.Unlock()
+	}
+	return ch, unsubscribe
+}
+
+func (h *companionEventHub) subscribeSSE(replay bool) (<-chan companionEventEnvelope, []companionEventEnvelope, func(), bool) {
+	ch := make(chan companionEventEnvelope, 32)
+	h.mu.Lock()
+	if len(h.subscribers) >= maxCompanionSSESubscribers {
+		h.mu.Unlock()
+		return nil, nil, nil, false
+	}
 	h.subscribers[ch] = struct{}{}
+	var recentCopy []companionEventEnvelope
+	if replay && len(h.recent) > 0 {
+		recentCopy = make([]companionEventEnvelope, len(h.recent))
+		copy(recentCopy, h.recent)
+	}
 	h.mu.Unlock()
 	unsubscribe := func() {
 		h.mu.Lock()
 		delete(h.subscribers, ch)
 		h.mu.Unlock()
 	}
-	return ch, unsubscribe
+	return ch, recentCopy, unsubscribe, true
 }
 
 func (h *companionEventHub) Recent() []companionEvent {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	out := make([]companionEvent, len(h.recent))
-	copy(out, h.recent)
+	for i, env := range h.recent {
+		out[i] = env.evt
+	}
 	return out
 }
 
@@ -103,7 +197,7 @@ func (h *companionEventHub) SubscriberCount() int {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return len(h.subscribers)
+	return len(h.subscribers) + len(h.rawSubs)
 }
 
 func (a *AgentRuntime) eventHub() *companionEventHub {
@@ -174,8 +268,24 @@ func (a *AgentRuntime) handleCompanionEventsSSE(w http.ResponseWriter, r *http.R
 	if hub == nil {
 		return coreInvalid("companion event hub is unavailable")
 	}
-	ch, unsubscribe := hub.Subscribe()
+	replay := strings.TrimSpace(r.URL.Query().Get("replay")) == "1"
+	ch, recent, unsubscribe, ok := hub.subscribeSSE(replay)
+	if !ok {
+		return &coreAPIError{status: http.StatusTooManyRequests, code: "too_many_subscribers", message: "too many concurrent event stream subscribers"}
+	}
 	defer unsubscribe()
+
+	rc := http.NewResponseController(w)
+	writeChunk := func(data []byte) error {
+		_ = rc.SetWriteDeadline(time.Now().Add(companionSSEWriteTimeout))
+		if _, err := w.Write(data); err != nil {
+			return err
+		}
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		return nil
+	}
 
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -183,22 +293,18 @@ func (a *AgentRuntime) handleCompanionEventsSSE(w http.ResponseWriter, r *http.R
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	flusher, _ := w.(http.Flusher)
-	_, _ = fmt.Fprint(w, "event: connected\ndata: {\"ok\":true}\n\n")
-	if flusher != nil {
-		flusher.Flush()
+	if err := writeChunk([]byte("event: connected\ndata: {\"ok\":true}\n\n")); err != nil {
+		return nil
 	}
 
-	if strings.TrimSpace(r.URL.Query().Get("replay")) == "1" {
-		for _, evt := range hub.Recent() {
-			payload, err := json.Marshal(evt)
-			if err != nil {
-				continue
+	seenReplay := map[string]struct{}{}
+	if len(recent) > 0 {
+		seenReplay = make(map[string]struct{}, len(recent))
+		for _, env := range recent {
+			seenReplay[env.evt.ID] = struct{}{}
+			if err := writeChunk(env.frame); err != nil {
+				return nil
 			}
-			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", evt.Type, string(payload))
-		}
-		if flusher != nil {
-			flusher.Flush()
 		}
 	}
 
@@ -209,23 +315,19 @@ func (a *AgentRuntime) handleCompanionEventsSSE(w http.ResponseWriter, r *http.R
 		select {
 		case <-r.Context().Done():
 			return nil
-		case evt := <-ch:
-			payload, err := json.Marshal(evt)
-			if err != nil {
-				continue
+		case env := <-ch:
+			if len(seenReplay) > 0 {
+				if _, dup := seenReplay[env.evt.ID]; dup {
+					delete(seenReplay, env.evt.ID)
+					continue
+				}
 			}
-			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", evt.Type, string(payload)); err != nil {
+			if err := writeChunk(env.frame); err != nil {
 				return nil
-			}
-			if flusher != nil {
-				flusher.Flush()
 			}
 		case <-keepalive.C:
-			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+			if err := writeChunk([]byte(": keepalive\n\n")); err != nil {
 				return nil
-			}
-			if flusher != nil {
-				flusher.Flush()
 			}
 		}
 	}
@@ -250,6 +352,8 @@ func (a *AgentRuntime) handleCompanionEventPublish(w http.ResponseWriter, r *htt
 	eventType := strings.TrimSpace(input.Type)
 	if eventType == "" {
 		eventType = "proactive_message"
+	} else if !isValidCompanionEventType(eventType) {
+		return coreInvalid("invalid companion event type")
 	}
 	text := strings.TrimSpace(input.Text)
 	title := strings.TrimSpace(input.Title)

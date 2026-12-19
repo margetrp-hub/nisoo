@@ -19,7 +19,6 @@ import {
   ListChecks,
   MessageSquare,
   Network,
-  Pencil,
   Route,
   Server,
   Settings2,
@@ -31,7 +30,6 @@ import {
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ViewId } from '../../components/AppShell';
 import { Button, Panel, PanelHeading, StatusDot } from '../../components/ui';
-import { fieldSpec, humanValue } from '../../lib/settings-schema';
 import { collectionItems, type JsonMap, type ModuleData } from '../../lib/api';
 
 export type Accent = 'cyan' | 'rose' | 'amber' | 'violet' | 'green';
@@ -90,9 +88,11 @@ export function text(value: unknown, fallback = '未设置') {
   return String(value);
 }
 
+const zhSharedNumber = new Intl.NumberFormat('zh-CN');
+
 export function number(value: unknown) {
   const parsed = Number(value);
-  return Number.isFinite(parsed) ? new Intl.NumberFormat('zh-CN').format(parsed) : '0';
+  return Number.isFinite(parsed) ? zhSharedNumber.format(parsed) : '0';
 }
 
 export function enabled(value: unknown) {
@@ -227,6 +227,9 @@ export function SectionTabs({
     return () => ro?.disconnect();
   }, [syncOverflow, tabs.length]);
 
+  const tabsKey = tabs.map((t) => t.id).join('|');
+  const activeIndex = Math.max(0, tabs.findIndex((t) => t.id === active));
+
   useEffect(() => {
     const el = listRef.current;
     if (!el) return undefined;
@@ -235,10 +238,9 @@ export function SectionTabs({
       orientation: 'horizontal',
       loop: true,
     });
-    const activeIndex = Math.max(0, tabs.findIndex((t) => t.id === active));
     roving.sync(activeIndex);
     return () => roving.destroy();
-  }, [active, tabs]);
+  }, [activeIndex, tabsKey]);
 
   useEffect(() => {
     const el = listRef.current;
@@ -404,49 +406,6 @@ export function TablePager({ page, pages, total, pageSize, onPage }: { page: num
         <Button variant="ghost" icon={<ChevronRight size={14} />} aria-label="下一页" title="下一页" disabled={page >= pages} onClick={() => onPage(page + 1)} />
       </div>
     </div>
-  );
-}
-
-export function PolicyPanel({
-  title,
-  description,
-  value,
-  endpointPath,
-  accent = 'cyan',
-  compact = false,
-  maxFields = 6,
-  onEdit,
-}: {
-  title: string;
-  description?: string;
-  value: unknown;
-  endpointPath: string;
-  accent?: Accent;
-  compact?: boolean;
-  maxFields?: number;
-  onEdit: (title: string, value: unknown, path: string, method?: 'PUT' | 'POST') => void;
-}) {
-  const entries = Object.entries(asRecord(value))
-    .filter(([key]) => !fieldSpec(endpointPath, key).readOnly)
-    .sort(([a], [b]) => Number(Boolean(fieldSpec(endpointPath, a).advanced)) - Number(Boolean(fieldSpec(endpointPath, b).advanced)));
-  const visible = entries.slice(0, maxFields);
-  return (
-    <Panel accent={accent} className={compact ? 'ws-policy-compact' : ''}>
-      <PanelHeading
-        title={title}
-        description={description}
-        action={<Button variant="ghost" icon={<Pencil size={14} />} onClick={() => onEdit(title, value, endpointPath, 'PUT')}>编辑</Button>}
-      />
-      <div className={`policy-preview${compact ? ' is-compact' : ''}`}>
-        {visible.map(([key, entry]) => (
-          <div key={key}><span>{fieldSpec(endpointPath, key).label}</span><strong>{humanValue(endpointPath, key, entry)}</strong></div>
-        ))}
-        {!visible.length ? <span className="muted">尚未配置策略字段</span> : null}
-      </div>
-      {entries.length > maxFields ? (
-        <p className="ws-policy-more">共 {entries.length} 项配置，点击右上角「编辑」调整全部参数</p>
-      ) : null}
-    </Panel>
   );
 }
 

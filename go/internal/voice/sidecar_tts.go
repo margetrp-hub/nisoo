@@ -74,15 +74,9 @@ func SynthesizeEmotionSidecar(
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxTTSBytes+1))
-	if err != nil {
-		return nil, "", err
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return nil, "", fmt.Errorf("emotion tts sidecar returned HTTP %d", resp.StatusCode)
-	}
-	if len(body) > MaxTTSBytes {
-		return nil, "", errors.New("emotion tts audio exceeds max bytes")
 	}
 
 	ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
@@ -91,11 +85,11 @@ func SynthesizeEmotionSidecar(
 			AudioBase64 string `json:"audio_base64"`
 			MimeType    string `json:"mime_type"`
 		}
-		if err := json.Unmarshal(body, &envelope); err != nil || strings.TrimSpace(envelope.AudioBase64) == "" {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, MaxTTSBytes*2)).Decode(&envelope); err != nil || strings.TrimSpace(envelope.AudioBase64) == "" {
 			return nil, "", errors.New("invalid json payload from emotion tts sidecar")
 		}
 		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(envelope.AudioBase64))
-		if err != nil || len(decoded) == 0 {
+		if err != nil || len(decoded) == 0 || len(decoded) > MaxTTSBytes {
 			return nil, "", errors.New("invalid audio_base64 from emotion tts sidecar")
 		}
 		mimeType := strings.TrimSpace(envelope.MimeType)
@@ -103,6 +97,14 @@ func SynthesizeEmotionSidecar(
 			mimeType = "audio/wav"
 		}
 		return decoded, mimeType, nil
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxTTSBytes+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(body) > MaxTTSBytes {
+		return nil, "", errors.New("emotion tts audio exceeds max bytes")
 	}
 	if len(body) == 0 {
 		return nil, "", errors.New("empty audio response from emotion tts sidecar")

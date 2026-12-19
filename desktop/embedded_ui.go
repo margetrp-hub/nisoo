@@ -62,6 +62,9 @@ func desktopUIHandler(bundle fs.FS) http.Handler {
 		case ".css":
 			w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		}
+		if strings.HasPrefix(name, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
 		http.ServeContent(w, r, name, info.ModTime(), file)
 	})
 }

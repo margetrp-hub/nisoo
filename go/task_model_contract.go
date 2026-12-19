@@ -74,7 +74,7 @@ func (a *AgentRuntime) taskModelContract(ctx context.Context, run runRecord, mes
 		// template query must not silently produce a compatible checkpoint.
 		var templateID, templateConfig, overrides string
 		var enabled int
-		err = store.db.QueryRowContext(ctx, `SELECT COALESCE(i.policy_template_id,''),
+		err = store.readOrPrimaryDB().QueryRowContext(ctx, `SELECT COALESCE(i.policy_template_id,''),
 			COALESCE(t.config_json,''), COALESCE(t.enabled,0), i.overrides_json
 			FROM agent_instances i LEFT JOIN agent_policy_templates t ON t.id=i.policy_template_id
 			WHERE i.id=?`, instanceID).Scan(&templateID, &templateConfig, &enabled, &overrides)
@@ -86,7 +86,7 @@ func (a *AgentRuntime) taskModelContract(ctx context.Context, run runRecord, mes
 	var libraryID, libraryNamespace, libraryRevision, bindingRevision, sourcePersonaID string
 	var visualDescription, outfitLength string
 	var libraryEnabled int
-	err = store.db.QueryRowContext(ctx, `SELECT l.id,l.namespace,l.updated_at,pal.updated_at,
+	err = store.readOrPrimaryDB().QueryRowContext(ctx, `SELECT l.id,l.namespace,l.updated_at,pal.updated_at,
 		COALESCE(l.source_persona_id,''),l.visual_description,l.outfit_length,l.enabled
 		FROM persona_appearance_libraries pal JOIN appearance_libraries l ON l.id=pal.library_id
 		WHERE pal.persona_id=?`, personaID).Scan(&libraryID, &libraryNamespace, &libraryRevision,

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -76,5 +78,41 @@ func TestCollectManagedCredentialRefsFromPlatformConfig(t *testing.T) {
 	want := map[string]struct{}{"ERDAI_BOT_TOKEN": {}, "ERDAI_QQ_SECRET": {}}
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("credential refs = %#v, want %#v", names, want)
+	}
+}
+
+func TestCredentialUpdateConcurrentWithAuthorize(t *testing.T) {
+	t.Setenv("ERDAI_RUNTIME_TOKEN", "")
+	t.Setenv("ERDAI_MODEL_API_KEY", "")
+	rt := &AgentRuntime{
+		runtimeToken: "initial-runtime-token-1234567890123456",
+		modelAPIKey:  "initial-model-key",
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			if i%2 == 0 {
+				rt.applyManagedCredential("ERDAI_RUNTIME_TOKEN", "rotated-runtime-token-1234567890123456")
+				rt.applyManagedCredential("ERDAI_MODEL_API_KEY", "rotated-model-key")
+			} else {
+				rt.applyManagedCredential("ERDAI_RUNTIME_TOKEN", "initial-runtime-token-1234567890123456")
+				rt.applyManagedCredential("ERDAI_MODEL_API_KEY", "initial-model-key")
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 200; i++ {
+			req := httptest.NewRequest("GET", "/api/v1/transport/events", nil)
+			req.Header.Set("Authorization", "Bearer rotated-runtime-token-1234567890123456")
+			_ = rt.authorized(req)
+			_ = rt.getModelAPIKey()
+		}
+	}()
+	wg.Wait()
+	if got := rt.getRuntimeToken(); got != "initial-runtime-token-1234567890123456" {
+		t.Fatalf("final runtime token = %q", got)
 	}
 }

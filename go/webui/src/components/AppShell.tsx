@@ -37,6 +37,8 @@ import { useUiTheme } from '../theme';
 import { DesktopWindowControls } from './DesktopWindowControls';
 import { NisooBrandMark } from './NisooBrandMark';
 import { StatusDot } from './ui';
+import '../console-modules.css';
+import '../admin-console.css';
 
 export type { ViewId } from '../lib/consoleNav';
 

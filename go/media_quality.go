@@ -475,12 +475,25 @@ func (a *AgentRuntime) pruneMediaQualityMetadata(ctx context.Context, cutoff str
 	if err = rows.Close(); err != nil {
 		return err
 	}
+	if len(updates) == 0 {
+		return nil
+	}
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.PrepareContext(ctx, `UPDATE agent_task_steps SET input_cipher=NULL,output_cipher=? WHERE id=? AND updated_at < ?`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
 	for _, value := range updates {
-		if _, err = a.db.ExecContext(ctx, `UPDATE agent_task_steps SET input_cipher=NULL,output_cipher=? WHERE id=? AND updated_at < ?`, value.output, value.id, cutoff); err != nil {
+		if _, err = stmt.ExecContext(ctx, value.output, value.id, cutoff); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 type mediaQualityCandidate struct {
@@ -786,7 +799,12 @@ func (a *AgentRuntime) mediaCheckVideo(ctx context.Context, artifact agentAttach
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Authorization", "Bearer "+getenv("ERDAI_MEDIA_CHECK_TOKEN"))
-	client := *a.client
+	var client http.Client
+	if a.client != nil {
+		client = *a.client
+	} else {
+		client = http.Client{Timeout: videoQualityTimeout}
+	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := client.Do(httpRequest)
 	if err != nil {
@@ -794,6 +812,7 @@ func (a *AgentRuntime) mediaCheckVideo(ctx context.Context, artifact agentAttach
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 		return mediaCheckResponse{}, fmt.Errorf("video checker returned HTTP %d", response.StatusCode)
 	}
 	var result mediaCheckResponse
@@ -900,73 +919,59 @@ func (a *AgentRuntime) mediaProviderCandidates(ctx context.Context, preferredIDs
 	if capability == "" {
 		return nil, errors.New("media capability is required")
 	}
-	seen := map[string]bool{}
-	values := make([]mediaProviderCandidate, 0)
-	add := func(connectionID string) error {
-		connectionID = strings.TrimSpace(connectionID)
-		if connectionID == "" || seen[connectionID] {
-			return nil
-		}
-		var value mediaProviderCandidate
-		err := a.configStore.db.QueryRowContext(ctx, `
-			SELECT c.id, c.provider, c.protocol, c.api_base, c.credential_ref, c.timeout_seconds,
-				e.model
-			FROM provider_connections c
-		JOIN model_endpoint_connections b ON b.connection_id = c.id
-		JOIN model_endpoints e ON e.id = b.endpoint_id
-		LEFT JOIN model_health h ON h.endpoint_id = e.id
-		WHERE c.id = ? AND c.enabled = 1 AND e.enabled = 1
-		  AND (h.endpoint_id IS NULL OR h.healthy = 1)
-			  AND instr(e.capabilities_json, ?) > 0
-			ORDER BY e.priority DESC, e.id LIMIT 1`, connectionID, `"`+capability+`"`).Scan(
-			&value.Connection.ID, &value.Connection.Provider, &value.Connection.Protocol,
-			&value.Connection.APIBase, &value.Connection.CredentialRef,
-			&value.Connection.TimeoutSeconds, &value.Model)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		seen[connectionID] = true
-		values = append(values, value)
-		return nil
-	}
-	for _, id := range preferredIDs {
-		if err := add(id); err != nil {
-			return nil, err
-		}
-	}
-	rows, err := a.configStore.db.QueryContext(ctx, `
-		SELECT c.id
+	rows, err := a.configStore.readOrPrimaryDB().QueryContext(ctx, `
+		SELECT c.id, c.provider, c.protocol, c.api_base, c.credential_ref, c.timeout_seconds,
+			e.model
 		FROM provider_connections c
 		JOIN model_endpoint_connections b ON b.connection_id = c.id
 		JOIN model_endpoints e ON e.id = b.endpoint_id
 		LEFT JOIN model_health h ON h.endpoint_id = e.id
-		WHERE c.enabled = 1 AND e.enabled = 1 AND instr(e.capabilities_json, ?) > 0
+		WHERE c.enabled = 1 AND e.enabled = 1
 		  AND (h.endpoint_id IS NULL OR h.healthy = 1)
-		ORDER BY e.priority DESC, c.id`, `"`+capability+`"`)
+		  AND instr(e.capabilities_json, ?) > 0
+		ORDER BY e.priority DESC, e.id, c.id`, `"`+capability+`"`)
 	if err != nil {
 		return nil, err
 	}
-	var extraIDs []string
+	defer rows.Close()
+
+	bestByConn := make(map[string]mediaProviderCandidate, 8)
+	order := make([]string, 0, 8)
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
+		var value mediaProviderCandidate
+		if err := rows.Scan(
+			&value.Connection.ID, &value.Connection.Provider, &value.Connection.Protocol,
+			&value.Connection.APIBase, &value.Connection.CredentialRef,
+			&value.Connection.TimeoutSeconds, &value.Model,
+		); err != nil {
 			return nil, err
 		}
-		extraIDs = append(extraIDs, id)
+		if _, exists := bestByConn[value.Connection.ID]; !exists {
+			bestByConn[value.Connection.ID] = value
+			order = append(order, value.Connection.ID)
+		}
 	}
 	if err := rows.Err(); err != nil {
-		_ = rows.Close()
 		return nil, err
 	}
-	_ = rows.Close()
-	for _, id := range extraIDs {
-		if err := add(id); err != nil {
-			return nil, err
+	values := make([]mediaProviderCandidate, 0, len(order))
+	emitted := make(map[string]bool, len(order))
+	for _, rawID := range preferredIDs {
+		id := strings.TrimSpace(rawID)
+		if id == "" || emitted[id] {
+			continue
 		}
+		if cand, ok := bestByConn[id]; ok {
+			emitted[id] = true
+			values = append(values, cand)
+		}
+	}
+	for _, id := range order {
+		if emitted[id] {
+			continue
+		}
+		emitted[id] = true
+		values = append(values, bestByConn[id])
 	}
 	return values, nil
 }

@@ -12,7 +12,8 @@ import (
 var packTables = []string{"personas", "persona_runtime_profiles", "appearance_libraries", "persona_appearance_libraries", "companion_persona_voices", "persona_traits", "persona_samples", "worldbook_entries", "worldbooks", "worldbook_book_entries", "persona_worldbook_links", "skills"}
 
 const packJournalSchema = `CREATE TABLE IF NOT EXISTS nisoo_installations(id TEXT PRIMARY KEY, installed TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS nisoo_install_rows(installation TEXT NOT NULL REFERENCES nisoo_installations(id) ON DELETE CASCADE, entity TEXT NOT NULL, prior TEXT, applied TEXT);`
+CREATE TABLE IF NOT EXISTS nisoo_install_rows(installation TEXT NOT NULL REFERENCES nisoo_installations(id) ON DELETE CASCADE, entity TEXT NOT NULL, prior TEXT, applied TEXT);
+CREATE INDEX IF NOT EXISTS idx_nisoo_install_rows_installation ON nisoo_install_rows(installation);`
 
 func packColumns(tx *sql.Tx, table string) ([]string, error) {
 	rows, err := tx.Query(`SELECT name FROM pragma_table_info(?) ORDER BY cid`, table)
@@ -141,14 +142,19 @@ func (a *AgentRuntime) undoInstallation(id string) (map[string]any, error) {
 		allowed[table] = true
 	}
 	counts := map[string]int{}
+	colsByTable := map[string][]string{}
 	removed := 0
 	for _, c := range changes {
 		if !allowed[c.table] {
 			return nil, packChanged()
 		}
-		cols, err := packColumns(tx, c.table)
-		if err != nil {
-			return nil, err
+		cols, ok := colsByTable[c.table]
+		if !ok {
+			cols, err = packColumns(tx, c.table)
+			if err != nil {
+				return nil, err
+			}
+			colsByTable[c.table] = cols
 		}
 		var before int64
 		if err = tx.QueryRow(`SELECT total_changes()`).Scan(&before); err != nil {

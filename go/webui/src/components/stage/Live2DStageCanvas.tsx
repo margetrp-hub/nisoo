@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
+import { speakingLevelStore } from '../chat/speakingLevelStore';
 import type { PresenceStateCode } from './avatarPackApi';
-import { useStageVisibilityPaused } from './ChibiStateStageMedia';
+import { usePrefersReducedMotion, useStageVisibilityPaused } from './ChibiStateStageMedia';
 
 interface CubismMocInstance {
   _ptr?: number;
@@ -89,7 +90,7 @@ function resolveRelativeAssetURL(baseModelURL: string, rel: string): string {
   }
 }
 
-export function Live2DStageCanvas({
+export const Live2DStageCanvas = memo(function Live2DStageCanvas({
   modelJsonUrl,
   cubismCoreUrl,
   hasCubismCore,
@@ -105,51 +106,76 @@ export function Live2DStageCanvas({
   cubismCoreUrl?: string;
   hasCubismCore?: boolean;
   presenceState: PresenceStateCode;
-  speakingLevel: number;
+  speakingLevel?: number;
   isSpeaking: boolean;
   compact?: boolean;
   paused?: boolean;
-  onReady?: (ready:boolean)=>void;
-  onLoadFailure?: (failed:boolean)=>void;
+  onReady?: (ready: boolean) => void;
+  onLoadFailure?: (failed: boolean) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pointerTarget = useRef({ x: 0, y: 0 });
   const livePropsRef = useRef({ presenceState, speakingLevel, isSpeaking });
   livePropsRef.current = { presenceState, speakingLevel, isSpeaking };
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
+  const onLoadFailureRef = useRef(onLoadFailure);
+  onLoadFailureRef.current = onLoadFailure;
+  const reducedMotion = usePrefersReducedMotion();
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
   const isPaused = useStageVisibilityPaused(containerRef, paused);
   const pausedRef = useRef(isPaused);
   pausedRef.current = isPaused;
   const resumeWebglRef = useRef<(() => void) | null>(null);
 
   const [engineMode, setEngineMode] = useState<'loading' | 'webgl' | 'error'>('loading');
-  useEffect(()=>onLoadFailure?.(engineMode==='error'),[engineMode,onLoadFailure]);
+  useEffect(() => onLoadFailureRef.current?.(engineMode === 'error'), [engineMode]);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
     if (!isPaused) {
       resumeWebglRef.current?.();
     }
-  }, [isPaused]);
+  }, [isPaused, reducedMotion, presenceState, isSpeaking]);
 
   useEffect(() => {
     if (isPaused) return;
     const onMove = (ev: PointerEvent) => {
-      if (typeof window === 'undefined') return;
+      if (typeof window === 'undefined' || ev.pointerType === 'touch') return;
       const nx = Math.max(-1, Math.min(1, (ev.clientX / window.innerWidth) * 2 - 1));
       const ny = Math.max(-1, Math.min(1, (ev.clientY / window.innerHeight) * 2 - 1));
       pointerTarget.current = { x: nx, y: ny };
+      resumeWebglRef.current?.();
     };
     window.addEventListener('pointermove', onMove, { passive: true });
     return () => window.removeEventListener('pointermove', onMove);
   }, [isPaused]);
 
   useEffect(() => {
-    onReady?.(false);
+    onReadyRef.current?.(false);
     let cancelled = false;
     let rafId = 0;
-    let glCleanup: (() => void) | null = null;
+    let contextLost = false;
+    const controller = new AbortController();
+    const loadingImages: HTMLImageElement[] = [];
+    const glCleanupTasks: Array<() => void> = [];
     let modelInstance: CubismModelInstance | null = null;
+    let canvasForEvents: HTMLCanvasElement | null = null;
+    let onContextLost: ((ev: Event) => void) | null = null;
+    let onContextRestored: (() => void) | null = null;
+
+    const runGlCleanup = () => {
+      for (let i = glCleanupTasks.length - 1; i >= 0; i--) {
+        try {
+          glCleanupTasks[i]();
+        } catch {
+          // ignore cleanup errors on lost context
+        }
+      }
+      glCleanupTasks.length = 0;
+    };
 
     async function boot() {
       if (!modelJsonUrl) {
@@ -162,7 +188,7 @@ export function Live2DStageCanvas({
 
       let modelMeta: Model3JSON;
       try {
-        const resp = await fetch(modelJsonUrl, { credentials: 'include' });
+        const resp = await fetch(modelJsonUrl, { credentials: 'include', signal: controller.signal });
         if (!resp.ok) throw new Error(`加载 model3.json 失败 (${resp.status})`);
         modelMeta = (await resp.json()) as Model3JSON;
       } catch (err) {
@@ -191,7 +217,7 @@ export function Live2DStageCanvas({
 
       try {
         const mocURL = resolveRelativeAssetURL(modelJsonUrl, mocRel);
-        const mocResp = await fetch(mocURL, { credentials: 'include' });
+        const mocResp = await fetch(mocURL, { credentials: 'include', signal: controller.signal });
         if (!mocResp.ok) throw new Error(`读取 moc3 失败 (${mocResp.status})`);
         const mocBuf = await mocResp.arrayBuffer();
         if (cancelled) return;
@@ -212,6 +238,22 @@ export function Live2DStageCanvas({
           setEngineMode('error');
           return;
         }
+
+        canvasForEvents = canvas;
+        onContextLost = (ev: Event) => {
+          ev.preventDefault();
+          contextLost = true;
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        };
+        onContextRestored = () => {
+          contextLost = false;
+          resumeWebglRef.current?.();
+        };
+        canvas.addEventListener('webglcontextlost', onContextLost);
+        canvas.addEventListener('webglcontextrestored', onContextRestored);
 
         const vsSrc = `
           attribute vec2 aPos;
@@ -238,6 +280,7 @@ export function Live2DStageCanvas({
         const compileShader = (type: number, src: string) => {
           const sh = gl.createShader(type);
           if (!sh) throw new Error('shader alloc failed');
+          glCleanupTasks.push(() => gl.deleteShader(sh));
           gl.shaderSource(sh, src);
           gl.compileShader(sh);
           if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
@@ -249,6 +292,7 @@ export function Live2DStageCanvas({
         const vs = compileShader(gl.VERTEX_SHADER, vsSrc);
         const fs = compileShader(gl.FRAGMENT_SHADER, fsSrc);
         const prog = gl.createProgram()!;
+        glCleanupTasks.push(() => gl.deleteProgram(prog));
         gl.attachShader(prog, vs);
         gl.attachShader(prog, fs);
         gl.linkProgram(prog);
@@ -256,17 +300,35 @@ export function Live2DStageCanvas({
           throw new Error(gl.getProgramInfoLog(prog) || 'program link error');
         }
 
+        // Cache uniform & attribute locations once after linkProgram.
+        const uScaleLoc = gl.getUniformLocation(prog, 'uScale');
+        const uOffsetLoc = gl.getUniformLocation(prog, 'uOffset');
+        const uOpacityLoc = gl.getUniformLocation(prog, 'uOpacity');
+        const uTexLoc = gl.getUniformLocation(prog, 'uTex');
+        const aPos = gl.getAttribLocation(prog, 'aPos');
+        const aUv = gl.getAttribLocation(prog, 'aUv');
+
+        // Load all textures in parallel with cancellation support.
+        const loadedImages = await Promise.all(
+          textures.map(
+            (texRel) =>
+              new Promise<HTMLImageElement>((resolve, reject) => {
+                const el = new Image();
+                loadingImages.push(el);
+                el.crossOrigin = 'anonymous';
+                el.onload = () => resolve(el);
+                el.onerror = () => reject(new Error(`加载纹理失败: ${texRel}`));
+                el.src = resolveRelativeAssetURL(modelJsonUrl, texRel);
+              }),
+          ),
+        );
+        if (cancelled) return;
+
         const glTextures: WebGLTexture[] = [];
-        for (const texRel of textures) {
-          const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-            const el = new Image();
-            el.crossOrigin = 'anonymous';
-            el.onload = () => resolve(el);
-            el.onerror = () => reject(new Error(`加载纹理失败: ${texRel}`));
-            el.src = resolveRelativeAssetURL(modelJsonUrl, texRel);
-          });
-          if (cancelled) return;
+        for (const img of loadedImages) {
           const tex = gl.createTexture()!;
+          glTextures.push(tex);
+          glCleanupTasks.push(() => gl.deleteTexture(tex));
           gl.bindTexture(gl.TEXTURE_2D, tex);
           gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
@@ -274,22 +336,40 @@ export function Live2DStageCanvas({
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-          glTextures.push(tex);
         }
 
+        // Pre-upload static per-drawable UV & Index buffers once at boot; only vertex positions are dynamic.
+        const drawableCount = model.drawables.count;
         const posBuf = gl.createBuffer()!;
-        const uvBuf = gl.createBuffer()!;
-        const idxBuf = gl.createBuffer()!;
+        glCleanupTasks.push(() => gl.deleteBuffer(posBuf));
 
-        glCleanup = () => {
-          for (const t of glTextures) gl.deleteTexture(t);
-          gl.deleteBuffer(posBuf);
-          gl.deleteBuffer(uvBuf);
-          gl.deleteBuffer(idxBuf);
-          gl.deleteProgram(prog);
-          gl.deleteShader(vs);
-          gl.deleteShader(fs);
-        };
+        const drawableUvBufs: Array<WebGLBuffer | null> = new Array(drawableCount).fill(null);
+        const drawableIdxBufs: Array<WebGLBuffer | null> = new Array(drawableCount).fill(null);
+        const drawableIdxCounts = new Int32Array(drawableCount);
+
+        for (let i = 0; i < drawableCount; i++) {
+          const uvs = model.drawables.vertexUvs[i];
+          const indices = model.drawables.indices[i];
+          if (!uvs || !indices || !indices.length) continue;
+
+          const uBuf = gl.createBuffer()!;
+          glCleanupTasks.push(() => gl.deleteBuffer(uBuf));
+          gl.bindBuffer(gl.ARRAY_BUFFER, uBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, uvs, gl.STATIC_DRAW);
+          drawableUvBufs[i] = uBuf;
+
+          const iBuf = gl.createBuffer()!;
+          glCleanupTasks.push(() => gl.deleteBuffer(iBuf));
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, iBuf);
+          gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+          drawableIdxBufs[i] = iBuf;
+          drawableIdxCounts[i] = indices.length;
+        }
+
+        // Preallocate reusable render-order list & snapshot to skip per-frame allocation/sort.
+        const orderList: number[] = Array.from({ length: drawableCount }, (_, idx) => idx);
+        const lastRenderOrders = new Int32Array(drawableCount);
+        let orderDirty = true;
 
         const lipSyncIds =
           modelMeta.Groups?.find((g) => g.Name === 'LipSync')?.Ids || ['ParamMouthOpenY'];
@@ -307,44 +387,69 @@ export function Live2DStageCanvas({
           model.parameters.values[idx] = Math.max(min, Math.min(max, val));
         };
 
-        let curX = 0;
-        let curY = 0;
-        let curMouth = 0;
-        let lastTime = performance.now();
-        let nextBlinkAt = lastTime + 2400;
-        let blinkPhase = 0;
+        const ppu = model.canvasinfo?.PixelsPerUnit || 1000;
+        const cw = (model.canvasinfo?.CanvasWidth || 2000) / ppu;
+        const ch = (model.canvasinfo?.CanvasHeight || 2000) / ppu;
+        const fitScale = 1.9 / Math.max(cw, ch, 1);
 
-        let firstFrame=true;
-
-        const drawFrame = (now: number) => {
-          if (cancelled) return;
-          if (pausedRef.current) {
-            rafId = 0;
-            return;
-          }
-          const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-          lastTime = now;
-
-          const { presenceState: state, speakingLevel: level, isSpeaking: speaking } = livePropsRef.current;
-
-          const size = compact ? 220 : 340;
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          const targetPx = Math.round(size * dpr);
+        const size = compact ? 220 : 340;
+        let cachedDpr = Math.min(window.devicePixelRatio || 1, 2);
+        const syncCanvasSize = () => {
+          const targetPx = Math.round(size * cachedDpr);
           if (canvas.width !== targetPx || canvas.height !== targetPx) {
             canvas.width = targetPx;
             canvas.height = targetPx;
           }
+        };
+        syncCanvasSize();
 
-          // Smooth pointer gaze & head tilt interpolation
+        let curX = 0;
+        let curY = 0;
+        let curMouth = 0;
+        let lastTime = performance.now();
+        let lastDrawAt = 0;
+        let nextBlinkAt = lastTime + 2400;
+        let blinkPhase = 0;
+        let firstFrame = true;
+
+        const drawFrame = (now: number) => {
+          rafId = 0;
+          if (cancelled || contextLost) return;
+          if (pausedRef.current) return;
+
+          const { presenceState: state, speakingLevel: propLevel, isSpeaking: speaking } = livePropsRef.current;
+          const level = propLevel ?? (speaking ? speakingLevelStore.get() : 0);
+          const reduced = reducedMotionRef.current;
+
           const gazeTargetX = state === 'sleeping' ? 0 : pointerTarget.current.x;
           const gazeTargetY = state === 'sleeping' ? -0.35 : pointerTarget.current.y;
+          const pointerSettled =
+            Math.abs(gazeTargetX - curX) < 0.002 && Math.abs(gazeTargetY - curY) < 0.002;
+          const isActiveAnim = speaking || curMouth > 0.01 || blinkPhase > 0 || !pointerSettled;
+
+          // Throttle idle breathing to ~24 FPS (42ms) to cut GPU power ~60%, ramping to 60 FPS on interaction/speech.
+          if (!firstFrame && !reduced && !isActiveAnim && now - lastDrawAt < 42) {
+            rafId = requestAnimationFrame(drawFrame);
+            return;
+          }
+
+          const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+          lastTime = now;
+          lastDrawAt = now;
+
+          const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+          if (nextDpr !== cachedDpr) {
+            cachedDpr = nextDpr;
+            syncCanvasSize();
+          }
+
           curX += (gazeTargetX - curX) * Math.min(1, dt * 8);
           curY += (gazeTargetY - curY) * Math.min(1, dt * 8);
 
           const mouthTarget = speaking ? Math.max(0.16, Math.min(1, level * 1.35)) : 0;
           curMouth += (mouthTarget - curMouth) * Math.min(1, dt * 18);
 
-          if (now >= nextBlinkAt && blinkPhase === 0) {
+          if (!reduced && now >= nextBlinkAt && blinkPhase === 0) {
             blinkPhase = 1;
             nextBlinkAt = now + 2600 + Math.random() * 2800;
           }
@@ -360,15 +465,31 @@ export function Live2DStageCanvas({
 
           setParam('ParamAngleX', curX * 26);
           setParam('ParamAngleY', -curY * 22);
-          setParam('ParamAngleZ', curX * -8 + Math.sin(now * 0.0016) * 2.2);
+          setParam('ParamAngleZ', reduced ? 0 : curX * -8 + Math.sin(now * 0.0016) * 2.2);
           setParam('ParamBodyAngleX', curX * 9);
           setParam('ParamEyeBallX', curX * 0.9);
           setParam('ParamEyeBallY', -curY * 0.8);
-          setParam('ParamBreath', 0.5 + 0.5 * Math.sin(now * 0.0024));
+          setParam('ParamBreath', reduced ? 0.5 : 0.5 + 0.5 * Math.sin(now * 0.0024));
           for (const id of eyeBlinkIds) setParam(id, eyeOpen);
           for (const id of lipSyncIds) setParam(id, curMouth);
 
           model.update();
+
+          // Re-sort drawable order ONLY when renderOrders changed.
+          const renderOrders = model.drawables.renderOrders;
+          if (!orderDirty) {
+            for (let i = 0; i < drawableCount; i++) {
+              if (renderOrders[i] !== lastRenderOrders[i]) {
+                orderDirty = true;
+                break;
+              }
+            }
+          }
+          if (orderDirty) {
+            lastRenderOrders.set(renderOrders);
+            orderList.sort((a, b) => renderOrders[a] - renderOrders[b]);
+            orderDirty = false;
+          }
 
           gl.viewport(0, 0, canvas.width, canvas.height);
           gl.clearColor(0, 0, 0, 0);
@@ -376,66 +497,59 @@ export function Live2DStageCanvas({
           gl.enable(gl.BLEND);
           gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
           gl.useProgram(prog);
-
-          const ppu = model.canvasinfo?.PixelsPerUnit || 1000;
-          const cw = (model.canvasinfo?.CanvasWidth || 2000) / ppu;
-          const ch = (model.canvasinfo?.CanvasHeight || 2000) / ppu;
-          const fitScale = 1.9 / Math.max(cw, ch, 1);
-          const uScaleLoc = gl.getUniformLocation(prog, 'uScale');
-          const uOffsetLoc = gl.getUniformLocation(prog, 'uOffset');
-          const uOpacityLoc = gl.getUniformLocation(prog, 'uOpacity');
           gl.uniform2f(uScaleLoc, fitScale, fitScale);
           gl.uniform2f(uOffsetLoc, 0, -0.04);
+          gl.uniform1i(uTexLoc, 0);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.enableVertexAttribArray(aPos);
+          gl.enableVertexAttribArray(aUv);
 
-          const orderList = Array.from({ length: model.drawables.count }, (_, idx) => idx).sort(
-            (a, b) => model.drawables.renderOrders[a] - model.drawables.renderOrders[b],
-          );
-
-          const aPos = gl.getAttribLocation(prog, 'aPos');
-          const aUv = gl.getAttribLocation(prog, 'aUv');
-
-          let drawn=false;
-          for (const idx of orderList) {
+          let lastTexIdx = -1;
+          let drawn = false;
+          for (let k = 0; k < drawableCount; k++) {
+            const idx = orderList[k];
             const opacity = model.drawables.opacities[idx];
             if (opacity <= 0.005) continue;
-            const indices = model.drawables.indices[idx];
+            const idxCount = drawableIdxCounts[idx];
+            const uvBuf = drawableUvBufs[idx];
+            const idxBuf = drawableIdxBufs[idx];
             const verts = model.drawables.vertexPositions[idx];
-            const uvs = model.drawables.vertexUvs[idx];
-            if (!indices || !indices.length || !verts || !uvs) continue;
+            if (!idxCount || !uvBuf || !idxBuf || !verts) continue;
 
             const texIdx = model.drawables.textureIndices[idx];
-            if (texIdx >= 0 && texIdx < glTextures.length) {
-              gl.activeTexture(gl.TEXTURE0);
+            if (texIdx !== lastTexIdx && texIdx >= 0 && texIdx < glTextures.length) {
               gl.bindTexture(gl.TEXTURE_2D, glTextures[texIdx]);
+              lastTexIdx = texIdx;
             }
 
             gl.uniform1f(uOpacityLoc, opacity);
+
             gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
             gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
-            gl.enableVertexAttribArray(aPos);
             gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
 
             gl.bindBuffer(gl.ARRAY_BUFFER, uvBuf);
-            gl.bufferData(gl.ARRAY_BUFFER, uvs, gl.STATIC_DRAW);
-            gl.enableVertexAttribArray(aUv);
             gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 0, 0);
 
             gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
-            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
-            gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
-            drawn=true;
+            gl.drawElements(gl.TRIANGLES, idxCount, gl.UNSIGNED_SHORT, 0);
+            drawn = true;
           }
           if (firstFrame && drawn) {
-            firstFrame=false;
+            firstFrame = false;
             setEngineMode('webgl');
-            onReady?.(true);
+            onReadyRef.current?.(true);
           }
 
+          // Under prefers-reduced-motion, stop continuous rAF once pose settles.
+          if (reduced && pointerSettled && !speaking && curMouth <= 0.01) {
+            return;
+          }
           rafId = requestAnimationFrame(drawFrame);
         };
 
         resumeWebglRef.current = () => {
-          if (cancelled || pausedRef.current || rafId !== 0) return;
+          if (cancelled || contextLost || pausedRef.current || rafId !== 0) return;
           lastTime = performance.now();
           rafId = requestAnimationFrame(drawFrame);
         };
@@ -444,6 +558,7 @@ export function Live2DStageCanvas({
           rafId = requestAnimationFrame(drawFrame);
         }
       } catch {
+        runGlCleanup();
         if (!cancelled) {
           setEngineMode('error');
         }
@@ -453,18 +568,32 @@ export function Live2DStageCanvas({
     void boot();
     return () => {
       cancelled = true;
-      onReady?.(false);
+      controller.abort();
+      for (const img of loadingImages) {
+        img.onload = null;
+        img.onerror = null;
+        img.src = '';
+      }
+      onReadyRef.current?.(false);
       resumeWebglRef.current = null;
       if (rafId) cancelAnimationFrame(rafId);
-      glCleanup?.();
+      if (canvasForEvents && onContextLost) {
+        canvasForEvents.removeEventListener('webglcontextlost', onContextLost);
+      }
+      if (canvasForEvents && onContextRestored) {
+        canvasForEvents.removeEventListener('webglcontextrestored', onContextRestored);
+      }
+      runGlCleanup();
       modelInstance?.release?.();
     };
-  }, [modelJsonUrl, cubismCoreUrl, hasCubismCore, compact, onReady]);
+  }, [modelJsonUrl, cubismCoreUrl, hasCubismCore, compact]);
 
   return (
     <div className="erdai-l2d-stage" ref={containerRef}>
       <canvas ref={canvasRef} className="erdai-l2d-canvas" hidden={engineMode !== 'webgl'} />
-      {engineMode==='error' && !onReady && <span role="status">{errorMsg || 'Live2D 未能载入，请检查模型和 Cubism Core。'}</span>}
+      {engineMode === 'error' && !onReady && (
+        <span role="status">{errorMsg || 'Live2D 未能载入，请检查模型和 Cubism Core。'}</span>
+      )}
     </div>
   );
-}
+});

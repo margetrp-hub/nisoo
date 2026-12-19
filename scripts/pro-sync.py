@@ -67,19 +67,30 @@ SECRET_VALUE_PREFIXES = (
 
 
 def default_local_data_dir() -> Path:
-    env_dir = os.environ.get("ERDAI_DATA_DIR", "").strip()
-    if env_dir:
-        return Path(env_dir)
+    for env_key in ("NISOO_DATA_DIR", "ERDAI_DATA_DIR"):
+        env_dir = os.environ.get(env_key, "").strip()
+        if env_dir:
+            return Path(env_dir)
+
+    def prefer_nisoo_or_legacy(nisoo_dir: Path, legacy_dir: Path) -> Path:
+        if nisoo_dir.exists():
+            return nisoo_dir
+        if legacy_dir.exists():
+            return legacy_dir
+        return nisoo_dir
+
     if sys.platform == "win32":
         local = os.environ.get("LOCALAPPDATA", "").strip()
         if local:
-            return Path(local) / "ErDai"
+            return prefer_nisoo_or_legacy(Path(local) / "Nisoo", Path(local) / "ErDai")
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "ErDai"
+        app_support = Path.home() / "Library" / "Application Support"
+        return prefer_nisoo_or_legacy(app_support / "Nisoo", app_support / "ErDai")
     xdg = os.environ.get("XDG_DATA_HOME", "").strip()
     if xdg:
-        return Path(xdg) / "erdai"
-    return Path.home() / ".local" / "share" / "erdai"
+        return prefer_nisoo_or_legacy(Path(xdg) / "nisoo", Path(xdg) / "erdai")
+    share = Path.home() / ".local" / "share"
+    return prefer_nisoo_or_legacy(share / "nisoo", share / "erdai")
 
 
 def read_env_key_names(path: Path) -> list[str]:

@@ -1,8 +1,10 @@
 package workbench
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -15,6 +17,41 @@ import (
 	"time"
 )
 
+type snapshotFlightCall struct {
+	done chan struct{}
+	snap *indexSnapshot
+	err  error
+}
+
+type snapshotFlightGroup struct {
+	mu    sync.Mutex
+	calls map[string]*snapshotFlightCall
+}
+
+func (g *snapshotFlightGroup) Do(key string, fn func() (*indexSnapshot, error)) (*indexSnapshot, error) {
+	g.mu.Lock()
+	if g.calls == nil {
+		g.calls = make(map[string]*snapshotFlightCall)
+	}
+	if c, ok := g.calls[key]; ok {
+		g.mu.Unlock()
+		<-c.done
+		return c.snap, c.err
+	}
+	c := &snapshotFlightCall{done: make(chan struct{})}
+	g.calls[key] = c
+	g.mu.Unlock()
+
+	defer func() {
+		g.mu.Lock()
+		delete(g.calls, key)
+		g.mu.Unlock()
+		close(c.done)
+	}()
+	c.snap, c.err = fn()
+	return c.snap, c.err
+}
+
 const (
 	indexCacheTTL  = 15 * time.Second
 	maxScanFiles   = 4000
@@ -22,11 +59,11 @@ const (
 )
 
 var (
-	wikiLinkPattern    = regexp.MustCompile(`\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]`)
-	mdLinkPattern      = regexp.MustCompile(`\[[^\]]*\]\(([^)]+\.md(?:#[^)]*)?)\)`)
-	taskItemPattern    = regexp.MustCompile(`^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*$`)
-	headingPattern     = regexp.MustCompile(`^\s*#\s+(.+?)\s*$`)
-	multiSpacePattern  = regexp.MustCompile(`\s+`)
+	wikiLinkPattern   = regexp.MustCompile(`\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]`)
+	mdLinkPattern     = regexp.MustCompile(`\[[^\]]*\]\(([^)]+\.md(?:#[^)]*)?)\)`)
+	taskItemPattern   = regexp.MustCompile(`^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*$`)
+	headingPattern    = regexp.MustCompile(`^\s*#\s+(.+?)\s*$`)
+	multiSpacePattern = regexp.MustCompile(`\s+`)
 )
 
 // NoteSummary describes a scanned Markdown note in the user's personal space.
@@ -134,25 +171,26 @@ type SpaceOverview struct {
 
 // SaveNoteInput specifies creating or updating a note in the safe bucket.
 type SaveNoteInput struct {
-	Title     string
-	Content   string
-	Bucket    string
-	FileName  string
-	Tags      []string
-	SourceURL string
-	LocalOnly bool
-	Append    bool
+	Title          string
+	Content        string
+	Bucket         string
+	FileName       string
+	Tags           []string
+	SourceURL      string
+	LocalOnly      bool
+	AllowLocalOnly bool
+	Append         bool
 }
 
 type indexSnapshot struct {
-	rootDir   string
-	builtAt   time.Time
-	notes     []NoteSummary
-	byPath    map[string]NoteSummary
-	goals     []GoalItem
-	edges     []GraphEdge
-	repos     []RepoStatus
-	assets    AssetInventory
+	rootDir string
+	builtAt time.Time
+	notes   []NoteSummary
+	byPath  map[string]NoteSummary
+	goals   []GoalItem
+	edges   []GraphEdge
+	repos   []RepoStatus
+	assets  AssetInventory
 }
 
 // Engine indexes and safely reads/writes a user's Markdown workspace directory.
@@ -160,6 +198,7 @@ type Engine struct {
 	mu      sync.RWMutex
 	rootDir string
 	cache   *indexSnapshot
+	sf      snapshotFlightGroup
 }
 
 // NewEngine creates a personal-space engine rooted at dir.
@@ -210,27 +249,46 @@ func (e *Engine) snapshot(force bool) (*indexSnapshot, error) {
 	if strings.TrimSpace(root) == "" {
 		return nil, errors.New("workspace root is not configured")
 	}
-	e.mu.RLock()
-	cached := e.cache
-	e.mu.RUnlock()
-	if !force && cached != nil && cached.rootDir == root && time.Since(cached.builtAt) < indexCacheTTL {
-		return cached, nil
-	}
-
-	snap, err := buildIndexSnapshot(root)
+	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
 	}
-	e.mu.Lock()
-	if e.rootDir == root {
-		e.cache = snap
+	e.mu.RLock()
+	cached := e.cache
+	e.mu.RUnlock()
+	if !force && cached != nil && cached.rootDir == absRoot && time.Since(cached.builtAt) < indexCacheTTL {
+		return cached, nil
 	}
-	e.mu.Unlock()
-	return snap, nil
+
+	sfKey := absRoot
+	if force {
+		sfKey = absRoot + "\x00force"
+	}
+	return e.sf.Do(sfKey, func() (*indexSnapshot, error) {
+		if !force {
+			e.mu.RLock()
+			cur := e.cache
+			e.mu.RUnlock()
+			if cur != nil && cur.rootDir == absRoot && time.Since(cur.builtAt) < indexCacheTTL {
+				return cur, nil
+			}
+		}
+		snap, buildErr := buildIndexSnapshot(absRoot)
+		if buildErr != nil {
+			return nil, buildErr
+		}
+		e.mu.Lock()
+		if curAbs, absErr := filepath.Abs(e.rootDir); absErr == nil && curAbs == absRoot {
+			e.cache = snap
+		}
+		e.mu.Unlock()
+		return snap, nil
+	})
 }
 
 // Overview computes the live SpaceOverview adapted to experienceMode ("companion"|"creator"|"geek").
-func (e *Engine) Overview(experienceMode string, force bool) (SpaceOverview, error) {
+// When allowLocalOnly is false (AI/cloud callers), local_only notes, edges, goals, and assets are strictly excluded.
+func (e *Engine) Overview(experienceMode string, force, allowLocalOnly bool) (SpaceOverview, error) {
 	snap, err := e.snapshot(force)
 	if err != nil {
 		return SpaceOverview{}, err
@@ -240,26 +298,69 @@ func (e *Engine) Overview(experienceMode string, force bool) (SpaceOverview, err
 		mode = "companion"
 	}
 
+	var visibleNotes []NoteSummary
+	var allowedPaths map[string]struct{}
+	if allowLocalOnly {
+		visibleNotes = snap.notes
+	} else {
+		visibleNotes = make([]NoteSummary, 0, len(snap.notes))
+		allowedPaths = make(map[string]struct{}, len(snap.notes))
+		for _, n := range snap.notes {
+			if n.LocalOnly {
+				continue
+			}
+			visibleNotes = append(visibleNotes, n)
+			allowedPaths[n.Path] = struct{}{}
+		}
+	}
+
+	totalLinks := len(snap.edges)
+	if !allowLocalOnly {
+		totalLinks = 0
+		for _, edge := range snap.edges {
+			if _, ok1 := allowedPaths[edge.Source]; !ok1 {
+				continue
+			}
+			if _, ok2 := allowedPaths[edge.Target]; !ok2 {
+				continue
+			}
+			totalLinks++
+		}
+	}
+
 	var openGoals, doneGoals int
-	for _, g := range snap.goals {
+	var visibleGoals []GoalItem
+	if allowLocalOnly {
+		visibleGoals = snap.goals
+	} else {
+		visibleGoals = make([]GoalItem, 0, len(snap.goals))
+		for _, g := range snap.goals {
+			if n, ok := snap.byPath[g.NotePath]; ok && n.LocalOnly {
+				continue
+			}
+			visibleGoals = append(visibleGoals, g)
+		}
+	}
+	for _, g := range visibleGoals {
 		if g.Done {
 			doneGoals++
 		} else {
 			openGoals++
 		}
 	}
+
 	var digests []NoteSummary
-	for _, n := range snap.notes {
+	for _, n := range visibleNotes {
 		if n.Category == "digest" {
 			digests = append(digests, n)
 		}
 	}
 	recentLimit := 12
-	if len(snap.notes) < recentLimit {
-		recentLimit = len(snap.notes)
+	if len(visibleNotes) < recentLimit {
+		recentLimit = len(visibleNotes)
 	}
 	goalLimit := 30
-	goalsOut := snap.goals
+	goalsOut := visibleGoals
 	if len(goalsOut) > goalLimit {
 		goalsOut = goalsOut[:goalLimit]
 	}
@@ -269,7 +370,7 @@ func (e *Engine) Overview(experienceMode string, force bool) (SpaceOverview, err
 	}
 
 	assetsOut := AssetInventory{Configured: false, LocalOnly: true, Items: []map[string]any{}}
-	showAssets := mode == "geek" || snap.assets.Configured
+	showAssets := allowLocalOnly && (mode == "geek" || snap.assets.Configured)
 	if showAssets {
 		assetsOut = snap.assets
 	}
@@ -277,20 +378,20 @@ func (e *Engine) Overview(experienceMode string, force bool) (SpaceOverview, err
 	return SpaceOverview{
 		RootDir:        snap.rootDir,
 		ExperienceMode: mode,
-		TotalNotes:     len(snap.notes),
-		TotalLinks:     len(snap.edges),
+		TotalNotes:     len(visibleNotes),
+		TotalLinks:     totalLinks,
 		OpenGoals:      openGoals,
 		DoneGoals:      doneGoals,
 		DigestCount:    len(digests),
 		GitRepoCount:   len(snap.repos),
 		Facets: SpaceFacets{
 			Notes:   true,
-			Graph:   len(snap.notes) >= 3,
-			Goals:   len(snap.goals) > 0 || len(snap.repos) > 0 || mode != "companion",
+			Graph:   len(visibleNotes) >= 3,
+			Goals:   len(visibleGoals) > 0 || len(snap.repos) > 0 || mode != "companion",
 			Digests: len(digests) > 0 || mode == "creator" || mode == "geek",
 			Assets:  showAssets,
 		},
-		RecentNotes: nonNilNotes(snap.notes[:recentLimit]),
+		RecentNotes: nonNilNotes(visibleNotes[:recentLimit]),
 		Goals:       nonNilGoals(goalsOut),
 		Digests:     nonNilNotes(digests),
 		Repos:       nonNilRepos(snap.repos),
@@ -459,24 +560,64 @@ func (e *Engine) Search(query, category string, allowLocalOnly bool, limit int) 
 	return out, nil
 }
 
-// ReadNote safely reads a workspace note. If allowLocalOnly is false and the note
-// carries privacy: local_only / ai_access: deny frontmatter, access is refused.
+// ReadNote safely reads a workspace Markdown note confined by os.OpenRoot.
+// If allowLocalOnly is false and the note carries privacy: local_only / ai_access: deny frontmatter, access is refused.
 func (e *Engine) ReadNote(relPath string, allowLocalOnly bool) (NoteDetail, error) {
 	root := e.Root()
-	abs, cleanRel, err := SafeResolveReadPath(root, relPath)
+	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return NoteDetail{}, err
 	}
-	info, err := os.Stat(abs)
+	_, cleanRel, err := SafeResolveReadPath(absRoot, relPath)
 	if err != nil {
 		return NoteDetail{}, err
 	}
-	if info.IsDir() || info.Size() > maxReadFileLen {
-		return NoteDetail{}, errors.New("file is a directory or exceeds size limit")
+	if !strings.EqualFold(filepath.Ext(cleanRel), ".md") {
+		return NoteDetail{}, errors.New("only markdown notes can be read")
 	}
-	raw, err := os.ReadFile(abs)
+	rootFS, err := os.OpenRoot(absRoot)
 	if err != nil {
 		return NoteDetail{}, err
+	}
+	defer rootFS.Close()
+
+	// Reject symlinks at any segment along cleanRel so symlinks cannot escape root
+	// or redirect reads to sensitive internal files (e.g. .erdai-assets.json, .env).
+	segments := strings.Split(cleanRel, "/")
+	prefix := ""
+	for _, seg := range segments {
+		if prefix == "" {
+			prefix = seg
+		} else {
+			prefix += "/" + seg
+		}
+		linfo, lerr := rootFS.Lstat(prefix)
+		if lerr != nil {
+			return NoteDetail{}, lerr
+		}
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			return NoteDetail{}, errors.New("symlink access is denied")
+		}
+	}
+
+	f, err := rootFS.Open(cleanRel)
+	if err != nil {
+		return NoteDetail{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return NoteDetail{}, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxReadFileLen {
+		return NoteDetail{}, errors.New("file is not a regular file or exceeds size limit")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxReadFileLen+1))
+	if err != nil {
+		return NoteDetail{}, err
+	}
+	if len(raw) > maxReadFileLen {
+		return NoteDetail{}, errors.New("file exceeds size limit")
 	}
 	text := string(raw)
 	meta, body := parseFrontmatter(text)
@@ -485,17 +626,19 @@ func (e *Engine) ReadNote(relPath string, allowLocalOnly bool) (NoteDetail, erro
 		return NoteDetail{}, errors.New("note is marked local_only and blocked from AI context")
 	}
 
-	snap, _ := e.snapshot(false)
+	// Avoid triggering a full workspace rebuild on cold cache for a single note read.
 	var summary NoteSummary
-	if snap != nil {
-		if existing, ok := snap.byPath[cleanRel]; ok {
+	e.mu.RLock()
+	cached := e.cache
+	e.mu.RUnlock()
+	if cached != nil && cached.rootDir == absRoot && time.Since(cached.builtAt) < indexCacheTTL {
+		if existing, ok := cached.byPath[cleanRel]; ok {
 			summary = existing
 		}
 	}
 	if summary.Path == "" {
-		summary = summarizeMarkdownFile(cleanRel, text, info.ModTime())
+		summary = summarizeMarkdownParsed(cleanRel, meta, body, info.ModTime())
 	}
-	_ = body
 	return NoteDetail{
 		NoteSummary: summary,
 		Content:     text,
@@ -561,23 +704,87 @@ func (e *Engine) SaveNote(input SaveNoteInput) (NoteSummary, error) {
 	if fileName == "" {
 		fileName = time.Now().Format("2006-01-02") + "-" + title
 	}
-	absPath, cleanRel, err := SafeResolveWriteNotePath(root, bucket, fileName)
+	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return NoteSummary{}, err
 	}
-	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+	if err := os.MkdirAll(absRoot, 0o755); err != nil {
 		return NoteSummary{}, err
 	}
+	_, cleanRel, err := SafeResolveWriteNotePath(absRoot, bucket, fileName)
+	if err != nil {
+		return NoteSummary{}, err
+	}
+	resolvedBucket := strings.Split(cleanRel, "/")[0]
 
-	if input.Append {
-		if prev, err := os.ReadFile(absPath); err == nil && len(prev) > 0 {
-			updated := strings.TrimRight(string(prev), "\n") + "\n\n" + content + "\n"
-			if err := os.WriteFile(absPath, []byte(updated), 0o600); err != nil {
-				return NoteSummary{}, err
-			}
-			e.Invalidate()
-			return summarizeMarkdownFile(cleanRel, updated, time.Now()), nil
+	rootFS, err := os.OpenRoot(absRoot)
+	if err != nil {
+		return NoteSummary{}, err
+	}
+	defer rootFS.Close()
+
+	if err := rootFS.Mkdir(resolvedBucket, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		return NoteSummary{}, err
+	}
+	bucketInfo, err := rootFS.Lstat(resolvedBucket)
+	if err != nil {
+		return NoteSummary{}, err
+	}
+	if bucketInfo.Mode()&os.ModeSymlink != 0 || !bucketInfo.IsDir() {
+		return NoteSummary{}, errors.New("note bucket is not a regular directory")
+	}
+	if existingInfo, lErr := rootFS.Lstat(cleanRel); lErr == nil {
+		if existingInfo.Mode()&os.ModeSymlink != 0 || !existingInfo.Mode().IsRegular() {
+			return NoteSummary{}, errors.New("refusing to write through symlink or non-regular file")
 		}
+	} else if !errors.Is(lErr, os.ErrNotExist) {
+		return NoteSummary{}, lErr
+	}
+
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return NoteSummary{}, err
+	}
+	realBucketDir, err := filepath.EvalSymlinks(filepath.Join(absRoot, resolvedBucket))
+	if err != nil {
+		return NoteSummary{}, err
+	}
+	relBucket, err := filepath.Rel(filepath.Clean(realRoot), filepath.Clean(realBucketDir))
+	if err != nil || relBucket == "." || strings.HasPrefix(relBucket, "..") {
+		return NoteSummary{}, errors.New("note bucket escapes workspace root")
+	}
+	targetFile := filepath.Join(realBucketDir, path.Base(cleanRel))
+
+	var existingText string
+	var hasExisting bool
+	if f, openErr := rootFS.Open(cleanRel); openErr == nil {
+		prevRaw, readErr := io.ReadAll(io.LimitReader(f, maxReadFileLen+1))
+		_ = f.Close()
+		if readErr != nil {
+			return NoteSummary{}, readErr
+		}
+		if len(prevRaw) > maxReadFileLen {
+			return NoteSummary{}, errors.New("existing note exceeds size limit")
+		}
+		existingText = string(prevRaw)
+		hasExisting = len(prevRaw) > 0
+		if !input.AllowLocalOnly {
+			existingMeta, _ := parseFrontmatter(existingText)
+			if HasLocalOnlyFrontmatter(existingMeta) {
+				return NoteSummary{}, errors.New("cannot modify local_only note without local authorization")
+			}
+		}
+	} else if !errors.Is(openErr, os.ErrNotExist) {
+		return NoteSummary{}, openErr
+	}
+
+	if input.Append && hasExisting {
+		updated := strings.TrimRight(existingText, "\n") + "\n\n" + content + "\n"
+		if err := writeFileAtomicInDir(realBucketDir, targetFile, []byte(updated)); err != nil {
+			return NoteSummary{}, err
+		}
+		e.Invalidate()
+		return summarizeMarkdownFile(cleanRel, updated, time.Now()), nil
 	}
 
 	var doc strings.Builder
@@ -607,16 +814,45 @@ func (e *Engine) SaveNote(input SaveNoteInput) (NoteSummary, error) {
 		doc.WriteString(content + "\n")
 	}
 	finalText := doc.String()
-	tmp := absPath + ".tmp"
-	if err := os.WriteFile(tmp, []byte(finalText), 0o600); err != nil {
-		return NoteSummary{}, err
-	}
-	if err := os.Rename(tmp, absPath); err != nil {
-		_ = os.Remove(tmp)
+	if err := writeFileAtomicInDir(realBucketDir, targetFile, []byte(finalText)); err != nil {
 		return NoteSummary{}, err
 	}
 	e.Invalidate()
 	return summarizeMarkdownFile(cleanRel, finalText, time.Now()), nil
+}
+
+func writeFileAtomicInDir(dir, targetPath string, data []byte) error {
+	tmpFile, err := os.CreateTemp(dir, ".note-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func sanitizeYAMLLine(s string) string {
@@ -636,9 +872,15 @@ func buildIndexSnapshot(rootDir string) (*indexSnapshot, error) {
 		return nil, errors.New("workspace root is not a directory")
 	}
 
+	rootFS, err := os.OpenRoot(absRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer rootFS.Close()
+
 	ignoreRules := LoadIgnoreRules(absRoot)
 	var notes []NoteSummary
-	var goals []GoalItem
+	goalsByPath := make(map[string][]GoalItem)
 	var gitCandidates []string
 
 	_ = filepath.WalkDir(absRoot, func(p string, d fs.DirEntry, walkErr error) error {
@@ -650,6 +892,9 @@ func buildIndexSnapshot(rootDir string) (*indexSnapshot, error) {
 			return nil
 		}
 		if rel == "." {
+			return nil
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
 		cleanRel := filepath.ToSlash(rel)
@@ -678,24 +923,25 @@ func buildIndexSnapshot(rootDir string) (*indexSnapshot, error) {
 			return nil
 		}
 		info, infoErr := d.Info()
-		if infoErr != nil || info.Size() > maxReadFileLen {
+		if infoErr != nil || !info.Mode().IsRegular() || info.Size() > maxReadFileLen {
 			return nil
 		}
-		raw, readErr := os.ReadFile(p)
-		if readErr != nil {
+		f, openErr := rootFS.Open(cleanRel)
+		if openErr != nil {
+			return nil
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(f, maxReadFileLen+1))
+		_ = f.Close()
+		if readErr != nil || len(raw) > maxReadFileLen {
 			return nil
 		}
 		text := string(raw)
-		summary := summarizeMarkdownFile(cleanRel, text, info.ModTime())
+		meta, body := parseFrontmatter(text)
+		summary := summarizeMarkdownParsed(cleanRel, meta, body, info.ModTime())
 		notes = append(notes, summary)
 
-		if len(goals) < 200 {
-			for _, g := range extractGoalsFromMarkdown(cleanRel, summary.Title, text) {
-				goals = append(goals, g)
-				if len(goals) >= 200 {
-					break
-				}
-			}
+		if noteGoals := extractGoalsFromBody(cleanRel, summary.Title, body); len(noteGoals) > 0 {
+			goalsByPath[cleanRel] = noteGoals
 		}
 		return nil
 	})
@@ -703,6 +949,19 @@ func buildIndexSnapshot(rootDir string) (*indexSnapshot, error) {
 	sort.Slice(notes, func(i, j int) bool {
 		return notes[i].ModifiedAt > notes[j].ModifiedAt
 	})
+
+	var goals []GoalItem
+	for _, n := range notes {
+		if len(goals) >= 200 {
+			break
+		}
+		for _, g := range goalsByPath[n.Path] {
+			goals = append(goals, g)
+			if len(goals) >= 200 {
+				break
+			}
+		}
+	}
 
 	byPath := make(map[string]NoteSummary, len(notes))
 	byStem := make(map[string]string, len(notes))
@@ -741,7 +1000,7 @@ func buildIndexSnapshot(rootDir string) (*indexSnapshot, error) {
 	}
 
 	repos := inspectGitRepos(absRoot, gitCandidates)
-	assets := loadOptionalLocalAssets(absRoot)
+	assets := loadOptionalLocalAssets(rootFS)
 
 	return &indexSnapshot{
 		rootDir: absRoot,
@@ -757,17 +1016,27 @@ func buildIndexSnapshot(rootDir string) (*indexSnapshot, error) {
 
 func summarizeMarkdownFile(cleanRel, text string, modTime time.Time) NoteSummary {
 	meta, body := parseFrontmatter(text)
+	return summarizeMarkdownParsed(cleanRel, meta, body, modTime)
+}
+
+func summarizeMarkdownParsed(cleanRel string, meta map[string]string, body string, modTime time.Time) NoteSummary {
 	section := "notes"
 	if idx := strings.IndexByte(cleanRel, '/'); idx > 0 {
 		section = cleanRel[:idx]
 	}
 	title := strings.TrimSpace(meta["title"])
 	if title == "" {
-		for _, line := range strings.Split(body, "\n") {
+		rem := body
+		for rem != "" {
+			line, next, hasNL := strings.Cut(rem, "\n")
 			if m := headingPattern.FindStringSubmatch(line); len(m) == 2 {
 				title = strings.TrimSpace(m[1])
 				break
 			}
+			if !hasNL {
+				break
+			}
+			rem = next
 		}
 	}
 	if title == "" {
@@ -803,26 +1072,73 @@ func summarizeMarkdownFile(cleanRel, text string, modTime time.Time) NoteSummary
 	}
 }
 
+func stripYAMLInlineComment(val string) string {
+	var quote byte
+	for i := 0; i < len(val); i++ {
+		c := val[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			continue
+		}
+		if c == '#' && (i == 0 || val[i-1] == ' ' || val[i-1] == '\t') {
+			return strings.TrimSpace(val[:i])
+		}
+	}
+	return strings.TrimSpace(val)
+}
+
 func parseFrontmatter(text string) (map[string]string, string) {
 	meta := map[string]string{}
-	normalized := strings.ReplaceAll(text, "\r\n", "\n")
-	if !strings.HasPrefix(normalized, "---\n") {
+	normalized := strings.TrimPrefix(text, "\uFEFF")
+	normalized = strings.ReplaceAll(normalized, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+
+	firstLine, rest, ok := strings.Cut(normalized, "\n")
+	if !ok || strings.TrimSpace(firstLine) != "---" {
 		return meta, normalized
 	}
-	rest := normalized[4:]
-	end := strings.Index(rest, "\n---\n")
-	if end < 0 {
+
+	var headerLines []string
+	foundEnd := false
+	body := ""
+	rem := rest
+	for {
+		line, after, hasNL := strings.Cut(rem, "\n")
+		if strings.TrimSpace(line) == "---" {
+			foundEnd = true
+			if hasNL {
+				body = after
+			}
+			break
+		}
+		headerLines = append(headerLines, line)
+		if !hasNL {
+			break
+		}
+		rem = after
+	}
+	if !foundEnd {
 		return meta, normalized
 	}
-	header := rest[:end]
-	body := rest[end+5:]
-	for _, line := range strings.Split(header, "\n") {
+
+	for _, line := range headerLines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
 		colon := strings.IndexByte(line, ':')
 		if colon <= 0 {
 			continue
 		}
 		k := strings.ToLower(strings.TrimSpace(line[:colon]))
-		v := strings.Trim(strings.TrimSpace(line[colon+1:]), `"'`)
+		rawVal := stripYAMLInlineComment(strings.TrimSpace(line[colon+1:]))
+		v := strings.TrimSpace(strings.Trim(rawVal, `"'`))
 		if k != "" && v != "" {
 			meta[k] = v
 		}
@@ -847,18 +1163,23 @@ func parseTags(raw string) []string {
 
 func buildExcerpt(body string) string {
 	var lines []string
-	for _, line := range strings.Split(body, "\n") {
+	rem := body
+	for rem != "" {
+		line, next, hasNL := strings.Cut(rem, "\n")
 		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "---") {
-			continue
+		if trimmed != "" && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, "```") && !strings.HasPrefix(trimmed, "---") {
+			trimmed = strings.TrimLeft(trimmed, ">*- ")
+			if trimmed != "" {
+				lines = append(lines, trimmed)
+			}
+			if len(lines) >= 3 {
+				break
+			}
 		}
-		trimmed = strings.TrimLeft(trimmed, ">*- ")
-		if trimmed != "" {
-			lines = append(lines, trimmed)
-		}
-		if len(lines) >= 3 {
+		if !hasNL {
 			break
 		}
+		rem = next
 	}
 	joined := multiSpacePattern.ReplaceAllString(strings.Join(lines, " "), " ")
 	runes := []rune(strings.TrimSpace(joined))
@@ -914,29 +1235,31 @@ func resolveNoteLinkTarget(sourcePath, raw string, byPath map[string]NoteSummary
 	return byStem[stem]
 }
 
-func extractGoalsFromMarkdown(cleanRel, title, text string) []GoalItem {
+func extractGoalsFromBody(cleanRel, title, body string) []GoalItem {
 	var out []GoalItem
-	_, body := parseFrontmatter(text)
-	for _, line := range strings.Split(body, "\n") {
-		m := taskItemPattern.FindStringSubmatch(line)
-		if len(m) != 3 {
-			continue
+	rem := body
+	for rem != "" {
+		line, next, hasNL := strings.Cut(rem, "\n")
+		if m := taskItemPattern.FindStringSubmatch(line); len(m) == 3 {
+			done := strings.EqualFold(m[1], "x")
+			itemText := strings.TrimSpace(m[2])
+			if itemText != "" {
+				out = append(out, GoalItem{
+					ID:       cleanRel + ":" + itemText,
+					Text:     itemText,
+					Done:     done,
+					NotePath: cleanRel,
+					Title:    title,
+				})
+				if len(out) >= 12 {
+					break
+				}
+			}
 		}
-		done := strings.EqualFold(m[1], "x")
-		itemText := strings.TrimSpace(m[2])
-		if itemText == "" {
-			continue
-		}
-		out = append(out, GoalItem{
-			ID:       cleanRel + ":" + itemText,
-			Text:     itemText,
-			Done:     done,
-			NotePath: cleanRel,
-			Title:    title,
-		})
-		if len(out) >= 12 {
+		if !hasNL {
 			break
 		}
+		rem = next
 	}
 	return out
 }
@@ -984,7 +1307,9 @@ func inspectGitRepos(absRoot string, relDirs []string) []RepoStatus {
 }
 
 func runGitBrief(dir string, args ...string) string {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	raw, err := cmd.Output()
 	if err != nil {
 		return ""
@@ -992,13 +1317,24 @@ func runGitBrief(dir string, args ...string) string {
 	return strings.TrimSpace(string(raw))
 }
 
-func loadOptionalLocalAssets(absRoot string) AssetInventory {
+func loadOptionalLocalAssets(rootFS *os.Root) AssetInventory {
 	inv := AssetInventory{
 		Configured: false,
 		LocalOnly:  true,
 		Items:      []map[string]any{},
 	}
-	raw, err := os.ReadFile(filepath.Join(absRoot, ".erdai-assets.json"))
+	if rootFS == nil {
+		return inv
+	}
+	if info, err := rootFS.Lstat(".erdai-assets.json"); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return inv
+	}
+	f, err := rootFS.Open(".erdai-assets.json")
+	if err != nil {
+		return inv
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxReadFileLen))
 	if err != nil {
 		return inv
 	}

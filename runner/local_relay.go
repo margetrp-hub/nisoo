@@ -20,6 +20,11 @@ type localRelay struct {
 	forwarded atomic.Bool
 }
 
+var sharedRelayTransport = &http.Transport{
+	DisableKeepAlives:     true,
+	ResponseHeaderTimeout: 30 * time.Second,
+}
+
 func (c LocalProvider) startRelay(ctx context.Context, route string, payload func([]byte) ([]byte, bool)) (*localRelay, error) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -28,7 +33,7 @@ func (c LocalProvider) startRelay(ctx context.Context, route string, payload fun
 	var accepted atomic.Bool
 	relay := &localRelay{}
 	token := make([]byte, 20)
-	rand.Read(token)
+	_, _ = rand.Read(token)
 	path := "/" + hex.EncodeToString(token) + "/v1"
 	server := http.Server{ReadHeaderTimeout: 3 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || r.URL.Path != path+route {
@@ -48,7 +53,10 @@ func (c LocalProvider) startRelay(ctx context.Context, route string, payload fun
 		}
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Accept", "text/event-stream")
-		client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		client := http.Client{
+			Transport:     sharedRelayTransport,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 		res, err := client.Do(request)
 		if err != nil {
 			w.WriteHeader(502)
@@ -61,7 +69,24 @@ func (c LocalProvider) startRelay(ctx context.Context, route string, payload fun
 		}
 		relay.forwarded.Store(true)
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.Copy(w, io.LimitReader(res.Body, 4<<20))
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		rc := http.NewResponseController(w)
+		_ = rc.Flush()
+		limited := io.LimitReader(res.Body, 4<<20)
+		buf := make([]byte, 4096)
+		for {
+			n, readErr := limited.Read(buf)
+			if n > 0 {
+				if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+					break
+				}
+				_ = rc.Flush()
+			}
+			if readErr != nil {
+				break
+			}
+		}
 	})}
 	go server.Serve(listener)
 	relay.server = &server

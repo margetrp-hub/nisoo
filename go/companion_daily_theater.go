@@ -251,7 +251,7 @@ func (a *AgentRuntime) handleCompanionTheaterAPI(w http.ResponseWriter, r *http.
 			SessionID string `json:"sessionId"`
 			Topic     string `json:"topic"`
 		}
-		if r.ContentLength > 0 {
+		if r.Body != nil && r.ContentLength != 0 {
 			_ = decodeJSONBody(r, &input)
 		}
 		res, err := a.triggerCompanionProactiveCare(r.Context(), input.PersonaID, input.SessionID, input.Topic, time.Now().UTC())

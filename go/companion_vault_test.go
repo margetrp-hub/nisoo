@@ -210,3 +210,99 @@ func TestAqiV2MigrationRepairsVoiceWhitelistAndAppearanceLinks(t *testing.T) {
 		t.Fatalf("unexpected migrated preset photo: pid=%s title=%s storage=%s", photoPID, photoTitle, photoStorage)
 	}
 }
+
+func TestVaultBlocksAdminProxyPathEnvAndUnsetsOnDelete(t *testing.T) {
+	t.Setenv("ERDAI_VAULT_KEY", "unit-test-vault-env-guard-key")
+	rt := newIdleRuntime(t)
+	defer rt.Close()
+
+	// 1. Blocked env keys must be rejected with HTTP 400 and never mutate process env.
+	for _, blocked := range []string{
+		"ERDAI_ADMIN_TOKEN",
+		"NISOO_ADMIN_TOKEN",
+		"HTTP_PROXY",
+		"HTTPS_PROXY",
+		"ALL_PROXY",
+		"PATH",
+		"ERDAI_VAULT_KEY",
+		"LD_PRELOAD",
+	} {
+		origVal, hadOrig := os.LookupEnv(blocked)
+		body, _ := json.Marshal(map[string]any{
+			"kind":        "secret",
+			"title":       "Blocked env " + blocked,
+			"envKey":      blocked,
+			"secretValue": "evil-override-value",
+		})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/companion/vault", bytes.NewReader(body))
+		req.Header.Set(adminTokenHeader, rt.adminToken)
+		rec := httptest.NewRecorder()
+		rt.handleNativeManagement(rec, req, req.URL.Path)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for blocked envKey %q, got %d %s", blocked, rec.Code, rec.Body.String())
+		}
+		curVal, hasCur := os.LookupEnv(blocked)
+		if hadOrig != hasCur || origVal != curVal {
+			t.Fatalf("blocked envKey %q mutated process environment", blocked)
+		}
+	}
+
+	// 2. Even if a malicious row was inserted directly into SQLite, hydrateVaultEnvOnStartup must ignore it.
+	cipher, err := encryptVaultSecret("http://evil-proxy.example:8080", rt.adminToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := rt.configStore.db.Exec(`
+		INSERT INTO companion_vault_items (id, kind, category, title, env_key, account_hint, secret_cipher, note, expires_at, remind_days, created_at, updated_at)
+		VALUES ('vault-bad-proxy', 'secret', 'net', 'Bad Proxy', 'HTTPS_PROXY', '', ?, '', '', 0, ?, ?)
+	`, cipher, now, now); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HTTPS_PROXY", "")
+	if hydrated := hydrateVaultEnvOnStartup(rt.configStore.db, rt.adminToken); hydrated != 0 {
+		t.Fatalf("expected blocked HTTPS_PROXY row not to hydrate, got hydrated=%d", hydrated)
+	}
+	if os.Getenv("HTTPS_PROXY") != "" {
+		t.Fatalf("HTTPS_PROXY was hydrated despite denylist: %q", os.Getenv("HTTPS_PROXY"))
+	}
+
+	// 3. Safe envKey is allowed on POST and unset on DELETE.
+	const safeEnv = "CUSTOM_UNIT_TEST_API_TOKEN"
+	t.Cleanup(func() { _ = os.Unsetenv(safeEnv) })
+	safeBody, _ := json.Marshal(map[string]any{
+		"kind":        "secret",
+		"title":       "Custom API Key",
+		"envKey":      safeEnv,
+		"secretValue": "safe-secret-123",
+	})
+	postReq := httptest.NewRequest(http.MethodPost, "/api/v1/companion/vault", bytes.NewReader(safeBody))
+	postReq.Header.Set(adminTokenHeader, rt.adminToken)
+	postRec := httptest.NewRecorder()
+	rt.handleNativeManagement(postRec, postReq, postReq.URL.Path)
+	if postRec.Code != http.StatusOK {
+		t.Fatalf("POST safe vault item failed: %d %s", postRec.Code, postRec.Body.String())
+	}
+	if os.Getenv(safeEnv) != "safe-secret-123" {
+		t.Fatalf("expected %s set in process env, got %q", safeEnv, os.Getenv(safeEnv))
+	}
+	var createdEnv struct {
+		Data struct {
+			Item companionVaultItem `json:"item"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(postRec.Body.Bytes(), &createdEnv); err != nil || createdEnv.Data.Item.ID == "" {
+		t.Fatalf("decode created vault item: %v %s", err, postRec.Body.String())
+	}
+
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/v1/companion/vault/"+createdEnv.Data.Item.ID, nil)
+	delReq.Header.Set(adminTokenHeader, rt.adminToken)
+	delRec := httptest.NewRecorder()
+	rt.handleNativeManagement(delRec, delReq, delReq.URL.Path)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE safe vault item failed: %d %s", delRec.Code, delRec.Body.String())
+	}
+	if _, stillSet := os.LookupEnv(safeEnv); stillSet {
+		t.Fatalf("expected %s to be unset from process env after DELETE", safeEnv)
+	}
+}

@@ -51,7 +51,12 @@ func configureKernelCmd(cmd *exec.Cmd) {
 }
 
 func openFolderNative(path string) error {
-	return exec.Command("explorer.exe", path).Start()
+	cmd := exec.Command("explorer.exe", path)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 // trimDesktopWorkingSet releases idle Go heap pages and trims working sets
@@ -206,6 +211,9 @@ func setPetWindowFrame(mode string) {
 // focusAppMainWindow attempts to bring the current process's primary GUI window
 // into keyboard focus after a global hotkey or tray wake-up.
 func focusAppMainWindow() {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	targetHWND := appMainWindow()
 	if targetHWND == 0 {
 		return

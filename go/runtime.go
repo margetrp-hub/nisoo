@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"erdai-agent-core/internal/netguard"
 	"erdai-agent-core/internal/sqliteutil"
 	"erdai-agent-core/internal/workbench"
 	"errors"
@@ -21,8 +22,26 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
+
+// isTestRun is set to true in test_config_helpers_test.go init() so production
+// files do not need to import "testing" (which pollutes production flag.CommandLine).
+var isTestRun bool
+
+type runtimeCredentials struct {
+	runtimeToken string
+	hasRuntime   bool
+	modelAPIKey  string
+	hasModel     bool
+	grokAPIKey   string
+	hasGrok      bool
+	imageAPIKey  string
+	hasImage     bool
+	opsToken     string
+	hasOps       bool
+}
 
 const (
 	maxRuntimeBody       = 1024 * 1024
@@ -63,11 +82,13 @@ type AgentRuntime struct {
 	approvalWaiters               map[string]chan string
 	capabilityCacheMu             sync.RWMutex
 	capabilityCache               *capabilityManifestCacheEntry
+	capabilityCacheMap            map[string]*capabilityManifestCacheEntry
 	safeMode                      bool
 	knowledgeChunkSyncMu          sync.Mutex
 	knowledgeChunkSyncCache       map[string]string
 	db                            *sql.DB
 	readDB                        *sql.DB
+	ownsReadDB                    bool
 	configStore                   *coreConfigStore
 	adminToken                    string
 	centralPoints                 *centralPointsClient
@@ -77,6 +98,10 @@ type AgentRuntime struct {
 	searchBaseURL                 string
 	imageAPIKey                   string
 	opsToken                      string
+	credUpdateMu                  sync.Mutex
+	credOverride                  atomic.Pointer[runtimeCredentials]
+	safePublicMu                  sync.Mutex
+	safePublicTransport           *http.Transport
 	mediaDir                      string
 	updateRepository              string
 	updateAPIBaseURL              string
@@ -410,12 +435,18 @@ func finishNewAgentRuntimeInit(config RuntimeConfig, db *sql.DB, aead cipher.AEA
 		configStore.aead = aead
 	}
 	var readDB *sql.DB
-	if ro, roErr := sqliteutil.OpenReadOnly(config.DatabasePath); roErr == nil && ro != nil {
+	ownsReadDB := false
+	if sharedConfigDB != nil && configStore != nil && configStore.readDB != nil {
+		// Unified database mode: share the single read-only pool instead of
+		// opening a second identical pool to the same SQLite file.
+		readDB = configStore.readDB
+	} else if ro, roErr := sqliteutil.OpenReadOnly(config.DatabasePath); roErr == nil && ro != nil {
 		readDB = ro
+		ownsReadDB = true
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	runtime := &AgentRuntime{
-		db: db, readDB: readDB, configStore: configStore,
+		db: db, readDB: readDB, ownsReadDB: ownsReadDB, configStore: configStore,
 		adminToken:       strings.TrimSpace(config.AdminToken),
 		centralPoints:    centralPoints,
 		runtimeToken:     strings.TrimSpace(config.RuntimeToken),
@@ -473,6 +504,9 @@ func finishNewAgentRuntimeInit(config RuntimeConfig, db *sql.DB, aead cipher.AEA
 	}
 	if err != nil {
 		cancel()
+		if ownsReadDB && readDB != nil {
+			_ = readDB.Close()
+		}
 		if configStore != nil {
 			_ = configStore.Close()
 		}
@@ -605,7 +639,12 @@ func (a *AgentRuntime) Close() error {
 		if a.platformManager != nil {
 			a.closeErr = errors.Join(a.closeErr, a.platformManager.Close())
 		}
-		if a.readDB != nil {
+		a.safePublicMu.Lock()
+		if a.safePublicTransport != nil {
+			a.safePublicTransport.CloseIdleConnections()
+		}
+		a.safePublicMu.Unlock()
+		if a.ownsReadDB && a.readDB != nil {
 			a.closeErr = errors.Join(a.closeErr, a.readDB.Close())
 		}
 		// Closing the runtime database before waiting interrupts workers that
@@ -692,13 +731,84 @@ func isRuntimeTransportPath(path string) bool {
 		(strings.HasPrefix(path, "/api/v1/runs/") && strings.HasSuffix(path, "/cancel"))
 }
 
+func (a *AgentRuntime) getRuntimeToken() string {
+	if a == nil {
+		return ""
+	}
+	if snap := a.credOverride.Load(); snap != nil && snap.hasRuntime {
+		return snap.runtimeToken
+	}
+	return strings.TrimSpace(a.runtimeToken)
+}
+
+func (a *AgentRuntime) getModelAPIKey() string {
+	if a == nil {
+		return ""
+	}
+	if snap := a.credOverride.Load(); snap != nil && snap.hasModel {
+		return snap.modelAPIKey
+	}
+	return strings.TrimSpace(a.modelAPIKey)
+}
+
+func (a *AgentRuntime) getGrokAPIKey() string {
+	if a == nil {
+		return ""
+	}
+	if snap := a.credOverride.Load(); snap != nil && snap.hasGrok {
+		return snap.grokAPIKey
+	}
+	return strings.TrimSpace(a.grokAPIKey)
+}
+
+func (a *AgentRuntime) getImageAPIKey() string {
+	if a == nil {
+		return ""
+	}
+	if snap := a.credOverride.Load(); snap != nil && snap.hasImage {
+		return snap.imageAPIKey
+	}
+	return strings.TrimSpace(a.imageAPIKey)
+}
+
+func (a *AgentRuntime) getOpsToken() string {
+	if a == nil {
+		return ""
+	}
+	if snap := a.credOverride.Load(); snap != nil && snap.hasOps {
+		return snap.opsToken
+	}
+	return strings.TrimSpace(a.opsToken)
+}
+
+// safePublicClient returns an HTTP client pinned to SafePublicDialContext with
+// Proxy disabled and redirect re-validation, reusing a shared keep-alive
+// transport that is closed in AgentRuntime.Close().
+func (a *AgentRuntime) safePublicClient(timeout time.Duration) *http.Client {
+	if a == nil {
+		return netguard.NewSafePublicHTTPClientWithTransport(nil, timeout, false)
+	}
+	if a.webFetchAllowLoopbackForTest {
+		return netguard.NewSafePublicHTTPClientWithTransport(netguard.NewSafePublicTransport(true), timeout, true)
+	}
+	a.safePublicMu.Lock()
+	tr := a.safePublicTransport
+	if tr == nil {
+		tr = netguard.NewSafePublicTransport(false)
+		a.safePublicTransport = tr
+	}
+	a.safePublicMu.Unlock()
+	return netguard.NewSafePublicHTTPClientWithTransport(tr, timeout, false)
+}
+
 func (a *AgentRuntime) authorized(r *http.Request) bool {
-	if strings.TrimSpace(a.runtimeToken) == "" {
+	token := a.getRuntimeToken()
+	if token == "" {
 		return false
 	}
 	raw := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	left := sha256.Sum256([]byte(raw))
-	right := sha256.Sum256([]byte(a.runtimeToken))
+	right := sha256.Sum256([]byte(token))
 	return subtle.ConstantTimeCompare(left[:], right[:]) == 1
 }
 
@@ -758,6 +868,14 @@ func (a *AgentRuntime) processNext(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false
 	}
+	// Fast-path empty-queue check on read pool using partial covering index
+	// agent_runs_queued_idx so idle worker polls never touch the single writer.
+	var hasQueued int
+	if err := a.readOrPrimaryDB().QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM agent_runs WHERE state = 'queued' ORDER BY created_at LIMIT 1)`,
+	).Scan(&hasQueued); err != nil || hasQueued == 0 {
+		return false
+	}
 	var run runRecord
 	// One conversation runs one text generation at a time. Two workers claiming
 	// sibling runs in the same conversation is what produced out-of-order
@@ -766,45 +884,38 @@ func (a *AgentRuntime) processNext(ctx context.Context) bool {
 	// announced progress is a long media/tool task: it releases the lane so a
 	// video render never freezes its group's chat. The staleness guard keeps a
 	// crashed 'running' row from blocking its conversation forever.
-	staleGuard := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339Nano)
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339Nano)
+	staleGuard := now.Add(-10 * time.Minute).Format(time.RFC3339Nano)
 	err := a.db.QueryRowContext(ctx, `
-		SELECT id, event_id, message_id, reply_to_message_id, thread_key, transport, transport_instance, reply_handle, conversation_ref, conversation_kind, sender_ref, agent_instance_id, memory_namespace, persona_id,
-			input_cipher, attachments_cipher, state, is_admin, is_wake, is_mention_bot, ownership_reason, created_at
-		FROM agent_runs WHERE state = 'queued'
-		  AND NOT EXISTS (
-			SELECT 1 FROM agent_runs busy
-			WHERE busy.conversation_ref = agent_runs.conversation_ref
-			  AND busy.transport = agent_runs.transport
-			  AND busy.transport_instance = agent_runs.transport_instance
-			  AND busy.state = 'running'
-			  AND busy.id <> agent_runs.id
-			  AND busy.updated_at >= ?
+		UPDATE agent_runs
+		SET state = 'running', updated_at = ?
+		WHERE id = (
+			SELECT id FROM agent_runs
+			WHERE state = 'queued'
 			  AND NOT EXISTS (
-				SELECT 1 FROM agent_deliveries progress
-				WHERE progress.run_id = busy.id AND progress.phase = 'progress'
-				  AND progress.status <> 'cancelled'
+				SELECT 1 FROM agent_runs busy
+				WHERE busy.conversation_ref = agent_runs.conversation_ref
+				  AND busy.transport = agent_runs.transport
+				  AND busy.transport_instance = agent_runs.transport_instance
+				  AND busy.state = 'running'
+				  AND busy.id <> agent_runs.id
+				  AND busy.updated_at >= ?
+				  AND NOT EXISTS (
+					SELECT 1 FROM agent_deliveries progress
+					WHERE progress.run_id = busy.id AND progress.phase = 'progress'
+					  AND progress.status <> 'cancelled'
+				  )
 			  )
-		  )
-		ORDER BY created_at, rowid LIMIT 1
-	`, staleGuard).Scan(&run.ID, &run.EventID, &run.MessageID, &run.ReplyToMessageID, &run.ThreadKey,
+			ORDER BY created_at, rowid LIMIT 1
+		) AND state = 'queued'
+		RETURNING id, event_id, message_id, reply_to_message_id, thread_key, transport, transport_instance, reply_handle, conversation_ref, conversation_kind, sender_ref, agent_instance_id, memory_namespace, persona_id,
+			input_cipher, attachments_cipher, state, is_admin, is_wake, is_mention_bot, ownership_reason, created_at
+	`, nowStr, staleGuard).Scan(&run.ID, &run.EventID, &run.MessageID, &run.ReplyToMessageID, &run.ThreadKey,
 		&run.Transport, &run.TransportInstance, &run.ReplyHandle, &run.ConversationRef, &run.ConversationKind, &run.SenderRef, &run.AgentInstanceID, &run.MemoryNamespace, &run.PersonaID,
 		&run.InputCipher, &run.AttachmentCipher, &run.State, &run.IsAdmin, &run.IsWake, &run.IsMentionBot, &run.OwnershipReason, &run.CreatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false
-	}
 	if err != nil {
 		return false
-	}
-	result, err := a.db.ExecContext(ctx,
-		"UPDATE agent_runs SET state = 'running', updated_at = ? WHERE id = ? AND state = 'queued'",
-		time.Now().UTC().Format(time.RFC3339Nano), run.ID,
-	)
-	if err != nil {
-		return false
-	}
-	changed, _ := result.RowsAffected()
-	if changed != 1 {
-		return true
 	}
 	ctx, releaseTask := a.taskRunContext(ctx, run.ID)
 	defer releaseTask()

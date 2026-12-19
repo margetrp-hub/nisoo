@@ -3,6 +3,7 @@ package voice
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -20,7 +22,79 @@ const (
 	PreferredFishTTSProModel  = "s3-pro"
 	DefaultFishTTSVoice       = "33f931ec7a8749c88cda37f1100a4809" // 豆包
 	defaultFishTimeout        = 45 * time.Second
+	fishNegativeCacheTTL      = 30 * time.Minute
+	maxFishNegativeCacheItems = 256
 )
+
+type fishEntitlementCacheKey struct {
+	credHash [32]byte
+	model    string
+}
+
+var (
+	fishEntitlementMu    sync.RWMutex
+	fishEntitlementCache = map[fishEntitlementCacheKey]time.Time{}
+)
+
+func fishEntitlementKey(apiBase, apiKey, model string) fishEntitlementCacheKey {
+	return fishEntitlementCacheKey{
+		credHash: sha256.Sum256([]byte(strings.TrimRight(strings.TrimSpace(apiBase), "/") + "\x00" + strings.TrimSpace(apiKey))),
+		model:    strings.TrimSpace(model),
+	}
+}
+
+func isFishModelNegativeCached(apiBase, apiKey, model string, now time.Time) bool {
+	key := fishEntitlementKey(apiBase, apiKey, model)
+	fishEntitlementMu.RLock()
+	until, ok := fishEntitlementCache[key]
+	fishEntitlementMu.RUnlock()
+	if !ok {
+		return false
+	}
+	if !now.Before(until) {
+		fishEntitlementMu.Lock()
+		if cur, exists := fishEntitlementCache[key]; exists && !now.Before(cur) {
+			delete(fishEntitlementCache, key)
+		}
+		fishEntitlementMu.Unlock()
+		return false
+	}
+	return true
+}
+
+func markFishModelNegativeCached(apiBase, apiKey, model string, now time.Time) {
+	key := fishEntitlementKey(apiBase, apiKey, model)
+	fishEntitlementMu.Lock()
+	if len(fishEntitlementCache) >= maxFishNegativeCacheItems {
+		for k, exp := range fishEntitlementCache {
+			if !now.Before(exp) {
+				delete(fishEntitlementCache, k)
+			}
+		}
+		if len(fishEntitlementCache) >= maxFishNegativeCacheItems {
+			var oldestKey fishEntitlementCacheKey
+			var oldestExp time.Time
+			first := true
+			for k, exp := range fishEntitlementCache {
+				if first || exp.Before(oldestExp) {
+					oldestKey = k
+					oldestExp = exp
+					first = false
+				}
+			}
+			delete(fishEntitlementCache, oldestKey)
+		}
+	}
+	fishEntitlementCache[key] = now.Add(fishNegativeCacheTTL)
+	fishEntitlementMu.Unlock()
+}
+
+// ResetFishEntitlementCacheForTest clears the negative model entitlement cache.
+func ResetFishEntitlementCacheForTest() {
+	fishEntitlementMu.Lock()
+	clear(fishEntitlementCache)
+	fishEntitlementMu.Unlock()
+}
 
 // FishTTSConfig configures speech synthesis via the Fish Audio /v1/tts endpoint.
 type FishTTSConfig struct {
@@ -312,7 +386,14 @@ func SynthesizeFish(ctx context.Context, client *http.Client, cfg FishTTSConfig,
 
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 			return nil, "", resp.StatusCode, fmt.Errorf("fish tts returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
+		}
+
+		ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
+		if strings.Contains(ct, "html") || strings.Contains(ct, "json") {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			return nil, "", resp.StatusCode, fmt.Errorf("fish tts returned non-audio content-type %q", ct)
 		}
 
 		audioBytes, err := io.ReadAll(io.LimitReader(resp.Body, MaxTTSBytes+1))
@@ -323,10 +404,6 @@ func SynthesizeFish(ctx context.Context, client *http.Client, cfg FishTTSConfig,
 			return nil, "", resp.StatusCode, errors.New("fish tts returned invalid audio size")
 		}
 
-		ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
-		if strings.Contains(ct, "html") || strings.Contains(ct, "json") {
-			return nil, "", resp.StatusCode, fmt.Errorf("fish tts returned non-audio content-type %q", ct)
-		}
 		mimeType := "audio/mpeg"
 		switch format {
 		case "wav":
@@ -343,24 +420,41 @@ func SynthesizeFish(ctx context.Context, client *http.Client, cfg FishTTSConfig,
 		return audioBytes, mimeType, resp.StatusCode, nil
 	}
 
-	audioBytes, mimeType, statusCode, err := doRequest(chosenModel)
 	isQuotaOrPermErr := func(code int) bool {
-		return code == http.StatusPaymentRequired || code == http.StatusForbidden || code == http.StatusBadRequest
+		return code == http.StatusPaymentRequired || code == http.StatusForbidden
 	}
-	if err != nil && (chosenModel == PreferredFishTTSProModel || cfg.PreferProWithFreeFallback) &&
-		chosenModel != DefaultFishTTSModel &&
-		isQuotaOrPermErr(statusCode) &&
-		runCtx.Err() == nil {
-		audioBytes, mimeType, statusCode, err = doRequest(DefaultFishTTSModel)
+
+	modelsToTry := []string{chosenModel}
+	if (chosenModel == PreferredFishTTSProModel || cfg.PreferProWithFreeFallback) && chosenModel != DefaultFishTTSModel {
+		modelsToTry = append(modelsToTry, DefaultFishTTSModel)
 	}
-	if err != nil && (chosenModel == PreferredFishTTSProModel || chosenModel == DefaultFishTTSModel || cfg.PreferProWithFreeFallback) &&
-		chosenModel != "s2.1-pro-free" &&
-		isQuotaOrPermErr(statusCode) &&
-		runCtx.Err() == nil {
-		audioBytes, mimeType, _, err = doRequest("s2.1-pro-free")
+	if (chosenModel == PreferredFishTTSProModel || chosenModel == DefaultFishTTSModel || cfg.PreferProWithFreeFallback) && chosenModel != "s2.1-pro-free" {
+		modelsToTry = append(modelsToTry, "s2.1-pro-free")
 	}
-	if err != nil {
-		return nil, "", err
+
+	now := time.Now()
+	var (
+		audioBytes []byte
+		mimeType   string
+		lastErr    error
+	)
+	for i, modelHeader := range modelsToTry {
+		hasFallback := i+1 < len(modelsToTry)
+		if hasFallback && isFishModelNegativeCached(endpoint, apiKey, modelHeader, now) {
+			continue
+		}
+		var statusCode int
+		audioBytes, mimeType, statusCode, lastErr = doRequest(modelHeader)
+		if lastErr == nil {
+			return audioBytes, mimeType, nil
+		}
+		if !isQuotaOrPermErr(statusCode) || runCtx.Err() != nil {
+			return nil, "", lastErr
+		}
+		markFishModelNegativeCached(endpoint, apiKey, modelHeader, now)
 	}
-	return audioBytes, mimeType, nil
+	if lastErr == nil {
+		lastErr = errors.New("fish tts failed on all candidate models")
+	}
+	return nil, "", lastErr
 }

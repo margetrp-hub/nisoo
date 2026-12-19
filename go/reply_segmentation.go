@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 var replyClosingRunes = map[rune]bool{
 	'"': true, '\'': true, '”': true, '’': true,
@@ -117,5 +120,5 @@ func boundedReplySetting(value, fallback, minimum, maximum int) int {
 }
 
 func runeCount(value string) int {
-	return len([]rune(value))
+	return utf8.RuneCountInString(value)
 }

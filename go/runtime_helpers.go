@@ -188,11 +188,11 @@ func (a *AgentRuntime) resolveCredential(reference, defaultRef string) string {
 	}
 	switch normalizeEnvSuffix(reference) {
 	case "MODEL_API_KEY":
-		return strings.TrimSpace(a.modelAPIKey)
+		return a.getModelAPIKey()
 	case "GROK_API_KEY":
-		return strings.TrimSpace(a.grokAPIKey)
+		return a.getGrokAPIKey()
 	case "IMAGE_API_KEY":
-		return strings.TrimSpace(a.imageAPIKey)
+		return a.getImageAPIKey()
 	default:
 		return ""
 	}

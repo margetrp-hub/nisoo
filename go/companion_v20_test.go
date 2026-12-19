@@ -554,3 +554,72 @@ func TestCompanionBackupExportAndImportRoundTrip(t *testing.T) {
 	}
 }
 
+func TestCompanionBackupPreservesOver80MemoriesAndInnerThought(t *testing.T) {
+	rt := newCompleteManagementRuntime(t)
+
+	const totalMemories = 95
+	for i := range totalMemories {
+		if _, err := rt.configStore.upsertRelationshipMemory(relationshipMemoryRecord{
+			PersonaID:  "doubao",
+			Category:   "preference",
+			Title:      "记忆条目-" + strconv.Itoa(i),
+			Content:    "偏好内容编号 " + strconv.Itoa(i),
+			Importance: 3,
+			Pinned:     i < 5,
+		}); err != nil {
+			t.Fatalf("seed memory %d: %v", i, err)
+		}
+	}
+
+	sess, err := rt.configStore.createCompanionSession("doubao", "内心独白备份验证", "", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantThought = "（其实刚刚看到他回消息偷偷开心了一下）"
+	if _, err := rt.configStore.appendCompanionMessageWithThought(sess.ID, "assistant", "嗯哼，刚看到消息~", "", wantThought, nil, nil, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	expRes := managementRequest(t, rt, http.MethodGet, "/api/v1/companion/export", nil, "admin")
+	if expRes.Code != http.StatusOK {
+		t.Fatalf("export status=%d body=%s", expRes.Code, expRes.Body.String())
+	}
+	var env struct {
+		Data companionBackupBundle `json:"data"`
+	}
+	if err := json.Unmarshal(expRes.Body.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.Data.RelationshipMemories) != totalMemories {
+		t.Fatalf("expected all %d relationship memories exported (no 80-item truncation), got %d", totalMemories, len(env.Data.RelationshipMemories))
+	}
+	foundThought := false
+	for _, sEntry := range env.Data.Sessions {
+		if sEntry.Session.ID != sess.ID {
+			continue
+		}
+		for _, m := range sEntry.Messages {
+			if m.InnerThought == wantThought {
+				foundThought = true
+				break
+			}
+		}
+	}
+	if !foundThought {
+		t.Fatalf("exported session messages lost innerThought=%q: %+v", wantThought, env.Data.Sessions)
+	}
+
+	rt2 := newCompleteManagementRuntime(t)
+	impRes := managementRequest(t, rt2, http.MethodPost, "/api/v1/companion/import", env.Data, "admin")
+	if impRes.Code != http.StatusOK {
+		t.Fatalf("import failed: code=%d body=%s", impRes.Code, impRes.Body.String())
+	}
+	restoredMems, err := rt2.configStore.listRelationshipMemoriesForBackup(500)
+	if err != nil || len(restoredMems) != totalMemories {
+		t.Fatalf("expected %d restored memories, got %d (err=%v)", totalMemories, len(restoredMems), err)
+	}
+	_, restoredMsgs, err := rt2.configStore.getCompanionSession(sess.ID)
+	if err != nil || len(restoredMsgs) != 1 || restoredMsgs[0].InnerThought != wantThought {
+		t.Fatalf("expected restored innerThought=%q, got msgs=%+v err=%v", wantThought, restoredMsgs, err)
+	}
+}

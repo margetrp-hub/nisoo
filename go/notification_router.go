@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"sort"
@@ -82,6 +83,19 @@ func (a *AgentRuntime) loadNotifyPolicy(ctx context.Context) notifyPolicyConfig 
 	return policy
 }
 
+func canonicalNotifyChannel(ch string) string {
+	switch strings.ToLower(strings.TrimSpace(ch)) {
+	case "tg":
+		return "telegram"
+	case "lark":
+		return "feishu"
+	case "qq":
+		return "qq_official"
+	default:
+		return strings.ToLower(strings.TrimSpace(ch))
+	}
+}
+
 func (a *AgentRuntime) resolveNotificationTargets(policy notifyPolicyConfig, msg notifyMessage) []notifyTarget {
 	if target := strings.TrimSpace(msg.OverrideTarget); target != "" {
 		channel := strings.ToLower(strings.TrimSpace(msg.OverrideChannel))
@@ -105,6 +119,15 @@ func (a *AgentRuntime) resolveNotificationTargets(policy notifyPolicyConfig, msg
 	}
 	if len(selected) == 0 {
 		selected = policy.DefaultTargets
+	}
+	if wantCh := canonicalNotifyChannel(msg.OverrideChannel); wantCh != "" {
+		filtered := make([]notifyTarget, 0, len(selected))
+		for _, item := range selected {
+			if canonicalNotifyChannel(item.Channel) == wantCh {
+				filtered = append(filtered, item)
+			}
+		}
+		return filtered
 	}
 	return selected
 }
@@ -152,7 +175,7 @@ func (a *AgentRuntime) dispatchNotification(ctx context.Context, msg notifyMessa
 		if err != nil {
 			if result.ErrorCode == "" {
 				result.ErrorCode = code
-				result.FirstError = err.Error()
+				result.FirstError = redactConnectorError(err)
 			}
 			continue
 		}
@@ -234,31 +257,32 @@ func (a *AgentRuntime) deliverNotificationToTarget(
 			return "", "blocked_webhook_url", fmt.Errorf("webhook target blocked: %w", err)
 		}
 		payload, _ := json.Marshal(map[string]any{
-			"category":   msg.Category,
-			"severity":   msg.Severity,
-			"title":      msg.Title,
-			"body":       msg.Body,
-			"text":       text,
-			"source":     msg.Source,
-			"personaId":  msg.PersonaID,
-			"sessionId":  msg.SessionID,
-			"timestamp":  time.Now().UTC().Format(time.RFC3339Nano),
+			"category":  msg.Category,
+			"severity":  msg.Severity,
+			"title":     msg.Title,
+			"body":      msg.Body,
+			"text":      text,
+			"source":    msg.Source,
+			"personaId": msg.PersonaID,
+			"sessionId": msg.SessionID,
+			"timestamp": time.Now().UTC().Format(time.RFC3339Nano),
 		})
 		sendCtx, cancel := context.WithTimeout(ctx, time.Duration(webhookTimeoutSec)*time.Second)
 		defer cancel()
 		req, err := http.NewRequestWithContext(sendCtx, http.MethodPost, parsedURL.String(), bytes.NewReader(payload))
 		if err != nil {
-			return "", "webhook_request_failed", err
+			return "", "webhook_request_failed", errors.New(redactConnectorError(err))
 		}
 		req.Header.Set("Content-Type", "application/json")
-		client := newSafePublicHTTPClient(time.Duration(webhookTimeoutSec)*time.Second, a.webFetchAllowLoopbackForTest, a.client)
+		client := a.safePublicClient(time.Duration(webhookTimeoutSec) * time.Second)
 		client.CheckRedirect = func(nextReq *http.Request, via []*http.Request) error {
 			return errors.New("webhook redirects are not allowed")
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			return "", "webhook_send_failed", err
+			return "", "webhook_send_failed", errors.New(redactConnectorError(err))
 		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			return "", "webhook_send_failed", fmt.Errorf("webhook returned HTTP %d", resp.StatusCode)
@@ -324,6 +348,20 @@ func (m *platformConnectorManager) ActiveDiscordConnector(preferredID string) (*
 	return nil, ""
 }
 
+func qqOfficialFromConnector(conn platformConnector) *qqOfficialConnector {
+	switch typed := conn.(type) {
+	case *qqOfficialConnector:
+		if typed != nil && typed.api != nil {
+			return typed
+		}
+	case *qqOfficialWebhookConnector:
+		if typed != nil && typed.qq != nil && typed.qq.api != nil {
+			return typed.qq
+		}
+	}
+	return nil
+}
+
 func (m *platformConnectorManager) ActiveQQOfficialConnector(preferredID string) (*qqOfficialConnector, string) {
 	if m == nil {
 		return nil, ""
@@ -331,20 +369,20 @@ func (m *platformConnectorManager) ActiveQQOfficialConnector(preferredID string)
 	preferredID = strings.TrimSpace(preferredID)
 	if preferredID != "" {
 		if conn, ok := m.connectors[preferredID]; ok {
-			if qq, ok := conn.(*qqOfficialConnector); ok && qq.api != nil {
+			if qq := qqOfficialFromConnector(conn); qq != nil {
 				return qq, preferredID
 			}
 		}
 	}
 	ids := make([]string, 0, len(m.connectors))
 	for id, conn := range m.connectors {
-		if _, ok := conn.(*qqOfficialConnector); ok {
+		if qqOfficialFromConnector(conn) != nil {
 			ids = append(ids, id)
 		}
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		if qq, ok := m.connectors[id].(*qqOfficialConnector); ok && qq.api != nil {
+		if qq := qqOfficialFromConnector(m.connectors[id]); qq != nil {
 			return qq, id
 		}
 	}

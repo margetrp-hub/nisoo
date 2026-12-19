@@ -81,14 +81,29 @@ func (s *coreConfigStore) listRelationshipMemoriesWithOptions(
 	includeHistory bool,
 	limit int,
 ) ([]relationshipMemoryRecord, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 80
+	}
+	return s.listRelationshipMemoriesLimit(personaID, category, includeHistory, limit)
+}
+
+func (s *coreConfigStore) listRelationshipMemoriesForBackup(limit int) ([]relationshipMemoryRecord, error) {
+	if limit <= 0 || limit > maxBackupMemories {
+		limit = maxBackupMemories
+	}
+	return s.listRelationshipMemoriesLimit("", "", true, limit)
+}
+
+func (s *coreConfigStore) listRelationshipMemoriesLimit(
+	personaID, category string,
+	includeHistory bool,
+	limit int,
+) ([]relationshipMemoryRecord, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("configuration store is unavailable")
 	}
 	if err := ensureCompanionSchema(s.db); err != nil {
 		return nil, err
-	}
-	if limit <= 0 || limit > 200 {
-		limit = 80
 	}
 	var conds []string
 	var args []any
@@ -108,7 +123,7 @@ func (s *coreConfigStore) listRelationshipMemoriesWithOptions(
 		where = "WHERE " + strings.Join(conds, " AND ")
 	}
 	args = append(args, limit)
-	rows, err := s.db.Query(`
+	rows, err := s.readOrPrimaryDB().Query(`
 		SELECT id, persona_id, category, title, content, title_cipher, content_cipher, importance, pinned,
 			COALESCE(valid_from, ''), COALESCE(valid_until, ''), COALESCE(superseded_by, ''),
 			COALESCE(entities_json, '[]'), COALESCE(salience_score, 1.0), COALESCE(last_recalled_at, ''),

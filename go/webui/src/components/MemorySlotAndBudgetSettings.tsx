@@ -25,6 +25,8 @@ type BudgetPolicy = {
 type ConnectionItem = { id: string; provider: string; enabled: boolean };
 
 export function MemorySlotAndBudgetSettings({ personaId }: { personaId: string }) {
+  const [slotOpened, setSlotOpened] = useState(false);
+  const [budgetOpened, setBudgetOpened] = useState(false);
   const [slotView, setSlotView] = useState<SlotView | null>(null);
   const [connections, setConnections] = useState<ConnectionItem[]>([]);
   const [conn, setConn] = useState('');
@@ -35,12 +37,12 @@ export function MemorySlotAndBudgetSettings({ personaId }: { personaId: string }
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
+    if (!slotOpened) return;
     const ctrl = new AbortController();
     void Promise.all([
       apiRequest<SlotView>(`/api/v1/models/memory-route${personaId ? `?personaId=${encodeURIComponent(personaId)}` : ''}`, { signal: ctrl.signal }).catch(() => null),
       apiRequest<{ items: ConnectionItem[] }>('/api/v1/provider-connections', { signal: ctrl.signal }).catch(() => ({ items: [] })),
-      apiRequest<BudgetPolicy>('/api/v1/usage/budget', { signal: ctrl.signal }).catch(() => null),
-    ]).then(([sv, conns, b]) => {
+    ]).then(([sv, conns]) => {
       if (ctrl.signal.aborted) return;
       if (sv) {
         setSlotView(sv);
@@ -48,14 +50,23 @@ export function MemorySlotAndBudgetSettings({ personaId }: { personaId: string }
         setModel(sv.default?.model || '');
       }
       setConnections((conns?.items || []).filter((c) => c.enabled));
-      if (b) {
+    });
+    return () => ctrl.abort();
+  }, [slotOpened, personaId]);
+
+  useEffect(() => {
+    if (!budgetOpened) return;
+    const ctrl = new AbortController();
+    void apiRequest<BudgetPolicy>('/api/v1/usage/budget', { signal: ctrl.signal })
+      .catch(() => null)
+      .then((b) => {
+        if (ctrl.signal.aborted || !b) return;
         setBudget(b);
         setLimitUsd(String(b.hardLimitUsd || 0));
         setBudgetEnabled(Boolean(b.enabled));
-      }
-    });
+      });
     return () => ctrl.abort();
-  }, [personaId]);
+  }, [budgetOpened]);
 
   async function saveMemorySlot() {
     if (!slotView) return;
@@ -99,11 +110,20 @@ export function MemorySlotAndBudgetSettings({ personaId }: { personaId: string }
     <div className="nisoo-slot-budget-wrap">
       {notice ? <p className="nisoo-notice-bar" role="status">{notice}</p> : null}
 
-      <details className="muse-settings-card nisoo-settings-details">
+      <details
+        className="muse-settings-card nisoo-settings-details"
+        onToggle={(e) => {
+          if (e.currentTarget.open && !slotOpened) setSlotOpened(true);
+        }}
+      >
         <summary>
           <strong>记忆提炼模型槽位</strong>
           <small>
-            {slotView?.source === 'inherited_chat' ? '继承默认对话模型' : `${slotView?.effective?.connection || ''} · ${slotView?.effective?.model || ''}`}
+            {!slotView
+              ? '展开配置'
+              : slotView.source === 'inherited_chat'
+                ? '继承默认对话模型'
+                : `${slotView.effective?.connection || ''} · ${slotView.effective?.model || ''}`}
           </small>
         </summary>
         <div className="nisoo-settings-details-body">
@@ -128,10 +148,19 @@ export function MemorySlotAndBudgetSettings({ personaId }: { personaId: string }
         </div>
       </details>
 
-      <details className="muse-settings-card nisoo-settings-details">
+      <details
+        className="muse-settings-card nisoo-settings-details"
+        onToggle={(e) => {
+          if (e.currentTarget.open && !budgetOpened) setBudgetOpened(true);
+        }}
+      >
         <summary>
           <strong>月度预算上限与费用护栏</strong>
-          <small>本月已计费 ${Number(budget?.spentMonthUsd || 0).toFixed(4)}{budget?.exceeded ? ' · 已达上限' : ''}</small>
+          <small>
+            {budget
+              ? `本月已计费 $${Number(budget.spentMonthUsd || 0).toFixed(4)}${budget.exceeded ? ' · 已达上限' : ''}`
+              : '展开查看与设置'}
+          </small>
         </summary>
         <div className="nisoo-settings-details-body">
           <label className="muse-settings-card-row is-clickable">

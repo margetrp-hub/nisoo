@@ -184,11 +184,12 @@ func (a *AgentRuntime) handleObservabilityTrends(w http.ResponseWriter, r *http.
 		return coreInvalid("configuration store is unavailable")
 	}
 	now := time.Now().UTC()
-	latencySince := now.Add(-24 * time.Hour).Format(time.RFC3339Nano)
-	usageSince := now.Add(-7 * 24 * time.Hour).Format(time.RFC3339Nano)
+	latencySince := now.Truncate(time.Hour).Add(-23 * time.Hour).Format(time.RFC3339Nano)
+	usageSince := now.Truncate(24*time.Hour).AddDate(0, 0, -6).Format(time.RFC3339Nano)
+	rdb := a.configStore.readOrPrimaryDB()
 
 	latencySeries := make([]observabilityLatencyPoint, 0, 24)
-	rows, err := a.configStore.db.QueryContext(r.Context(), `
+	rows, err := rdb.QueryContext(r.Context(), `
 		SELECT substr(checked_at, 1, 13) || ':00Z' AS bucket,
 		       CAST(ROUND(AVG(COALESCE(latency_ms, 0))) AS INTEGER) AS avg_latency,
 		       AVG(CAST(healthy AS REAL)) AS success_rate,
@@ -212,7 +213,7 @@ func (a *AgentRuntime) handleObservabilityTrends(w http.ResponseWriter, r *http.
 	dailyUsage := make([]observabilityDailyUsage, 0, 7)
 	var totals observabilityDailyUsage
 	totals.Date = "7d"
-	uRows, err := a.configStore.db.QueryContext(r.Context(), `
+	uRows, err := rdb.QueryContext(r.Context(), `
 		SELECT substr(created_at, 1, 10) AS day,
 		       COUNT(*) AS calls,
 		       COALESCE(SUM(prompt_tokens), 0),
@@ -242,7 +243,8 @@ func (a *AgentRuntime) handleObservabilityTrends(w http.ResponseWriter, r *http.
 	}
 
 	alerts := make([]observabilityUpstreamAlert, 0)
-	aRows, err := a.configStore.db.QueryContext(r.Context(), `
+	seenAlerts := make(map[string]struct{})
+	aRows, err := rdb.QueryContext(r.Context(), `
 		SELECT e.id, e.model, e.execution_kind, e.adapter_ref,
 		       COALESCE(h.status_message, ''), COALESCE(h.checked_at, ''),
 		       COALESCE(c.api_base, pc.api_base, ''), COALESCE(c.credential_ref, pc.credential_ref, '')
@@ -257,9 +259,13 @@ func (a *AgentRuntime) handleObservabilityTrends(w http.ResponseWriter, r *http.
 		for aRows.Next() {
 			var endpointID, model, execKind, adapterRef, rawMsg, checkedAt, apiBase, credRef string
 			if scanErr := aRows.Scan(&endpointID, &model, &execKind, &adapterRef, &rawMsg, &checkedAt, &apiBase, &credRef); scanErr == nil {
+				if _, dup := seenAlerts[endpointID]; dup {
+					continue
+				}
 				if !a.endpointCredentialReady(execKind, adapterRef, apiBase, credRef) {
 					continue
 				}
+				seenAlerts[endpointID] = struct{}{}
 				code, summary := classifyProviderHTTPError(0, rawMsg)
 				alerts = append(alerts, observabilityUpstreamAlert{
 					EndpointID: endpointID,

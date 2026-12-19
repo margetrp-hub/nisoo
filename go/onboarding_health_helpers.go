@@ -59,14 +59,14 @@ func (a *AgentRuntime) endpointCredentialReady(execKind, adapterRef, apiBase, cr
 	adapter := strings.ToLower(strings.TrimSpace(adapterRef))
 	switch {
 	case strings.Contains(adapter, "grok"):
-		return strings.TrimSpace(a.grokAPIKey) != ""
+		return a.getGrokAPIKey() != ""
 	case strings.Contains(adapter, "image"):
-		return strings.TrimSpace(a.imageAPIKey) != "" || strings.TrimSpace(a.modelAPIKey) != ""
+		return a.getImageAPIKey() != "" || a.getModelAPIKey() != ""
 	default:
 		if strings.EqualFold(strings.TrimSpace(execKind), "llm") || execKind == "" {
-			return strings.TrimSpace(a.modelAPIKey) != ""
+			return a.getModelAPIKey() != ""
 		}
-		return strings.TrimSpace(a.modelAPIKey) != "" || strings.TrimSpace(a.grokAPIKey) != ""
+		return a.getModelAPIKey() != "" || a.getGrokAPIKey() != ""
 	}
 }
 
@@ -77,7 +77,7 @@ func (a *AgentRuntime) hasConfiguredChatModelEndpoint() bool {
 	if a == nil || a.configStore == nil || a.configStore.db == nil {
 		return false
 	}
-	rows, err := a.configStore.db.Query(`
+	rows, err := a.configStore.readOrPrimaryDB().Query(`
 		SELECT e.execution_kind, e.adapter_ref,
 		       COALESCE(c.api_base, pc.api_base, ''),
 		       COALESCE(c.credential_ref, pc.credential_ref, '')

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -277,11 +278,12 @@ func (a *AgentRuntime) handleSystemCapabilities(w http.ResponseWriter, r *http.R
 	isLocal := localAssistantRequest(r)
 	form := detectDeploymentForm(r)
 
+	cacheKey := form + ":" + strconv.FormatBool(isLocal)
 	if !forceProbe {
 		a.capabilityCacheMu.RLock()
-		cached := a.capabilityCache
+		cached := a.capabilityCacheMap[cacheKey]
 		a.capabilityCacheMu.RUnlock()
-		if cached != nil && cached.localView == isLocal && cached.manifest.DeploymentForm == form && time.Now().UTC().Before(cached.expiresAt) {
+		if cached != nil && time.Now().UTC().Before(cached.expiresAt) {
 			mgmtWriteData(w, http.StatusOK, cached.manifest)
 			return nil
 		}
@@ -289,7 +291,10 @@ func (a *AgentRuntime) handleSystemCapabilities(w http.ResponseWriter, r *http.R
 
 	manifest := a.buildCapabilityManifest(r.Context(), r, forceProbe)
 	a.capabilityCacheMu.Lock()
-	a.capabilityCache = &capabilityManifestCacheEntry{
+	if a.capabilityCacheMap == nil {
+		a.capabilityCacheMap = map[string]*capabilityManifestCacheEntry{}
+	}
+	a.capabilityCacheMap[cacheKey] = &capabilityManifestCacheEntry{
 		manifest:  manifest,
 		localView: isLocal,
 		expiresAt: manifest.ExpiresAt,

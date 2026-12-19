@@ -140,3 +140,30 @@ func TestCentralPointsSiteScopeAndRecovery(t *testing.T) {
 		t.Fatal("cross-site identity accepted")
 	}
 }
+
+func TestCentralPointsCheckInSkipsRedundantThirdRegisterCall(t *testing.T) {
+	a := newDormantRuntime(t)
+	defer a.Close()
+	var actions []string
+	a.centralPoints = centralFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Action string `json:"action"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		actions = append(actions, body.Action)
+		_, _ = w.Write([]byte(`{"code":0,"data":{"account":{"accountId":"acct-1","balance":120,"checkInPoints":10},"awarded":true}}`))
+	})
+	run := runRecord{Transport: "qq_official", TransportInstance: "qq_official", SenderRef: "qq-user", ConversationKind: "private"}
+	reply, err := a.centralPointsCommand(context.Background(), run, coreDirectCommand{Kind: directCommandCheckIn})
+	if err != nil {
+		t.Fatalf("centralPointsCommand check_in failed: %v", err)
+	}
+	if len(actions) != 2 || actions[0] != "register" || actions[1] != "checkin" {
+		t.Fatalf("expected exactly 2 HTTPS actions [register checkin], got %v", actions)
+	}
+	if !strings.Contains(reply.Text, "+10 积分") || !strings.Contains(reply.Text, "120 分") {
+		t.Fatalf("unexpected check-in reply: %s", reply.Text)
+	}
+}

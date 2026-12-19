@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -17,8 +18,10 @@ import (
 // page cache size and WAL autocheckpoint on a SQLite connection.
 func ApplyPragmas(db *sql.DB, fastMode bool) error {
 	synchronous := "NORMAL"
+	cacheSize := "-32000"
 	if fastMode {
 		synchronous = "OFF"
+		cacheSize = "-16000"
 	}
 	_, err := db.Exec(`
 		PRAGMA journal_mode = WAL;
@@ -26,7 +29,7 @@ func ApplyPragmas(db *sql.DB, fastMode bool) error {
 		PRAGMA busy_timeout = 15000;
 		PRAGMA foreign_keys = ON;
 		PRAGMA temp_store = MEMORY;
-		PRAGMA cache_size = -16000;
+		PRAGMA cache_size = ` + cacheSize + `;
 		PRAGMA wal_autocheckpoint = 1000;
 	`)
 	return err
@@ -49,8 +52,10 @@ func BuildDSN(path string, fastMode bool) string {
 		uriPath = "/" + uriPath
 	}
 	syncMode := "NORMAL"
+	cacheSize := "-32000"
 	if fastMode {
 		syncMode = "OFF"
+		cacheSize = "-16000"
 	}
 	query := strings.Join([]string{
 		"_pragma=busy_timeout(15000)",
@@ -58,7 +63,7 @@ func BuildDSN(path string, fastMode bool) string {
 		"_pragma=synchronous(" + syncMode + ")",
 		"_pragma=foreign_keys(1)",
 		"_pragma=temp_store(MEMORY)",
-		"_pragma=cache_size(-16000)",
+		"_pragma=cache_size(" + cacheSize + ")",
 		"_pragma=wal_autocheckpoint(1000)",
 		"_txlock=immediate",
 	}, "&")
@@ -87,7 +92,8 @@ func BuildReadOnlyDSN(path string) string {
 		"mode=ro",
 		"_pragma=query_only(1)",
 		"_pragma=busy_timeout(15000)",
-		"_pragma=cache_size(-8000)",
+		"_pragma=temp_store(MEMORY)",
+		"_pragma=cache_size(-16000)",
 	}, "&")
 	return (&url.URL{
 		Scheme:   "file",
@@ -99,11 +105,19 @@ func BuildReadOnlyDSN(path string) string {
 // Open opens a single-writer SQLite connection pool configured with WAL,
 // connection-scoped PRAGMAs, immediate transaction locking and busy_timeout.
 func Open(path string, fastMode bool) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", BuildDSN(path, fastMode))
+	dsn := BuildDSN(path, fastMode)
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
+	if !isMemoryOrURIPath(path) && strings.Contains(dsn, "_pragma=busy_timeout") {
+		if err = db.Ping(); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		return db, nil
+	}
 	if err = ApplyPragmas(db, fastMode); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -122,8 +136,15 @@ func OpenReadOnly(path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(4)
-	db.SetMaxIdleConns(2)
+	poolSize := runtime.GOMAXPROCS(0)
+	if poolSize < 4 {
+		poolSize = 4
+	}
+	if poolSize > 8 {
+		poolSize = 8
+	}
+	db.SetMaxOpenConns(poolSize)
+	db.SetMaxIdleConns(poolSize)
 	if err := db.Ping(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -189,7 +210,7 @@ func (t *TemplateSnapshot) CloneIfFresh(targetPath string, canUseTemplate bool, 
 		t.bytes = raw
 		t.ready = true
 	}
-	snapshot := append([]byte(nil), t.bytes...)
+	snapshot := t.bytes
 	t.mu.Unlock()
 
 	if err := os.MkdirAll(filepath.Dir(targetPath), 0o700); err != nil {

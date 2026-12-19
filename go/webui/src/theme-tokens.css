@@ -50,35 +50,10 @@ html[data-erdai-theme="warm"] :is(
   background-color: var(--panel);
 }
 
-html[data-erdai-theme="warm"] .topbar {
-  border-color: var(--line-soft);
-  background: color-mix(in oklab, var(--shell) 86%, transparent);
-}
-
-html[data-erdai-theme="warm"] .brand-mark,
-html[data-erdai-theme="warm"] .assistant-chat-avatar {
-  color: var(--theme-mark-text);
-  background: #c86443;
-  border-color: transparent;
-}
-
 html[data-erdai-theme="warm"] .ui-button-primary {
   color: var(--theme-button-text);
   background: var(--cyan);
   border-color: var(--cyan);
-}
-
-html[data-erdai-theme="warm"] .assistant-chat-shell {
-  background: #faf5ef;
-  color: var(--text);
-}
-
-html[data-erdai-theme="warm"] .assistant-control-item select,
-html[data-erdai-theme="warm"] .session-search-box,
-html[data-erdai-theme="warm"] .assistant-composer-form {
-  background: var(--surface-strong);
-  border-color: var(--line);
-  color: var(--text);
 }
 
 html[data-erdai-theme="warm"] .assistant-session-item {
@@ -141,14 +116,6 @@ html[data-erdai-theme="midnight"] body {
   color: var(--text);
 }
 
-html[data-erdai-theme="midnight"] .assistant-chat-shell {
-  background: #0c1118;
-  color: var(--text);
-}
-
-html[data-erdai-theme="midnight"] .assistant-chat-header,
-html[data-erdai-theme="midnight"] .assistant-chat-controls,
-html[data-erdai-theme="midnight"] .assistant-chat-composer,
 html[data-erdai-theme="midnight"] .assistant-session-sidebar,
 html[data-erdai-theme="midnight"] .dialog-content {
   background: #151d29;
@@ -168,20 +135,13 @@ html[data-erdai-theme="midnight"] .assistant-msg-user .assistant-msg-bubble {
   color: #f8fafc;
 }
 
-html[data-erdai-theme="midnight"] .assistant-control-item select,
-html[data-erdai-theme="midnight"] .assistant-composer-form textarea,
-html[data-erdai-theme="midnight"] .assistant-quick-prompts button,
-html[data-erdai-theme="midnight"] .assistant-session-item,
-html[data-erdai-theme="midnight"] .session-search-box {
+html[data-erdai-theme="midnight"] .assistant-session-item {
   background: #17202d;
   border-color: var(--line);
   color: #e8eef7;
 }
 
-html[data-erdai-theme="midnight"] .ui-panel,
-html[data-erdai-theme="midnight"] .overview-welcome,
-html[data-erdai-theme="midnight"] .metric-cell,
-html[data-erdai-theme="midnight"] .quick-action {
+html[data-erdai-theme="midnight"] .ui-panel {
   background: #151d29;
   border-color: var(--line);
   color: #e8eef7;
@@ -223,8 +183,7 @@ html.ui-theme[data-ui-palette][data-ui-mode] {
   color: var(--ui-text);
 }
 
-html.ui-theme[data-ui-palette][data-ui-mode] body,
-html.ui-theme[data-ui-palette][data-ui-mode] .assistant-chat-shell {
+html.ui-theme[data-ui-palette][data-ui-mode] body {
   background: var(--ui-canvas);
   color: var(--ui-text);
 }

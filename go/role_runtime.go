@@ -204,7 +204,7 @@ func (s *coreConfigStore) personaRuntimeProfile(personaID string) (personaRuntim
 	personaID = strings.TrimSpace(personaID)
 	value := personaRuntimeProfile{PersonaID: personaID}
 	var raw, updated string
-	err := s.db.QueryRow(`SELECT profile_json, updated_at FROM persona_runtime_profiles WHERE persona_id = ?`, personaID).Scan(&raw, &updated)
+	err := s.readOrPrimaryDB().QueryRow(`SELECT profile_json, updated_at FROM persona_runtime_profiles WHERE persona_id = ?`, personaID).Scan(&raw, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return value, nil
 	}
@@ -312,7 +312,7 @@ func (s *coreConfigStore) handlePersonaRuntimeRequest(w http.ResponseWriter, r *
 		if r.Method != http.MethodGet {
 			return mgmtMethodNotAllowed()
 		}
-		rows, err := s.db.Query(`SELECT p.id, p.name, COALESCE(v.profile_json, '{}'), COALESCE(v.updated_at, '')
+		rows, err := s.readOrPrimaryDB().Query(`SELECT p.id, p.name, COALESCE(v.profile_json, '{}'), COALESCE(v.updated_at, '')
 			FROM personas p LEFT JOIN persona_runtime_profiles v ON v.persona_id = p.id ORDER BY p.name`)
 		if err != nil {
 			return err
@@ -327,6 +327,9 @@ func (s *coreConfigStore) handlePersonaRuntimeRequest(w http.ResponseWriter, r *
 			var profile map[string]any
 			_ = json.Unmarshal([]byte(raw), &profile)
 			items = append(items, map[string]any{"personaId": id, "name": name, "profile": profile, "updatedAt": updated})
+		}
+		if err := rows.Err(); err != nil {
+			return err
 		}
 		mgmtWriteData(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 		return nil
@@ -357,18 +360,45 @@ func (s *coreConfigStore) handlePersonaRuntimeRequest(w http.ResponseWriter, r *
 			return err
 		}
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
 	var exists int
-	if err = s.db.QueryRow("SELECT count(*) FROM personas WHERE id = ?", id).Scan(&exists); err != nil {
+	if err = tx.QueryRow("SELECT count(*) FROM personas WHERE id = ?", id).Scan(&exists); err != nil {
 		return err
 	}
 	if exists == 0 {
 		return mgmtNotFound("persona")
 	}
-	current, err := s.personaRuntimeProfile(id)
-	if err != nil {
-		return err
+	current := personaRuntimeProfile{PersonaID: id}
+	var existingRaw, existingUpdated string
+	qErr := tx.QueryRow(`SELECT profile_json, updated_at FROM persona_runtime_profiles WHERE persona_id = ?`, id).Scan(&existingRaw, &existingUpdated)
+	if qErr != nil && !errors.Is(qErr, sql.ErrNoRows) {
+		return qErr
+	}
+	if qErr == nil {
+		if uErr := json.Unmarshal([]byte(existingRaw), &current); uErr != nil {
+			return uErr
+		}
+		current.PersonaID, current.UpdatedAt = id, existingUpdated
 	}
 	applyPersonaRuntimeProfilePayload(&current, payload, fields)
+	if len([]rune(current.VisualPromptOverride)) > 4000 {
+		return coreInvalid("visualPromptOverride must contain at most 4000 characters")
+	}
+	if len([]rune(current.ExpressionPrompt)) > 4000 {
+		return coreInvalid("expressionPrompt must contain at most 4000 characters")
+	}
+	if len(current.AddressKeywords) > 32 {
+		return coreInvalid("addressKeywords must contain at most 32 items")
+	}
+	for _, kw := range current.AddressKeywords {
+		if len([]rune(kw)) > 80 {
+			return coreInvalid("addressKeywords items must contain at most 80 characters")
+		}
+	}
 	if current.MaxReplyChars != nil && (*current.MaxReplyChars < 20 || *current.MaxReplyChars > 1000) {
 		return coreInvalid("maxReplyChars must be between 20 and 1000")
 	}
@@ -390,11 +420,17 @@ func (s *coreConfigStore) handlePersonaRuntimeRequest(w http.ResponseWriter, r *
 	if !validSearchMode(current.SearchMode) || !validSearchReplyStyle(current.SearchReplyStyle) {
 		return coreInvalid("searchMode or searchReplyStyle is invalid")
 	}
-	encoded, _ := json.Marshal(current)
+	encoded, err := json.Marshal(current)
+	if err != nil {
+		return err
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err = s.db.Exec(`INSERT INTO persona_runtime_profiles(persona_id, profile_json, updated_at) VALUES (?, ?, ?)
+	_, err = tx.Exec(`INSERT INTO persona_runtime_profiles(persona_id, profile_json, updated_at) VALUES (?, ?, ?)
 		ON CONFLICT(persona_id) DO UPDATE SET profile_json=excluded.profile_json, updated_at=excluded.updated_at`, id, string(encoded), now)
 	if err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
 		return err
 	}
 	current.UpdatedAt = now
@@ -572,9 +608,10 @@ func (a *AgentRuntime) trustedRoleSwitch(run runRecord) bool {
 	}
 	roleSwitchOverride := strings.TrimSpace(os.Getenv("ERDAI_ROLE_SWITCH_OPENIDS"))
 	trusted := []string{}
+	transport := strings.ToLower(strings.TrimSpace(run.Transport))
 	if roleSwitchOverride != "" {
 		trusted = appendSplitOpenIDs(trusted, roleSwitchOverride)
-	} else {
+	} else if transport == "" || transport == "qq_official" {
 		if a.configStore != nil {
 			if raw, err := a.configStore.integrationRaw("qq_official"); err == nil {
 				var policy struct {
@@ -700,13 +737,13 @@ func (a *AgentRuntime) roleCommandReply(run runRecord, message string) (agentRep
 	}
 	if kind == "revert" {
 		var oldID string
-		historyQuery := "SELECT old_persona_id FROM persona_switch_history WHERE old_persona_id <> '' ORDER BY created_at DESC LIMIT 1"
+		historyQuery := "SELECT old_persona_id FROM persona_switch_history WHERE old_persona_id <> '' AND source = 'qq_command' ORDER BY created_at DESC LIMIT 1"
 		historyArgs := []any{}
 		if instanceFound {
 			historyQuery = "SELECT old_persona_id FROM persona_switch_history WHERE old_persona_id <> '' AND source = ? ORDER BY created_at DESC LIMIT 1"
 			historyArgs = append(historyArgs, "qq_command:agent_instance:"+instanceID)
 		}
-		if err := a.configStore.db.QueryRow(historyQuery, historyArgs...).Scan(&oldID); err != nil {
+		if err := a.configStore.readOrPrimaryDB().QueryRow(historyQuery, historyArgs...).Scan(&oldID); err != nil {
 			return agentReply{Text: "没有可回退的角色切换。"}, true, nil
 		}
 		name = oldID

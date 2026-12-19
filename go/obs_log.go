@@ -8,13 +8,21 @@ import (
 )
 
 var (
-	runtimeSlogMu     sync.Mutex
+	runtimeSlogMu     sync.RWMutex
 	runtimeSlogLogger *slog.Logger
 	runtimeSlogLevel  string
 )
 
 func getRuntimeLogger() *slog.Logger {
 	rawLevel := strings.ToLower(strings.TrimSpace(os.Getenv("ERDAI_LOG_LEVEL")))
+	runtimeSlogMu.RLock()
+	if runtimeSlogLogger != nil && runtimeSlogLevel == rawLevel {
+		logger := runtimeSlogLogger
+		runtimeSlogMu.RUnlock()
+		return logger
+	}
+	runtimeSlogMu.RUnlock()
+
 	runtimeSlogMu.Lock()
 	defer runtimeSlogMu.Unlock()
 	if runtimeSlogLogger != nil && runtimeSlogLevel == rawLevel {

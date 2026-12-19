@@ -42,25 +42,29 @@ export function TaskDetailDialog({ runId, onClose, onChanged }: { runId: string 
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const requestSequence = useRef(0);
+  const controllerRef = useRef<AbortController | null>(null);
   const feedbackEvent = useRef<{ runId: string; kind: string; id: string } | null>(null);
   const changed = useRef(false);
   async function reload() {
     if (!runId) return;
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
     const sequence = ++requestSequence.current;
     setLoading(true); setError('');
     try {
-      const value = await apiRequest<TaskDetail>(`/api/v1/tasks/${encodeURIComponent(runId)}`);
-      if (sequence === requestSequence.current) setData(value);
+      const value = await apiRequest<TaskDetail>(`/api/v1/tasks/${encodeURIComponent(runId)}`, { signal: controller.signal });
+      if (sequence === requestSequence.current && !controller.signal.aborted) setData(value);
     } catch (cause) {
-      if (sequence === requestSequence.current) setError(cause instanceof Error ? cause.message : '任务详情读取失败');
+      if (sequence === requestSequence.current && !controller.signal.aborted) setError(cause instanceof Error ? cause.message : '任务详情读取失败');
     } finally {
-      if (sequence === requestSequence.current) setLoading(false);
+      if (sequence === requestSequence.current && !controller.signal.aborted) setLoading(false);
     }
   }
   useEffect(() => {
     setData(null); feedbackEvent.current = null; changed.current = false;
     void reload();
-    return () => { requestSequence.current++; };
+    return () => { requestSequence.current++; controllerRef.current?.abort(); };
   }, [runId]);
   async function feedback(kind: string) {
     if (!runId || saving) return;

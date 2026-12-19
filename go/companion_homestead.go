@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -47,9 +48,6 @@ CREATE TABLE IF NOT EXISTS companion_homestead_unlocks (
   unlocked_at TEXT NOT NULL,
   PRIMARY KEY (persona_id, item_id)
 );
-
-CREATE INDEX IF NOT EXISTS idx_homestead_unlocks_persona
-  ON companion_homestead_unlocks(persona_id);
 
 CREATE TABLE IF NOT EXISTS companion_workshop_items (
   id TEXT PRIMARY KEY,
@@ -195,10 +193,9 @@ func isValidHomesteadSlot(slot string) bool {
 	}
 }
 
-// builtinHomesteadCatalog 定义一批精心设计的固定装扮材料（6 槽位 × 4~5 件 = 28 件）：
+// builtinHomesteadCatalogItems 定义一批精心设计的固定装扮材料（6 槽位 × 4~5 件 = 28 件）：
 // 既可随独立角色亲密度阶梯解锁，也允许在创意工坊里直接一键领取并装进房间。
-func builtinHomesteadCatalog() []homesteadMaterialItem {
-	return []homesteadMaterialItem{
+var builtinHomesteadCatalogItems = []homesteadMaterialItem{
 		// 1. 房间基调 (backdrop)
 		{
 			ID: "bg_starry_loft", Slot: "backdrop", Name: "星夜阁楼", Tagline: "深蓝夜空与柔雾星光交织的静谧阁楼",
@@ -393,7 +390,20 @@ func builtinHomesteadCatalog() []homesteadMaterialItem {
 			Preview: map[string]any{"effect": "snow", "color": "#e0f2fe"},
 			Tags:    []string{"雪花", "冬夜"}, Downloads: 940,
 		},
+}
+
+var builtinHomesteadCatalogByID = func() map[string]homesteadMaterialItem {
+	m := make(map[string]homesteadMaterialItem, len(builtinHomesteadCatalogItems))
+	for _, item := range builtinHomesteadCatalogItems {
+		m[item.ID] = item
 	}
+	return m
+}()
+
+func builtinHomesteadCatalog() []homesteadMaterialItem {
+	out := make([]homesteadMaterialItem, len(builtinHomesteadCatalogItems))
+	copy(out, builtinHomesteadCatalogItems)
+	return out
 }
 
 func defaultHomesteadRoomForPersona(personaID, personaName string) homesteadRoomRecord {
@@ -441,9 +451,13 @@ func (s *coreConfigStore) ensureHomesteadSchema() error {
 	if s == nil || s.db == nil {
 		return nil
 	}
+	if isSchemaReady(s.db, "homestead_schema") {
+		return nil
+	}
 	if _, err := s.db.Exec(homesteadSchemaSQL); err != nil {
 		return fmt.Errorf("init homestead schema: %w", err)
 	}
+	markSchemaReady(s.db, "homestead_schema")
 	return nil
 }
 
@@ -454,7 +468,7 @@ func (s *coreConfigStore) resolvePersonaDisplayName(personaID string) string {
 	}
 	if s != nil && s.db != nil {
 		var name string
-		if err := s.db.QueryRow(`SELECT name FROM personas WHERE id = ? LIMIT 1`, pid).Scan(&name); err == nil && strings.TrimSpace(name) != "" {
+		if err := s.readOrPrimaryDB().QueryRow(`SELECT name FROM personas WHERE id = ? LIMIT 1`, pid).Scan(&name); err == nil && strings.TrimSpace(name) != "" {
 			return strings.TrimSpace(name)
 		}
 	}
@@ -473,19 +487,22 @@ func (s *coreConfigStore) getOrCreateHomesteadBond(personaID string, now time.Ti
 	nowStr := now.UTC().Format(time.RFC3339)
 	var rec homesteadBondRecord
 	var dailyDate string
-	err := s.db.QueryRow(`
-		SELECT persona_id, affinity_points, checkin_streak, last_checkin_date,
-		       daily_chat_points, daily_interact_points, daily_points_date,
-		       total_checkins, total_chats, total_interactions, updated_at
-		FROM companion_persona_bonds WHERE persona_id = ?
-	`, pid).Scan(
-		&rec.PersonaID, &rec.AffinityPoints, &rec.CheckinStreak, &rec.LastCheckinDate,
-		&rec.DailyChatPoints, &rec.DailyInteractPoints, &dailyDate,
-		&rec.TotalCheckins, &rec.TotalChats, &rec.TotalInteractions, &rec.UpdatedAt,
-	)
+	queryBond := func() error {
+		return s.db.QueryRow(`
+			SELECT persona_id, affinity_points, checkin_streak, last_checkin_date,
+			       daily_chat_points, daily_interact_points, daily_points_date,
+			       total_checkins, total_chats, total_interactions, updated_at
+			FROM companion_persona_bonds WHERE persona_id = ?
+		`, pid).Scan(
+			&rec.PersonaID, &rec.AffinityPoints, &rec.CheckinStreak, &rec.LastCheckinDate,
+			&rec.DailyChatPoints, &rec.DailyInteractPoints, &dailyDate,
+			&rec.TotalCheckins, &rec.TotalChats, &rec.TotalInteractions, &rec.UpdatedAt,
+		)
+	}
+	err := queryBond()
 	if errors.Is(err, sql.ErrNoRows) {
-		_, insErr := s.db.Exec(`
-			INSERT INTO companion_persona_bonds
+		res, insErr := s.db.Exec(`
+			INSERT OR IGNORE INTO companion_persona_bonds
 			  (persona_id, affinity_points, checkin_streak, last_checkin_date,
 			   daily_chat_points, daily_interact_points, daily_points_date,
 			   total_checkins, total_chats, total_interactions, updated_at)
@@ -494,8 +511,14 @@ func (s *coreConfigStore) getOrCreateHomesteadBond(personaID string, now time.Ti
 		if insErr != nil {
 			return homesteadBondRecord{}, insErr
 		}
-		rec = homesteadBondRecord{PersonaID: pid, UpdatedAt: nowStr}
-		dailyDate = today
+		if n, _ := res.RowsAffected(); n == 0 {
+			if err = queryBond(); err != nil {
+				return homesteadBondRecord{}, err
+			}
+		} else {
+			rec = homesteadBondRecord{PersonaID: pid, UpdatedAt: nowStr}
+			dailyDate = today
+		}
 	} else if err != nil {
 		return homesteadBondRecord{}, err
 	}
@@ -520,19 +543,22 @@ func (s *coreConfigStore) getOrCreateHomesteadRoom(personaID string, now time.Ti
 		return homesteadRoomRecord{}, err
 	}
 	var room homesteadRoomRecord
-	err := s.db.QueryRow(`
-		SELECT persona_id, room_name, backdrop_id, window_id, lighting_id,
-		       furniture_id, decor_id, ambience_id, custom_note, updated_at
-		FROM companion_homestead_rooms WHERE persona_id = ?
-	`, pid).Scan(
-		&room.PersonaID, &room.RoomName, &room.BackdropID, &room.WindowID, &room.LightingID,
-		&room.FurnitureID, &room.DecorID, &room.AmbienceID, &room.CustomNote, &room.UpdatedAt,
-	)
+	queryRoom := func() error {
+		return s.db.QueryRow(`
+			SELECT persona_id, room_name, backdrop_id, window_id, lighting_id,
+			       furniture_id, decor_id, ambience_id, custom_note, updated_at
+			FROM companion_homestead_rooms WHERE persona_id = ?
+		`, pid).Scan(
+			&room.PersonaID, &room.RoomName, &room.BackdropID, &room.WindowID, &room.LightingID,
+			&room.FurnitureID, &room.DecorID, &room.AmbienceID, &room.CustomNote, &room.UpdatedAt,
+		)
+	}
+	err := queryRoom()
 	if errors.Is(err, sql.ErrNoRows) {
 		room = defaultHomesteadRoomForPersona(pid, s.resolvePersonaDisplayName(pid))
 		room.UpdatedAt = now.UTC().Format(time.RFC3339)
-		_, insErr := s.db.Exec(`
-			INSERT INTO companion_homestead_rooms
+		res, insErr := s.db.Exec(`
+			INSERT OR IGNORE INTO companion_homestead_rooms
 			  (persona_id, room_name, backdrop_id, window_id, lighting_id,
 			   furniture_id, decor_id, ambience_id, custom_note, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -540,6 +566,11 @@ func (s *coreConfigStore) getOrCreateHomesteadRoom(personaID string, now time.Ti
 			room.FurnitureID, room.DecorID, room.AmbienceID, room.CustomNote, room.UpdatedAt)
 		if insErr != nil {
 			return homesteadRoomRecord{}, insErr
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			if err = queryRoom(); err != nil {
+				return homesteadRoomRecord{}, err
+			}
 		}
 		return room, nil
 	}
@@ -679,18 +710,21 @@ func (s *coreConfigStore) homesteadCheckin(personaID string, now time.Time) (hom
 		streakBonus = 5
 	}
 	gained := homesteadCheckinBasePoints + streakBonus*5
-	newPoints := bond.AffinityPoints + gained
 	nowStr := now.UTC().Format(time.RFC3339)
-	_, err = s.db.Exec(`
+	res, err := s.db.Exec(`
 		UPDATE companion_persona_bonds
-		SET affinity_points = ?, checkin_streak = ?, last_checkin_date = ?,
+		SET affinity_points = affinity_points + ?, checkin_streak = ?, last_checkin_date = ?,
 		    total_checkins = total_checkins + 1, updated_at = ?
-		WHERE persona_id = ?
-	`, newPoints, newStreak, today, nowStr, pid)
+		WHERE persona_id = ? AND last_checkin_date <> ?
+	`, gained, newStreak, today, nowStr, pid, today)
 	if err != nil {
 		return bond, 0, false, err
 	}
+	affected, _ := res.RowsAffected()
 	updated, err := s.getOrCreateHomesteadBond(pid, now)
+	if affected == 0 {
+		return updated, 0, true, err
+	}
 	return updated, gained, false, err
 }
 
@@ -699,20 +733,36 @@ func (s *coreConfigStore) homesteadInteract(personaID, action string, now time.T
 	if pid == "" {
 		pid = "aqi"
 	}
-	bond, err := s.getOrCreateHomesteadBond(pid, now)
-	if err != nil {
-		return bond, 0, "", err
+	if _, err := s.getOrCreateHomesteadBond(pid, now); err != nil {
+		return homesteadBondRecord{}, 0, "", err
 	}
 	today := homesteadTodayDate(now)
-	remaining := homesteadDailyInteractCap - bond.DailyInteractPoints
+	nowStr := now.UTC().Format(time.RFC3339)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return homesteadBondRecord{}, 0, "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var curInteract, curChat int
+	var dailyDate string
+	if err := tx.QueryRow(`
+		SELECT daily_interact_points, daily_chat_points, daily_points_date
+		FROM companion_persona_bonds WHERE persona_id = ?
+	`, pid).Scan(&curInteract, &curChat, &dailyDate); err != nil {
+		return homesteadBondRecord{}, 0, "", err
+	}
+	if dailyDate != today {
+		curInteract = 0
+		curChat = 0
+	}
+	remaining := homesteadDailyInteractCap - curInteract
 	gained := homesteadInteractPointsOnce
 	if remaining <= 0 {
 		gained = 0
 	} else if gained > remaining {
 		gained = remaining
 	}
-	nowStr := now.UTC().Format(time.RFC3339)
-	_, err = s.db.Exec(`
+	if _, err := tx.Exec(`
 		UPDATE companion_persona_bonds
 		SET affinity_points = affinity_points + ?,
 		    daily_interact_points = ?,
@@ -721,11 +771,14 @@ func (s *coreConfigStore) homesteadInteract(personaID, action string, now time.T
 		    total_interactions = total_interactions + 1,
 		    updated_at = ?
 		WHERE persona_id = ?
-	`, gained, bond.DailyInteractPoints+gained, bond.DailyChatPoints, today, nowStr, pid)
-	if err != nil {
-		return bond, 0, "", err
+	`, gained, curInteract+gained, curChat, today, nowStr, pid); err != nil {
+		return homesteadBondRecord{}, 0, "", err
 	}
-	name := bond.PersonaName
+	if err := tx.Commit(); err != nil {
+		return homesteadBondRecord{}, 0, "", err
+	}
+	updated, err := s.getOrCreateHomesteadBond(pid, now)
+	name := updated.PersonaName
 	reaction := ""
 	switch strings.TrimSpace(action) {
 	case "gift":
@@ -738,7 +791,6 @@ func (s *coreConfigStore) homesteadInteract(personaID, action string, now time.T
 	if gained == 0 {
 		reaction += "（今日互动亲密值已满，明天再来也能继续涨哦）"
 	}
-	updated, err := s.getOrCreateHomesteadBond(pid, now)
 	return updated, gained, reaction, err
 }
 
@@ -750,20 +802,43 @@ func (s *coreConfigStore) recordHomesteadChatAffinity(personaID string, now time
 	if pid == "" {
 		return
 	}
-	bond, err := s.getOrCreateHomesteadBond(pid, now)
-	if err != nil {
+	if err := s.ensureHomesteadSchema(); err != nil {
 		return
 	}
 	today := homesteadTodayDate(now)
-	remaining := homesteadDailyChatCap - bond.DailyChatPoints
+	nowStr := now.UTC().Format(time.RFC3339)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, _ = tx.Exec(`
+		INSERT OR IGNORE INTO companion_persona_bonds
+		  (persona_id, affinity_points, checkin_streak, last_checkin_date,
+		   daily_chat_points, daily_interact_points, daily_points_date,
+		   total_checkins, total_chats, total_interactions, updated_at)
+		VALUES (?, 0, 0, '', 0, 0, ?, 0, 0, 0, ?)
+	`, pid, today, nowStr)
+	var curChat, curInteract int
+	var dailyDate string
+	if err := tx.QueryRow(`
+		SELECT daily_chat_points, daily_interact_points, daily_points_date
+		FROM companion_persona_bonds WHERE persona_id = ?
+	`, pid).Scan(&curChat, &curInteract, &dailyDate); err != nil {
+		return
+	}
+	if dailyDate != today {
+		curChat = 0
+		curInteract = 0
+	}
+	remaining := homesteadDailyChatCap - curChat
 	gained := homesteadChatPointsPerTurn
 	if remaining <= 0 {
 		gained = 0
 	} else if gained > remaining {
 		gained = remaining
 	}
-	nowStr := now.UTC().Format(time.RFC3339)
-	_, _ = s.db.Exec(`
+	if _, err := tx.Exec(`
 		UPDATE companion_persona_bonds
 		SET affinity_points = affinity_points + ?,
 		    daily_chat_points = ?,
@@ -772,7 +847,10 @@ func (s *coreConfigStore) recordHomesteadChatAffinity(personaID string, now time
 		    total_chats = total_chats + 1,
 		    updated_at = ?
 		WHERE persona_id = ?
-	`, gained, bond.DailyChatPoints+gained, bond.DailyInteractPoints, today, nowStr, pid)
+	`, gained, curChat+gained, curInteract, today, nowStr, pid); err != nil {
+		return
+	}
+	_ = tx.Commit()
 }
 
 func (s *coreConfigStore) updateHomesteadRoom(personaID string, patch homesteadRoomRecord, now time.Time) (homesteadRoomRecord, error) {
@@ -888,13 +966,22 @@ func (s *coreConfigStore) claimWorkshopMaterial(personaID, itemID string, applyA
 			rows.Close()
 		}
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return homesteadMaterialItem{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.Prepare(`
+		INSERT INTO companion_homestead_unlocks (persona_id, item_id, source, unlocked_at)
+		VALUES (?, ?, 'workshop', ?)
+		ON CONFLICT(persona_id, item_id) DO NOTHING
+	`)
+	if err != nil {
+		return homesteadMaterialItem{}, err
+	}
+	defer stmt.Close()
 	for _, targetPID := range personaIDs {
-		_, err = s.db.Exec(`
-			INSERT INTO companion_homestead_unlocks (persona_id, item_id, source, unlocked_at)
-			VALUES (?, ?, 'workshop', ?)
-			ON CONFLICT(persona_id, item_id) DO NOTHING
-		`, targetPID, iid, nowStr)
-		if err != nil {
+		if _, err = stmt.Exec(targetPID, iid, nowStr); err != nil {
 			return homesteadMaterialItem{}, err
 		}
 	}
@@ -905,13 +992,18 @@ func (s *coreConfigStore) claimWorkshopMaterial(personaID, itemID string, applyA
 	if target.IsCustom {
 		isCustom = 1
 	}
-	_, _ = s.db.Exec(`
+	if _, err = tx.Exec(`
 		INSERT INTO companion_workshop_items
 		  (id, slot, name, tagline, author, rarity, preview_json, tags_json, downloads, is_custom, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET downloads = companion_workshop_items.downloads + 1
 	`, target.ID, target.Slot, target.Name, target.Tagline, target.Author, target.Rarity,
-		string(previewRaw), string(tagsRaw), target.Downloads+1, isCustom, nowStr)
+		string(previewRaw), string(tagsRaw), target.Downloads+1, isCustom, nowStr); err != nil {
+		return homesteadMaterialItem{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return homesteadMaterialItem{}, err
+	}
 
 	target.Unlocked = true
 	target.UnlockSource = "workshop"
@@ -987,34 +1079,61 @@ func (s *coreConfigStore) listAllPersonaBondsSummary(now time.Time) ([]homestead
 	if err := s.ensureHomesteadSchema(); err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{}
-	personaOrder := []string{}
-	if rows, err := s.db.Query(`SELECT id FROM personas ORDER BY rowid ASC`); err == nil {
-		for rows.Next() {
-			var id string
-			if rows.Scan(&id) == nil && strings.TrimSpace(id) != "" && !seen[id] {
-				seen[id] = true
-				personaOrder = append(personaOrder, id)
-			}
-		}
-		rows.Close()
+	today := homesteadTodayDate(now)
+	rows, err := s.readOrPrimaryDB().Query(`
+		SELECT p.id, COALESCE(p.name, ''),
+		       COALESCE(b.affinity_points, 0), COALESCE(b.checkin_streak, 0), COALESCE(b.last_checkin_date, ''),
+		       COALESCE(b.daily_chat_points, 0), COALESCE(b.daily_interact_points, 0), COALESCE(b.daily_points_date, ''),
+		       COALESCE(b.total_checkins, 0), COALESCE(b.total_chats, 0), COALESCE(b.total_interactions, 0), COALESCE(b.updated_at, '')
+		FROM personas p
+		LEFT JOIN companion_persona_bonds b ON b.persona_id = p.id
+		UNION ALL
+		SELECT b.persona_id, '',
+		       b.affinity_points, b.checkin_streak, b.last_checkin_date,
+		       b.daily_chat_points, b.daily_interact_points, b.daily_points_date,
+		       b.total_checkins, b.total_chats, b.total_interactions, b.updated_at
+		FROM companion_persona_bonds b
+		WHERE NOT EXISTS (SELECT 1 FROM personas p WHERE p.id = b.persona_id)
+	`)
+	if err != nil {
+		return nil, err
 	}
-	if rows, err := s.db.Query(`SELECT persona_id FROM companion_persona_bonds`); err == nil {
-		for rows.Next() {
-			var id string
-			if rows.Scan(&id) == nil && strings.TrimSpace(id) != "" && !seen[id] {
-				seen[id] = true
-				personaOrder = append(personaOrder, id)
-			}
+	defer rows.Close()
+	seen := make(map[string]bool)
+	out := make([]homesteadBondRecord, 0, 16)
+	for rows.Next() {
+		var rec homesteadBondRecord
+		var name, dailyDate string
+		if scanErr := rows.Scan(
+			&rec.PersonaID, &name,
+			&rec.AffinityPoints, &rec.CheckinStreak, &rec.LastCheckinDate,
+			&rec.DailyChatPoints, &rec.DailyInteractPoints, &dailyDate,
+			&rec.TotalCheckins, &rec.TotalChats, &rec.TotalInteractions, &rec.UpdatedAt,
+		); scanErr != nil {
+			return nil, scanErr
 		}
-		rows.Close()
+		rec.PersonaID = strings.TrimSpace(rec.PersonaID)
+		if rec.PersonaID == "" || seen[rec.PersonaID] {
+			continue
+		}
+		seen[rec.PersonaID] = true
+		if dailyDate != today {
+			rec.DailyChatPoints = 0
+			rec.DailyInteractPoints = 0
+		}
+		name = strings.TrimSpace(name)
+		if name == "" {
+			name = guardPersonaDisplayName(rec.PersonaID)
+		}
+		rec.PersonaName = name
+		rec.Level, rec.StageTitle, rec.LevelMinPoints, rec.NextLevelPoints, rec.ProgressPct = computeHomesteadBondLevel(rec.AffinityPoints)
+		rec.CheckedInToday = rec.LastCheckinDate == today
+		rec.DailyChatCap = homesteadDailyChatCap
+		rec.DailyInteractCap = homesteadDailyInteractCap
+		out = append(out, rec)
 	}
-	out := make([]homesteadBondRecord, 0, len(personaOrder))
-	for _, pid := range personaOrder {
-		b, err := s.getOrCreateHomesteadBond(pid, now)
-		if err == nil {
-			out = append(out, b)
-		}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].AffinityPoints != out[j].AffinityPoints {
@@ -1078,7 +1197,9 @@ func (a *AgentRuntime) handleCompanionHomesteadCheckin(w http.ResponseWriter, r 
 	var body struct {
 		PersonaID string `json:"personaId"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		return mgmtBadRequest("invalid checkin payload")
+	}
 	pid := strings.TrimSpace(body.PersonaID)
 	if pid == "" {
 		pid = "aqi"
@@ -1108,7 +1229,9 @@ func (a *AgentRuntime) handleCompanionHomesteadInteract(w http.ResponseWriter, r
 		PersonaID string `json:"personaId"`
 		Action    string `json:"action"` // pet | gift | tidy
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		return mgmtBadRequest("invalid interact payload")
+	}
 	pid := strings.TrimSpace(body.PersonaID)
 	if pid == "" {
 		pid = "aqi"
@@ -1145,7 +1268,7 @@ func (a *AgentRuntime) handleCompanionHomesteadRoomPut(w http.ResponseWriter, r 
 		AmbienceID  string `json:"ambienceId"`
 		CustomNote  string `json:"customNote"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
 		return mgmtBadRequest("invalid room payload")
 	}
 	pid := strings.TrimSpace(body.PersonaID)
@@ -1204,7 +1327,7 @@ func (a *AgentRuntime) handleCompanionWorkshopClaim(w http.ResponseWriter, r *ht
 		ApplyAllPersonas bool   `json:"applyAllPersonas"`
 		EquipNow         bool   `json:"equipNow"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
 		return mgmtBadRequest("invalid workshop claim payload")
 	}
 	pid := strings.TrimSpace(body.PersonaID)
@@ -1261,7 +1384,7 @@ func (a *AgentRuntime) handleCompanionWorkshopPublish(w http.ResponseWriter, r *
 		Tags      []string       `json:"tags"`
 		EquipNow  bool           `json:"equipNow"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
 		return mgmtBadRequest("invalid workshop publish payload")
 	}
 	pid := strings.TrimSpace(body.PersonaID)

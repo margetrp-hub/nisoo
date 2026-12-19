@@ -164,7 +164,13 @@ func normalizeAvatarSlotName(slot string) string {
 	}
 }
 
+var defaultPersonaCardV4Map = buildDefaultPersonaCardV4Catalog()
+
 func defaultPersonaCardV4Catalog() map[string]PersonaCardV4 {
+	return defaultPersonaCardV4Map
+}
+
+func buildDefaultPersonaCardV4Catalog() map[string]PersonaCardV4 {
 	return map[string]PersonaCardV4{
 		"doubao": {
 			PersonaID: "doubao",
@@ -577,8 +583,7 @@ func (a *AgentRuntime) resolvePersonaCardV4ForRun(run runRecord, now time.Time) 
 	if pid == "" {
 		pid = "doubao"
 	}
-	catalog := defaultPersonaCardV4Catalog()
-	card, ok := catalog[pid]
+	card, ok := defaultPersonaCardV4Map[pid]
 	if !ok {
 		card = PersonaCardV4{
 			PersonaID: pid,
@@ -592,7 +597,7 @@ func (a *AgentRuntime) resolvePersonaCardV4ForRun(run runRecord, now time.Time) 
 	}
 	if a != nil && a.configStore != nil && a.configStore.db != nil {
 		var dbName, dbDesc, dbPersonality, dbVisual string
-		if err := a.configStore.db.QueryRow(
+		if err := a.configStore.readOrPrimaryDB().QueryRow(
 			`SELECT name, description, personality, visual_description FROM personas WHERE id = ? LIMIT 1`, pid,
 		).Scan(&dbName, &dbDesc, &dbPersonality, &dbVisual); err == nil {
 			if strings.TrimSpace(dbName) != "" {
@@ -683,7 +688,7 @@ func (a *AgentRuntime) resolvePersonaCardV4ForRun(run runRecord, now time.Time) 
 	}
 	anchorRun := run
 	anchorRun.PersonaID = pid
-	if anchor, hasAnchor := a.recentPhotoAnchorFor(anchorRun, time.Now().UTC()); hasAnchor {
+	if anchor, hasAnchor := a.recentPhotoAnchorFor(anchorRun, now.UTC()); hasAnchor {
 		copyAnchor := anchor
 		live.RecentPhoto = &copyAnchor
 	}

@@ -47,3 +47,37 @@ func TestValidateSafePublicURLRejectsPrivateTargets(t *testing.T) {
 		t.Fatalf("expected loopback allowed in test mode, got err=%v", err)
 	}
 }
+
+func TestNetguardIsReservedHostTrailingDot(t *testing.T) {
+	t.Parallel()
+	for _, host := range []string{
+		"localhost.",
+		"LOCALHOST..",
+		"api.localhost.",
+		"printer.local.",
+		"metadata.google.internal.",
+		"[localhost.]",
+	} {
+		if !IsReservedHost(host) {
+			t.Fatalf("expected reserved host with trailing dot %q to be blocked", host)
+		}
+	}
+	for _, raw := range []string{
+		"http://localhost./admin",
+		"https://metadata.google.internal./computeMetadata/v1/",
+		"http://service.local./api",
+	} {
+		if _, err := ValidateSafePublicURL(context.Background(), raw, false); err == nil {
+			t.Fatalf("expected trailing-dot reserved URL %q to be rejected", raw)
+		}
+	}
+	tr := NewSafePublicTransport(false)
+	defer tr.CloseIdleConnections()
+	if tr.Proxy != nil {
+		t.Fatal("expected NewSafePublicTransport to disable Proxy")
+	}
+	client := NewSafePublicHTTPClientWithTransport(tr, 0, false)
+	if client.Transport != tr {
+		t.Fatal("expected client to reuse shared transport")
+	}
+}

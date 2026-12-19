@@ -3,7 +3,32 @@ package main
 import (
 	"strings"
 	"time"
+	"unicode/utf8"
 )
+
+var (
+	dialogueLifeFailureMarkers    = []string{"生成失败", "尚未完成", "稍后更新", "无法发送"}
+	dialogueLifeAffirmativeCues   = []string{"正在", "已经", "刚刚", "就在", "这会儿", "此刻"}
+	dialogueLifeTopicShiftMarkers = []string{"换个话题", "换一个话题", "另外一件事", "说点别的", "新话题", "新任务"}
+	dialogueLifeBridgeMarkers     = []string{"刚才", "现在", "这里", "顺便", "接着", "就在", "此刻", "刚刚"}
+)
+
+func containsAnyPipeDelimited(text, markers string) bool {
+	for markers != "" {
+		var part string
+		if idx := strings.IndexByte(markers, '|'); idx >= 0 {
+			part = markers[:idx]
+			markers = markers[idx+1:]
+		} else {
+			part = markers
+			markers = ""
+		}
+		if part != "" && strings.Contains(text, part) {
+			return true
+		}
+	}
+	return false
+}
 
 // dialogueLifeContextTTL deliberately stays short.  This is a continuity hint
 // for the next media turn, not a durable fact about a real person.
@@ -51,7 +76,7 @@ func recentAssistantLifeContext(events []RecalledGroupEvent, personaID, senderRe
 		// The latest scoped assistant turn owns the current fictional moment.
 		// If it has no affirmative scene, a prior scene must not leak through a
 		// later topic change.
-		if text == "" || len([]rune(text)) > 500 || containsAnyText(text, []string{"生成失败", "尚未完成", "稍后更新", "无法发送"}) {
+		if text == "" || utf8.RuneCountInString(text) > 500 || containsAnyText(text, dialogueLifeFailureMarkers) {
 			return dialogueLifeContext{}, false
 		}
 		for _, clause := range socialOwnClauses(text) {
@@ -59,7 +84,7 @@ func recentAssistantLifeContext(events []RecalledGroupEvent, personaID, senderRe
 				continue
 			}
 			for _, moment := range visualLifestyleMoments {
-				if !containsAnyText(clause, strings.Split(moment.markers, "|")) {
+				if !containsAnyPipeDelimited(clause, moment.markers) {
 					continue
 				}
 				return dialogueLifeContext{
@@ -82,7 +107,7 @@ func dialogueLifeClauseAffirmative(clause string) bool {
 		return false
 	}
 	return strings.ContainsAny(clause, "我") || strings.HasPrefix(clause, "在") ||
-		containsAnyText(clause, []string{"正在", "已经", "刚刚", "就在", "这会儿", "此刻"})
+		containsAnyText(clause, dialogueLifeAffirmativeCues)
 }
 
 // dialogueLifeContextRelevant requires a conversational bridge. A plain
@@ -93,10 +118,10 @@ func dialogueLifeContextRelevant(prompt string, context dialogueLifeContext) boo
 		return false
 	}
 	prompt = strings.ToLower(strings.TrimSpace(prompt))
-	if containsAnyText(prompt, []string{"换个话题", "换一个话题", "另外一件事", "说点别的", "新话题", "新任务"}) {
+	if containsAnyText(prompt, dialogueLifeTopicShiftMarkers) {
 		return false
 	}
-	return prompt != "" && containsAnyText(prompt, []string{"刚才", "现在", "这里", "顺便", "接着", "就在", "此刻", "刚刚"})
+	return prompt != "" && containsAnyText(prompt, dialogueLifeBridgeMarkers)
 }
 
 // applyDialogueLifeContext only fills unspecified visual variables. Explicit

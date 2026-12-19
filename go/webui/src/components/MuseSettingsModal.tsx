@@ -1,7 +1,6 @@
 import { VoiceRouteSettings } from './VoiceRouteSettings';
 import { MemorySlotAndBudgetSettings } from './MemorySlotAndBudgetSettings';
-import { DesktopDevicePanel } from './DesktopDevicePanel';
-import { ReplyStyleDraftPanel } from './ReplyStyleDraftPanel';
+import '../styles/muse-settings.css';
 import { UiAppearancePicker } from '@ai-design-system/react';
 import {
   Blocks,
@@ -26,7 +25,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from 'react';
 import {
   apiRequest,
   collectionItems,
@@ -39,8 +38,11 @@ import {
 import { getCloseAction, openDesktopDataDir, setCloseAction, type DesktopInfo } from '../lib/desktopBridge';
 import { useUiTheme, type BubbleAccentId, type BubbleAccentOption, type UiThemeId } from '../theme';
 import type { StylePreset } from './chat/types';
-import { ConnectorsSection } from './ConnectorsSection';
-import { VaultSection } from './VaultSection';
+
+const ConnectorsSection = lazy(() => import('./ConnectorsSection').then((m) => ({ default: m.ConnectorsSection })));
+const VaultSection = lazy(() => import('./VaultSection').then((m) => ({ default: m.VaultSection })));
+const DesktopDevicePanel = lazy(() => import('./DesktopDevicePanel').then((m) => ({ default: m.DesktopDevicePanel })));
+const ReplyStyleDraftPanel = lazy(() => import('./ReplyStyleDraftPanel').then((m) => ({ default: m.ReplyStyleDraftPanel })));
 
 export type SettingsSectionId = 'general' | 'avatar' | 'vault' | 'connectors' | 'device' | 'models' | 'channels';
 
@@ -242,9 +244,19 @@ export function MuseSettingsModal({
     }
   }, [open]);
 
+  const handleFeedback = useCallback((msg: string, isErr?: boolean) => {
+    if (isErr) {
+      setError(msg);
+      setNotice('');
+    } else {
+      setNotice(msg);
+      setError('');
+    }
+  }, []);
+
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    if (!open || !dialog) return;
     const onClose = () => onOpenChange(false);
     dialog.addEventListener('close', onClose);
     let outsideDown = false;
@@ -266,21 +278,21 @@ export function MuseSettingsModal({
       dialog.removeEventListener('pointerdown', onDown);
       dialog.removeEventListener('pointerup', onUp);
     };
-  }, [onOpenChange]);
+  }, [open, onOpenChange]);
 
   useEffect(() => {
     if (!open) return;
-    let alive = true;
+    const controller = new AbortController();
     setLoadingTab(true);
 
     const load = async () => {
       try {
         if (section === 'models') {
           const [stats, models] = await Promise.all([
-            apiRequest<JsonMap>('/api/v1/usage/stats?hours=24').catch(() => null),
-            apiRequest<unknown>('/api/v1/model-endpoints').catch(() => null),
+            apiRequest<JsonMap>('/api/v1/usage/stats?hours=24', { signal: controller.signal }).catch(() => null),
+            apiRequest<unknown>('/api/v1/model-endpoints', { signal: controller.signal }).catch(() => null),
           ]);
-          if (!alive) return;
+          if (controller.signal.aborted) return;
           if (stats) {
             const calls = Number(stats.totalRuns ?? stats.calls ?? stats.requestCount ?? 0) || 0;
             const tokens = Number(stats.totalTokens ?? stats.tokens ?? 0) || 0;
@@ -289,22 +301,22 @@ export function MuseSettingsModal({
           if (models) setEndpoints(collectionItems<JsonMap>(models));
           else setError('无法读取模型列表，请检查连接后重试。');
         } else if (section === 'device' || section === 'general') {
-          const ps = await apiRequest<ProSyncStatusInfo>('/api/v1/pro-sync/status').catch(() => null);
-          if (alive) setProStatus(ps);
+          const ps = await apiRequest<ProSyncStatusInfo>('/api/v1/pro-sync/status', { signal: controller.signal }).catch(() => null);
+          if (!controller.signal.aborted) setProStatus(ps);
         } else if (section === 'channels') {
-          const platRes = await apiRequest<unknown>('/api/v1/platforms/runtime-status').catch(() =>
-            apiRequest<unknown>('/api/v1/platforms').catch(() => null),
+          const platRes = await apiRequest<unknown>('/api/v1/platforms/runtime-status', { signal: controller.signal }).catch(() =>
+            controller.signal.aborted ? null : apiRequest<unknown>('/api/v1/platforms', { signal: controller.signal }).catch(() => null),
           );
-          if (alive && platRes) setPlatforms(collectionItems<PlatformItem>(platRes));
+          if (!controller.signal.aborted && platRes) setPlatforms(collectionItems<PlatformItem>(platRes));
         }
       } finally {
-        if (alive) setLoadingTab(false);
+        if (!controller.signal.aborted) setLoadingTab(false);
       }
     };
 
     void load();
     return () => {
-      alive = false;
+      controller.abort();
     };
   }, [open, section]);
 
@@ -478,6 +490,8 @@ export function MuseSettingsModal({
   ];
 
   const activeNav = navItems.find((n) => n.id === section) || navItems[0];
+
+  if (!open) return null;
 
   return (
     <dialog ref={dialogRef} className="muse-settings-dialog" aria-label="设置">
@@ -712,13 +726,15 @@ export function MuseSettingsModal({
                   {styleDraftOpen ? (
                     <>
                       <span className="muse-settings-divider" />
-                      <ReplyStyleDraftPanel
-                        activeStyleId={activeStyleId}
-                        onStyleChanged={(id) => {
-                          onStyleChanged?.(id);
-                        }}
-                        onClose={() => setStyleDraftOpen(false)}
-                      />
+                      <Suspense fallback={null}>
+                        <ReplyStyleDraftPanel
+                          activeStyleId={activeStyleId}
+                          onStyleChanged={(id) => {
+                            onStyleChanged?.(id);
+                          }}
+                          onClose={() => setStyleDraftOpen(false)}
+                        />
+                      </Suspense>
                     </>
                   ) : null}
                 </div>
@@ -773,32 +789,18 @@ export function MuseSettingsModal({
             ) : null}
 
             {section === 'vault' ? (
-              <VaultSection
-                onFeedback={(msg, isErr) => {
-                  if (isErr) {
-                    setError(msg);
-                    setNotice('');
-                  } else {
-                    setNotice(msg);
-                    setError('');
-                  }
-                }}
-              />
+              <Suspense fallback={null}>
+                <VaultSection onFeedback={handleFeedback} />
+              </Suspense>
             ) : null}
 
             {section === 'connectors' ? (
-              <ConnectorsSection
-                onJumpVault={() => setSection('vault')}
-                onFeedback={(msg, isErr) => {
-                  if (isErr) {
-                    setError(msg);
-                    setNotice('');
-                  } else {
-                    setNotice(msg);
-                    setError('');
-                  }
-                }}
-              />
+              <Suspense fallback={null}>
+                <ConnectorsSection
+                  onJumpVault={() => setSection('vault')}
+                  onFeedback={handleFeedback}
+                />
+              </Suspense>
             ) : null}
 
             {section === 'channels' ? (
@@ -1033,21 +1035,15 @@ export function MuseSettingsModal({
                   </>
                 ) : null}
 
-                <DesktopDevicePanel
-                  desktopMode={desktopMode}
-                  onCloseModal={() => onOpenChange(false)}
-                  onDesktopInfoChange={onDesktopInfoChange}
-                  onDataImported={onDataImported}
-                  onFeedback={(msg, isErr) => {
-                    if (isErr) {
-                      setError(msg);
-                      setNotice('');
-                    } else {
-                      setNotice(msg);
-                      setError('');
-                    }
-                  }}
-                />
+                <Suspense fallback={null}>
+                  <DesktopDevicePanel
+                    desktopMode={desktopMode}
+                    onCloseModal={() => onOpenChange(false)}
+                    onDesktopInfoChange={onDesktopInfoChange}
+                    onDataImported={onDataImported}
+                    onFeedback={handleFeedback}
+                  />
+                </Suspense>
 
                 <div className="muse-settings-group-label">配置备份与迁移</div>
                 <div className="muse-settings-card">

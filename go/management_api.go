@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 )
 
 func (a *AgentRuntime) handleNativeManagement(w http.ResponseWriter, r *http.Request, path string) bool {
@@ -42,7 +45,7 @@ func (a *AgentRuntime) handleNativeManagement(w http.ResponseWriter, r *http.Req
 		})
 		return true
 	}
-	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete {
+	if isUnsafeMethod(r.Method) {
 		adminOK := tokenMatches(r.Header.Get(adminTokenHeader), a.adminToken)
 		runtimeMutation := r.Method == http.MethodPost && path == "/api/v1/runtime/knowledge-candidates" ||
 			r.Method == http.MethodPut && strings.HasPrefix(path, "/api/v1/model-health/")
@@ -408,4 +411,61 @@ func mgmtDeleteResult(result interface{ RowsAffected() (int64, error) }, resourc
 		return false, mgmtNotFound(resource)
 	}
 	return true, nil
+}
+
+type mgmtFlightCall[T any] struct {
+	done chan struct{}
+	val  T
+	err  error
+}
+
+// mgmtSingleflight deduplicates concurrent in-flight management probes by key
+// while honoring each individual waiter's context cancellation.
+type mgmtSingleflight[T any] struct {
+	mu    sync.Mutex
+	calls map[string]*mgmtFlightCall[T]
+}
+
+func (g *mgmtSingleflight[T]) Do(ctx context.Context, key string, fn func(context.Context) (T, error)) (T, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	g.mu.Lock()
+	if g.calls == nil {
+		g.calls = make(map[string]*mgmtFlightCall[T])
+	}
+	if existing, ok := g.calls[key]; ok {
+		g.mu.Unlock()
+		select {
+		case <-existing.done:
+			return existing.val, existing.err
+		case <-ctx.Done():
+			var zero T
+			return zero, ctx.Err()
+		}
+	}
+	call := &mgmtFlightCall[T]{done: make(chan struct{})}
+	g.calls[key] = call
+	g.mu.Unlock()
+
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				call.err = fmt.Errorf("singleflight panic: %v", r)
+			}
+			g.mu.Lock()
+			delete(g.calls, key)
+			g.mu.Unlock()
+			close(call.done)
+		}()
+		call.val, call.err = fn(context.WithoutCancel(ctx))
+	}()
+
+	select {
+	case <-call.done:
+		return call.val, call.err
+	case <-ctx.Done():
+		var zero T
+		return zero, ctx.Err()
+	}
 }

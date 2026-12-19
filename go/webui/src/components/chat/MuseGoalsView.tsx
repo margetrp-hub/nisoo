@@ -22,6 +22,7 @@ import {
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import type { CompanionReminderItem } from '../RemindersDialog';
+import { DEFAULT_AVATAR_PERSONA_ID } from '../stage/avatarPackApi';
 
 type WorkbenchGoal = {
   id: string;
@@ -196,6 +197,21 @@ export const MuseGoalsView = memo(function MuseGoalsView({
 
   const menuRef = useRef<HTMLDivElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const focusTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadAbortRef.current?.abort();
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -217,18 +233,27 @@ export const MuseGoalsView = memo(function MuseGoalsView({
 
   const loadData = useCallback(
     async (silent = false) => {
+      loadAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
       if (silent) {
         setRefreshing(true);
       } else {
         setLoading(true);
       }
-      const pid = encodeURIComponent(personaId || 'erdai');
+      const pid = encodeURIComponent(personaId || DEFAULT_AVATAR_PERSONA_ID);
       try {
         const [ovRes, remRes, bridgeRes] = await Promise.allSettled([
-          apiRequest<{ goals?: WorkbenchGoal[] }>('/api/v1/workbench/overview'),
-          apiRequest<{ items?: CompanionReminderItem[] }>(`/api/v1/companion/reminders?personaId=${pid}`),
-          apiRequest<{ configured?: boolean; jobsRaw?: { jobs?: BridgeJobItem[] } }>('/api/v1/workbench/bridge-jobs'),
+          apiRequest<{ goals?: WorkbenchGoal[] }>('/api/v1/workbench/overview', { signal: controller.signal }),
+          apiRequest<{ items?: CompanionReminderItem[] }>(`/api/v1/companion/reminders?personaId=${pid}`, {
+            signal: controller.signal,
+          }),
+          apiRequest<{ configured?: boolean; jobsRaw?: { jobs?: BridgeJobItem[] } }>(
+            '/api/v1/workbench/bridge-jobs',
+            { signal: controller.signal },
+          ),
         ]);
+        if (controller.signal.aborted || !mountedRef.current) return;
 
         if (ovRes.status === 'fulfilled' && Array.isArray(ovRes.value?.goals)) {
           setWorkbenchGoals(ovRes.value.goals);
@@ -248,8 +273,10 @@ export const MuseGoalsView = memo(function MuseGoalsView({
           setBridgeJobs([]);
         }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (!controller.signal.aborted && mountedRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [personaId],
@@ -257,6 +284,9 @@ export const MuseGoalsView = memo(function MuseGoalsView({
 
   useEffect(() => {
     void loadData(false);
+    return () => {
+      loadAbortRef.current?.abort();
+    };
   }, [loadData]);
 
   const toggleOverride = (key: string, currentDone: boolean) => {
@@ -374,7 +404,13 @@ export const MuseGoalsView = memo(function MuseGoalsView({
     setActiveCategory(cat);
     setDraftTitle('');
     setDraftDesc('');
-    window.setTimeout(() => titleInputRef.current?.focus(), 40);
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+    }
+    focusTimerRef.current = window.setTimeout(() => {
+      focusTimerRef.current = null;
+      titleInputRef.current?.focus();
+    }, 40);
   };
 
   const handleCreateGoal = async (e: React.FormEvent) => {
@@ -396,30 +432,38 @@ export const MuseGoalsView = memo(function MuseGoalsView({
       setCustomGoals(nextCustom);
       writeCustomGoals(nextCustom);
 
+      const followups: Array<Promise<unknown>> = [];
       if (alsoSaveToSpace) {
-        await apiRequest('/api/v1/workbench/notes', {
-          method: 'POST',
-          body: JSON.stringify({
-            title: cleanTitle,
-            content: `- [ ] ${cleanTitle}\n\n分类：${activeCategory.label}\n${cleanDesc ? `\n说明：${cleanDesc}` : ''}`,
-            bucket: 'goals',
-            tags: ['目标', activeCategory.label],
+        followups.push(
+          apiRequest('/api/v1/workbench/notes', {
+            method: 'POST',
+            body: JSON.stringify({
+              title: cleanTitle,
+              content: `- [ ] ${cleanTitle}\n\n分类：${activeCategory.label}\n${cleanDesc ? `\n说明：${cleanDesc}` : ''}`,
+              bucket: 'goals',
+              tags: ['目标', activeCategory.label],
+            }),
           }),
-        }).catch(() => {});
+        );
       }
 
       if (alsoRemindDaily) {
-        await apiRequest('/api/v1/companion/reminders', {
-          method: 'POST',
-          body: JSON.stringify({
-            title: cleanTitle,
-            message: cleanDesc || `目标提醒：别忘了推进「${cleanTitle}」`,
-            personaId,
-            quietRespect: true,
-            dailyTime,
-            repeatRule: 'daily',
+        followups.push(
+          apiRequest('/api/v1/companion/reminders', {
+            method: 'POST',
+            body: JSON.stringify({
+              title: cleanTitle,
+              message: cleanDesc || `目标提醒：别忘了推进「${cleanTitle}」`,
+              personaId,
+              quietRespect: true,
+              dailyTime,
+              repeatRule: 'daily',
+            }),
           }),
-        }).catch(() => {});
+        );
+      }
+      if (followups.length > 0) {
+        await Promise.allSettled(followups);
       }
 
       toast.notify({

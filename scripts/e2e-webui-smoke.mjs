@@ -1115,7 +1115,8 @@ async function checkPrdV17Closeout(page, baseUrl, token) {
     headers,
     body: JSON.stringify({ agent: 'e2e-no-resume-acp', question: 'resume check', threadId: 't-prev' }),
   });
-  assert(a34Resp.status === 409, `expected 409 resume_unsupported on A34 check, got ${a34Resp.status}`);
+  const a34Body = await a34Resp.text();
+  assert(a34Resp.status === 409, `expected 409 resume_unsupported on A34 check, got ${a34Resp.status}: ${a34Body}`);
 
   // 3.2 Agent Swarm P1 (A25 预算预留/撤权部分草稿 + A26 单提交租约 + A27 单模型直办收拢)
   const postWork = async (payload) => {

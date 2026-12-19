@@ -12,6 +12,7 @@ import (
 
 func init() {
 	sqliteTestFastMode = true
+	isTestRun = true
 }
 
 var (

@@ -93,4 +93,45 @@ func TestWorkbenchPrivacyAndHTTPGuards(t *testing.T) {
 	if !strings.Contains(privSearch.Content, "开源设计笔记") {
 		t.Fatalf("expected public note in AI tool search, got %s", privSearch.Content)
 	}
+
+	// 5. .erdai-assets.json must NEVER be readable via AI personal_space tool, and overview hides local_only counts.
+	if err := os.WriteFile(filepath.Join(spaceDir, ".erdai-assets.json"), []byte(`[{"host":"secret-vps"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(spaceDir, "notes", "private-diary.md"), []byte("---\ntitle: 私密日记\nprivacy: local_only\n---\n\n- [ ] 私密待办\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt.workbenchMu.Lock()
+	if rt.workbenchEng != nil {
+		rt.workbenchEng.Invalidate()
+	}
+	rt.workbenchMu.Unlock()
+	assetsRead := rt.executeToolCall(
+		context.Background(),
+		runRecord{ID: "r-priv-assets", IsAdmin: true, ConversationKind: "private"},
+		"读取资产文件",
+		policy,
+		nil,
+		chatToolCall{Function: struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		}{Name: "personal_space", Arguments: `{"action":"read","path":".erdai-assets.json"}`}},
+	)
+	if strings.Contains(assetsRead.Content, "secret-vps") {
+		t.Fatalf(".erdai-assets.json leaked through AI personal_space read: %s", assetsRead.Content)
+	}
+	ovTool := rt.executeToolCall(
+		context.Background(),
+		runRecord{ID: "r-priv-ov", IsAdmin: true, ConversationKind: "private"},
+		"查看空间概览",
+		policy,
+		nil,
+		chatToolCall{Function: struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		}{Name: "personal_space", Arguments: `{"action":"overview"}`}},
+	)
+	if !strings.Contains(ovTool.Content, `"totalNotes":1`) || !strings.Contains(ovTool.Content, `"openGoals":1`) {
+		t.Fatalf("AI overview leaked local_only note or goal counts: %s", ovTool.Content)
+	}
 }

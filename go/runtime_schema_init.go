@@ -59,9 +59,63 @@ func forgetSchemaDB(db *sql.DB) {
 	})
 }
 
+const runtimeSchemaMetaRev = 1
+
+func ensureRuntimeColumnCachedTx(tx *sql.Tx, cache map[string]map[string]bool, table, column, definition string) error {
+	cols := cache[table]
+	if cols == nil {
+		rows, err := tx.Query("PRAGMA table_info(" + table + ")")
+		if err != nil {
+			return err
+		}
+		cols = map[string]bool{}
+		for rows.Next() {
+			var cid, notNull, primaryKey int
+			var name, kind string
+			var defaultValue any
+			if err = rows.Scan(&cid, &name, &kind, &notNull, &defaultValue, &primaryKey); err != nil {
+				rows.Close()
+				return err
+			}
+			cols[name] = true
+		}
+		if err = rows.Close(); err != nil {
+			return err
+		}
+		cache[table] = cols
+	}
+	if cols[column] {
+		return nil
+	}
+	if _, err := tx.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition); err != nil {
+		return fmt.Errorf("add %s.%s: %w", table, column, err)
+	}
+	cols[column] = true
+	return nil
+}
+
 func initRuntimeCoreSchema(db *sql.DB) error {
-	var err error
-	if _, err = db.Exec(`
+	// Warm-boot fast-path: skip DDL, table_info probes, index rebuilds, and
+	// historical backfill scans when runtime_schema_meta is already current.
+	var fastRev int
+	if err := db.QueryRow("SELECT rev FROM runtime_schema_meta WHERE id = 1").Scan(&fastRev); err == nil && fastRev == runtimeSchemaMetaRev {
+		if err := ensureDurableJobsSchema(db); err != nil {
+			return fmt.Errorf("migrate durable jobs schema: %w", err)
+		}
+		return nil
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err = tx.Exec(`
+		CREATE TABLE IF NOT EXISTS runtime_schema_meta (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			rev INTEGER NOT NULL DEFAULT 0
+		);
 		CREATE TABLE IF NOT EXISTS agent_runs (
 			id TEXT PRIMARY KEY,
 			event_id TEXT NOT NULL UNIQUE,
@@ -331,116 +385,147 @@ func initRuntimeCoreSchema(db *sql.DB) error {
 	`); err != nil {
 		return err
 	}
-	if err = ensureDurableJobsSchema(db); err != nil {
-		return fmt.Errorf("migrate durable jobs schema: %w", err)
-	}
-	if err = ensureRuntimeColumn(db, "agent_runs", "is_admin", "INTEGER NOT NULL DEFAULT 0"); err != nil {
-		return err
-	}
-	if err = ensureRuntimeColumn(db, "agent_runs", "transport", "TEXT NOT NULL DEFAULT 'qq_official'"); err != nil {
-		return err
-	}
-	if err = ensureRuntimeColumn(db, "agent_runs", "transport_instance", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	if _, err = db.Exec(`CREATE INDEX IF NOT EXISTS agent_runs_delivery_scope_idx ON agent_runs(transport, transport_instance, conversation_ref)`); err != nil {
-		return err
-	}
-	if err = ensureRuntimeColumn(db, "agent_runs", "attachments_cipher", "BLOB"); err != nil {
-		return err
-	}
-	for _, column := range []struct{ name, definition string }{
-		{"message_id", "TEXT NOT NULL DEFAULT ''"},
-		{"reply_to_message_id", "TEXT NOT NULL DEFAULT ''"},
-		{"thread_key", "TEXT NOT NULL DEFAULT ''"},
-		{"conversation_kind", "TEXT NOT NULL DEFAULT ''"},
-		{"is_wake", "INTEGER NOT NULL DEFAULT 0"},
-		{"is_mention_bot", "INTEGER NOT NULL DEFAULT 0"},
-		{"ownership_reason", "TEXT NOT NULL DEFAULT ''"},
-		{"failure_class", "TEXT NOT NULL DEFAULT ''"},
-		{"first_response_ms", "INTEGER NOT NULL DEFAULT 0"},
-		{"task_id", "TEXT NOT NULL DEFAULT ''"},
-		{"task_revision", "INTEGER NOT NULL DEFAULT 0"},
-		{"task_scope_key", "TEXT NOT NULL DEFAULT ''"},
-		{"task_action", "TEXT NOT NULL DEFAULT ''"},
+	colsCache := map[string]map[string]bool{}
+	for _, column := range []struct{ table, name, definition string }{
+		{"agent_runs", "is_admin", "INTEGER NOT NULL DEFAULT 0"},
+		{"agent_runs", "transport", "TEXT NOT NULL DEFAULT 'qq_official'"},
+		{"agent_runs", "transport_instance", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_runs", "attachments_cipher", "BLOB"},
+		{"agent_runs", "message_id", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_runs", "reply_to_message_id", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_runs", "thread_key", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_runs", "conversation_kind", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_runs", "is_wake", "INTEGER NOT NULL DEFAULT 0"},
+		{"agent_runs", "is_mention_bot", "INTEGER NOT NULL DEFAULT 0"},
+		{"agent_runs", "ownership_reason", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_runs", "failure_class", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_runs", "first_response_ms", "INTEGER NOT NULL DEFAULT 0"},
+		{"agent_runs", "task_id", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_runs", "task_revision", "INTEGER NOT NULL DEFAULT 0"},
+		{"agent_runs", "task_scope_key", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_runs", "task_action", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_runs", "persona_id", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_runs", "agent_instance_id", "TEXT NOT NULL DEFAULT 'legacy-default'"},
+		{"agent_runs", "memory_namespace", "TEXT NOT NULL DEFAULT 'legacy-default'"},
+		{"agent_runs", "selected_endpoint_id", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_runs", "selected_model", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_runs", "route_reason", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_runs", "provider_calls", "INTEGER NOT NULL DEFAULT 0"},
+		{"agent_runs", "total_duration_ms", "INTEGER NOT NULL DEFAULT 0"},
+		{"agent_search_entities", "agent_instance_id", "TEXT NOT NULL DEFAULT 'legacy-default'"},
+		{"agent_search_entities", "transport", "TEXT NOT NULL DEFAULT 'legacy'"},
+		{"agent_search_entities", "transport_instance", "TEXT NOT NULL DEFAULT 'legacy-default'"},
+		{"agent_search_entities", "persona_id", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_search_entities", "entity_cipher", "BLOB"},
+		{"agent_search_entities", "query_cipher", "BLOB"},
+		{"agent_search_entities", "sources_cipher", "BLOB"},
+		{"agent_search_entities", "expires_at", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_deliveries", "phase", "TEXT NOT NULL DEFAULT 'terminal'"},
+		{"platform_sent_delivery_parts", "message_id", "TEXT NOT NULL DEFAULT ''"},
+		{"agent_transport_events", "agent_instance_id", "TEXT NOT NULL DEFAULT 'legacy-default'"},
 	} {
-		if err = ensureRuntimeColumn(db, "agent_runs", column.name, column.definition); err != nil {
+		if err = ensureRuntimeColumnCachedTx(tx, colsCache, column.table, column.name, column.definition); err != nil {
 			return err
 		}
 	}
-	if err = ensureRuntimeColumn(db, "agent_runs", "persona_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	if _, err = db.Exec(`CREATE INDEX IF NOT EXISTS agent_runs_task_revision_idx ON agent_runs(task_scope_key, task_id, task_revision)`); err != nil {
-		return err
-	}
-	if err = ensureRuntimeColumn(db, "agent_runs", "agent_instance_id", "TEXT NOT NULL DEFAULT 'legacy-default'"); err != nil {
-		return err
-	}
-	if err = ensureRuntimeColumn(db, "agent_runs", "memory_namespace", "TEXT NOT NULL DEFAULT 'legacy-default'"); err != nil {
-		return err
-	}
-	if _, err = db.Exec("UPDATE agent_runs SET memory_namespace = ? WHERE trim(memory_namespace) = ''", legacyAgentInstanceID); err != nil {
+	if _, err = tx.Exec("UPDATE agent_runs SET memory_namespace = ? WHERE trim(memory_namespace) = ''", legacyAgentInstanceID); err != nil {
 		return err
 	}
 	// Rows created before instance routing have an empty value. Backfill them
 	// into the explicit compatibility scope so scoped reads do not silently
 	// omit historical runs after the schema upgrade.
-	if _, err = db.Exec("UPDATE agent_runs SET agent_instance_id = ? WHERE trim(agent_instance_id) = ''", legacyAgentInstanceID); err != nil {
+	if _, err = tx.Exec("UPDATE agent_runs SET agent_instance_id = ? WHERE trim(agent_instance_id) = ''", legacyAgentInstanceID); err != nil {
 		return err
 	}
-	if err = migrateRecentAttachmentScopes(db); err != nil {
+	if err = migrateRecentAttachmentScopesTx(tx); err != nil {
 		return err
 	}
-	for _, column := range []struct{ name, definition string }{
-		{"agent_instance_id", "TEXT NOT NULL DEFAULT 'legacy-default'"},
-		{"transport", "TEXT NOT NULL DEFAULT 'legacy'"},
-		{"transport_instance", "TEXT NOT NULL DEFAULT 'legacy-default'"},
-		{"persona_id", "TEXT NOT NULL DEFAULT ''"},
-		{"entity_cipher", "BLOB"}, {"query_cipher", "BLOB"},
-		{"sources_cipher", "BLOB"}, {"expires_at", "TEXT NOT NULL DEFAULT ''"},
-	} {
-		if err = ensureRuntimeColumn(db, "agent_search_entities", column.name, column.definition); err != nil {
-			return err
-		}
-	}
-	if _, err = db.Exec("DROP INDEX IF EXISTS agent_search_entities_scope_idx"); err != nil {
+	if _, err = tx.Exec("UPDATE agent_transport_events SET agent_instance_id = ? WHERE trim(agent_instance_id) = ''", legacyAgentInstanceID); err != nil {
 		return err
 	}
-	if _, err = db.Exec(`CREATE INDEX IF NOT EXISTS agent_search_entities_scope_idx
-		ON agent_search_entities(agent_instance_id, transport, transport_instance, conversation_ref, sender_ref, thread_key, created_at DESC)`); err != nil {
+	if _, err = tx.Exec(`
+		DROP INDEX IF EXISTS agent_search_entities_scope_idx;
+		CREATE INDEX IF NOT EXISTS agent_search_entities_scope_idx
+			ON agent_search_entities(agent_instance_id, transport, transport_instance, conversation_ref, sender_ref, thread_key, created_at DESC);
+		DROP INDEX IF EXISTS agent_search_entities_expiry_idx;
+		CREATE INDEX IF NOT EXISTS agent_search_entities_expiry_idx
+			ON agent_search_entities(agent_instance_id, transport, transport_instance, persona_id, conversation_ref, sender_ref, thread_key, expires_at DESC);
+
+		-- Core & legacy runtime indexes
+		CREATE INDEX IF NOT EXISTS agent_runs_delivery_scope_idx
+			ON agent_runs(transport, transport_instance, conversation_ref);
+		CREATE INDEX IF NOT EXISTS agent_runs_task_revision_idx
+			ON agent_runs(task_scope_key, task_id, task_revision);
+		CREATE INDEX IF NOT EXISTS platform_sent_message_idx
+			ON platform_sent_delivery_parts(message_id) WHERE message_id<>'';
+
+		-- High-multiplier partial & composite indexes (agent_runs)
+		DROP INDEX IF EXISTS agent_runs_queued_idx;
+		CREATE INDEX IF NOT EXISTS agent_runs_queued_idx
+			ON agent_runs(state, created_at) WHERE state = 'queued';
+		CREATE INDEX IF NOT EXISTS agent_runs_running_scope_idx
+			ON agent_runs(conversation_ref, transport, transport_instance, updated_at) WHERE state = 'running';
+		CREATE INDEX IF NOT EXISTS agent_runs_created_idx
+			ON agent_runs(created_at DESC);
+		CREATE INDEX IF NOT EXISTS agent_runs_state_updated_idx
+			ON agent_runs(state, updated_at);
+		CREATE INDEX IF NOT EXISTS agent_runs_instance_created_idx
+			ON agent_runs(agent_instance_id, created_at DESC);
+		CREATE INDEX IF NOT EXISTS agent_runs_supersede_idx
+			ON agent_runs(conversation_ref, sender_ref, thread_key, created_at DESC);
+		CREATE INDEX IF NOT EXISTS agent_runs_task_id_state_idx
+			ON agent_runs(task_id, state);
+		CREATE INDEX IF NOT EXISTS agent_runs_conversation_created_idx
+			ON agent_runs(conversation_ref, created_at DESC);
+
+		-- Outbox & delivery indexes (split pending/sending partial indexes, no explicit rowid column)
+		CREATE INDEX IF NOT EXISTS agent_deliveries_pending_idx
+			ON agent_deliveries(status) WHERE status = 'pending';
+		CREATE INDEX IF NOT EXISTS agent_deliveries_sending_idx
+			ON agent_deliveries(status, lease_expires_at) WHERE status = 'sending';
+		CREATE INDEX IF NOT EXISTS agent_deliveries_phase_idx
+			ON agent_deliveries(phase);
+		CREATE INDEX IF NOT EXISTS agent_deliveries_run_phase_status_idx
+			ON agent_deliveries(run_id, phase, status, updated_at DESC);
+		CREATE INDEX IF NOT EXISTS agent_deliveries_status_updated_idx
+			ON agent_deliveries(status, updated_at);
+
+		-- FK cascade, retention & observability indexes
+		CREATE INDEX IF NOT EXISTS agent_task_artifacts_run_idx
+			ON agent_task_artifacts(run_id, kind, local_path);
+		CREATE INDEX IF NOT EXISTS agent_task_artifacts_kind_created_idx
+			ON agent_task_artifacts(kind, created_at DESC);
+		CREATE INDEX IF NOT EXISTS agent_task_steps_parent_idx
+			ON agent_task_steps(parent_step_id) WHERE parent_step_id IS NOT NULL;
+		CREATE INDEX IF NOT EXISTS agent_task_steps_kind_updated_idx
+			ON agent_task_steps(kind, updated_at DESC, name);
+		CREATE INDEX IF NOT EXISTS agent_task_steps_name_created_idx
+			ON agent_task_steps(name, created_at DESC);
+		CREATE INDEX IF NOT EXISTS agent_transport_events_created_idx
+			ON agent_transport_events(created_at);
+		CREATE INDEX IF NOT EXISTS agent_transport_events_msg_idx
+			ON agent_transport_events(conversation_ref, message_id, created_at DESC);
+		CREATE INDEX IF NOT EXISTS run_stage_events_started_idx
+			ON run_stage_events(started_at, id);
+		CREATE INDEX IF NOT EXISTS run_stage_events_stage_completed_idx
+			ON run_stage_events(stage, completed_at);
+		CREATE INDEX IF NOT EXISTS run_stage_events_stage_id_idx
+			ON run_stage_events(stage, id DESC);
+		CREATE INDEX IF NOT EXISTS platform_sent_deliveries_sent_idx
+			ON platform_sent_deliveries(sent_at);
+		CREATE INDEX IF NOT EXISTS platform_reply_routes_updated_idx
+			ON platform_reply_routes(updated_at);
+	`); err != nil {
 		return err
 	}
-	if _, err = db.Exec("DROP INDEX IF EXISTS agent_search_entities_expiry_idx"); err != nil {
+	if _, err = tx.Exec(`INSERT INTO runtime_schema_meta(id, rev) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET rev = excluded.rev`, runtimeSchemaMetaRev); err != nil {
 		return err
 	}
-	if _, err = db.Exec(`CREATE INDEX IF NOT EXISTS agent_search_entities_expiry_idx
-		ON agent_search_entities(agent_instance_id, transport, transport_instance, persona_id, conversation_ref, sender_ref, thread_key, expires_at DESC)`); err != nil {
+	if err = tx.Commit(); err != nil {
 		return err
 	}
-	for _, column := range []struct{ name, definition string }{
-		{"selected_endpoint_id", "TEXT NOT NULL DEFAULT ''"}, {"selected_model", "TEXT NOT NULL DEFAULT ''"},
-		{"route_reason", "TEXT NOT NULL DEFAULT ''"}, {"provider_calls", "INTEGER NOT NULL DEFAULT 0"},
-		{"total_duration_ms", "INTEGER NOT NULL DEFAULT 0"},
-	} {
-		if err = ensureRuntimeColumn(db, "agent_runs", column.name, column.definition); err != nil {
-			return err
-		}
-	}
-	if err = ensureRuntimeColumn(db, "agent_deliveries", "phase", "TEXT NOT NULL DEFAULT 'terminal'"); err != nil {
-		return err
-	}
-	if err = ensureRuntimeColumn(db, "platform_sent_delivery_parts", "message_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
-		return err
-	}
-	if _, err = db.Exec(`CREATE INDEX IF NOT EXISTS platform_sent_message_idx ON platform_sent_delivery_parts(message_id) WHERE message_id<>''`); err != nil {
-		return err
-	}
-	if err = ensureRuntimeColumn(db, "agent_transport_events", "agent_instance_id", "TEXT NOT NULL DEFAULT 'legacy-default'"); err != nil {
-		return err
-	}
-	if _, err = db.Exec("UPDATE agent_transport_events SET agent_instance_id = ? WHERE trim(agent_instance_id) = ''", legacyAgentInstanceID); err != nil {
-		return err
+	if err = ensureDurableJobsSchema(db); err != nil {
+		return fmt.Errorf("migrate durable jobs schema: %w", err)
 	}
 	return nil
 }
@@ -451,6 +536,13 @@ func migrateRecentAttachmentScopes(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err = migrateRecentAttachmentScopesTx(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func migrateRecentAttachmentScopesTx(tx *sql.Tx) error {
 	rows, err := tx.Query("PRAGMA table_info(agent_recent_attachments)")
 	if err != nil {
 		return err
@@ -475,7 +567,7 @@ func migrateRecentAttachmentScopes(db *sql.DB) error {
 		return err
 	}
 	if hasInstance && hasTransportInstance {
-		return tx.Commit()
+		return nil
 	}
 	if _, err = tx.Exec("DROP INDEX IF EXISTS agent_recent_attachments_expiry"); err != nil {
 		return err
@@ -507,7 +599,7 @@ func migrateRecentAttachmentScopes(db *sql.DB) error {
 	if _, err = tx.Exec("CREATE INDEX agent_recent_attachments_expiry ON agent_recent_attachments(expires_at)"); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func recoverInterruptedRuntime(ctx context.Context, db *sql.DB) error {

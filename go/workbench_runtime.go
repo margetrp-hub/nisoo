@@ -242,7 +242,7 @@ func (a *AgentRuntime) handleWorkbenchAPI(w http.ResponseWriter, r *http.Request
 			return mgmtMethodNotAllowed()
 		}
 		force := strings.TrimSpace(r.URL.Query().Get("refresh")) == "1"
-		ov, err := eng.Overview(cfg.ExperienceMode, force)
+		ov, err := eng.Overview(cfg.ExperienceMode, force, true)
 		if err != nil {
 			return err
 		}
@@ -292,14 +292,15 @@ func (a *AgentRuntime) handleWorkbenchAPI(w http.ResponseWriter, r *http.Request
 				return coreInvalid("invalid note payload")
 			}
 			saved, err := eng.SaveNote(workbench.SaveNoteInput{
-				Title:     input.Title,
-				Content:   input.Content,
-				Bucket:    input.Bucket,
-				FileName:  input.FileName,
-				Tags:      input.Tags,
-				SourceURL: input.SourceURL,
-				LocalOnly: input.LocalOnly,
-				Append:    input.Append,
+				Title:          input.Title,
+				Content:        input.Content,
+				Bucket:         input.Bucket,
+				FileName:       input.FileName,
+				Tags:           input.Tags,
+				SourceURL:      input.SourceURL,
+				LocalOnly:      input.LocalOnly,
+				AllowLocalOnly: true,
+				Append:         input.Append,
 			})
 			if err != nil {
 				return coreInvalid(err.Error())
@@ -447,7 +448,7 @@ func (a *AgentRuntime) executePersonalSpaceTool(_ context.Context, run runRecord
 	action := strings.ToLower(strings.TrimSpace(stringArgument(args, "action")))
 	switch action {
 	case "overview", "":
-		ov, err := eng.Overview(cfg.ExperienceMode, false)
+		ov, err := eng.Overview(cfg.ExperienceMode, false, false)
 		if err != nil {
 			return toolResult{}, err
 		}

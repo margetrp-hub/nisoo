@@ -37,10 +37,10 @@ func (s *coreConfigStore) resolvePersonaID(transport, conversation string, fallb
 
 func (s *coreConfigStore) resolvePersonaIDForInstance(transportInstance, transport, conversation string, fallback *string) (*string, error) {
 	transportInstance = strings.TrimSpace(transportInstance)
-	transport = strings.TrimSpace(transport)
+	transport = strings.ToLower(strings.TrimSpace(transport))
 	conversation = strings.TrimSpace(conversation)
 	var personaID string
-	err := s.db.QueryRow(`
+	err := s.readOrPrimaryDB().QueryRow(`
 		SELECT persona_id FROM persona_bindings
 		WHERE enabled = 1 AND transport_instance IN (?, '*') AND transport IN (?, '*') AND conversation_ref IN (?, '*')
 		ORDER BY (transport_instance = ?) DESC, (conversation_ref = ?) DESC, (transport = ?) DESC, priority DESC, updated_at DESC
@@ -67,7 +67,7 @@ func (s *coreConfigStore) handlePersonaBindingRequest(w http.ResponseWriter, r *
 		if r.Method != http.MethodGet {
 			return &coreAPIError{status: http.StatusMethodNotAllowed, code: "method_not_allowed", message: "method not allowed"}
 		}
-		rows, err := s.db.Query(`
+		rows, err := s.readOrPrimaryDB().Query(`
 			SELECT id, persona_id, transport, transport_instance, conversation_ref, priority, enabled, created_at, updated_at
 			FROM persona_bindings ORDER BY priority DESC, updated_at DESC
 		`)

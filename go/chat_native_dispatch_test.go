@@ -52,4 +52,33 @@ func TestChatNativeTurnValidationAndUnconfiguredGuard(t *testing.T) {
 	if localRec.Code != http.StatusPreconditionFailed || !strings.Contains(localRec.Body.String(), "native_assistant_unconfigured") {
 		t.Fatalf("expected 412 native_assistant_unconfigured, got %d: %s", localRec.Code, localRec.Body.String())
 	}
+
+	// 4. Revoked project grant fails closed with 403 project_access_revoked BEFORE loading rules/assets or spawning CLI.
+	grantBody, _ := json.Marshal(map[string]any{
+		"clientId":   "Antigravity",
+		"clientName": "Antigravity CLI",
+		"accessMode": "revoked",
+	})
+	gReq := httptest.NewRequest(http.MethodPost, workspaceProjectsPath+"/default/grants", bytes.NewReader(grantBody))
+	gReq.Header.Set(adminTokenHeader, rt.adminToken)
+	gRec := httptest.NewRecorder()
+	rt.handleNativeManagement(gRec, gReq, gReq.URL.Path)
+	if gRec.Code != http.StatusOK {
+		t.Fatalf("create revoked grant failed: %d %s", gRec.Code, gRec.Body.String())
+	}
+
+	revokedTurnBody, _ := json.Marshal(map[string]any{
+		"agent":               "antigravity",
+		"question":            "read project rules",
+		"projectId":           "default",
+		"includeProjectRules": true,
+	})
+	revReq := httptest.NewRequest(http.MethodPost, chatNativeTurnPath, bytes.NewReader(revokedTurnBody))
+	revReq.RemoteAddr = "127.0.0.1:50003"
+	revReq.Header.Set(adminTokenHeader, rt.adminToken)
+	revRec := httptest.NewRecorder()
+	rt.handleNativeManagement(revRec, revReq, chatNativeTurnPath)
+	if revRec.Code != http.StatusForbidden || !strings.Contains(revRec.Body.String(), "project_access_revoked") {
+		t.Fatalf("expected 403 project_access_revoked for revoked grant, got %d: %s", revRec.Code, revRec.Body.String())
+	}
 }

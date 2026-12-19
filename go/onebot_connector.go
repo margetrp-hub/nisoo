@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,7 +25,12 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const oneBotTransport = "aiocqhttp"
+const (
+	oneBotTransport               = "aiocqhttp"
+	oneBotBoundedMapLimit         = 4096
+	oneBotMaxModerationConcurrent = 8
+	oneBotMaxReadBytes            = 16 << 20
+)
 
 type oneBotSegment struct {
 	Type string         `json:"type"`
@@ -53,8 +61,8 @@ type oneBotEvent struct {
 }
 
 var (
-	oneBotCQTagPattern   = regexp.MustCompile(`\[CQ:([a-zA-Z0-9_-]+)(?:,([^\]]*))?\]`)
-	oneBotSnowLumaProbe  = regexp.MustCompile(`(?i)^#sl(?:\s+status)?$`)
+	oneBotCQTagPattern  = regexp.MustCompile(`\[CQ:([a-zA-Z0-9_-]+)(?:,([^\]]*))?\]`)
+	oneBotSnowLumaProbe = regexp.MustCompile(`(?i)^#sl(?:\s+status)?$`)
 )
 
 type oneBotResponse struct {
@@ -173,44 +181,66 @@ func (g *oneBotGuardrails) allowOutbound(targetKey, text string) (bool, string) 
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	if g.dedupeWindow > 0 && strings.TrimSpace(text) != "" {
-		sum := sha256.Sum256([]byte(strings.TrimSpace(text)))
-		hash := hex.EncodeToString(sum[:8])
-		if prev, ok := g.lastSentByTarget[targetKey]; ok && prev.hash == hash && now.Sub(prev.sentAt) < g.dedupeWindow {
+	trimmedText := strings.TrimSpace(text)
+	var textHash string
+	if g.dedupeWindow > 0 && trimmedText != "" {
+		sum := sha256.Sum256([]byte(trimmedText))
+		textHash = hex.EncodeToString(sum[:8])
+		if prev, ok := g.lastSentByTarget[targetKey]; ok && prev.hash == textHash && now.Sub(prev.sentAt) < g.dedupeWindow {
 			g.blockedCount.Add(1)
 			return false, "onebot_duplicate_suppressed"
 		}
 	}
 
-	cutoffHour := now.Add(-time.Hour)
-	cutoffMin := now.Add(-time.Minute)
-	kept := g.sentTimestamps[:0]
-	var countMin, countHour int
-	for _, ts := range g.sentTimestamps {
-		if ts.After(cutoffHour) {
-			kept = append(kept, ts)
-			countHour++
-			if ts.After(cutoffMin) {
-				countMin++
+	if g.rateLimitPerMinute > 0 || g.rateLimitPerHour > 0 {
+		cutoffHour := now.Add(-time.Hour)
+		cutoffMin := now.Add(-time.Minute)
+		kept := g.sentTimestamps[:0]
+		var countMin, countHour int
+		for _, ts := range g.sentTimestamps {
+			if ts.After(cutoffHour) {
+				kept = append(kept, ts)
+				countHour++
+				if ts.After(cutoffMin) {
+					countMin++
+				}
 			}
 		}
-	}
-	g.sentTimestamps = kept
+		g.sentTimestamps = kept
 
-	if g.rateLimitPerMinute > 0 && countMin >= g.rateLimitPerMinute {
-		g.blockedCount.Add(1)
-		return false, "onebot_rate_limit_minute"
-	}
-	if g.rateLimitPerHour > 0 && countHour >= g.rateLimitPerHour {
-		g.blockedCount.Add(1)
-		return false, "onebot_rate_limit_hour"
-	}
+		if g.rateLimitPerMinute > 0 && countMin >= g.rateLimitPerMinute {
+			g.blockedCount.Add(1)
+			return false, "onebot_rate_limit_minute"
+		}
+		if g.rateLimitPerHour > 0 && countHour >= g.rateLimitPerHour {
+			g.blockedCount.Add(1)
+			return false, "onebot_rate_limit_hour"
+		}
 
-	g.sentTimestamps = append(g.sentTimestamps, now)
-	if strings.TrimSpace(text) != "" {
-		sum := sha256.Sum256([]byte(strings.TrimSpace(text)))
+		g.sentTimestamps = append(g.sentTimestamps, now)
+	}
+	if g.dedupeWindow > 0 && trimmedText != "" {
+		if g.lastSentByTarget == nil {
+			g.lastSentByTarget = map[string]oneBotSentRecord{}
+		}
+		if len(g.lastSentByTarget) >= oneBotBoundedMapLimit {
+			oldestKey := ""
+			var oldest time.Time
+			for k, rec := range g.lastSentByTarget {
+				if now.Sub(rec.sentAt) >= g.dedupeWindow {
+					delete(g.lastSentByTarget, k)
+					continue
+				}
+				if oldestKey == "" || rec.sentAt.Before(oldest) {
+					oldestKey, oldest = k, rec.sentAt
+				}
+			}
+			if len(g.lastSentByTarget) >= oneBotBoundedMapLimit && oldestKey != "" {
+				delete(g.lastSentByTarget, oldestKey)
+			}
+		}
 		g.lastSentByTarget[targetKey] = oneBotSentRecord{
-			hash:   hex.EncodeToString(sum[:8]),
+			hash:   textHash,
 			sentAt: now,
 		}
 	}
@@ -242,6 +272,7 @@ type oneBotConnector struct {
 	writeMu              sync.Mutex
 	pendingMu            sync.Mutex
 	pending              map[string]chan oneBotResponse
+	modSem               chan struct{}
 	sequence             atomic.Uint64
 }
 
@@ -277,10 +308,15 @@ func newOneBotConnector(runtime *AgentRuntime, platform mgmtPlatform) (*oneBotCo
 
 	forwardURL, _ := platform.Settings["ws_forward_url"].(string)
 	forwardURL = strings.TrimSpace(forwardURL)
+	token := resolvePlatformCredential(platform, "ws_reverse_token")
 	host, _ := platform.Settings["ws_reverse_host"].(string)
 	host = strings.TrimSpace(host)
 	if host == "" {
-		host = "0.0.0.0"
+		if token == "" {
+			host = "127.0.0.1"
+		} else {
+			host = "0.0.0.0"
+		}
 	}
 	port := intSetting(platform.Settings, "ws_reverse_port", 6199)
 
@@ -295,6 +331,9 @@ func newOneBotConnector(runtime *AgentRuntime, platform mgmtPlatform) (*oneBotCo
 	} else {
 		if port < 1 || port > 65535 {
 			return nil, errors.New("OneBot reverse WebSocket port is invalid")
+		}
+		if token == "" && !isLoopbackBindHost(host) {
+			return nil, errors.New("ws_reverse_token is required when OneBot reverse WebSocket listens outside loopback")
 		}
 	}
 
@@ -311,16 +350,17 @@ func newOneBotConnector(runtime *AgentRuntime, platform mgmtPlatform) (*oneBotCo
 		forwardURL:           forwardURL,
 		host:                 host,
 		port:                 port,
-		token:                resolvePlatformCredential(platform, "ws_reverse_token"),
+		token:                token,
 		adminIDs:             nativePlatformAdminIDs(platform),
 		moderationOnlyGroups: parseOneBotIDSet(moderationOnlyRaw),
 		enablePokeReply:      enablePoke,
 		lastPokeAt:           map[string]time.Time{},
 		guardrails:           newOneBotGuardrails(platform.Settings),
 		state:                newNativeConnectorState(platform),
-		upgrader:             websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }},
+		upgrader:             websocket.Upgrader{CheckOrigin: checkOneBotOrigin},
 		dialer:               &websocket.Dialer{HandshakeTimeout: 15 * time.Second},
 		pending:              map[string]chan oneBotResponse{},
+		modSem:               make(chan struct{}, oneBotMaxModerationConcurrent),
 	}, nil
 }
 
@@ -369,7 +409,8 @@ func (c *oneBotConnector) runForwardLoop(ctx context.Context) {
 		if time.Since(started) > 30*time.Second {
 			backoff = time.Second
 		}
-		timer := time.NewTimer(backoff)
+		wait := oneBotJitteredBackoff(backoff)
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -384,6 +425,15 @@ func (c *oneBotConnector) runForwardLoop(ctx context.Context) {
 	}
 }
 
+func oneBotJitteredBackoff(base time.Duration) time.Duration {
+	if base <= 0 {
+		return time.Second
+	}
+	// Apply +/-25% jitter so reconnect storms desynchronize.
+	factor := 0.75 + rand.Float64()*0.5
+	return time.Duration(float64(base) * factor)
+}
+
 func (c *oneBotConnector) connectForwardOnce(ctx context.Context) error {
 	headers := http.Header{}
 	if c.token != "" {
@@ -393,6 +443,7 @@ func (c *oneBotConnector) connectForwardOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	conn.SetReadLimit(oneBotMaxReadBytes)
 	c.connMu.Lock()
 	previous := c.conn
 	c.conn = conn
@@ -425,14 +476,19 @@ func (c *oneBotConnector) connectForwardOnce(ctx context.Context) error {
 	}()
 
 	defer func() {
+		wasActive := false
 		c.connMu.Lock()
 		if c.conn == conn {
 			c.conn = nil
+			wasActive = true
 			if ctx.Err() == nil {
 				c.state.setStatus("reconnecting")
 			}
 		}
 		c.connMu.Unlock()
+		if wasActive {
+			c.failAllPending("OneBot WebSocket disconnected")
+		}
 		_ = conn.Close()
 	}()
 
@@ -457,6 +513,7 @@ func (c *oneBotConnector) Close() error {
 		c.conn = nil
 	}
 	c.connMu.Unlock()
+	c.failAllPending("OneBot connector closed")
 	var err error
 	if c.server != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -502,6 +559,11 @@ func (c *oneBotConnector) handleWebSocket(w http.ResponseWriter, r *http.Request
 		c.state.setError(err)
 		return
 	}
+	conn.SetReadLimit(oneBotMaxReadBytes)
+	_ = conn.SetReadDeadline(time.Now().Add(70 * time.Second))
+	conn.SetPongHandler(func(string) error {
+		return conn.SetReadDeadline(time.Now().Add(70 * time.Second))
+	})
 	c.connMu.Lock()
 	previous := c.conn
 	c.conn = conn
@@ -510,13 +572,40 @@ func (c *oneBotConnector) handleWebSocket(w http.ResponseWriter, r *http.Request
 		_ = previous.Close()
 	}
 	c.state.setStatus("connected")
+
+	connCtx, cancelConn := context.WithCancel(r.Context())
+	defer cancelConn()
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-connCtx.Done():
+				return
+			case <-ticker.C:
+				c.writeMu.Lock()
+				pingErr := conn.WriteControl(websocket.PingMessage, []byte("ping"), time.Now().Add(5*time.Second))
+				c.writeMu.Unlock()
+				if pingErr != nil {
+					_ = conn.Close()
+					return
+				}
+			}
+		}
+	}()
+
 	defer func() {
+		wasActive := false
 		c.connMu.Lock()
 		if c.conn == conn {
 			c.conn = nil
+			wasActive = true
 			c.state.setStatus("listening")
 		}
 		c.connMu.Unlock()
+		if wasActive {
+			c.failAllPending("OneBot WebSocket disconnected")
+		}
 		_ = conn.Close()
 	}()
 	for {
@@ -524,22 +613,64 @@ func (c *oneBotConnector) handleWebSocket(w http.ResponseWriter, r *http.Request
 		if readErr != nil {
 			return
 		}
-		if err = c.handlePayload(r.Context(), payload); err != nil {
+		_ = conn.SetReadDeadline(time.Now().Add(70 * time.Second))
+		if err = c.handlePayload(connCtx, payload); err != nil {
 			c.state.setError(err)
 		}
 	}
 }
 
+func checkOneBotOrigin(r *http.Request) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return true
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed == nil || parsed.Host == "" {
+		return false
+	}
+	return strings.EqualFold(parsed.Host, r.Host)
+}
+
 func (c *oneBotConnector) authorized(r *http.Request) bool {
 	if c.token == "" {
-		return true
+		return isLoopbackRemoteAddr(r.RemoteAddr)
 	}
-	value := strings.TrimSpace(r.Header.Get("Authorization"))
-	value = strings.TrimSpace(strings.TrimPrefix(value, "Bearer"))
-	if value == c.token {
-		return true
+	expected := sha256.Sum256([]byte(c.token))
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(auth) >= len("Bearer") && strings.EqualFold(auth[:len("Bearer")], "Bearer") {
+		auth = strings.TrimSpace(auth[len("Bearer"):])
 	}
-	return r.URL.Query().Get("access_token") == c.token
+	if auth != "" {
+		provided := sha256.Sum256([]byte(auth))
+		if subtle.ConstantTimeCompare(provided[:], expected[:]) == 1 {
+			return true
+		}
+	}
+	if q := strings.TrimSpace(r.URL.Query().Get("access_token")); q != "" {
+		provided := sha256.Sum256([]byte(q))
+		if subtle.ConstantTimeCompare(provided[:], expected[:]) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *oneBotConnector) failAllPending(reason string) {
+	c.pendingMu.Lock()
+	pending := c.pending
+	c.pending = map[string]chan oneBotResponse{}
+	c.pendingMu.Unlock()
+	if len(pending) == 0 {
+		return
+	}
+	resp := oneBotResponse{Status: "failed", RetCode: -1, Message: reason}
+	for _, waiter := range pending {
+		select {
+		case waiter <- resp:
+		default:
+		}
+	}
 }
 
 func (c *oneBotConnector) handlePayload(ctx context.Context, payload []byte) error {
@@ -562,7 +693,7 @@ func (c *oneBotConnector) handlePayload(ctx context.Context, payload []byte) err
 		}
 		return nil
 	}
-	decoder := json.NewDecoder(strings.NewReader(string(payload)))
+	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.UseNumber()
 	var event oneBotEvent
 	if err := decoder.Decode(&event); err != nil {
@@ -598,9 +729,28 @@ func (c *oneBotConnector) handleNotice(ctx context.Context, event oneBotEvent) e
 	}
 	now := time.Now().UTC()
 	c.pokeMu.Lock()
+	if c.lastPokeAt == nil {
+		c.lastPokeAt = map[string]time.Time{}
+	}
 	if prev, ok := c.lastPokeAt[cooldownKey]; ok && now.Sub(prev) < 15*time.Second {
 		c.pokeMu.Unlock()
 		return nil
+	}
+	if len(c.lastPokeAt) >= oneBotBoundedMapLimit {
+		oldestKey := ""
+		var oldest time.Time
+		for k, ts := range c.lastPokeAt {
+			if now.Sub(ts) >= 15*time.Second {
+				delete(c.lastPokeAt, k)
+				continue
+			}
+			if oldestKey == "" || ts.Before(oldest) {
+				oldestKey, oldest = k, ts
+			}
+		}
+		if len(c.lastPokeAt) >= oneBotBoundedMapLimit && oldestKey != "" {
+			delete(c.lastPokeAt, oldestKey)
+		}
 	}
 	c.lastPokeAt[cooldownKey] = now
 	c.pokeMu.Unlock()
@@ -657,8 +807,25 @@ func (c *oneBotConnector) handleMessage(ctx context.Context, event oneBotEvent) 
 		if decision.Matched {
 			c.runtime.recordGroupModerationAudit(decision, "group_moderation_detected", c.ID(), conversationID, messageID, "")
 			if decision.Mode == "enforce" {
+				baseCtx := ctx
+				if baseCtx == nil {
+					baseCtx = context.Background()
+				}
+				sem := c.modSem
+				if sem != nil {
+					select {
+					case sem <- struct{}{}:
+					default:
+						c.runtime.recordGroupModerationAudit(decision, "group_moderation_retract_failed", c.ID(), conversationID, messageID, "onebot_moderation_busy")
+						c.state.markEvent()
+						return nil
+					}
+				}
 				go func() {
-					retractContext, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+					if sem != nil {
+						defer func() { <-sem }()
+					}
+					retractContext, cancel := context.WithTimeout(baseCtx, 20*time.Second)
 					defer cancel()
 					if err := c.call(retractContext, "delete_msg", map[string]any{"message_id": oneBotIDParam(messageID)}); err != nil {
 						c.runtime.recordGroupModerationAudit(decision, "group_moderation_retract_failed", c.ID(), conversationID, messageID, "onebot_delete_failed")
@@ -747,7 +914,7 @@ func parseOneBotCQString(plain, selfID string) (string, []transportAttachment, b
 					kind = cqType
 				}
 				source := firstNonEmpty(params["url"], params["file"])
-				if source != "" && !strings.HasPrefix(source, "base64://") {
+				if source != "" && !strings.HasPrefix(source, "base64://") && isSafeInboundAttachmentURL(source) {
 					attachments = append(attachments, transportAttachment{Kind: kind, SourceURL: source, Name: firstNonEmpty(params["name"], params["file_id"])})
 				}
 			}
@@ -792,17 +959,16 @@ func normalizeOneBotMessage(raw json.RawMessage, fallback, selfID string) (strin
 		case "forward":
 			text.WriteString("[合并转发]")
 		case "image", "record", "video", "file":
-			kind := map[string]string{"record": "audio"}[segment.Type]
-			if kind == "" {
-				kind = segment.Type
+			if len(attachments) < 3 {
+				kind := map[string]string{"record": "audio"}[segment.Type]
+				if kind == "" {
+					kind = segment.Type
+				}
+				source := oneBotString(segment.Data, "url", "file")
+				if source != "" && !strings.HasPrefix(source, "base64://") && isSafeInboundAttachmentURL(source) {
+					attachments = append(attachments, transportAttachment{Kind: kind, SourceURL: source, Name: oneBotString(segment.Data, "name", "file_id")})
+				}
 			}
-			source := oneBotString(segment.Data, "url", "file")
-			if source != "" && !strings.HasPrefix(source, "base64://") {
-				attachments = append(attachments, transportAttachment{Kind: kind, SourceURL: source, Name: oneBotString(segment.Data, "name", "file_id")})
-			}
-		}
-		if len(attachments) == 3 {
-			break
 		}
 	}
 	return strings.TrimSpace(text.String()), attachments, mentionBot, atOthers, atAll
@@ -877,14 +1043,34 @@ func (c *oneBotConnector) Deliver(ctx context.Context, route platformReplyRoute,
 		}
 		return nil
 	}
+	sendPart := func(partKey string, segs []oneBotSegment) error {
+		if c.runtime != nil && delivery.ID != "" {
+			sent, readErr := c.runtime.platformDeliveryPartSent(ctx, delivery.ID, partKey)
+			if readErr != nil {
+				return &platformDeliveryError{Retryable: true, Reason: "onebot_receipt_read_failed", Cause: readErr}
+			}
+			if sent {
+				return nil
+			}
+		}
+		if err := sendSegments(segs); err != nil {
+			return err
+		}
+		if c.runtime != nil && delivery.ID != "" {
+			if writeErr := c.runtime.markPlatformDeliveryPartSent(ctx, delivery.ID, partKey); writeErr != nil {
+				return &platformDeliveryError{Retryable: true, Reason: "onebot_receipt_write_failed", Cause: writeErr}
+			}
+		}
+		return nil
+	}
 	if len(baseSegments) > 0 {
-		if err := sendSegments(baseSegments); err != nil {
+		if err := sendPart("onebot-base", baseSegments); err != nil {
 			return err
 		}
 	}
 	// QQNT / OneBot requires each voice record segment to be delivered as its own standalone message.
-	for _, recSeg := range recordSegments {
-		if err := sendSegments([]oneBotSegment{recSeg}); err != nil {
+	for idx, recSeg := range recordSegments {
+		if err := sendPart(fmt.Sprintf("onebot-record-%d", idx), []oneBotSegment{recSeg}); err != nil {
 			return err
 		}
 	}
@@ -910,6 +1096,7 @@ func (c *oneBotConnector) call(ctx context.Context, action string, params map[st
 		c.pendingMu.Unlock()
 	}()
 	c.writeMu.Lock()
+	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	err := conn.WriteJSON(map[string]any{"action": action, "params": params, "echo": echo})
 	c.writeMu.Unlock()
 	if err != nil {

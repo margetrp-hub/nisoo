@@ -129,8 +129,8 @@ func (c LocalProvider) askCodexWithExecutable(ctx context.Context, x executable,
 			usingWorkspace = true
 		}
 	}
-	version, err := x.isolatedCommand(ctx, home, "--version").Output()
-	if err != nil || strings.TrimSpace(string(version)) != "codex-cli "+adapters[0].version {
+	version, err := cachedVersionOutput(ctx, x, home)
+	if err != nil || strings.TrimSpace(version) != "codex-cli "+adapters[0].version {
 		return
 	}
 	prompt := transcript[len(transcript)-1]
@@ -397,8 +397,8 @@ stream_max_retries = 0
 		case "failed", "interrupted":
 			r.State = event.Turn.Status
 		}
-		in.Close()
-		_ = cmd.Wait()
+		_ = in.Close()
+		_ = waitOrKillChild(cmd, 2*time.Second)
 		return
 	}
 	return

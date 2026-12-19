@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -58,6 +60,23 @@ type companionVaultItem struct {
 	UpdatedAt     string `json:"updatedAt"`
 }
 
+var (
+	vaultFallbackSeedOnce sync.Once
+	vaultFallbackSeed     string
+)
+
+func getVaultFallbackSeed() string {
+	vaultFallbackSeedOnce.Do(func() {
+		var raw [32]byte
+		if _, err := io.ReadFull(rand.Reader, raw[:]); err == nil {
+			vaultFallbackSeed = hex.EncodeToString(raw[:])
+		} else {
+			vaultFallbackSeed = fmt.Sprintf("ephemeral-%d", time.Now().UnixNano())
+		}
+	})
+	return vaultFallbackSeed
+}
+
 func vaultCipherKey(adminToken string) []byte {
 	seed := nisooEnv("VAULT_KEY")
 	if seed == "" {
@@ -67,10 +86,64 @@ func vaultCipherKey(adminToken string) []byte {
 		seed = nisooEnv("ADMIN_TOKEN")
 	}
 	if seed == "" {
-		seed = "erdai-local-vault-default-key-v1"
+		seed = getVaultFallbackSeed()
 	}
 	sum := sha256.Sum256([]byte("erdai-vault-aes256:" + seed))
 	return sum[:]
+}
+
+var blockedVaultEnvExact = map[string]struct{}{
+	"HTTP_PROXY":      {},
+	"HTTPS_PROXY":     {},
+	"ALL_PROXY":       {},
+	"NO_PROXY":        {},
+	"PATH":            {},
+	"PATHEXT":         {},
+	"COMSPEC":         {},
+	"SYSTEMROOT":      {},
+	"WINDIR":          {},
+	"HOME":            {},
+	"USERPROFILE":     {},
+	"SHELL":           {},
+	"TERM":            {},
+	"TZ":              {},
+	"IFS":             {},
+	"ENV":             {},
+	"BASH_ENV":        {},
+	"TMP":             {},
+	"TEMP":            {},
+	"TMPDIR":          {},
+	"SSL_CERT_FILE":   {},
+	"SSL_CERT_DIR":    {},
+	"NODE_OPTIONS":    {},
+	"PYTHONSTARTUP":   {},
+	"PYTHONPATH":      {},
+	"ERDAI_VAULT_KEY": {},
+	"NISOO_VAULT_KEY": {},
+}
+
+func isAllowedVaultEnvKey(raw string) bool {
+	key := sanitizeVaultEnvKey(raw)
+	if key == "" {
+		return false
+	}
+	if key[0] < 'A' || key[0] > 'Z' {
+		return false
+	}
+	if _, blocked := blockedVaultEnvExact[key]; blocked {
+		return false
+	}
+	for _, prefix := range []string{"ERDAI_ADMIN", "NISOO_ADMIN", "LD_", "DYLD_", "GO"} {
+		if strings.HasPrefix(key, prefix) {
+			return false
+		}
+	}
+	for _, suffix := range []string{"_VAULT_KEY", "_ENCRYPTION_KEY", "_ADMIN_TOKEN"} {
+		if strings.HasSuffix(key, suffix) {
+			return false
+		}
+	}
+	return true
 }
 
 func encryptVaultSecret(plain, adminToken string) (string, error) {
@@ -143,7 +216,7 @@ func hydrateVaultEnvOnStartup(db *sql.DB, adminToken string) int {
 			continue
 		}
 		envKey = sanitizeVaultEnvKey(envKey)
-		if envKey == "" || strings.HasPrefix(envKey, "ERDAI_ADMIN") || strings.HasPrefix(envKey, "NISOO_ADMIN") {
+		if !isAllowedVaultEnvKey(envKey) {
 			continue
 		}
 		if strings.TrimSpace(os.Getenv(envKey)) != "" {
@@ -324,7 +397,11 @@ func (a *AgentRuntime) handleCompanionVaultAPI(w http.ResponseWriter, r *http.Re
 			}
 			kind := normalizeVaultKind(req.Kind)
 			cat := normalizeVaultCategory(req.Category)
-			envKey := sanitizeVaultEnvKey(req.EnvKey)
+			rawEnvKey := strings.TrimSpace(req.EnvKey)
+			envKey := sanitizeVaultEnvKey(rawEnvKey)
+			if rawEnvKey != "" && !isAllowedVaultEnvKey(envKey) {
+				return coreInvalid("不允许通过保险柜覆盖系统或管理环境变量")
+			}
 			expiresAt := strings.TrimSpace(req.ExpiresAt)
 			if expiresAt != "" {
 				if _, err := time.Parse("2006-01-02", expiresAt); err != nil {
@@ -358,7 +435,7 @@ func (a *AgentRuntime) handleCompanionVaultAPI(w http.ResponseWriter, r *http.Re
 				cipherText = enc
 				masked = maskVaultSecret(plain)
 				// 若指定了 envKey，同步加载至进程内存环境变量，让对应 MCP 连接器即时可用（不打印不落明文到提示词）
-				if envKey != "" && !strings.HasPrefix(envKey, "ERDAI_ADMIN") {
+				if isAllowedVaultEnvKey(envKey) {
 					_ = os.Setenv(envKey, plain)
 				}
 			}
@@ -417,6 +494,8 @@ func (a *AgentRuntime) handleCompanionVaultAPI(w http.ResponseWriter, r *http.Re
 		if err != nil {
 			return err
 		}
+		var deletedEnvKey string
+		_ = a.configStore.readOrPrimaryDB().QueryRow(`SELECT env_key FROM companion_vault_items WHERE id = ?`, id).Scan(&deletedEnvKey)
 		res, err := a.configStore.db.Exec(`DELETE FROM companion_vault_items WHERE id = ?`, id)
 		if err != nil {
 			return err
@@ -424,6 +503,12 @@ func (a *AgentRuntime) handleCompanionVaultAPI(w http.ResponseWriter, r *http.Re
 		affected, _ := res.RowsAffected()
 		if affected == 0 {
 			return mgmtNotFound("vault item")
+		}
+		if envKey := sanitizeVaultEnvKey(deletedEnvKey); isAllowedVaultEnvKey(envKey) {
+			var remaining int
+			if err := a.configStore.readOrPrimaryDB().QueryRow(`SELECT COUNT(*) FROM companion_vault_items WHERE env_key = ?`, envKey).Scan(&remaining); err == nil && remaining == 0 {
+				_ = os.Unsetenv(envKey)
+			}
 		}
 		_ = a.configStore.mgmtAudit("vault_item_deleted", "vault", id, nil)
 		mgmtWriteData(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
@@ -453,13 +538,9 @@ func (s *coreConfigStore) buildHomesteadPromptBrief(personaID string) string {
 	if err != nil {
 		return ""
 	}
-	nameByID := map[string]string{}
-	for _, m := range builtinHomesteadCatalog() {
-		nameByID[m.ID] = m.Name
-	}
 	lookup := func(id string) string {
-		if n, ok := nameByID[id]; ok {
-			return n
+		if item, ok := builtinHomesteadCatalogByID[id]; ok {
+			return item.Name
 		}
 		return id
 	}
@@ -499,12 +580,15 @@ type companionWeatherSnapshot struct {
 	FetchedAt           string  `json:"fetchedAt"`
 }
 
+const maxWeatherCacheEntries = 256
+
 var (
 	weatherCacheMu sync.Mutex
 	weatherCache   = map[string]struct {
 		snap      companionWeatherSnapshot
 		expiresAt time.Time
 	}{}
+	companionWeatherHTTPClient = &http.Client{Timeout: 8 * time.Second}
 )
 
 func classifyWeatherToHomestead(code int, isDay bool, hour int) (label, winID, ambID, lightID string) {
@@ -536,7 +620,10 @@ func classifyWeatherToHomestead(code int, isDay bool, hour int) (label, winID, a
 	}
 }
 
-func fetchCompanionWeather(city string) (companionWeatherSnapshot, error) {
+func fetchCompanionWeather(ctx context.Context, city string) (companionWeatherSnapshot, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	city = strings.TrimSpace(city)
 	if city == "" {
 		city = "北京"
@@ -550,9 +637,12 @@ func fetchCompanionWeather(city string) (companionWeatherSnapshot, error) {
 	}
 	weatherCacheMu.Unlock()
 
-	client := &http.Client{Timeout: 8 * time.Second}
 	geoURL := "https://geocoding-api.open-meteo.com/v1/search?count=1&language=zh&format=json&name=" + url.QueryEscape(city)
-	geoResp, err := client.Get(geoURL)
+	geoReq, err := http.NewRequestWithContext(ctx, http.MethodGet, geoURL, nil)
+	if err != nil {
+		return companionWeatherSnapshot{}, err
+	}
+	geoResp, err := companionWeatherHTTPClient.Do(geoReq)
 	if err != nil {
 		return companionWeatherSnapshot{}, fmt.Errorf("天气定位服务暂时不可达: %w", err)
 	}
@@ -573,7 +663,11 @@ func fetchCompanionWeather(city string) (companionWeatherSnapshot, error) {
 		"https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,weather_code,is_day&timezone=auto",
 		loc.Latitude, loc.Longitude,
 	)
-	wResp, err := client.Get(forecastURL)
+	wReq, err := http.NewRequestWithContext(ctx, http.MethodGet, forecastURL, nil)
+	if err != nil {
+		return companionWeatherSnapshot{}, err
+	}
+	wResp, err := companionWeatherHTTPClient.Do(wReq)
 	if err != nil {
 		return companionWeatherSnapshot{}, fmt.Errorf("获取实时天气失败: %w", err)
 	}
@@ -608,6 +702,26 @@ func fetchCompanionWeather(city string) (companionWeatherSnapshot, error) {
 		FetchedAt:           now.UTC().Format(time.RFC3339),
 	}
 	weatherCacheMu.Lock()
+	if len(weatherCache) >= maxWeatherCacheEntries {
+		for k, v := range weatherCache {
+			if !now.Before(v.expiresAt) {
+				delete(weatherCache, k)
+			}
+		}
+		if len(weatherCache) >= maxWeatherCacheEntries {
+			var oldestKey string
+			var oldestExp time.Time
+			for k, v := range weatherCache {
+				if oldestKey == "" || v.expiresAt.Before(oldestExp) {
+					oldestKey = k
+					oldestExp = v.expiresAt
+				}
+			}
+			if oldestKey != "" {
+				delete(weatherCache, oldestKey)
+			}
+		}
+	}
 	weatherCache[cacheKey] = struct {
 		snap      companionWeatherSnapshot
 		expiresAt time.Time
@@ -621,8 +735,9 @@ func (a *AgentRuntime) handleCompanionWeatherAPI(w http.ResponseWriter, r *http.
 		return mgmtMethodNotAllowed()
 	}
 	city := strings.TrimSpace(r.URL.Query().Get("city"))
-	applyPersona := strings.TrimSpace(r.URL.Query().Get("applyPersonaId"))
+	applyPersona := ""
 	if r.Method == http.MethodPost {
+		applyPersona = strings.TrimSpace(r.URL.Query().Get("applyPersonaId"))
 		var body struct {
 			City           string `json:"city"`
 			ApplyPersonaID string `json:"applyPersonaId"`
@@ -636,7 +751,7 @@ func (a *AgentRuntime) handleCompanionWeatherAPI(w http.ResponseWriter, r *http.
 			}
 		}
 	}
-	snap, err := fetchCompanionWeather(city)
+	snap, err := fetchCompanionWeather(r.Context(), city)
 	if err != nil {
 		return coreInvalid(err.Error())
 	}

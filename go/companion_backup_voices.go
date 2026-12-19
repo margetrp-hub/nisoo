@@ -362,7 +362,7 @@ func (s *coreConfigStore) exportCompanionBackup() (companionBackupBundle, error)
 	if err != nil {
 		return companionBackupBundle{}, err
 	}
-	memories, err := s.listRelationshipMemoriesWithOptions("", "", true, maxBackupMemories)
+	memories, err := s.listRelationshipMemoriesForBackup(maxBackupMemories)
 	if err != nil {
 		return companionBackupBundle{}, err
 	}
@@ -374,33 +374,52 @@ func (s *coreConfigStore) exportCompanionBackup() (companionBackupBundle, error)
 	if err != nil {
 		return companionBackupBundle{}, err
 	}
-	sessions, err := s.listCompanionSessions("", "", maxBackupSessions)
+	sessions, err := s.listCompanionSessionsForBackup(maxBackupSessions)
 	if err != nil {
 		return companionBackupBundle{}, err
 	}
 	messagesBySession := make(map[string][]companionMessageRecord, len(sessions))
 	if len(sessions) > 0 {
+		placeholders := make([]string, len(sessions))
+		args := make([]any, 0, len(sessions)+1)
+		for i, sess := range sessions {
+			placeholders[i] = "?"
+			args = append(args, sess.ID)
+		}
+		args = append(args, maxBackupMessages)
 		msgRows, mErr := s.readOrPrimaryDB().Query(`
-			SELECT id, session_id, role, content, mood, segments_json, images_json, attachments_json, audio_url, created_at
+			SELECT id, session_id, role, content, mood, COALESCE(inner_thought, ''), segments_json, images_json, attachments_json, audio_url, created_at
 			FROM companion_messages
+			WHERE session_id IN (`+strings.Join(placeholders, ",")+`)
 			ORDER BY created_at ASC, rowid ASC
-		`)
-		if mErr == nil {
-			defer msgRows.Close()
-			for msgRows.Next() {
-				var msg companionMessageRecord
-				var segRaw, imgRaw, attRaw string
-				if msgRows.Scan(
-					&msg.ID, &msg.SessionID, &msg.Role, &msg.Content, &msg.Mood,
-					&segRaw, &imgRaw, &attRaw, &msg.AudioURL, &msg.CreatedAt,
-				) != nil {
-					continue
-				}
-				_ = json.Unmarshal([]byte(segRaw), &msg.Segments)
-				_ = json.Unmarshal([]byte(imgRaw), &msg.Images)
-				_ = json.Unmarshal([]byte(attRaw), &msg.Attachments)
-				messagesBySession[msg.SessionID] = append(messagesBySession[msg.SessionID], msg)
+			LIMIT ?
+		`, args...)
+		if mErr != nil {
+			return companionBackupBundle{}, mErr
+		}
+		defer msgRows.Close()
+		for msgRows.Next() {
+			var msg companionMessageRecord
+			var segRaw, imgRaw, attRaw string
+			if err := msgRows.Scan(
+				&msg.ID, &msg.SessionID, &msg.Role, &msg.Content, &msg.Mood, &msg.InnerThought,
+				&segRaw, &imgRaw, &attRaw, &msg.AudioURL, &msg.CreatedAt,
+			); err != nil {
+				return companionBackupBundle{}, err
 			}
+			if segRaw != "" && segRaw != "[]" {
+				_ = json.Unmarshal([]byte(segRaw), &msg.Segments)
+			}
+			if imgRaw != "" && imgRaw != "[]" {
+				_ = json.Unmarshal([]byte(imgRaw), &msg.Images)
+			}
+			if attRaw != "" && attRaw != "[]" {
+				_ = json.Unmarshal([]byte(attRaw), &msg.Attachments)
+			}
+			messagesBySession[msg.SessionID] = append(messagesBySession[msg.SessionID], msg)
+		}
+		if err := msgRows.Err(); err != nil {
+			return companionBackupBundle{}, err
 		}
 	}
 	rounds := make(map[string][]partyRoundBackup)
@@ -692,31 +711,41 @@ func (s *coreConfigStore) importCompanionBackup(bundle companionBackupBundle) (m
 			counts["partyRounds"] += int(n)
 		}
 
-		for _, msg := range entry.Messages {
-			mid := strings.TrimSpace(msg.ID)
-			role := strings.ToLower(strings.TrimSpace(msg.Role))
-			if mid == "" || (role != "user" && role != "assistant") {
-				continue
-			}
-			segsJSON, _ := json.Marshal(msg.Segments)
-			imgsJSON, _ := json.Marshal(msg.Images)
-			attsJSON, _ := json.Marshal(msg.Attachments)
-			msgCreated := firstNonEmpty(strings.TrimSpace(msg.CreatedAt), now)
-			if _, err = tx.Exec(`
+		if len(entry.Messages) > 0 {
+			msgStmt, pErr := tx.Prepare(`
 				INSERT INTO companion_messages (
-					id, session_id, role, content, mood, segments_json, images_json, attachments_json, audio_url, created_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					id, session_id, role, content, mood, inner_thought, segments_json, images_json, attachments_json, audio_url, created_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT(id) DO UPDATE SET
 					content = excluded.content,
 					mood = excluded.mood,
+					inner_thought = excluded.inner_thought,
 					segments_json = excluded.segments_json,
 					images_json = excluded.images_json,
 					attachments_json = excluded.attachments_json,
 					audio_url = excluded.audio_url
-			`, mid, sid, role, msg.Content, msg.Mood, string(segsJSON), string(imgsJSON), string(attsJSON), msg.AudioURL, msgCreated); err != nil {
-				return nil, err
+			`)
+			if pErr != nil {
+				return nil, pErr
 			}
-			counts["messages"]++
+			for _, msg := range entry.Messages {
+				mid := strings.TrimSpace(msg.ID)
+				role := strings.ToLower(strings.TrimSpace(msg.Role))
+				if mid == "" || (role != "user" && role != "assistant") {
+					continue
+				}
+				segsJSON, _ := json.Marshal(msg.Segments)
+				imgsJSON, _ := json.Marshal(msg.Images)
+				attsJSON, _ := json.Marshal(msg.Attachments)
+				msgCreated := firstNonEmpty(strings.TrimSpace(msg.CreatedAt), now)
+				cleanThought := truncateRunes(strings.TrimSpace(msg.InnerThought), 80)
+				if _, err = msgStmt.Exec(mid, sid, role, msg.Content, msg.Mood, cleanThought, string(segsJSON), string(imgsJSON), string(attsJSON), msg.AudioURL, msgCreated); err != nil {
+					_ = msgStmt.Close()
+					return nil, err
+				}
+				counts["messages"]++
+			}
+			_ = msgStmt.Close()
 		}
 	}
 

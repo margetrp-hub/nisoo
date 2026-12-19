@@ -216,3 +216,149 @@ func TestDurableJobApprovalAndReconciler(t *testing.T) {
 		t.Fatalf("deferred high-risk goal was not gated: %#v", deferredGateValue)
 	}
 }
+
+func TestDurableJobsListNoDeadlockSingleConn(t *testing.T) {
+	runtime := newManagementRuntime(t)
+	runtime.db = runtime.configStore.db
+	runtime.aead = durableJobTestAEAD(t)
+
+	// Force a strict single-connection pool with no separate readDB so any nested
+	// query inside rows.Next() would self-deadlock immediately.
+	if runtime.configStore.readDB != nil {
+		_ = runtime.configStore.readDB.Close()
+		runtime.configStore.readDB = nil
+	}
+	runtime.configStore.db.SetMaxOpenConns(1)
+
+	ctx := context.Background()
+	j1, _, err := runtime.createDurableJob(ctx, durableJobCreatePayload{
+		Title: "定时任务1", Goal: "每天汇总巡检日志", MaxAttempts: 2,
+		Plan: map[string]any{"kind": "recurring", "interval": "daily", "notify": true, "cron": "0 9 * * *"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j2, _, err := runtime.createDurableJob(ctx, durableJobCreatePayload{
+		Title: "定时任务2", Goal: "检查服务端健康度", MaxAttempts: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Insert a workspace work record that must NOT leak into GET /api/v1/jobs.
+	workEnc, err := runtime.encrypt([]byte("私密工作台事务"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := durableJobNow()
+	if _, err := runtime.configStore.db.ExecContext(ctx, `INSERT INTO durable_jobs
+		(id,owner_id,workspace_id,source_transport,goal_cipher,status,next_action,created_at,updated_at)
+		VALUES ('wk-private-leak-test','admin','default',?,?,'checkpointed','waiting',?,?)`, workTransport, workEnc, now, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// Complete j1 3 times (exceeding MaxAttempts=2), then fail once -> must retry, NOT dead_letter,
+	// and successful runs must leave last_error empty.
+	for round := 1; round <= 3; round++ {
+		if round > 1 {
+			if _, err := runtime.configStore.db.ExecContext(ctx, `UPDATE durable_jobs SET status='queued', next_run_at=NULL WHERE id=?`, j1.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		claimed, ok, cErr := runtime.claimDurableJob(ctx, "worker-1")
+		if cErr != nil || !ok || claimed.ID != j1.ID {
+			if claimed.ID == j2.ID {
+				// Release j2 back to queued if claimed first, then claim j1 directly.
+				_, _ = runtime.configStore.db.ExecContext(ctx, `UPDATE durable_jobs SET status='queued', lease_owner=NULL, lease_expires_at=NULL WHERE id=?`, j2.ID)
+				_, _ = runtime.configStore.db.ExecContext(ctx, `UPDATE durable_jobs SET priority=200 WHERE id=?`, j1.ID)
+				claimed, ok, cErr = runtime.claimDurableJob(ctx, "worker-1")
+			}
+		}
+		if cErr != nil || !ok || claimed.ID != j1.ID {
+			t.Fatalf("round %d claim j1 failed: claimed=%+v ok=%v err=%v", round, claimed, ok, cErr)
+		}
+		if err := runtime.setDurableJobRunning(ctx, j1.ID, "worker-1"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runtime.updateDurableJobGoal(ctx, j1.ID, "running edit must fail", "admin"); err == nil {
+			t.Fatal("expected updateDurableJobGoal to reject running job")
+		}
+		if err := runtime.finishDurableJob(ctx, claimed, "worker-1", runRecord{}, agentReply{Text: "本轮结果"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		afterOK, err := runtime.durableJobRecord(ctx, j1.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterOK.LastError != "" || afterOK.ConsecutiveFailures != 0 || afterOK.Status != durableJobPlanned {
+			t.Fatalf("round %d recurring success polluted state: %+v", round, afterOK)
+		}
+	}
+	// Run 4 fails transiently after 3 successful runs -> must enter retrying (not dead_letter).
+	if _, err := runtime.configStore.db.ExecContext(ctx, `UPDATE durable_jobs SET status='queued', next_run_at=NULL, priority=300 WHERE id=?`, j1.ID); err != nil {
+		t.Fatal(err)
+	}
+	claimed4, ok, err := runtime.claimDurableJob(ctx, "worker-1")
+	if err != nil || !ok || claimed4.ID != j1.ID {
+		t.Fatalf("round 4 claim failed: %+v ok=%v err=%v", claimed4, ok, err)
+	}
+	if err := runtime.setDurableJobRunning(ctx, j1.ID, "worker-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.finishDurableJob(ctx, claimed4, "worker-1", runRecord{}, agentReply{}, errors.New("transient timeout")); err != nil {
+		t.Fatal(err)
+	}
+	afterFail, err := runtime.durableJobRecord(ctx, j1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterFail.Status != durableJobRetrying || afterFail.ConsecutiveFailures != 1 {
+		t.Fatalf("recurring job dead-lettered after 3 successes on 1st failure: %+v", afterFail)
+	}
+
+	// Updating goal preserves existing plan fields (notify, cron).
+	updatedJ1, err := runtime.updateDurableJobGoal(ctx, j1.ID, "汇总全部节点巡检报告", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notify, _ := updatedJ1.Plan["notify"].(bool); !notify || updatedJ1.Plan["cron"] != "0 9 * * *" {
+		t.Fatalf("updateDurableJobGoal wiped existing plan fields: %+v", updatedJ1.Plan)
+	}
+
+	// GET /api/v1/jobs on single-conn DB must complete immediately without deadlock and filter out workTransport.
+	listCtx, listCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer listCancel()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/jobs?limit=50", nil).WithContext(listCtx)
+	req.Header.Set(adminTokenHeader, runtime.adminToken)
+	resp := httptest.NewRecorder()
+	if !runtime.handleNativeManagement(resp, req, "/api/v1/jobs") {
+		t.Fatal("GET /api/v1/jobs was not handled")
+	}
+	if resp.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/jobs = %d: %s", resp.Code, resp.Body.String())
+	}
+	list := decodeManagementList(t, resp)
+	if len(list) != 2 {
+		t.Fatalf("expected 2 non-workspace durable jobs, got %d: %s", len(list), resp.Body.String())
+	}
+	for _, item := range list {
+		m := item.(map[string]any)
+		if m["id"] == "wk-private-leak-test" {
+			t.Fatalf("workTransport record leaked into GET /api/v1/jobs: %v", m)
+		}
+		if m["id"] == j1.ID && m["result"] != "本轮结果" {
+			t.Fatalf("expected latest result text on j1, got %#v", m["result"])
+		}
+	}
+
+	// Extra path segments must return 404.
+	extra := managementRequest(t, runtime, http.MethodGet, "/api/v1/jobs/"+j1.ID+"/events/extra", nil, "admin")
+	if extra.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for >2 path segments, got %d: %s", extra.Code, extra.Body.String())
+	}
+
+	// Events endpoint honors ?limit=.
+	evLimited := managementRequest(t, runtime, http.MethodGet, "/api/v1/jobs/"+j1.ID+"/events?limit=2", nil, "admin")
+	if evLimited.Code != http.StatusOK || len(decodeManagementList(t, evLimited)) != 2 {
+		t.Fatalf("expected 2 paginated events, got code=%d body=%s", evLimited.Code, evLimited.Body.String())
+	}
+}

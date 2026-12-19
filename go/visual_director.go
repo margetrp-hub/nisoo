@@ -105,7 +105,7 @@ func nextSelfieVariationSeed(prompt, personaID string, now time.Time) uint64 {
 	_, _ = hash.Write([]byte(strings.TrimSpace(personaID)))
 	_, _ = hash.Write([]byte{0})
 	_, _ = hash.Write([]byte(strings.TrimSpace(prompt)))
-	return hash.Sum64() ^ uint64(now.UnixNano()) ^ selfieVariationSequence.Add(1)
+	return hash.Sum64() ^ uint64(now.UnixNano()) ^ (selfieVariationSequence.Add(1) * 0x9e3779b97f4a7c15)
 }
 
 func visualDirectorPrompt(prompt string, now time.Time, seed uint64, policy imageVisualDirectorPolicy, shortOutfit bool, outfitLength ...string) string {
@@ -199,7 +199,7 @@ func visualOutfitLengthSpecified(prompt string) bool {
 }
 
 func longOutfitInstruction(prompt string, persona *nativeActivePersona) string {
-	if persona.OutfitLength == "long" && !visualOutfitLengthSpecified(prompt) {
+	if persona != nil && persona.OutfitLength == "long" && !visualOutfitLengthSpecified(prompt) {
 		return "当前外观库默认服装长度为长款，颜色或款式变化时仍使用长裙或长裤；用户明确指定长度时以用户为准。"
 	}
 	return ""
@@ -228,8 +228,13 @@ func visualReferenceVariationInstruction(_ string) string {
 	return instruction + "外观只按当前选中的外观库和参考图确定，不按角色名字推断另一套形象。服装和场景优先级：用户本次明确要求（否定约束优先） > 当前外观库偏好 > 默认视觉变量。"
 }
 
+var (
+	visualPromptWSReplacer      = strings.NewReplacer(" ", "", "\t", "", "\n", "", "\r", "")
+	visualCaptureMirrorReplacer = strings.NewReplacer("镜面", "", "镜子", "", "镜前", "", "抓拍", "")
+)
+
 func normalizeVisualPrompt(prompt string) string {
-	return strings.NewReplacer(" ", "", "\t", "", "\n", "", "\r", "").Replace(strings.ToLower(strings.TrimSpace(prompt)))
+	return visualPromptWSReplacer.Replace(strings.ToLower(strings.TrimSpace(prompt)))
 }
 
 func videoHasAny(prompt string, markers ...string) bool {
@@ -546,7 +551,12 @@ func visualCaptureIntent(prompt string) visualCaptureRequest {
 				}
 			}
 		}
-		sort.Slice(matches, func(i, j int) bool { return matches[i].index < matches[j].index })
+		sort.Slice(matches, func(i, j int) bool {
+			if matches[i].index != matches[j].index {
+				return matches[i].index < matches[j].index
+			}
+			return matches[i].mode < matches[j].mode
+		})
 		for _, match := range matches {
 			if visualCaptureNegated(clause[:match.index]) {
 				request.forbidden[match.mode] = true
@@ -603,7 +613,7 @@ func visualCaptureFramingText(value string) string {
 			value = strings.ReplaceAll(value, marker, "")
 		}
 	}
-	return strings.NewReplacer("镜面", "", "镜子", "", "镜前", "", "抓拍", "").Replace(value)
+	return visualCaptureMirrorReplacer.Replace(value)
 }
 
 func applyVisualCapture(prompt string, seed uint64, history []visualGenerationPlan, values map[string]string) {

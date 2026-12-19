@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -169,9 +170,13 @@ func (a *AgentRuntime) handleOpsNotify(w http.ResponseWriter, r *http.Request) b
 		case "blocked_webhook_url", "unsupported_channel", "empty_alert":
 			status = http.StatusBadRequest
 		}
+		safeErrMsg := res.FirstError
+		if safeErrMsg != "" {
+			safeErrMsg = redactConnectorError(errors.New(safeErrMsg))
+		}
 		writeJSON(w, status, map[string]any{
 			"ok":    false,
-			"error": map[string]string{"code": code, "message": res.FirstError},
+			"error": map[string]string{"code": code, "message": safeErrMsg},
 		})
 		return true
 	}

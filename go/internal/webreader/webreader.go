@@ -27,16 +27,16 @@ type ParsedFeedItem struct {
 // ExtractReadableWebpage extracts a title and readable Markdown body from raw HTML.
 func ExtractReadableWebpage(rawHTML, rawURL string) (string, string) {
 	parsedURL, _ := url.Parse(rawURL)
-	title, cleanHTML := SanitizeHTMLDocument(rawHTML)
 
 	if article, err := readability.FromReader(strings.NewReader(rawHTML), parsedURL); err == nil && article.Node != nil {
-		if t := CollapseInlineSpace(article.Title()); t != "" {
-			title = t
-		}
+		title := CollapseInlineSpace(article.Title())
 		var buf bytes.Buffer
 		if renderErr := article.RenderHTML(&buf); renderErr == nil {
 			if md, convErr := htmltomarkdown.ConvertString(buf.String()); convErr == nil {
 				if trimmed := CollapseReadableLines(md); trimmed != "" {
+					if title == "" {
+						title, _ = SanitizeHTMLDocument(rawHTML)
+					}
 					return title, trimmed
 				}
 			}
@@ -44,11 +44,15 @@ func ExtractReadableWebpage(rawHTML, rawURL string) (string, string) {
 		var textBuf bytes.Buffer
 		if textErr := article.RenderText(&textBuf); textErr == nil {
 			if trimmed := CollapseReadableLines(textBuf.String()); trimmed != "" {
+				if title == "" {
+					title, _ = SanitizeHTMLDocument(rawHTML)
+				}
 				return title, trimmed
 			}
 		}
 	}
 
+	title, cleanHTML := SanitizeHTMLDocument(rawHTML)
 	if cleanHTML != "" {
 		if md, err := htmltomarkdown.ConvertString(cleanHTML); err == nil {
 			if trimmed := CollapseReadableLines(md); trimmed != "" {
@@ -133,7 +137,7 @@ func ExtractPlainTextFromHTML(raw string) string {
 	if err != nil || doc == nil {
 		return html.UnescapeString(raw)
 	}
-	return CollapseInlineSpace(html.UnescapeString(extractNodeText(doc)))
+	return CollapseInlineSpace(extractNodeText(doc))
 }
 
 // CollapseInlineSpace collapses runs of whitespace into single spaces.

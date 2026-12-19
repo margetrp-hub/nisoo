@@ -24,17 +24,17 @@ const (
 var chatURLCandidatePattern = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `\)\]]+`)
 
 type webReadResult struct {
-	OK              bool   `json:"ok"`
-	URL             string `json:"url"`
-	Title           string `json:"title"`
-	ContentType     string `json:"contentType"`
-	Markdown        string `json:"markdown"`
-	Excerpt         string `json:"excerpt"`
-	CharCount       int    `json:"charCount"`
-	Truncated       bool   `json:"truncated"`
-	SavedToKnowledge bool  `json:"savedToKnowledge,omitempty"`
-	SavedDocID      string `json:"savedDocId,omitempty"`
-	Namespace       string `json:"namespace,omitempty"`
+	OK               bool   `json:"ok"`
+	URL              string `json:"url"`
+	Title            string `json:"title"`
+	ContentType      string `json:"contentType"`
+	Markdown         string `json:"markdown"`
+	Excerpt          string `json:"excerpt"`
+	CharCount        int    `json:"charCount"`
+	Truncated        bool   `json:"truncated"`
+	SavedToKnowledge bool   `json:"savedToKnowledge,omitempty"`
+	SavedDocID       string `json:"savedDocId,omitempty"`
+	Namespace        string `json:"namespace,omitempty"`
 }
 
 func extractFirstChatPublicURL(text string) string {
@@ -69,12 +69,61 @@ func (a *AgentRuntime) extractWebPageDocument(
 	return out, err
 }
 
+func (a *AgentRuntime) finalizeWebReadResult(
+	finalURL, title, contentType, markdown string,
+	maxChars int,
+	saveToKnowledge bool,
+	namespace string,
+) (webReadResult, error) {
+	if strings.TrimSpace(title) == "" {
+		title = truncateRunes(finalURL, 72)
+	}
+	charCount := utf8.RuneCountInString(markdown)
+	truncated := false
+	excerpt := markdown
+	if charCount > maxChars {
+		excerpt = truncateRunesExact(markdown, maxChars) + "\n...(正文已按长度上限截断)"
+		truncated = true
+	}
+	out := webReadResult{
+		OK:          true,
+		URL:         finalURL,
+		Title:       title,
+		ContentType: strings.TrimSpace(strings.Split(contentType, ";")[0]),
+		Markdown:    excerpt,
+		Excerpt:     truncateRunes(collapseInlineSpace(excerpt), 280),
+		CharCount:   charCount,
+		Truncated:   truncated,
+	}
+	if saveToKnowledge && a.configStore != nil && a.configStore.db != nil && strings.TrimSpace(markdown) != "" {
+		docID, ns, saveErr := a.configStore.saveWebReaderDocument(title, finalURL, markdown, namespace)
+		if saveErr != nil {
+			return webReadResult{}, saveErr
+		}
+		out.SavedToKnowledge = true
+		out.SavedDocID = docID
+		out.Namespace = ns
+	}
+	return out, nil
+}
+
 func (a *AgentRuntime) extractWebPageDocumentNative(
 	ctx context.Context,
 	rawURL string,
 	maxChars int,
 	saveToKnowledge bool,
 	namespace string,
+) (webReadResult, error) {
+	return a.extractWebPageDocumentNativeWithOptions(ctx, rawURL, maxChars, saveToKnowledge, namespace, false)
+}
+
+func (a *AgentRuntime) extractWebPageDocumentNativeWithOptions(
+	ctx context.Context,
+	rawURL string,
+	maxChars int,
+	saveToKnowledge bool,
+	namespace string,
+	skipFxTwitter bool,
 ) (webReadResult, error) {
 	if a == nil {
 		return webReadResult{}, errors.New("runtime is unavailable")
@@ -88,33 +137,10 @@ func (a *AgentRuntime) extractWebPageDocumentNative(
 	if maxChars > hardWebReaderMaxChars {
 		maxChars = hardWebReaderMaxChars
 	}
-	if title, md, finalURL, ok := a.tryFetchXPostViaFxTwitter(ctx, rawURL); ok {
-		charCount := utf8.RuneCountInString(md)
-		runes := []rune(md)
-		truncated := false
-		excerpt := md
-		if len(runes) > maxChars {
-			excerpt = string(runes[:maxChars]) + "\n...(正文已按长度上限截断)"
-			truncated = true
+	if !skipFxTwitter {
+		if title, md, finalURL, ok := a.tryFetchXPostViaFxTwitter(ctx, rawURL); ok {
+			return a.finalizeWebReadResult(finalURL, title, "text/markdown", md, maxChars, saveToKnowledge, namespace)
 		}
-		out := webReadResult{
-			OK:          true,
-			URL:         finalURL,
-			Title:       title,
-			ContentType: "text/markdown",
-			Markdown:    excerpt,
-			Excerpt:     truncateRunes(collapseInlineSpace(excerpt), 280),
-			CharCount:   charCount,
-			Truncated:   truncated,
-		}
-		if saveToKnowledge && a.configStore != nil && a.configStore.db != nil && strings.TrimSpace(md) != "" {
-			if docID, ns, saveErr := a.configStore.saveWebReaderDocument(title, finalURL, md, namespace); saveErr == nil {
-				out.SavedToKnowledge = true
-				out.SavedDocID = docID
-				out.Namespace = ns
-			}
-		}
-		return out, nil
 	}
 	finalURL, contentType, body, err := a.safeFetchURL(ctx, rawURL)
 	if err != nil {
@@ -124,46 +150,15 @@ func (a *AgentRuntime) extractWebPageDocumentNative(
 	lowerCT := strings.ToLower(contentType)
 	title := ""
 	markdown := rawText
+	head := strings.ToLower(utf8Prefix(rawText, 256))
 	if strings.Contains(lowerCT, "html") ||
-		strings.Contains(strings.ToLower(utf8Prefix(rawText, 256)), "<html") ||
-		strings.Contains(strings.ToLower(utf8Prefix(rawText, 256)), "<body") {
+		strings.Contains(head, "<html") ||
+		strings.Contains(head, "<body") {
 		title, markdown = extractReadableWebpage(rawText, finalURL)
 	} else {
 		markdown = collapseReadableLines(rawText)
 	}
-	if strings.TrimSpace(title) == "" {
-		title = truncateRunes(finalURL, 72)
-	}
-	charCount := utf8.RuneCountInString(markdown)
-	runes := []rune(markdown)
-	truncated := false
-	excerpt := markdown
-	if len(runes) > maxChars {
-		excerpt = string(runes[:maxChars]) + "\n...(正文已按长度上限截断)"
-		truncated = true
-	}
-
-	out := webReadResult{
-		OK:          true,
-		URL:         finalURL,
-		Title:       title,
-		ContentType: strings.TrimSpace(strings.Split(contentType, ";")[0]),
-		Markdown:    excerpt,
-		Excerpt:     truncateRunes(collapseInlineSpace(excerpt), 280),
-		CharCount:   charCount,
-		Truncated:   truncated,
-	}
-
-	if saveToKnowledge && a.configStore != nil && a.configStore.db != nil && strings.TrimSpace(markdown) != "" {
-		docID, ns, saveErr := a.configStore.saveWebReaderDocument(title, finalURL, markdown, namespace)
-		if saveErr != nil {
-			return webReadResult{}, saveErr
-		}
-		out.SavedToKnowledge = true
-		out.SavedDocID = docID
-		out.Namespace = ns
-	}
-	return out, nil
+	return a.finalizeWebReadResult(finalURL, title, contentType, markdown, maxChars, saveToKnowledge, namespace)
 }
 
 func (s *coreConfigStore) saveWebReaderDocument(title, sourceURL, markdown, rawNamespace string) (string, string, error) {
@@ -198,8 +193,10 @@ func (s *coreConfigStore) saveWebReaderDocument(title, sourceURL, markdown, rawN
 	var existingID string
 	if err = s.db.QueryRow(`SELECT id FROM knowledge_documents WHERE namespace = ? AND content_hash = ?`, namespace, contentHash).
 		Scan(&existingID); err == nil && existingID != "" {
-		_, _ = s.db.Exec(`UPDATE knowledge_documents SET title = ?, source_uri = ?, updated_at = ? WHERE id = ?`,
-			truncateRunes(title, 180), sourceURL, now, existingID)
+		if _, updErr := s.db.Exec(`UPDATE knowledge_documents SET title = ?, source_uri = ?, updated_at = ? WHERE id = ?`,
+			truncateRunes(title, 180), sourceURL, now, existingID); updErr != nil {
+			return "", "", updErr
+		}
 		return existingID, namespace, nil
 	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", "", err
@@ -218,6 +215,8 @@ func (s *coreConfigStore) saveWebReaderDocument(title, sourceURL, markdown, rawN
 			return "", "", err
 		}
 		return sameURLID, namespace, nil
+	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", "", err
 	}
 
 	docID, idErr := randomID("doc")
@@ -256,10 +255,17 @@ func (a *AgentRuntime) handleWebReaderExtractAPI(w http.ResponseWriter, r *http.
 	defer cancel()
 	res, err := a.extractWebPageDocument(reqCtx, rawURL, payload.MaxChars, payload.SaveToKnowledge, payload.Namespace)
 	if err != nil {
-		if strings.Contains(err.Error(), "blocked_private_network") {
+		errMsg := err.Error()
+		switch {
+		case strings.Contains(errMsg, "blocked_private_network"):
 			return coreInvalid("blocked_private_network")
+		case strings.Contains(errMsg, "url is required"),
+			strings.Contains(errMsg, "url is invalid"),
+			strings.Contains(errMsg, "only http and https URLs are allowed"),
+			strings.Contains(errMsg, "url host is missing"):
+			return coreInvalid(errMsg)
 		}
-		return &coreAPIError{status: http.StatusBadGateway, code: "web_read_failed", message: err.Error()}
+		return &coreAPIError{status: http.StatusBadGateway, code: "web_read_failed", message: errMsg}
 	}
 	mgmtWriteData(w, http.StatusOK, res)
 	return nil

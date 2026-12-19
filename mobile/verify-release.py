@@ -40,12 +40,24 @@ def check_generated():
     print('Generated Android policy validated. APK still required.')
 
 
+def _find_latest_aapt2(sdk: Path) -> str:
+    exe = 'aapt2.exe' if os.name == 'nt' else 'aapt2'
+    bt_root = sdk / 'build-tools'
+    if bt_root.is_dir():
+        candidates = sorted(
+            (p / exe for p in bt_root.iterdir() if p.is_dir() and (p / exe).is_file()),
+            key=lambda p: [int(x) if x.isdigit() else x for x in re.split(r'(\d+)', p.parent.name)],
+        )
+        if candidates:
+            return str(candidates[-1])
+    return str(bt_root / '34.0.0' / exe)
+
+
 def main(apk):
     sdk = Path(os.getenv('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
     tool = shutil.which('apkanalyzer') or str(sdk / 'cmdline-tools/latest/bin' / (
         'apkanalyzer.bat' if os.name == 'nt' else 'apkanalyzer'))
-    aapt = shutil.which('aapt2') or str(sdk / 'build-tools/34.0.0' / (
-        'aapt2.exe' if os.name == 'nt' else 'aapt2'))
+    aapt = shutil.which('aapt2') or _find_latest_aapt2(sdk)
 
     def xml(*args):
         return ET.fromstring(subprocess.check_output([tool, *args, str(apk)]))

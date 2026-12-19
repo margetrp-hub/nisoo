@@ -231,23 +231,6 @@ html:is([data-erdai-theme="ohlao"], [data-erdai-theme="midnight"]) .muse-pill-bt
   color: #4ade80;
 }
 
-.muse-mobile-persona-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 36px;
-  max-width: 170px;
-  padding: 0 12px 0 6px;
-  border-radius: 999px;
-  border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface, var(--panel));
-  color: var(--muse-text, var(--text));
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: var(--muse-shadow-pill, 0 1px 3px rgba(0, 0, 0, 0.06));
-}
-
 .muse-mini-avatar {
   width: 24px;
   height: 24px;
@@ -275,14 +258,6 @@ html:is([data-erdai-theme="ohlao"], [data-erdai-theme="midnight"]) .muse-pill-bt
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.muse-mini-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--muse-status-online, #16a34a);
-  flex-shrink: 0;
 }
 
 /* 中央聊天气泡与时间轴覆写（兼容浅/暗，scrollbar-gutter 消除滚动条出现时的横向跳动） */

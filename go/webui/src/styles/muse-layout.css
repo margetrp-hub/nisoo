@@ -6,7 +6,7 @@
 /* Nisoo conversation-first refresh */
 .muse-icon-rail { box-sizing: border-box; height: 100%; min-height: 0; overflow-y: auto; width: 176px; flex-basis: 176px; align-items: stretch; padding: 16px 12px 16px; background: var(--muse-bg, var(--shell)); border-inline-end: 1px solid color-mix(in srgb, var(--muse-border, var(--line-soft)) 65%, transparent); }
 .muse-rail-brand { display:flex; align-items:center; gap:10px; padding: 2px 8px 18px; color:var(--muse-text, var(--text)); letter-spacing:-.035em; font-size:17px; flex-shrink: 0; }
-.muse-rail-brand > span, .muse-workspace-mark { display:grid; place-items:center; width:29px;height:29px;border-radius:10px;background:#dce9dd;color:#294d3a;font-weight:750;text-transform:lowercase; }
+.muse-rail-brand > span { display:grid; place-items:center; width:29px;height:29px;border-radius:10px;background:#dce9dd;color:#294d3a;font-weight:750;text-transform:lowercase; }
 .muse-rail-brand strong { font-weight:690; }
 .muse-rail-group { align-items:stretch; gap:4px; flex-shrink: 0; }
 .muse-rail-chat-row { display: flex; align-items: center; gap: 4px; width: 100%; }
@@ -22,7 +22,6 @@
 
 .muse-rail-bottom { margin-top:auto; padding-top: 12px; }
 .muse-workspace-label { display:inline-flex;align-items:center;gap:9px;padding:0 4px;color:var(--muse-text-secondary, var(--muted));font-size:13px;font-weight:560;white-space:nowrap; }
-.muse-workspace-mark { width:22px;height:22px;border-radius:7px;font-size:12px; }
 .muse-floating-header { height:66px; min-height:66px; padding-inline:25px; border-bottom:1px solid color-mix(in srgb,var(--muse-border,var(--line)) 70%,transparent);background:color-mix(in srgb,var(--muse-bg,var(--shell)) 94%,transparent);backdrop-filter:blur(16px); }
 .muse-persona-quick-pill { border-radius:12px; box-shadow:none; }
 .muse-persona-quick-menu { border-radius:15px; box-shadow:0 18px 48px rgba(24,38,28,.14); }
@@ -40,7 +39,7 @@
 .muse-persona-quick-foot button { justify-content:flex-start; }
 html[data-erdai-theme="midnight"] .muse-center-pane,html[data-erdai-theme="ohlao"] .muse-center-pane { background:radial-gradient(ellipse at 50% 38%,rgba(113,144,118,.12),transparent 56%),var(--muse-bg,var(--shell)); }
 @media (max-width: 850px) { .muse-icon-rail { width:58px;flex-basis:58px;padding-inline:8px;align-items:center; } .muse-rail-brand { justify-content:center;padding:3px 0 18px; } .muse-rail-brand strong,.muse-rail-btn > span { display:none; } .muse-rail-chat-row { flex-direction:column; gap:4px; } .muse-rail-new-btn { width:38px; height:32px; flex:none; } .muse-rail-btn { width:40px;height:38px;padding:0;justify-content:center; } .muse-rail-dot { left:auto;right:8px; } .muse-floating-header { padding-inline:12px; } .muse-composer-dock.is-meta-floating { padding-inline:10px; } .muse-studio .assistant-chat-empty.is-meta-hero .muse-empty-avatar-wrap { width:108px;height:108px; } .muse-studio .assistant-chat-empty.is-meta-hero h2 { font-size:22px; } }
-@media (max-width: 760px) { .muse-icon-rail { display:none; } .muse-workspace-label { font-size:12px;gap:6px; } .muse-workspace-label > span:last-child { display:none; } .muse-workspace-mark { display:none; } .muse-persona-quick-pill { max-width:150px; } .muse-header-right { gap:5px; } .muse-header-right .muse-pill-btn { padding-inline:9px; } .muse-ledger-header-btn,.muse-header-right .muse-ledger-header-btn { display:none; } .muse-composer-dock.is-meta-floating { padding:4px 10px calc(12px + env(safe-area-inset-bottom,0px)); } }
+@media (max-width: 760px) { .muse-icon-rail { display:none; } .muse-workspace-label { font-size:12px;gap:6px; } .muse-workspace-label > span:last-child { display:none; } .muse-persona-quick-pill { max-width:150px; } .muse-header-right { gap:5px; } .muse-header-right .muse-pill-btn { padding-inline:9px; } .muse-ledger-header-btn,.muse-header-right .muse-ledger-header-btn { display:none; } .muse-composer-dock.is-meta-floating { padding:4px 10px calc(12px + env(safe-area-inset-bottom,0px)); } }
 
 /* Conversation micro-interactions: short, reversible, and quiet under reduced motion. */
 .muse-mobile-nav-trigger {

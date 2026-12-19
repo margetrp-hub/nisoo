@@ -17,9 +17,11 @@ type mediaFollowupTask struct {
 	ErrorCode string
 }
 
+var mediaFollowupReplacer = strings.NewReplacer(" ", "", "\t", "", "，", "", "。", "", "！", "", "!", "", "？", "", "?", "")
+
 func classifyMediaFollowup(message string) (string, bool) {
 	normalized := strings.ToLower(strings.TrimSpace(message))
-	normalized = strings.NewReplacer(" ", "", "\t", "", "，", "", "。", "", "！", "", "!", "", "？", "", "?", "").Replace(normalized)
+	normalized = mediaFollowupReplacer.Replace(normalized)
 	if normalized == "" {
 		return "", false
 	}
@@ -76,7 +78,7 @@ func (a *AgentRuntime) mediaFollowupReply(ctx context.Context, run runRecord, me
 }
 
 func (a *AgentRuntime) latestMediaFollowupTask(ctx context.Context, run runRecord, desiredKind string) (mediaFollowupTask, bool, error) {
-	rows, err := a.db.QueryContext(ctx, `
+	query := `
 		SELECT prior.id, prior.state, COALESCE(prior.error_code, ''), stage.details_json
 		FROM agent_runs prior
 		JOIN run_stage_events stage ON stage.run_id = prior.id AND stage.stage = 'media_task_created'
@@ -84,10 +86,19 @@ func (a *AgentRuntime) latestMediaFollowupTask(ctx context.Context, run runRecor
 		  AND prior.agent_instance_id = ?
 		  AND prior.transport = ? AND prior.transport_instance = ?
 		  AND prior.conversation_ref = ? AND prior.sender_ref = ?
-		  AND prior.persona_id = ? AND prior.created_at < ?
+		  AND prior.persona_id = ? AND prior.created_at < ?`
+	args := []any{
+		run.ID, run.AgentInstanceID, run.Transport, run.TransportInstance,
+		run.ConversationRef, run.SenderRef, run.PersonaID, run.CreatedAt,
+	}
+	if dk := strings.ToLower(strings.TrimSpace(desiredKind)); dk != "" {
+		query += ` AND lower(COALESCE(json_extract(stage.details_json, '$.kind'), '')) = ?`
+		args = append(args, dk)
+	}
+	query += `
 		ORDER BY prior.created_at DESC, stage.id DESC
-		LIMIT 20`, run.ID, run.AgentInstanceID, run.Transport, run.TransportInstance,
-		run.ConversationRef, run.SenderRef, run.PersonaID, run.CreatedAt)
+		LIMIT 20`
+	rows, err := a.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return mediaFollowupTask{}, false, err
 	}

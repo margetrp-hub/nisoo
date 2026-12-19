@@ -415,11 +415,12 @@ func (a *AgentRuntime) applyBytesToAvatarPackSlot(personaID, slot, ext string, r
 		}
 	}
 
-	avatarPackMu.Lock()
+	lock := avatarPackLock(pid)
+	lock.Lock()
 	personaDir := filepath.Join(a.resolveAvatarRootDir(), pid)
 	statesDir := filepath.Join(personaDir, "states")
 	if err := os.MkdirAll(statesDir, 0o700); err != nil {
-		avatarPackMu.Unlock()
+		lock.Unlock()
 		return avatarPackResponse{}, companionActivityItem{}, err
 	}
 	if entries, readErr := os.ReadDir(statesDir); readErr == nil {
@@ -434,20 +435,39 @@ func (a *AgentRuntime) applyBytesToAvatarPackSlot(personaID, slot, ext string, r
 		}
 	}
 	destPath := filepath.Join(statesDir, slot+ext)
-	if err := os.WriteFile(destPath, rawBytes, 0o600); err != nil {
-		avatarPackMu.Unlock()
-		return avatarPackResponse{}, companionActivityItem{}, err
+	tmpFile, tmpErr := os.CreateTemp(statesDir, "."+slot+"-*.tmp")
+	if tmpErr != nil {
+		lock.Unlock()
+		return avatarPackResponse{}, companionActivityItem{}, tmpErr
+	}
+	tmpPath := tmpFile.Name()
+	if _, wErr := tmpFile.Write(rawBytes); wErr != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		lock.Unlock()
+		return avatarPackResponse{}, companionActivityItem{}, wErr
+	}
+	_ = tmpFile.Chmod(0o600)
+	if cErr := tmpFile.Close(); cErr != nil {
+		_ = os.Remove(tmpPath)
+		lock.Unlock()
+		return avatarPackResponse{}, companionActivityItem{}, cErr
+	}
+	if rErr := os.Rename(tmpPath, destPath); rErr != nil {
+		_ = os.Remove(tmpPath)
+		lock.Unlock()
+		return avatarPackResponse{}, companionActivityItem{}, rErr
 	}
 	manifest := loadAvatarManifest(personaDir)
 	if slot != "startup" && slot != "wallpaper" {
 		manifest.Mode = avatarModeStates
 	}
 	if err := saveAvatarManifest(personaDir, manifest); err != nil {
-		avatarPackMu.Unlock()
+		lock.Unlock()
 		return avatarPackResponse{}, companionActivityItem{}, err
 	}
 	packResp := a.buildAvatarPackResponse(pid)
-	avatarPackMu.Unlock()
+	lock.Unlock()
 
 	cleanLabel := strings.TrimSpace(label)
 	detail := "为你换上新形象"

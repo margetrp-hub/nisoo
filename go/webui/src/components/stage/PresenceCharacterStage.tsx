@@ -14,18 +14,48 @@ import {
 } from 'react';
 import {
   AVATAR_PACK_UPDATED_EVENT,
+  DEFAULT_AVATAR_PERSONA_ID,
   fetchAvatarPack,
   preloadAvatarPackStates,
   resolvePresenceState,
   resolveStateMediaURL,
   type AvatarPackInfo,
 } from './avatarPackApi';
-import { ChibiStateStageMedia, useStageVisibilityPaused } from './ChibiStateStageMedia';
+import { ChibiStateStageMedia, usePrefersReducedMotion, useStageVisibilityPaused } from './ChibiStateStageMedia';
 import { InteractiveBuiltinStageRig } from './InteractiveBuiltinStageRig';
+import { useSpeakingLevel } from '../chat/speakingLevelStore';
 
 const Live2DStageCanvas = lazy(() =>
   import('./Live2DStageCanvas').then((m) => ({ default: m.Live2DStageCanvas })),
 );
+
+const EMPTY_STATES: Record<string, string> = {};
+
+const VoiceGroundGlow = memo(function VoiceGroundGlow({
+  accent,
+  isSpeaking,
+  isListening,
+  speakingLevel,
+}: {
+  accent: string;
+  isSpeaking: boolean;
+  isListening?: boolean;
+  speakingLevel?: number;
+}) {
+  const liveLevel = useSpeakingLevel(Boolean(isSpeaking && speakingLevel === undefined));
+  const level = speakingLevel ?? liveLevel;
+  if (!isSpeaking && !isListening) return null;
+  return (
+    <div
+      className="erdai-voice-ground-glow"
+      aria-hidden="true"
+      style={{
+        background: `radial-gradient(closest-side, ${accent}44, transparent 78%)`,
+        transform: `scale(${isSpeaking ? 1 + Math.min(0.28, level * 0.35) : 1.06})`,
+      }}
+    />
+  );
+});
 
 type IdleMicroAction = 'none' | 'tilt-left' | 'tilt-right' | 'cheer' | 'peek' | 'hop';
 
@@ -94,7 +124,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
   personaName: string;
   moodLabel: string;
   moodCode?: string;
-  speakingLevel: number;
+  speakingLevel?: number;
   isSpeaking: boolean;
   isListening?: boolean;
   statusText?: string;
@@ -118,9 +148,9 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     states: {},
     live2d: { hasCubismCore: false, fileCount: 0 },
   });
-  const [microAction, setMicroAction] = useState<IdleMicroAction>('none');
   const [petReact, setPetReact] = useState(false);
   const [dropActive, setDropActive] = useState(false);
+  const [live2dFailed, setLive2dFailed] = useState(false);
 
   const [stageBox, setStageBox] = useState<StageBoxState>(() =>
     loadStageBox(persistKey, defaultSize, roamEnabled),
@@ -131,12 +161,14 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const isStagePaused = useStageVisibilityPaused(stageRef);
+  const reducedMotion = usePrefersReducedMotion();
   const gazeTiltLayerRef = useRef<HTMLDivElement | null>(null);
 
   const microActionRef = useRef<IdleMicroAction>('none');
-  microActionRef.current = microAction;
   const petReactRef = useRef(false);
   petReactRef.current = petReact;
+  const didMountStageBoxRef = useRef(false);
+  const prevPersistConfigRef = useRef({ persistKey, defaultSize, roamEnabled });
 
   const gazeCurrentRef = useRef({ x: 0, y: 0 });
   const gazeTargetRef = useRef({ x: 0, y: 0 });
@@ -153,14 +185,25 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     curOffsetX: number;
     curOffsetY: number;
     lastClientX: number;
+    parentWidth: number;
+    parentHeight: number;
     moved: boolean;
   } | null>(null);
 
   useEffect(() => {
+    const prev = prevPersistConfigRef.current;
+    if (prev.persistKey === persistKey && prev.defaultSize === defaultSize && prev.roamEnabled === roamEnabled) {
+      return;
+    }
+    prevPersistConfigRef.current = { persistKey, defaultSize, roamEnabled };
     setStageBox(loadStageBox(persistKey, defaultSize, roamEnabled));
   }, [persistKey, defaultSize, roamEnabled]);
 
   useEffect(() => {
+    if (!didMountStageBoxRef.current) {
+      didMountStageBoxRef.current = true;
+      return;
+    }
     if (!draggableResizable || typeof window === 'undefined') return;
     try {
       window.localStorage.setItem(persistKey, JSON.stringify(stageBox));
@@ -170,25 +213,28 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
   }, [draggableResizable, persistKey, stageBox]);
 
   useEffect(() => {
-    let alive = true;
-    void fetchAvatarPack(personaId)
+    const controller = new AbortController();
+    const targetPid = personaId || DEFAULT_AVATAR_PERSONA_ID;
+    void fetchAvatarPack(targetPid, controller.signal)
       .then((res) => {
-        if (alive && res) {
+        if (!controller.signal.aborted && res) {
           setPack(res);
           setFailedStateUrls(new Set());
+          setLive2dFailed(false);
         }
       })
       .catch(() => {});
     const onUpdated = (ev: Event) => {
       const detail = (ev as CustomEvent<AvatarPackInfo>).detail;
-      if (detail && detail.personaId === (personaId || 'erdai')) {
+      if (detail && detail.personaId === targetPid) {
         setPack(detail);
         setFailedStateUrls(new Set());
+        setLive2dFailed(false);
       }
     };
     window.addEventListener(AVATAR_PACK_UPDATED_EVENT, onUpdated);
     return () => {
-      alive = false;
+      controller.abort();
       window.removeEventListener(AVATAR_PACK_UPDATED_EVENT, onUpdated);
     };
   }, [personaId]);
@@ -235,10 +281,10 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
 
   useEffect(() => {
     applyGazeTiltDom(gazeCurrentRef.current.x, gazeCurrentRef.current.y);
-  }, [microAction, petReact, applyGazeTiltDom]);
+  }, [petReact, applyGazeTiltDom]);
 
   useEffect(() => {
-    if (isStagePaused || typeof window === 'undefined' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (isStagePaused || reducedMotion || typeof window === 'undefined') {
       if (gazeRafRef.current) {
         cancelAnimationFrame(gazeRafRef.current);
         gazeRafRef.current = 0;
@@ -283,11 +329,12 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
         gazeRafRef.current = 0;
       }
     };
-  }, [applyGazeTiltDom, isStagePaused]);
+  }, [applyGazeTiltDom, isStagePaused, reducedMotion]);
 
   useEffect(() => {
-    if (isStagePaused || (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)) {
-      setMicroAction('none');
+    if (isStagePaused || reducedMotion) {
+      microActionRef.current = 'none';
+      applyGazeTiltDom(gazeCurrentRef.current.x, gazeCurrentRef.current.y);
       return;
     }
     let alive = true;
@@ -297,9 +344,12 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
       window.setTimeout(() => {
         if (!alive) return;
         const picked = actions[Math.floor(Math.random() * actions.length)] || 'tilt-left';
-        setMicroAction(picked);
+        microActionRef.current = picked;
+        applyGazeTiltDom(gazeCurrentRef.current.x, gazeCurrentRef.current.y);
         resetTimer = window.setTimeout(() => {
-          if (alive) setMicroAction('none');
+          if (!alive) return;
+          microActionRef.current = 'none';
+          applyGazeTiltDom(gazeCurrentRef.current.x, gazeCurrentRef.current.y);
         }, 1250);
         mainTimer = schedule();
       }, 4200 + Math.floor(Math.random() * 3400));
@@ -309,7 +359,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
       window.clearTimeout(mainTimer);
       window.clearTimeout(resetTimer);
     };
-  }, [isStagePaused]);
+  }, [applyGazeTiltDom, isStagePaused, reducedMotion]);
 
   useEffect(() => {
     return () => {
@@ -341,6 +391,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     if ((ev.target as HTMLElement)?.closest('[data-avatar-control="true"]')) return;
     ev.stopPropagation();
     ev.currentTarget.setPointerCapture(ev.pointerId);
+    const parentEl = stageRef.current?.parentElement;
     setIsDragging(true);
     dragSessionRef.current = {
       pointerId: ev.pointerId,
@@ -351,6 +402,8 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
       curOffsetX: stageBox.offsetX,
       curOffsetY: stageBox.offsetY,
       lastClientX: ev.clientX,
+      parentWidth: parentEl?.clientWidth || 0,
+      parentHeight: parentEl?.clientHeight || 0,
       moved: false,
     };
   };
@@ -365,7 +418,11 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     }
     const deltaX = ev.clientX - sess.lastClientX;
     sess.lastClientX = ev.clientX;
-    const bounded = clampOffsetsToParent(sess.startOffsetX + dx, sess.startOffsetY + dy, stageBox.size);
+    const rawX = sess.startOffsetX + dx;
+    const rawY = sess.startOffsetY + dy;
+    const limitX = sess.parentWidth > 0 ? Math.max(24, (sess.parentWidth - stageBox.size) * 0.5 - 8) : 420;
+    const limitY = sess.parentHeight > 0 ? Math.max(20, (sess.parentHeight - stageBox.size) * 0.5 - 8) : 280;
+    const bounded = { x: clamp(rawX, -limitX, limitX), y: clamp(rawY, -limitY, limitY) };
     sess.curOffsetX = bounded.x;
     sess.curOffsetY = bounded.y;
     if (stageRef.current) {
@@ -435,12 +492,12 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     [hasPendingApproval, isSpeaking, isListening, statusText, sending, moodLabel, moodCode],
   );
 
-  const safeStates = pack?.states || {};
+  const safeStates = pack?.states || EMPTY_STATES;
   const activeStateUrl = useMemo(
     () => resolveStateMediaURL(safeStates, presence.state, failedStateUrls),
     [safeStates, presence.state, failedStateUrls],
   );
-  const useLive2D = pack?.mode === 'live2d' && pack.live2d?.hasCubismCore && Boolean(pack?.live2d?.modelJsonUrl);
+  const useLive2D = !live2dFailed && pack?.mode === 'live2d' && pack.live2d?.hasCubismCore && Boolean(pack?.live2d?.modelJsonUrl);
   const useStates = (pack?.mode === 'states' || (pack?.mode === 'live2d' && !useLive2D)) && Boolean(activeStateUrl);
   const useFallbackVideo = !useLive2D && !useStates && Boolean(fallbackVideoUrl) && !failedStateUrls.has(fallbackVideoUrl || '');
   const useFallbackImage =
@@ -507,16 +564,12 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
         }
       }}
     >
-      {(isSpeaking || isListening) && (
-        <div
-          className="erdai-voice-ground-glow"
-          aria-hidden="true"
-          style={{
-            background: `radial-gradient(closest-side, ${presence.accent}44, transparent 78%)`,
-            transform: `scale(${isSpeaking ? 1 + Math.min(0.28, speakingLevel * 0.35) : 1.06})`,
-          }}
-        />
-      )}
+      <VoiceGroundGlow
+        accent={presence.accent}
+        isSpeaking={isSpeaking}
+        isListening={isListening}
+        speakingLevel={speakingLevel}
+      />
 
       {draggableResizable ? (
         <div className="erdai-avatar-float-controls" data-avatar-control="true">
@@ -592,6 +645,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
                     isSpeaking={isSpeaking}
                     compact={compact}
                     paused={isStagePaused}
+                    onLoadFailure={setLive2dFailed}
                   />
                 </Suspense>
               ) : useStates ? (

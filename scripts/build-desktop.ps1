@@ -1,8 +1,11 @@
-param(
+﻿param(
   [string]$OutDir = "dist/nisoo-desktop-windows-amd64",
   [switch]$Installer,
   [switch]$Preview,
-  [switch]$CloudOnly
+  [switch]$CloudOnly,
+  [switch]$SkipWebUI,
+  [switch]$KeepKernelStage,
+  [string]$ReuseKernel = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -46,25 +49,44 @@ $totalSteps = if ($CloudOnly) { 2 } else { 3 }
 $stepIdx = 1
 $resourceCreated = $false
 
-Write-Host "$stepIdx/$totalSteps Building WebUI production bundle (v$AppVersion)..."
-Push-Location (Join-Path $RepoRoot "go/webui")
-try {
-  npm run build:desktop
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-} finally {
-  Pop-Location
+if ($SkipWebUI) {
+  Write-Host "$stepIdx/$totalSteps Reusing existing WebUI production bundle (v$AppVersion)..."
+  $embeddedIndex = Join-Path $RepoRoot "desktop\frontend\embedded-ui\index.html"
+  if (-not (Test-Path -LiteralPath $embeddedIndex)) {
+    throw "Cannot use -SkipWebUI before desktop/frontend/embedded-ui/index.html exists."
+  }
+} else {
+  Write-Host "$stepIdx/$totalSteps Building WebUI production bundle (v$AppVersion)..."
+  Push-Location (Join-Path $RepoRoot "go/webui")
+  try {
+    npm run build:desktop
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  } finally {
+    Pop-Location
+  }
 }
 $stepIdx++
 
 if (-not $CloudOnly) {
   New-Item -ItemType Directory -Force -Path $embeddedKernelDir | Out-Null
-  Write-Host "$stepIdx/$totalSteps Building embedded Nisoo local runtime..."
-  Push-Location (Join-Path $RepoRoot "go")
-  try {
-    $env:CGO_ENABLED = "0"
-    go build -trimpath -ldflags="-s -w -X main.erdaiRuntimeVersion=$AppVersion" -o $embeddedKernelTarget .
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  } finally { Pop-Location }
+  if ($ReuseKernel) {
+    $resolvedKernel = [IO.Path]::GetFullPath((Join-Path $RepoRoot $ReuseKernel))
+    if (-not (Test-Path -LiteralPath $resolvedKernel)) {
+      throw "ReuseKernel binary not found: $resolvedKernel"
+    }
+    Write-Host "$stepIdx/$totalSteps Reusing prebuilt Nisoo local runtime from $ReuseKernel..."
+    if ($resolvedKernel -ne [IO.Path]::GetFullPath($embeddedKernelTarget)) {
+      Copy-Item -LiteralPath $resolvedKernel -Destination $embeddedKernelTarget -Force
+    }
+  } else {
+    Write-Host "$stepIdx/$totalSteps Building embedded Nisoo local runtime..."
+    Push-Location (Join-Path $RepoRoot "go")
+    try {
+      $env:CGO_ENABLED = "0"
+      go build -trimpath -ldflags="-s -w -X main.erdaiRuntimeVersion=$AppVersion" -o $embeddedKernelTarget .
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } finally { Pop-Location }
+  }
   $stepIdx++
 }
 
@@ -91,7 +113,7 @@ try {
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } finally {
   if ($resourceCreated -and (Test-Path -LiteralPath $resource)) { Remove-Item -LiteralPath $resource }
-  if (-not $CloudOnly -and (Test-Path -LiteralPath $embeddedKernelTarget)) { Remove-Item -LiteralPath $embeddedKernelTarget -Force }
+  if (-not $CloudOnly -and -not $KeepKernelStage -and (Test-Path -LiteralPath $embeddedKernelTarget)) { Remove-Item -LiteralPath $embeddedKernelTarget -Force }
   Pop-Location
 }
 
@@ -149,7 +171,7 @@ $readmeContent = @"
 $modeSummary
 
 二、窗口与托盘
-关闭窗口会退出程序。需要后台运行时，请在设置中选择收进托盘。
+点击关闭按钮时默认询问「隐藏到托盘」或「退出程序」，可勾选记住选择或在设置中随时更改。
 单击通知区图标或重新双击 nisoo-desktop.exe 即可恢复窗口。
 Alt + Space 呼出快聊，Alt + Shift + S 截屏提问。
 

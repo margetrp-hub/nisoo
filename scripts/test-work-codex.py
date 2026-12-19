@@ -135,6 +135,18 @@ def run(runtime, folder, server):
         [runtime, '--lite', '--port', str(port), '--data-dir', folder], cwd=folder,
         env={**env, 'ERDAI_ADMIN_TOKEN': key, 'ERDAI_TEST_STT_A': 'qa-stt-a', 'ERDAI_TEST_STT_B': 'qa-stt-b'}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    log_chunks: list[bytes] = []
+
+    def _drain_stdout() -> None:
+        assert proc.stdout is not None
+        while True:
+            chunk = proc.stdout.read(8192)
+            if not chunk:
+                break
+            log_chunks.append(chunk)
+
+    drain_thread = threading.Thread(target=_drain_stdout, daemon=True)
+    drain_thread.start()
     try:
         for _ in range(60):
             if proc.poll() is not None:
@@ -182,10 +194,12 @@ def run(runtime, folder, server):
         if proc.poll() is None:
             proc.terminate()
         try:
-            out = proc.communicate(timeout=5)[0]
+            proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
-            out = proc.communicate()[0]
+            proc.wait(timeout=5)
+        drain_thread.join(timeout=5)
+        out = b"".join(log_chunks)
         if key.encode() in out:
             raise RuntimeError('admin token in Core log')
 

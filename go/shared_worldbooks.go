@@ -166,15 +166,53 @@ func (s *coreConfigStore) listSharedWorldbooks(namespace string, includeEntries 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for i := range items {
-		pids, pidErr := s.listWorldbookLinkedPersonaIDs(items[i].ID)
-		if pidErr == nil {
-			items[i].PersonaIDs = pids
+	if len(items) == 0 {
+		return items, nil
+	}
+	db := s.readOrPrimaryDB()
+	if linkRows, linkErr := db.Query(`
+		SELECT l.worldbook_id, l.persona_id
+		FROM persona_worldbook_links l
+		JOIN worldbooks w ON w.id = l.worldbook_id
+		WHERE w.namespace = ?
+		ORDER BY l.worldbook_id, l.persona_id
+	`, ns); linkErr == nil {
+		linksByBook := make(map[string][]string, len(items))
+		for linkRows.Next() {
+			var wid, pid string
+			if linkRows.Scan(&wid, &pid) == nil && strings.TrimSpace(pid) != "" {
+				linksByBook[wid] = append(linksByBook[wid], strings.TrimSpace(pid))
+			}
 		}
-		if includeEntries {
-			entries, entErr := s.listSharedWorldbookEntriesByBook(items[i].ID)
-			if entErr == nil {
-				items[i].Entries = entries
+		_ = linkRows.Close()
+		for i := range items {
+			if pids := linksByBook[items[i].ID]; len(pids) > 0 {
+				items[i].PersonaIDs = pids
+			}
+		}
+	}
+	if includeEntries {
+		if entRows, entErr := db.Query(`
+			SELECT `+sharedWorldbookEntryColumns+`
+			FROM worldbook_book_entries e
+			JOIN worldbooks w ON w.id = e.book_id
+			WHERE w.namespace = ?
+			ORDER BY e.book_id, e.priority DESC, e.insertion_order, e.id
+		`, ns); entErr == nil {
+			entriesByBook := make(map[string][]nativeWorldbookEntry, len(items))
+			for entRows.Next() {
+				entry, scanErr := scanNativeWorldbook(entRows)
+				if scanErr == nil {
+					entriesByBook[entry.PersonaID] = append(entriesByBook[entry.PersonaID], entry)
+				}
+			}
+			_ = entRows.Close()
+			for i := range items {
+				if entries := entriesByBook[items[i].ID]; len(entries) > 0 {
+					items[i].Entries = entries
+				} else {
+					items[i].Entries = []nativeWorldbookEntry{}
+				}
 			}
 		}
 	}
@@ -656,34 +694,54 @@ func (s *coreConfigStore) isColdStartGirlgroupSkeleton(namespace string) bool {
 	return totalLinks <= 3 && nonSeedLinks == 0
 }
 
-func (s *coreConfigStore) canPersonasInteractAsPeers(namespace, selfPersonaID, targetPersonaID string) bool {
+func (s *coreConfigStore) peerInteractionChecker(namespace, selfPersonaID string) func(targetPersonaID string) bool {
 	selfKey := canonicalPeerIDForIsolation(selfPersonaID)
-	targetKey := canonicalPeerIDForIsolation(targetPersonaID)
-	if selfKey == "" || targetKey == "" || selfKey == targetKey {
-		return false
-	}
-	if isIsolatedSoloPersonaID(selfKey) || isIsolatedSoloPersonaID(targetKey) {
-		return false
+	if selfKey == "" || isIsolatedSoloPersonaID(selfKey) {
+		return func(string) bool { return false }
 	}
 	if s == nil || s.db == nil {
-		return true
+		return func(targetPersonaID string) bool {
+			targetKey := canonicalPeerIDForIsolation(targetPersonaID)
+			return targetKey != "" && targetKey != selfKey && !isIsolatedSoloPersonaID(targetKey)
+		}
 	}
 	sharedPeers, hasShared := s.listSharedWorldbookPeerIDs(namespace, strings.TrimSpace(selfPersonaID))
-	if hasShared {
-		for _, peer := range sharedPeers {
-			if canonicalPeerIDForIsolation(peer) == targetKey {
+	peerSet := make(map[string]struct{}, len(sharedPeers))
+	for _, peer := range sharedPeers {
+		if k := canonicalPeerIDForIsolation(peer); k != "" {
+			peerSet[k] = struct{}{}
+		}
+	}
+	coldStartChecked := false
+	coldStartValue := false
+	isColdStart := func() bool {
+		if !coldStartChecked {
+			coldStartValue = s.isColdStartGirlgroupSkeleton(namespace)
+			coldStartChecked = true
+		}
+		return coldStartValue
+	}
+	selfDefaultGroup := isDefaultCompanionGroupPersonaID(selfKey)
+	return func(targetPersonaID string) bool {
+		targetKey := canonicalPeerIDForIsolation(targetPersonaID)
+		if targetKey == "" || targetKey == selfKey || isIsolatedSoloPersonaID(targetKey) {
+			return false
+		}
+		if hasShared {
+			if _, ok := peerSet[targetKey]; ok {
 				return true
 			}
+			return selfDefaultGroup && isDefaultCompanionGroupPersonaID(targetKey) && isColdStart()
 		}
-		if isDefaultCompanionGroupPersonaID(selfKey) && isDefaultCompanionGroupPersonaID(targetKey) && s.isColdStartGirlgroupSkeleton(namespace) {
-			return true
+		if !selfDefaultGroup || !isDefaultCompanionGroupPersonaID(targetKey) {
+			return false
 		}
-		return false
+		return isColdStart()
 	}
-	if !isDefaultCompanionGroupPersonaID(selfKey) || !isDefaultCompanionGroupPersonaID(targetKey) {
-		return false
-	}
-	return s.isColdStartGirlgroupSkeleton(namespace)
+}
+
+func (s *coreConfigStore) canPersonasInteractAsPeers(namespace, selfPersonaID, targetPersonaID string) bool {
+	return s.peerInteractionChecker(namespace, selfPersonaID)(targetPersonaID)
 }
 
 func (s *coreConfigStore) handleSharedWorldbookRequest(w http.ResponseWriter, r *http.Request, path string) error {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -21,13 +22,16 @@ import (
 )
 
 const (
-	discordTransport          = "discord"
-	defaultDiscordAPIBase     = "https://discord.com/api/v10"
-	defaultDiscordGatewayURL  = "wss://gateway.discord.gg/?v=10&encoding=json"
-	discordGatewayIntents     = (1 << 0) | (1 << 9) | (1 << 12) | (1 << 15)
-	discordMaxMessageRunes    = 1900
+	discordTransport           = "discord"
+	defaultDiscordAPIBase      = "https://discord.com/api/v10"
+	defaultDiscordGatewayURL   = "wss://gateway.discord.gg/?v=10&encoding=json"
+	discordGatewayIntents      = (1 << 0) | (1 << 9) | (1 << 12) | (1 << 15)
+	discordMaxMessageRunes     = 1900
 	discordMaxReconnectBackoff = 30 * time.Second
+	discordMaxReadBytes        = 4 << 20
 )
+
+var errDiscordFatalClose = errors.New("discord gateway closed with fatal error")
 
 type discordGatewayPayload struct {
 	Op   int             `json:"op"`
@@ -209,20 +213,23 @@ func (c *discordConnector) Close() error {
 	if conn != nil {
 		_ = conn.Close()
 	}
+	if c.httpClient != nil {
+		c.httpClient.CloseIdleConnections()
+	}
 	c.state.setStatus("stopped")
 	return nil
 }
 
-func (c *discordConnector) resolveGatewayEndpoint(ctx context.Context) string {
+func (c *discordConnector) resolveGatewayEndpoint(ctx context.Context) (string, bool) {
 	c.mu.Lock()
 	resumeURL := c.resumeURL
 	hasResume := c.sessionID != "" && resumeURL != ""
 	c.mu.Unlock()
 	if hasResume {
-		return ensureDiscordGatewayQuery(resumeURL)
+		return ensureDiscordGatewayQuery(resumeURL), true
 	}
 	if c.gatewayURL != "" {
-		return ensureDiscordGatewayQuery(c.gatewayURL)
+		return ensureDiscordGatewayQuery(c.gatewayURL), false
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -230,18 +237,21 @@ func (c *discordConnector) resolveGatewayEndpoint(ctx context.Context) string {
 	if err == nil {
 		req.Header.Set("Authorization", "Bot "+c.botToken)
 		if resp, doErr := c.httpClient.Do(req); doErr == nil {
-			defer resp.Body.Close()
+			defer func() {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 16*1024))
+				_ = resp.Body.Close()
+			}()
 			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 				var out struct {
 					URL string `json:"url"`
 				}
 				if json.NewDecoder(io.LimitReader(resp.Body, 16*1024)).Decode(&out) == nil && strings.TrimSpace(out.URL) != "" {
-					return ensureDiscordGatewayQuery(strings.TrimSpace(out.URL))
+					return ensureDiscordGatewayQuery(strings.TrimSpace(out.URL)), false
 				}
 			}
 		}
 	}
-	return defaultDiscordGatewayURL
+	return defaultDiscordGatewayURL, false
 }
 
 func ensureDiscordGatewayQuery(raw string) string {
@@ -271,11 +281,15 @@ func (c *discordConnector) runGatewayLoop(ctx context.Context) {
 		}
 		if err != nil {
 			c.state.setError(err)
+			if errors.Is(err, errDiscordFatalClose) {
+				return
+			}
 		}
 		if time.Since(started) > 30*time.Second {
 			backoff = time.Second
 		}
-		timer := time.NewTimer(backoff)
+		jittered := time.Duration(float64(backoff) * (0.75 + rand.Float64()*0.5))
+		timer := time.NewTimer(jittered)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -291,11 +305,15 @@ func (c *discordConnector) runGatewayLoop(ctx context.Context) {
 }
 
 func (c *discordConnector) connectOnce(ctx context.Context) error {
-	wsURL := c.resolveGatewayEndpoint(ctx)
+	wsURL, isResume := c.resolveGatewayEndpoint(ctx)
 	conn, _, err := c.wsDialer.DialContext(ctx, wsURL, nil)
 	if err != nil {
+		if isResume {
+			c.clearSession()
+		}
 		return fmt.Errorf("discord gateway dial: %w", err)
 	}
+	conn.SetReadLimit(discordMaxReadBytes)
 	c.mu.Lock()
 	c.activeConn = conn
 	c.mu.Unlock()
@@ -322,9 +340,19 @@ func (c *discordConnector) connectOnce(ctx context.Context) error {
 	}
 	defer stopHeartbeat()
 
+	var hbAcked atomic.Bool
+	hbAcked.Store(true)
+
 	for {
 		_, raw, readErr := conn.ReadMessage()
 		if readErr != nil {
+			if websocket.IsCloseError(readErr, 4004, 4013, 4014) {
+				c.clearSession()
+				return fmt.Errorf("%w: %v", errDiscordFatalClose, readErr)
+			}
+			if websocket.IsCloseError(readErr, 4007, 4009, 4010, 4011, 4012) {
+				c.clearSession()
+			}
 			return readErr
 		}
 		var pkt discordGatewayPayload
@@ -343,10 +371,13 @@ func (c *discordConnector) connectOnce(ctx context.Context) error {
 			if interval < 500*time.Millisecond {
 				interval = 41250 * time.Millisecond
 			}
-			go c.heartbeatLoop(connCtx, conn, interval, hbDone)
+			hbAcked.Store(true)
+			go c.heartbeatLoop(connCtx, conn, interval, &hbAcked, hbDone)
 			if err := c.sendIdentifyOrResume(conn); err != nil {
 				return err
 			}
+		case 11: // Heartbeat ACK
+			hbAcked.Store(true)
 		case 1: // Heartbeat request
 			_ = c.sendHeartbeat(conn)
 		case 7: // Reconnect
@@ -376,6 +407,7 @@ func (c *discordConnector) clearSession() {
 func (c *discordConnector) writeJSON(conn *websocket.Conn, payload any) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	return conn.WriteJSON(payload)
 }
 
@@ -390,7 +422,7 @@ func (c *discordConnector) sendHeartbeat(conn *websocket.Conn) error {
 	})
 }
 
-func (c *discordConnector) heartbeatLoop(ctx context.Context, conn *websocket.Conn, interval time.Duration, stop <-chan struct{}) {
+func (c *discordConnector) heartbeatLoop(ctx context.Context, conn *websocket.Conn, interval time.Duration, hbAcked *atomic.Bool, stop <-chan struct{}) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -400,6 +432,11 @@ func (c *discordConnector) heartbeatLoop(ctx context.Context, conn *websocket.Co
 		case <-stop:
 			return
 		case <-ticker.C:
+			if hbAcked != nil && !hbAcked.Swap(false) {
+				// Missed previous Op 11 Heartbeat ACK -> zombie connection; force reconnect.
+				_ = conn.Close()
+				return
+			}
 			if err := c.sendHeartbeat(conn); err != nil {
 				_ = conn.Close()
 				return
@@ -552,7 +589,7 @@ func normalizeDiscordMessage(msg discordMessageCreate, botUserID string, enableG
 	attachments := make([]transportAttachment, 0, 3)
 	for _, att := range msg.Attachments {
 		src := strings.TrimSpace(firstNonEmpty(att.URL, att.ProxyURL))
-		if src == "" {
+		if src == "" || !isSafeInboundAttachmentURL(src) {
 			continue
 		}
 		attachments = append(attachments, transportAttachment{
@@ -695,11 +732,17 @@ func (c *discordConnector) executeDiscordRequest(req *http.Request) *platformDel
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		return nil
 	}
 	detail, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 16<<10))
 	retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+	retryAfter := strings.TrimSpace(resp.Header.Get("Retry-After"))
 	errMsg := fmt.Errorf("discord HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(detail)))
+	if resp.StatusCode == http.StatusTooManyRequests && retryAfter != "" {
+		errMsg = fmt.Errorf("discord HTTP 429 (retry-after=%s): %s", retryAfter, strings.TrimSpace(string(detail)))
+	}
 	c.state.setError(errMsg)
 	return &platformDeliveryError{
 		Retryable: retryable,
@@ -752,12 +795,13 @@ func (c *discordConnector) Deliver(ctx context.Context, route platformReplyRoute
 		if sent {
 			continue
 		}
-		data, name, mediaErr := readNativeMedia(attachment)
+		data, cleanPath, mediaErr := readNativeMedia(attachment)
 		if mediaErr != nil {
 			return &platformDeliveryError{Retryable: false, Reason: "discord_media_invalid", Cause: mediaErr}
 		}
-		if name == "" {
-			name = firstNonEmpty(attachment.Name, "attachment.bin")
+		name := filepath.Base(firstNonEmpty(strings.TrimSpace(attachment.Name), filepath.Base(cleanPath), "attachment.bin"))
+		if name == "" || name == "." || name == string(filepath.Separator) {
+			name = "attachment.bin"
 		}
 		refID := ""
 		if idx == 0 && strings.TrimSpace(delivery.Message.Text) == "" && route.Kind == "group" {
@@ -766,7 +810,9 @@ func (c *discordConnector) Deliver(ctx context.Context, route platformReplyRoute
 		if sendErr := c.postChannelFile(ctx, channelID, refID, name, data); sendErr != nil {
 			return sendErr
 		}
-		_ = c.runtime.markPlatformDeliveryPartSent(ctx, delivery.ID, partKey)
+		if writeErr := c.runtime.markPlatformDeliveryPartSent(ctx, delivery.ID, partKey); writeErr != nil {
+			return &platformDeliveryError{Retryable: true, Reason: "discord_receipt_write_failed", Cause: writeErr}
+		}
 	}
 
 	c.state.markDelivery()

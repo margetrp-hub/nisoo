@@ -4,25 +4,53 @@ import {
   type AvatarPackInfo,
   type PresenceStateCode,
 } from '../stage/avatarPackApi';
-import { ChibiStateStageMedia, useStageVisibilityPaused } from '../stage/ChibiStateStageMedia';
+import {
+  ChibiStateStageMedia,
+  usePrefersReducedMotion,
+  useStageVisibilityPaused,
+} from '../stage/ChibiStateStageMedia';
+import { useSpeakingLevel } from './speakingLevelStore';
 
 const Live2DStageCanvas = lazy(() =>
   import('../stage/Live2DStageCanvas').then((m) => ({ default: m.Live2DStageCanvas })),
 );
 
-function SoftPlushCompanion({
+const LivingAvatarHalo = memo(function LivingAvatarHalo({
+  isSpeaking,
+  isListening,
+  speakingLevelProp,
+}: {
+  isSpeaking: boolean;
+  isListening?: boolean;
+  speakingLevelProp?: number;
+}) {
+  const storeLevel = useSpeakingLevel(isSpeaking && speakingLevelProp === undefined);
+  const level = speakingLevelProp ?? storeLevel;
+  const haloScale = isSpeaking ? 1 + Math.min(0.16, level * 0.2) : isListening ? 1.06 : 1;
+  return (
+    <span
+      className="muse-living-halo"
+      aria-hidden="true"
+      style={{ transform: `scale(${haloScale})` }}
+    />
+  );
+});
+
+const SoftPlushCompanion = memo(function SoftPlushCompanion({
   personaName,
   stateCode,
-  speakingLevel,
+  speakingLevel: speakingLevelProp,
   isSpeaking,
   blink,
 }: {
   personaName: string;
   stateCode: PresenceStateCode;
-  speakingLevel: number;
+  speakingLevel?: number;
   isSpeaking: boolean;
   blink: boolean;
 }) {
+  const storeLevel = useSpeakingLevel(isSpeaking && speakingLevelProp === undefined);
+  const speakingLevel = speakingLevelProp ?? storeLevel;
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const isWorking = stateCode === 'working' || stateCode === 'thinking';
   const isHappy = stateCode === 'happy';
@@ -140,7 +168,7 @@ function SoftPlushCompanion({
       </g>
     </svg>
   );
-}
+});
 
 export const MuseLivingAvatar = memo(function MuseLivingAvatar({
   personaName,
@@ -162,7 +190,7 @@ export const MuseLivingAvatar = memo(function MuseLivingAvatar({
   hasLive2D?: boolean;
   live2dInfo?: AvatarPackInfo['live2d'];
   presenceState: PresenceStateCode;
-  speakingLevel: number;
+  speakingLevel?: number;
   isSpeaking: boolean;
   isListening?: boolean;
   cardMode?: 'avatar' | 'portrait';
@@ -176,8 +204,20 @@ export const MuseLivingAvatar = memo(function MuseLivingAvatar({
   const targetGazeRef = useRef({ x: 0, y: 0 });
   const rafRef = useRef(0);
   const isPaused = useStageVisibilityPaused(avatarRootRef);
+  const reducedMotion = usePrefersReducedMotion();
 
   const isWorking = presenceState === 'working' || presenceState === 'thinking';
+  const hasActiveLive2D = Boolean(hasLive2D && live2dInfo?.modelJsonUrl);
+
+  const activeMediaUrl = useMemo(() => {
+    if (videoUrl && !failedUrls.has(videoUrl)) return videoUrl;
+    if (states) {
+      return resolveStateMediaURL(states, presenceState, failedUrls);
+    }
+    return '';
+  }, [videoUrl, states, presenceState, failedUrls]);
+
+  const usesPlush = !hasActiveLive2D && !activeMediaUrl && !(imageUrl && !imageFailed);
 
   useEffect(() => {
     setFailedUrls(new Set());
@@ -188,7 +228,7 @@ export const MuseLivingAvatar = memo(function MuseLivingAvatar({
   }, [imageUrl]);
 
   useEffect(() => {
-    if (isPaused) {
+    if (isPaused || !usesPlush) {
       setBlink(false);
       return;
     }
@@ -209,14 +249,17 @@ export const MuseLivingAvatar = memo(function MuseLivingAvatar({
       window.clearTimeout(timer);
       window.clearTimeout(resetTimer);
     };
-  }, [isPaused]);
+  }, [isPaused, usesPlush]);
 
-  // 按需启动、收敛即停的纯 HTML GPU 合成层视线视差（0 SVG Layout，后台自动停止）
+  // 按需启动、收敛即停的纯 HTML GPU 合成层视线视差（0 SVG Layout，后台自动停止；Live2D 启用时避免重复全局指针监听）
   useEffect(() => {
-    if (isPaused || typeof window === 'undefined' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (isPaused || reducedMotion || hasActiveLive2D || typeof window === 'undefined') {
       if (rafRef.current) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = 0;
+      }
+      if (hasActiveLive2D && gazeLayerRef.current) {
+        gazeLayerRef.current.style.transform = '';
       }
       return;
     }
@@ -263,15 +306,7 @@ export const MuseLivingAvatar = memo(function MuseLivingAvatar({
         rafRef.current = 0;
       }
     };
-  }, [isPaused]);
-
-  const activeMediaUrl = useMemo(() => {
-    if (videoUrl && !failedUrls.has(videoUrl)) return videoUrl;
-    if (states) {
-      return resolveStateMediaURL(states, presenceState, failedUrls);
-    }
-    return '';
-  }, [videoUrl, states, presenceState, failedUrls]);
+  }, [hasActiveLive2D, isPaused, reducedMotion]);
 
   const handleMediaError = useCallback((badUrl: string) => {
     setFailedUrls((prev) => {
@@ -282,8 +317,6 @@ export const MuseLivingAvatar = memo(function MuseLivingAvatar({
     });
   }, []);
 
-  const haloScale = isSpeaking ? 1 + Math.min(0.16, speakingLevel * 0.2) : isListening ? 1.06 : 1;
-
   return (
     <div
       ref={avatarRootRef}
@@ -291,10 +324,10 @@ export const MuseLivingAvatar = memo(function MuseLivingAvatar({
       data-presence={presenceState}
     >
       {(isSpeaking || isListening || isWorking) ? (
-        <span
-          className="muse-living-halo"
-          aria-hidden="true"
-          style={{ transform: `scale(${haloScale})` }}
+        <LivingAvatarHalo
+          isSpeaking={isSpeaking}
+          isListening={isListening}
+          speakingLevelProp={speakingLevel}
         />
       ) : null}
 

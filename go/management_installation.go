@@ -13,13 +13,33 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-var stableUpdateRequestMu sync.Mutex
+const stableUpdateCacheTTL = 5 * time.Minute
+
+type stableUpdateCacheKey struct {
+	runtime    *AgentRuntime
+	baseURL    string
+	repository string
+}
+
+type stableUpdateCacheEntry struct {
+	value     stableUpdate
+	expiresAt time.Time
+}
+
+var (
+	stableUpdateRequestMu sync.Mutex
+	stableUpdateCacheMu   sync.Mutex
+	stableUpdateCache     = map[stableUpdateCacheKey]stableUpdateCacheEntry{}
+	stableUpdateFlight    mgmtSingleflight[stableUpdate]
+	githubRepoPattern     = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+)
 
 type installationCheck struct {
 	ID         string `json:"id"`
@@ -177,7 +197,7 @@ func (a *AgentRuntime) configuredIntegration(id, fallbackEnv string) bool {
 				if configured, ok := config["credentialConfigured"].(bool); ok && configured {
 					return true
 				}
-				if ref, ok := config["credentialRef"].(string); ok && envConfigured(ref) {
+				if ref, ok := config["credentialRef"].(string); ok && validRuntimeCredentialReference(ref) && envConfigured(ref) {
 					return true
 				}
 			}
@@ -239,7 +259,9 @@ func (a *AgentRuntime) handleManagementUpdateCheck(w http.ResponseWriter, r *htt
 	if r.Method != http.MethodGet {
 		return mgmtMethodNotAllowed()
 	}
-	value, err := a.checkStableUpdate(r.Context())
+	refreshRaw := strings.TrimSpace(r.URL.Query().Get("refresh"))
+	refresh := refreshRaw == "1" || strings.EqualFold(refreshRaw, "true")
+	value, err := a.checkStableUpdateWithOptions(r.Context(), refresh)
 	if err != nil {
 		return &coreAPIError{status: http.StatusBadGateway, code: "update_check_failed", message: err.Error()}
 	}
@@ -408,7 +430,53 @@ func readStableUpdateRequest() (stableUpdateRequest, bool, error) {
 	return request, true, nil
 }
 
+func getCachedStableUpdate(key stableUpdateCacheKey, now time.Time) (stableUpdate, bool) {
+	stableUpdateCacheMu.Lock()
+	defer stableUpdateCacheMu.Unlock()
+	entry, ok := stableUpdateCache[key]
+	if !ok || !now.Before(entry.expiresAt) {
+		if ok {
+			delete(stableUpdateCache, key)
+		}
+		return stableUpdate{}, false
+	}
+	return entry.value, true
+}
+
+func putCachedStableUpdate(key stableUpdateCacheKey, value stableUpdate, now time.Time) {
+	stableUpdateCacheMu.Lock()
+	defer stableUpdateCacheMu.Unlock()
+	if len(stableUpdateCache) >= 64 {
+		for existingKey, entry := range stableUpdateCache {
+			if !now.Before(entry.expiresAt) {
+				delete(stableUpdateCache, existingKey)
+			}
+		}
+		if len(stableUpdateCache) >= 64 {
+			var oldestKey stableUpdateCacheKey
+			var oldestExp time.Time
+			first := true
+			for existingKey, entry := range stableUpdateCache {
+				if first || entry.expiresAt.Before(oldestExp) {
+					oldestKey, oldestExp, first = existingKey, entry.expiresAt, false
+				}
+			}
+			if !first {
+				delete(stableUpdateCache, oldestKey)
+			}
+		}
+	}
+	stableUpdateCache[key] = stableUpdateCacheEntry{
+		value:     value,
+		expiresAt: now.Add(stableUpdateCacheTTL),
+	}
+}
+
 func (a *AgentRuntime) checkStableUpdate(ctx context.Context) (stableUpdate, error) {
+	return a.checkStableUpdateWithOptions(ctx, false)
+}
+
+func (a *AgentRuntime) checkStableUpdateWithOptions(ctx context.Context, refresh bool) (stableUpdate, error) {
 	repository := strings.TrimSpace(a.updateRepository)
 	if repository == "" {
 		repository = strings.TrimSpace(os.Getenv("NISOO_UPDATE_REPOSITORY"))
@@ -426,60 +494,77 @@ func (a *AgentRuntime) checkStableUpdate(ctx context.Context) (stableUpdate, err
 	if baseURL == "" {
 		baseURL = "https://api.github.com"
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/repos/"+repository+"/releases?per_page=20", nil)
-	if err != nil {
-		return stableUpdate{}, err
-	}
-	request.Header.Set("Accept", "application/vnd.github+json")
-	request.Header.Set("User-Agent", "ErDai-Agent-Update/"+erdaiRuntimeVersion)
-	client := a.client
-	if client == nil {
-		client = &http.Client{}
-	}
-	checkCtx, cancel := context.WithTimeout(request.Context(), 8*time.Second)
-	defer cancel()
-	request = request.WithContext(checkCtx)
-	response, err := client.Do(request)
-	if err != nil {
-		return stableUpdate{}, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode == http.StatusNotFound {
-		return stableUpdate{
-			CurrentVersion: erdaiRuntimeVersion,
-			Repository:     repository,
-			CheckedAt:      time.Now().UTC().Format(time.RFC3339Nano),
-			ReleaseNotes:   "尚未在公开更新源找到已发布版本，或当前仓库为私有。可通过 NISOO_UPDATE_REPOSITORY 配置自定义更新源。",
-		}, nil
-	}
-	if response.StatusCode != http.StatusOK {
-		return stableUpdate{}, fmt.Errorf("GitHub Stable 更新检查返回 HTTP %d", response.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, 512*1024))
-	if err != nil {
-		return stableUpdate{}, err
-	}
-	var releases []githubRelease
-	if err := json.Unmarshal(body, &releases); err != nil {
-		return stableUpdate{}, errors.New("GitHub Stable 更新响应格式无效")
-	}
-	value := stableUpdate{
-		CurrentVersion: erdaiRuntimeVersion, Repository: repository,
-		CheckedAt: time.Now().UTC().Format(time.RFC3339Nano),
-	}
-	if release, tag, ok := latestStableRelease(releases); ok {
-		value.LatestVersion = strings.TrimPrefix(tag, "v")
-		value.ReleaseTag = tag
-		value.UpdateAvailable = stableVersionNewer(value.LatestVersion, erdaiRuntimeVersion)
-		value.ReleaseURL = release.HTMLURL
-		value.PublishedAt = release.PublishedAt
-		value.ReleaseNotes = truncateReleaseNotes(release.Body, 600)
-		if asset, ok := stableBundleAsset(release, tag, value.LatestVersion); ok {
-			value.AssetName, value.AssetURL, value.AssetDigest, value.AssetSize = asset.Name, asset.BrowserDownloadURL, asset.Digest, asset.Size
-			value.UpgradeReady = value.UpdateAvailable
+	cacheKey := stableUpdateCacheKey{runtime: a, baseURL: baseURL, repository: repository}
+	if !refresh {
+		if cached, ok := getCachedStableUpdate(cacheKey, time.Now()); ok {
+			return cached, nil
 		}
 	}
-	return value, nil
+	flightKey := fmt.Sprintf("%p\x00%s\x00%s", a, baseURL, repository)
+	return stableUpdateFlight.Do(ctx, flightKey, func(flightCtx context.Context) (stableUpdate, error) {
+		if !refresh {
+			if cached, ok := getCachedStableUpdate(cacheKey, time.Now()); ok {
+				return cached, nil
+			}
+		}
+		request, err := http.NewRequestWithContext(flightCtx, http.MethodGet, baseURL+"/repos/"+repository+"/releases?per_page=20", nil)
+		if err != nil {
+			return stableUpdate{}, err
+		}
+		request.Header.Set("Accept", "application/vnd.github+json")
+		request.Header.Set("User-Agent", "ErDai-Agent-Update/"+erdaiRuntimeVersion)
+		client := a.client
+		if client == nil {
+			client = http.DefaultClient
+		}
+		checkCtx, cancel := context.WithTimeout(request.Context(), 8*time.Second)
+		defer cancel()
+		request = request.WithContext(checkCtx)
+		response, err := client.Do(request)
+		if err != nil {
+			return stableUpdate{}, err
+		}
+		defer response.Body.Close()
+		if response.StatusCode == http.StatusNotFound {
+			value := stableUpdate{
+				CurrentVersion: erdaiRuntimeVersion,
+				Repository:     repository,
+				CheckedAt:      time.Now().UTC().Format(time.RFC3339Nano),
+				ReleaseNotes:   "尚未在公开更新源找到已发布版本，或当前仓库为私有。可通过 NISOO_UPDATE_REPOSITORY 配置自定义更新源。",
+			}
+			putCachedStableUpdate(cacheKey, value, time.Now())
+			return value, nil
+		}
+		if response.StatusCode != http.StatusOK {
+			return stableUpdate{}, fmt.Errorf("GitHub Stable 更新检查返回 HTTP %d", response.StatusCode)
+		}
+		body, err := io.ReadAll(io.LimitReader(response.Body, 512*1024))
+		if err != nil {
+			return stableUpdate{}, err
+		}
+		var releases []githubRelease
+		if err := json.Unmarshal(body, &releases); err != nil {
+			return stableUpdate{}, errors.New("GitHub Stable 更新响应格式无效")
+		}
+		value := stableUpdate{
+			CurrentVersion: erdaiRuntimeVersion, Repository: repository,
+			CheckedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		}
+		if release, tag, ok := latestStableRelease(releases); ok {
+			value.LatestVersion = strings.TrimPrefix(tag, "v")
+			value.ReleaseTag = tag
+			value.UpdateAvailable = stableVersionNewer(value.LatestVersion, erdaiRuntimeVersion)
+			value.ReleaseURL = release.HTMLURL
+			value.PublishedAt = release.PublishedAt
+			value.ReleaseNotes = truncateReleaseNotes(release.Body, 600)
+			if asset, ok := stableBundleAssetForRepo(release, repository, tag, value.LatestVersion); ok {
+				value.AssetName, value.AssetURL, value.AssetDigest, value.AssetSize = asset.Name, asset.BrowserDownloadURL, asset.Digest, asset.Size
+				value.UpgradeReady = value.UpdateAvailable
+			}
+		}
+		putCachedStableUpdate(cacheKey, value, time.Now())
+		return value, nil
+	})
 }
 
 func latestStableRelease(releases []githubRelease) (githubRelease, string, bool) {
@@ -501,6 +586,10 @@ func latestStableRelease(releases []githubRelease) (githubRelease, string, bool)
 }
 
 func stableBundleAsset(release githubRelease, tag, version string) (githubReleaseAsset, bool) {
+	return stableBundleAssetForRepo(release, "", tag, version)
+}
+
+func stableBundleAssetForRepo(release githubRelease, repository, tag, version string) (githubReleaseAsset, bool) {
 	allowed := map[string]struct{}{
 		"nisoo-stable-" + tag + ".tar.gz":           {},
 		"nisoo-stable-" + version + ".tar.gz":       {},
@@ -510,7 +599,7 @@ func stableBundleAsset(release githubRelease, tag, version string) (githubReleas
 		"erdai-agent-" + version + ".tar.gz":        {},
 	}
 	for _, asset := range release.Assets {
-		if _, ok := allowed[strings.TrimSpace(asset.Name)]; !ok || !validGitHubAssetURL(asset.BrowserDownloadURL) || !validAssetDigest(asset.Digest) {
+		if _, ok := allowed[strings.TrimSpace(asset.Name)]; !ok || !validGitHubAssetURLForRepo(asset.BrowserDownloadURL, repository) || !validAssetDigest(asset.Digest) {
 			continue
 		}
 		if asset.Size <= 0 || asset.Size > 4*1024*1024*1024 {
@@ -522,8 +611,26 @@ func stableBundleAsset(release githubRelease, tag, version string) (githubReleas
 }
 
 func validGitHubAssetURL(raw string) bool {
+	return validGitHubAssetURLForRepo(raw, "")
+}
+
+func validGitHubAssetURLForRepo(raw, repository string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
-	return err == nil && parsed.Scheme == "https" && strings.EqualFold(parsed.Host, "github.com") && strings.Contains(parsed.Path, "/releases/download/")
+	if err != nil || parsed == nil || parsed.Scheme != "https" || !strings.EqualFold(parsed.Host, "github.com") || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false
+	}
+	if strings.Contains(parsed.Path, "..") {
+		return false
+	}
+	if repository != "" {
+		if !validGitHubRepository(repository) {
+			return false
+		}
+		prefix := "/" + strings.ToLower(repository) + "/releases/download/"
+		return strings.HasPrefix(strings.ToLower(parsed.Path), prefix) && len(parsed.Path) > len(prefix)
+	}
+	parts := strings.Split(strings.TrimPrefix(parsed.Path, "/"), "/")
+	return len(parts) >= 5 && validGitHubRepository(parts[0]+"/"+parts[1]) && parts[2] == "releases" && parts[3] == "download" && parts[4] != ""
 }
 
 func validAssetDigest(value string) bool {
@@ -536,8 +643,14 @@ func validAssetDigest(value string) bool {
 }
 
 func validGitHubRepository(repository string) bool {
-	parts := strings.Split(repository, "/")
-	return len(parts) == 2 && strings.TrimSpace(parts[0]) != "" && strings.TrimSpace(parts[1]) != "" && !strings.ContainsAny(repository, " \t\r\n")
+	if !githubRepoPattern.MatchString(repository) {
+		return false
+	}
+	owner, repo, _ := strings.Cut(repository, "/")
+	if owner == "." || owner == ".." || repo == "." || repo == ".." {
+		return false
+	}
+	return true
 }
 
 func stableReleaseTag(tag string) bool {
@@ -585,8 +698,12 @@ func parseStableVersion(value string) ([3]int, bool) {
 
 func truncateReleaseNotes(value string, limit int) string {
 	value = strings.TrimSpace(value)
-	if len(value) <= limit {
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(value)
+	if len(runes) <= limit {
 		return value
 	}
-	return strings.TrimSpace(value[:limit]) + "..."
+	return strings.TrimSpace(string(runes[:limit])) + "..."
 }

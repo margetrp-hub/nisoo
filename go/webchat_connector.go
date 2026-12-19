@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"erdai-agent-core/internal/netguard"
 	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -148,8 +150,8 @@ func (c *webchatConnector) handleConversation(w http.ResponseWriter, r *http.Req
 		http.NotFound(w, r)
 		return
 	}
-	conversationID, err := url.PathUnescape(parts[0])
-	if err != nil || len(conversationID) > 200 {
+	conversationID := parts[0]
+	if conversationID == "" || len(conversationID) > 200 {
 		http.Error(w, "invalid conversation", http.StatusBadRequest)
 		return
 	}
@@ -267,12 +269,39 @@ func (c *webchatConnector) handleEvents(w http.ResponseWriter, r *http.Request, 
 	writeQQWebhookJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+func isSafeInboundAttachmentURL(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	parsed, err := url.ParseRequestURI(trimmed)
+	if err != nil || parsed == nil {
+		return false
+	}
+	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	if (scheme != "https" && scheme != "http") || parsed.Host == "" || parsed.User != nil {
+		return false
+	}
+	host := strings.TrimRight(strings.ToLower(strings.TrimSpace(parsed.Hostname())), ".")
+	if host == "" {
+		return false
+	}
+	if netguard.IsReservedHost(host) || host == "metadata.google.internal" || host == "metadata.goog" || host == "metadata" {
+		return false
+	}
+	if addr, parseErr := netip.ParseAddr(host); parseErr == nil {
+		if netguard.IsBlockedAddr(addr, false) {
+			return false
+		}
+	}
+	return true
+}
+
 func webchatAttachmentValid(item transportAttachment) bool {
 	if item.Kind != "image" && item.Kind != "audio" && item.Kind != "video" && item.Kind != "file" {
 		return false
 	}
-	parsed, err := url.ParseRequestURI(item.SourceURL)
-	return err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != "" && parsed.User == nil
+	return isSafeInboundAttachmentURL(item.SourceURL)
 }
 
 func isLoopbackBindHost(host string) bool {

@@ -20,11 +20,44 @@ func dialogueCurrentIndex(events []RecalledGroupEvent, currentEventID string) in
 	return len(events)
 }
 
+type dialogueTargetMemo struct {
+	events    []RecalledGroupEvent
+	targets   []string
+	ambiguous []bool
+	computed  []bool
+}
+
+func newDialogueTargetMemo(events []RecalledGroupEvent) *dialogueTargetMemo {
+	n := len(events)
+	return &dialogueTargetMemo{
+		events:    events,
+		targets:   make([]string, n),
+		ambiguous: make([]bool, n),
+		computed:  make([]bool, n),
+	}
+}
+
+func (m *dialogueTargetMemo) target(assistantIndex int) (string, bool) {
+	if m == nil || assistantIndex < 0 || assistantIndex >= len(m.events) {
+		return "", true
+	}
+	if !m.computed[assistantIndex] {
+		t, amb := dialogueAssistantTarget(m.events, assistantIndex)
+		m.targets[assistantIndex] = t
+		m.ambiguous[assistantIndex] = amb
+		m.computed[assistantIndex] = true
+	}
+	return m.targets[assistantIndex], m.ambiguous[assistantIndex]
+}
+
 // Rebuild the latest question's ownership and answer state from the existing
 // bounded event window. A shared thread is not evidence of a shared recipient.
 func resolveDialogueThread(events []RecalledGroupEvent, currentEventID string) dialogueThreadState {
+	return resolveDialogueThreadAt(events, dialogueCurrentIndex(events, currentEventID), currentEventID, nil)
+}
+
+func resolveDialogueThreadAt(events []RecalledGroupEvent, currentIndex int, currentEventID string, memo *dialogueTargetMemo) dialogueThreadState {
 	var state dialogueThreadState
-	currentIndex := dialogueCurrentIndex(events, currentEventID)
 	current := RecalledGroupEvent{ID: currentEventID}
 	if currentIndex < len(events) {
 		current = events[currentIndex]
@@ -41,7 +74,13 @@ func resolveDialogueThread(events []RecalledGroupEvent, currentEventID string) d
 		if !explicit && current.ReplyToSenderRef != "" && current.ReplyToSenderRef != candidate.SenderRef {
 			continue
 		}
-		target, ambiguous := dialogueAssistantTarget(events, index)
+		var target string
+		var ambiguous bool
+		if memo != nil {
+			target, ambiguous = memo.target(index)
+		} else {
+			target, ambiguous = dialogueAssistantTarget(events, index)
+		}
 		if ambiguous || (target != "" && target != current.SenderRef) {
 			continue
 		}
@@ -64,7 +103,7 @@ func resolveDialogueThread(events []RecalledGroupEvent, currentEventID string) d
 			continue
 		}
 		state.QuestionTarget = target
-		if answer := dialogueQuestionAnswer(events, index, currentIndex, target, current); answer.ID != "" {
+		if answer := dialogueQuestionAnswerMemo(events, index, currentIndex, target, current, memo); answer.ID != "" {
 			state.AnsweredQuestion, state.PreviousAnswer = candidate, answer
 		} else {
 			state.PendingQuestion = candidate
@@ -111,15 +150,45 @@ func dialogueAssistantTarget(events []RecalledGroupEvent, assistantIndex int) (s
 }
 
 func dialogueQuestionAnswer(events []RecalledGroupEvent, questionIndex, currentIndex int, target string, current RecalledGroupEvent) RecalledGroupEvent {
+	return dialogueQuestionAnswerMemo(events, questionIndex, currentIndex, target, current, nil)
+}
+
+func dialogueQuestionAnswerMemo(events []RecalledGroupEvent, questionIndex, currentIndex int, target string, current RecalledGroupEvent, memo *dialogueTargetMemo) RecalledGroupEvent {
 	question := events[questionIndex]
 	var recorded RecalledGroupEvent
 	latestAssistantIndex := questionIndex
+	hasAnyNewerQuestion := false
+	hasNewerWildcardQuestion := false
+	var newerQuestionThreads map[string]struct{}
 	for index := questionIndex + 1; index < currentIndex; index++ {
 		answer := events[index]
-		if answer.Role == "assistant" && dialogueSamePersona(question, answer) && dialogueSameThread(question, answer) {
-			owner, ambiguous := dialogueAssistantTarget(events, index)
-			if !ambiguous && owner == target {
-				latestAssistantIndex = index
+		if answer.Role == "assistant" && dialogueSamePersona(question, answer) {
+			sameThread := dialogueSameThread(question, answer)
+			isQuestion := dialogueHasQuestion(answer.UntrustedText)
+			if sameThread || isQuestion {
+				var owner string
+				var ambiguous bool
+				if memo != nil {
+					owner, ambiguous = memo.target(index)
+				} else {
+					owner, ambiguous = dialogueAssistantTarget(events, index)
+				}
+				if !ambiguous && owner == target {
+					if sameThread {
+						latestAssistantIndex = index
+					}
+					if isQuestion {
+						hasAnyNewerQuestion = true
+						if answer.ThreadKey == "" {
+							hasNewerWildcardQuestion = true
+						} else {
+							if newerQuestionThreads == nil {
+								newerQuestionThreads = map[string]struct{}{}
+							}
+							newerQuestionThreads[answer.ThreadKey] = struct{}{}
+						}
+					}
+				}
 			}
 		}
 		if answer.Role != "user" || !dialogueSamePersona(question, answer) || (target != "" && answer.SenderRef != target) {
@@ -141,18 +210,13 @@ func dialogueQuestionAnswer(events []RecalledGroupEvent, questionIndex, currentI
 			}
 			// An unquoted answer belongs to the most recent question for that
 			// member, not an older question later reached by an explicit reply.
-			newerQuestion := false
-			for later := questionIndex + 1; later < index; later++ {
-				if events[later].Role != "assistant" || !dialogueSamePersona(question, events[later]) || !dialogueHasQuestion(events[later].UntrustedText) {
+			if hasNewerWildcardQuestion || (answer.ThreadKey == "" && hasAnyNewerQuestion) {
+				continue
+			}
+			if answer.ThreadKey != "" && newerQuestionThreads != nil {
+				if _, exists := newerQuestionThreads[answer.ThreadKey]; exists {
 					continue
 				}
-				owner, ambiguous := dialogueAssistantTarget(events, later)
-				if !ambiguous && owner == target && dialogueSameThread(events[later], answer) {
-					newerQuestion = true
-				}
-			}
-			if newerQuestion {
-				continue
 			}
 		}
 		if !dialogueLooksLikeAnswer(answer.UntrustedText) {
@@ -169,6 +233,8 @@ func dialogueQuestionAnswer(events []RecalledGroupEvent, questionIndex, currentI
 	return recorded
 }
 
+var dialogueNonQuestionMarkers = []string{"继续说", "继续猜", "下一个问题", "怎么了"}
+
 func dialogueLooksLikeAnswer(message string) bool {
 	message = strings.TrimSpace(message)
 	return message != "" && !looksLikeNewRequest(message) && !looksLikeDirectPing(message) &&
@@ -176,7 +242,7 @@ func dialogueLooksLikeAnswer(message string) bool {
 }
 
 func dialogueHasQuestion(message string) bool {
-	return strings.ContainsAny(message, "?？") && !containsAnyText(message, []string{"继续说", "继续猜", "下一个问题", "怎么了"})
+	return strings.ContainsAny(message, "?？") && !containsAnyText(message, dialogueNonQuestionMarkers)
 }
 
 func dialogueSamePersona(left, right RecalledGroupEvent) bool {

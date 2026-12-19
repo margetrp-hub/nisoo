@@ -73,8 +73,8 @@ func (c LocalProvider) AskDSHStream(ctx context.Context, workDir, home, thread s
 			cwd = wd
 		}
 	}
-	version, err := x.isolatedCommand(ctx, home, "--version").Output()
-	if err != nil || strings.TrimSpace(string(version)) != adapters[1].version {
+	version, err := cachedVersionOutput(ctx, x, home)
+	if err != nil || strings.TrimSpace(version) != adapters[1].version {
 		return
 	}
 	relay, err := c.startRelay(ctx, "/messages", func(raw []byte) ([]byte, bool) { return dshPayload(raw, transcript) })
@@ -180,7 +180,10 @@ func (c LocalProvider) AskDSHStream(ctx context.Context, workDir, home, thread s
 				}
 				return *frame.ID == id && json.Unmarshal(frame.Result, dst) == nil
 			}
-			if frame.Method != "session/update" || frame.Params.SessionID != receipt.Thread || id != 3 {
+			if id != 3 {
+				continue
+			}
+			if frame.Method != "session/update" || frame.Params.SessionID != receipt.Thread {
 				return false
 			}
 			update := frame.Params.Update
@@ -256,7 +259,7 @@ func (c LocalProvider) AskDSHStream(ctx context.Context, workDir, home, thread s
 	receipt.State = "completed"
 	receipt.Reply = reply.String()
 	call(4, "session/close", map[string]string{"sessionId": thread}, &struct{}{})
-	in.Close()
-	_ = cmd.Wait()
+	_ = in.Close()
+	_ = waitOrKillChild(cmd, 2*time.Second)
 	return
 }

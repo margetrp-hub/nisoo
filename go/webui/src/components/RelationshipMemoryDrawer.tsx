@@ -142,7 +142,7 @@ export function RelationshipMemoryDrawer({
   const [content, setContent] = useState('');
   const [pinned, setPinned] = useState(true);
 
-  const loadMemories = async () => {
+  const loadMemories = async (signal?: AbortSignal) => {
     setLoading(true);
     setError('');
     try {
@@ -150,77 +150,86 @@ export function RelationshipMemoryDrawer({
       if (personaId) qs.set('personaId', personaId);
       if (filterCat !== 'all') qs.set('category', filterCat);
       if (includeHistory) qs.set('includeHistory', '1');
-      const res = await apiRequest<{ items?: RelationshipMemoryItem[] }>(`/api/v1/relationship/memories?${qs.toString()}`);
+      const res = await apiRequest<{ items?: RelationshipMemoryItem[] }>(`/api/v1/relationship/memories?${qs.toString()}`, { signal });
+      if (signal?.aborted) return;
       const next = Array.isArray(res.items) ? res.items : [];
       setItems(next);
       if (filterCat === 'all' && !includeHistory) {
         onCountChange?.(next.length);
       }
     } catch (err) {
+      if (signal?.aborted) return;
       setError(err instanceof Error ? err.message : '读取长期记忆档案失败');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
-  const loadGraph = async () => {
+  const loadGraph = async (signal?: AbortSignal) => {
     setLoading(true);
     setError('');
     try {
       const qs = new URLSearchParams();
       if (personaId) qs.set('personaId', personaId);
-      const data = await apiRequest<MemoryGraphPayload>(`/api/v1/relationship/memories/graph?${qs.toString()}`);
-      setGraphData(data);
+      const data = await apiRequest<MemoryGraphPayload>(`/api/v1/relationship/memories/graph?${qs.toString()}`, { signal });
+      if (!signal?.aborted) setGraphData(data);
     } catch (err) {
+      if (signal?.aborted) return;
       setError(err instanceof Error ? err.message : '加载关系记忆星图失败');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
-  const loadCoreBlocks = async () => {
+  const loadCoreBlocks = async (signal?: AbortSignal) => {
     setLoading(true);
     setError('');
     try {
       const qs = new URLSearchParams();
       if (personaId) qs.set('personaId', personaId);
-      const data = await apiRequest<{ items?: CoreMemoryBlockItem[] }>(`/api/v1/relationship/core-blocks?${qs.toString()}`);
+      const data = await apiRequest<{ items?: CoreMemoryBlockItem[] }>(`/api/v1/relationship/core-blocks?${qs.toString()}`, { signal });
+      if (signal?.aborted) return;
       const next = Array.isArray(data.items) ? data.items : [];
       setCoreBlocks(next);
       setCoreDrafts(Object.fromEntries(next.map((b) => [b.blockKey, b.content || ''])));
     } catch (err) {
+      if (signal?.aborted) return;
       setError(err instanceof Error ? err.message : '读取核心陪伴侧写失败');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
-  const loadReflections = async () => {
+  const loadReflections = async (signal?: AbortSignal) => {
     setLoading(true);
     setError('');
     try {
       const qs = new URLSearchParams();
       if (personaId) qs.set('personaId', personaId);
-      const data = await apiRequest<{ items?: ReflectionLogItem[] }>(`/api/v1/relationship/reflections?${qs.toString()}`);
-      setReflections(Array.isArray(data.items) ? data.items : []);
+      const data = await apiRequest<{ items?: ReflectionLogItem[] }>(`/api/v1/relationship/reflections?${qs.toString()}`, { signal });
+      if (!signal?.aborted) setReflections(Array.isArray(data.items) ? data.items : []);
     } catch (err) {
+      if (signal?.aborted) return;
       setError(err instanceof Error ? err.message : '加载睡眠反思记录失败');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
     if (!open) return;
+    const controller = new AbortController();
     setCareFeedback('');
-    void apiRequest<{ enabled?: boolean; quietStart?: string; quietEnd?: string }>('/api/v1/companion/theater/policy')
+    void apiRequest<{ enabled?: boolean; quietStart?: string; quietEnd?: string }>('/api/v1/companion/theater/policy', { signal: controller.signal })
       .then((pol) => {
+        if (controller.signal.aborted) return;
         setProactiveEnabled(Boolean(pol.enabled));
         if (pol.quietStart && pol.quietEnd) {
           setProactiveQuiet(`${pol.quietStart}–${pol.quietEnd}`);
         }
       })
       .catch(() => {});
+    return () => controller.abort();
   }, [open]);
 
   const toggleProactiveCare = async () => {
@@ -267,15 +276,17 @@ export function RelationshipMemoryDrawer({
 
   useEffect(() => {
     if (!open) return;
+    const controller = new AbortController();
     if (viewMode === 'graph') {
-      void loadGraph();
+      void loadGraph(controller.signal);
     } else if (viewMode === 'core') {
-      void loadCoreBlocks();
+      void loadCoreBlocks(controller.signal);
     } else if (viewMode === 'reflection') {
-      void loadReflections();
+      void loadReflections(controller.signal);
     } else {
-      void loadMemories();
+      void loadMemories(controller.signal);
     }
+    return () => controller.abort();
   }, [open, personaId, filterCat, includeHistory, viewMode]);
 
   const handleAdd = async (e: React.FormEvent) => {

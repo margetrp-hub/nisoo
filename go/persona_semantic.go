@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+const maxPersonaVectorCacheEntries = 4096
+
 func (a *AgentRuntime) personaVectorCacheKey(endpoint semanticEndpoint, kind, id, contentHash string) string {
 	return endpoint.ID + "\x00" + endpoint.Model + "\x00" + kind + "\x00" + id + "\x00" + contentHash
 }
@@ -34,6 +36,17 @@ func (a *AgentRuntime) setCachedPersonaVector(key string, vec []float64) {
 	if a.personaVectors == nil {
 		a.personaVectors = make(map[string][]float64)
 	}
+	if _, exists := a.personaVectors[key]; !exists && len(a.personaVectors) >= maxPersonaVectorCacheEntries {
+		// Evict a bounded batch to prevent unbounded heap growth without leaking pointers.
+		evict := maxPersonaVectorCacheEntries / 8
+		for k := range a.personaVectors {
+			delete(a.personaVectors, k)
+			evict--
+			if evict <= 0 {
+				break
+			}
+		}
+	}
 	a.personaVectors[key] = vec
 }
 
@@ -43,7 +56,7 @@ func (a *AgentRuntime) loadPersistedPersonaVector(ctx context.Context, endpoint 
 	}
 	var encoded, hash, model string
 	var dimensions int
-	err := a.configStore.db.QueryRowContext(ctx, `SELECT vector_json, content_hash, model, dimensions
+	err := a.configStore.readOrPrimaryDB().QueryRowContext(ctx, `SELECT vector_json, content_hash, model, dimensions
 		FROM persona_semantic_embeddings WHERE item_kind = ? AND item_id = ? AND endpoint_id = ?`,
 		kind, id, endpoint.ID).Scan(&encoded, &hash, &model, &dimensions)
 	if err != nil || hash != contentHash || model != endpoint.Model || dimensions <= 0 {
@@ -55,6 +68,77 @@ func (a *AgentRuntime) loadPersistedPersonaVector(ctx context.Context, endpoint 
 	}
 	a.setCachedPersonaVector(a.personaVectorCacheKey(endpoint, kind, id, contentHash), vec)
 	return vec, true
+}
+
+type personaVectorPersistEntry struct {
+	kind        string
+	id          string
+	contentHash string
+	vec         []float64
+}
+
+func (a *AgentRuntime) loadPersistedPersonaVectorsBatch(
+	ctx context.Context,
+	endpoint semanticEndpoint,
+	kind string,
+	idToHash map[string]string,
+	expectedDim int,
+) map[string][]float64 {
+	out := make(map[string][]float64, len(idToHash))
+	if a == nil || a.configStore == nil || a.configStore.db == nil || len(idToHash) == 0 {
+		return out
+	}
+	ids := make([]string, 0, len(idToHash))
+	for id := range idToHash {
+		ids = append(ids, id)
+	}
+	db := a.configStore.readOrPrimaryDB()
+	const chunkSize = 200
+	for start := 0; start < len(ids); start += chunkSize {
+		end := start + chunkSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunk := ids[start:end]
+		placeholders := strings.Repeat("?,", len(chunk))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, 0, len(chunk)+2)
+		args = append(args, endpoint.ID, kind)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		rows, err := db.QueryContext(ctx,
+			`SELECT item_id, vector_json, content_hash, model, dimensions
+			 FROM persona_semantic_embeddings
+			 WHERE endpoint_id = ? AND item_kind = ? AND item_id IN (`+placeholders+`)`,
+			args...,
+		)
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			var id, encoded, hash, model string
+			var dimensions int
+			if rows.Scan(&id, &encoded, &hash, &model, &dimensions) != nil {
+				continue
+			}
+			wantHash := idToHash[id]
+			if hash != wantHash || model != endpoint.Model || dimensions <= 0 {
+				continue
+			}
+			if expectedDim > 0 && dimensions != expectedDim {
+				continue
+			}
+			var vec []float64
+			if json.Unmarshal([]byte(encoded), &vec) != nil || len(vec) != dimensions {
+				continue
+			}
+			out[id] = vec
+			a.setCachedPersonaVector(a.personaVectorCacheKey(endpoint, kind, id, wantHash), vec)
+		}
+		_ = rows.Close()
+	}
+	return out
 }
 
 func (a *AgentRuntime) savePersistedPersonaVector(ctx context.Context, endpoint semanticEndpoint, kind, id, contentHash string, vec []float64) {
@@ -72,6 +156,46 @@ func (a *AgentRuntime) savePersistedPersonaVector(ctx context.Context, endpoint 
 		content_hash=excluded.content_hash, dimensions=excluded.dimensions,
 		vector_json=excluded.vector_json, updated_at=excluded.updated_at`,
 		kind, id, endpoint.ID, endpoint.Model, contentHash, len(vec), string(encoded), mgmtNow())
+}
+
+func (a *AgentRuntime) savePersistedPersonaVectorsBatch(ctx context.Context, endpoint semanticEndpoint, entries []personaVectorPersistEntry) {
+	if a == nil || a.configStore == nil || a.configStore.db == nil || len(entries) == 0 {
+		return
+	}
+	if len(entries) == 1 {
+		e := entries[0]
+		a.savePersistedPersonaVector(ctx, endpoint, e.kind, e.id, e.contentHash, e.vec)
+		return
+	}
+	tx, err := a.configStore.db.BeginTx(ctx, nil)
+	if err != nil {
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO persona_semantic_embeddings
+		(item_kind, item_id, endpoint_id, model, content_hash, dimensions, vector_json, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(item_kind, item_id, endpoint_id) DO UPDATE SET model=excluded.model,
+		content_hash=excluded.content_hash, dimensions=excluded.dimensions,
+		vector_json=excluded.vector_json, updated_at=excluded.updated_at`)
+	if err != nil {
+		return
+	}
+	defer stmt.Close()
+	now := mgmtNow()
+	for _, e := range entries {
+		if len(e.vec) == 0 {
+			continue
+		}
+		encoded, mErr := json.Marshal(e.vec)
+		if mErr != nil {
+			continue
+		}
+		if _, execErr := stmt.ExecContext(ctx, e.kind, e.id, endpoint.ID, endpoint.Model, e.contentHash, len(e.vec), string(encoded), now); execErr != nil {
+			return
+		}
+	}
+	_ = tx.Commit()
 }
 
 func (a *AgentRuntime) embedQueryWithEndpoint(ctx context.Context, policy retrievalPolicy, query string) (semanticEndpoint, []float64, bool) {
@@ -278,48 +402,74 @@ func (a *AgentRuntime) enrichPreparedSkillsWithSemantics(
 	if len(candidates) == 0 {
 		return queryVector
 	}
+	embCtx, embCancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer embCancel()
 	if len(queryVector) == 0 {
-		vectors, embErr := a.remoteEmbeddings(ctx, endpoint, []string{message})
+		vectors, embErr := a.remoteEmbeddings(embCtx, endpoint, []string{message})
 		if embErr != nil || len(vectors) == 0 || len(vectors[0]) == 0 {
 			return queryVector
 		}
 		queryVector = vectors[0]
 	}
 
-	var missingTexts []string
-	var missingIndices []int
 	vectors := make([][]float64, len(candidates))
+	dbLookupHashes := make(map[string]string)
+	dbLookupIdx := make(map[string][]int)
 	for idx, cand := range candidates {
 		if vec, cached := a.getCachedPersonaVector(cand.cacheKey); cached && len(vec) == len(queryVector) {
 			vectors[idx] = vec
 			continue
 		}
-		if vec, persisted := a.loadPersistedPersonaVector(ctx, endpoint, "skill", cand.entry.ID, cand.hash); persisted && len(vec) == len(queryVector) {
-			vectors[idx] = vec
-			continue
+		dbLookupHashes[cand.entry.ID] = cand.hash
+		dbLookupIdx[cand.entry.ID] = append(dbLookupIdx[cand.entry.ID], idx)
+	}
+	if len(dbLookupHashes) > 0 {
+		persisted := a.loadPersistedPersonaVectorsBatch(embCtx, endpoint, "skill", dbLookupHashes, len(queryVector))
+		for id, vec := range persisted {
+			for _, idx := range dbLookupIdx[id] {
+				vectors[idx] = vec
+			}
 		}
-		missingTexts = append(missingTexts, cand.text)
-		missingIndices = append(missingIndices, idx)
+	}
+	var missingTexts []string
+	var missingIndices []int
+	for idx, cand := range candidates {
+		if len(vectors[idx]) == 0 {
+			missingTexts = append(missingTexts, cand.text)
+			missingIndices = append(missingIndices, idx)
+		}
 	}
 	const embedBatchSize = 64
+	var toPersist []personaVectorPersistEntry
 	for offset := 0; offset < len(missingTexts); offset += embedBatchSize {
 		end := offset + embedBatchSize
 		if end > len(missingTexts) {
 			end = len(missingTexts)
 		}
-		computed, embErr := a.remoteEmbeddings(ctx, endpoint, missingTexts[offset:end])
+		computed, embErr := a.remoteEmbeddings(embCtx, endpoint, missingTexts[offset:end])
 		if embErr != nil {
 			break
 		}
 		for i, vec := range computed {
+			if offset+i >= len(missingIndices) {
+				break
+			}
 			if len(vec) != len(queryVector) {
 				continue
 			}
 			targetIdx := missingIndices[offset+i]
 			vectors[targetIdx] = vec
 			a.setCachedPersonaVector(candidates[targetIdx].cacheKey, vec)
-			a.savePersistedPersonaVector(ctx, endpoint, "skill", candidates[targetIdx].entry.ID, candidates[targetIdx].hash, vec)
+			toPersist = append(toPersist, personaVectorPersistEntry{
+				kind:        "skill",
+				id:          candidates[targetIdx].entry.ID,
+				contentHash: candidates[targetIdx].hash,
+				vec:         vec,
+			})
 		}
+	}
+	if len(toPersist) > 0 {
+		a.savePersistedPersonaVectorsBatch(ctx, endpoint, toPersist)
 	}
 
 	minSim := 0.58
@@ -492,33 +642,65 @@ func (a *AgentRuntime) scoreCatalogItemsWithEmbeddings(
 		return nil, false
 	}
 
-	var missingTexts []string
-	var missingIndices []int
 	vectors := make([][]float64, len(items))
+	dbLookupHashes := make(map[string]string)
+	dbLookupIdx := make(map[string][]int)
 	for idx, item := range items {
 		if vec, cached := a.getCachedPersonaVector(item.cacheKey); cached && len(vec) == len(queryVec) {
 			vectors[idx] = vec
 			continue
 		}
-		if vec, persisted := a.loadPersistedPersonaVector(embCtx, endpoint, itemKind, item.id, item.hash); persisted && len(vec) == len(queryVec) {
-			vectors[idx] = vec
-			continue
+		dbLookupHashes[item.id] = item.hash
+		dbLookupIdx[item.id] = append(dbLookupIdx[item.id], idx)
+	}
+	if len(dbLookupHashes) > 0 {
+		persisted := a.loadPersistedPersonaVectorsBatch(embCtx, endpoint, itemKind, dbLookupHashes, len(queryVec))
+		for id, vec := range persisted {
+			for _, idx := range dbLookupIdx[id] {
+				vectors[idx] = vec
+			}
 		}
-		missingTexts = append(missingTexts, item.text)
-		missingIndices = append(missingIndices, idx)
+	}
+	var missingTexts []string
+	var missingIndices []int
+	for idx, item := range items {
+		if len(vectors[idx]) == 0 {
+			missingTexts = append(missingTexts, item.text)
+			missingIndices = append(missingIndices, idx)
+		}
 	}
 	if len(missingTexts) > 0 {
-		computed, embErr := a.remoteEmbeddings(embCtx, endpoint, missingTexts)
-		if embErr == nil {
+		const embedBatchSize = 64
+		var toPersist []personaVectorPersistEntry
+		for offset := 0; offset < len(missingTexts); offset += embedBatchSize {
+			end := offset + embedBatchSize
+			if end > len(missingTexts) {
+				end = len(missingTexts)
+			}
+			computed, embErr := a.remoteEmbeddings(embCtx, endpoint, missingTexts[offset:end])
+			if embErr != nil {
+				break
+			}
 			for i, vec := range computed {
+				if offset+i >= len(missingIndices) {
+					break
+				}
 				if len(vec) != len(queryVec) {
 					continue
 				}
-				targetIdx := missingIndices[i]
+				targetIdx := missingIndices[offset+i]
 				vectors[targetIdx] = vec
 				a.setCachedPersonaVector(items[targetIdx].cacheKey, vec)
-				a.savePersistedPersonaVector(embCtx, endpoint, itemKind, items[targetIdx].id, items[targetIdx].hash, vec)
+				toPersist = append(toPersist, personaVectorPersistEntry{
+					kind:        itemKind,
+					id:          items[targetIdx].id,
+					contentHash: items[targetIdx].hash,
+					vec:         vec,
+				})
 			}
+		}
+		if len(toPersist) > 0 {
+			a.savePersistedPersonaVectorsBatch(embCtx, endpoint, toPersist)
 		}
 	}
 	scores := make(map[string]float64, len(items))
@@ -577,7 +759,8 @@ func (a *AgentRuntime) enrichPreparedPersonaWithSemantics(
 
 	samplePage, sampleErr := a.configStore.listPersonaSamples(namespace, personaID, 200, 0)
 	wbPage, wbErr := a.configStore.listWorldbook(namespace, personaID, 200, 0)
-	if sampleErr != nil && wbErr != nil {
+	sharedWBEntries, hasSharedWB, sharedWBErr := a.configStore.listLinkedSharedWorldbookEntries(namespace, personaID)
+	if sampleErr != nil && wbErr != nil && (sharedWBErr != nil || !hasSharedWB) {
 		return nil
 	}
 
@@ -600,7 +783,9 @@ func (a *AgentRuntime) enrichPreparedPersonaWithSemantics(
 		worldbook *nativeWorldbookEntry
 	}
 
-	endpoint, queryVector, ok := a.embedQueryWithEndpoint(ctx, policy, message)
+	embCtx, embCancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer embCancel()
+	endpoint, queryVector, ok := a.embedQueryWithEndpoint(embCtx, policy, message)
 	if !ok {
 		return nil
 	}
@@ -630,6 +815,7 @@ func (a *AgentRuntime) enrichPreparedPersonaWithSemantics(
 			})
 		}
 	}
+	seenCandidateWBIDs := make(map[string]struct{})
 	if wbErr == nil {
 		for index := range wbPage.Items {
 			entry := wbPage.Items[index]
@@ -643,6 +829,7 @@ func (a *AgentRuntime) enrichPreparedPersonaWithSemantics(
 			if text == "" {
 				continue
 			}
+			seenCandidateWBIDs[entry.ID] = struct{}{}
 			hash := knowledgeChunkHash(text)
 			candidates = append(candidates, semanticCandidate{
 				kind:      "worldbook",
@@ -654,46 +841,113 @@ func (a *AgentRuntime) enrichPreparedPersonaWithSemantics(
 			})
 		}
 	}
+	if sharedWBErr == nil && hasSharedWB {
+		for index := range sharedWBEntries {
+			entry := sharedWBEntries[index]
+			if !entry.Enabled || entry.Constant {
+				continue
+			}
+			if _, exists := existingWBIDs[entry.ID]; exists {
+				continue
+			}
+			if _, dup := seenCandidateWBIDs[entry.ID]; dup {
+				continue
+			}
+			text := worldbookSemanticText(entry)
+			if text == "" {
+				continue
+			}
+			seenCandidateWBIDs[entry.ID] = struct{}{}
+			hash := knowledgeChunkHash(text)
+			candidates = append(candidates, semanticCandidate{
+				kind:      "worldbook",
+				id:        entry.ID,
+				cacheKey:  a.personaVectorCacheKey(endpoint, "worldbook", entry.ID, hash),
+				text:      text,
+				hash:      hash,
+				worldbook: &sharedWBEntries[index],
+			})
+		}
+	}
 	if len(candidates) == 0 {
 		return queryVector
 	}
 
-	var missingTexts []string
-	var missingIndices []int
 	vectors := make([][]float64, len(candidates))
+	sampleHashes := make(map[string]string)
+	sampleIdxs := make(map[string][]int)
+	wbHashes := make(map[string]string)
+	wbIdxs := make(map[string][]int)
 	for index, candidate := range candidates {
 		if vec, cached := a.getCachedPersonaVector(candidate.cacheKey); cached && len(vec) == len(queryVector) {
 			vectors[index] = vec
 			continue
 		}
-		if vec, persisted := a.loadPersistedPersonaVector(ctx, endpoint, candidate.kind, candidate.id, candidate.hash); persisted && len(vec) == len(queryVector) {
-			vectors[index] = vec
-			continue
+		if candidate.kind == "sample" {
+			sampleHashes[candidate.id] = candidate.hash
+			sampleIdxs[candidate.id] = append(sampleIdxs[candidate.id], index)
+		} else {
+			wbHashes[candidate.id] = candidate.hash
+			wbIdxs[candidate.id] = append(wbIdxs[candidate.id], index)
 		}
-		missingTexts = append(missingTexts, candidate.text)
-		missingIndices = append(missingIndices, index)
+	}
+	if len(sampleHashes) > 0 {
+		persisted := a.loadPersistedPersonaVectorsBatch(embCtx, endpoint, "sample", sampleHashes, len(queryVector))
+		for id, vec := range persisted {
+			for _, idx := range sampleIdxs[id] {
+				vectors[idx] = vec
+			}
+		}
+	}
+	if len(wbHashes) > 0 {
+		persisted := a.loadPersistedPersonaVectorsBatch(embCtx, endpoint, "worldbook", wbHashes, len(queryVector))
+		for id, vec := range persisted {
+			for _, idx := range wbIdxs[id] {
+				vectors[idx] = vec
+			}
+		}
+	}
+	var missingTexts []string
+	var missingIndices []int
+	for index, candidate := range candidates {
+		if len(vectors[index]) == 0 {
+			missingTexts = append(missingTexts, candidate.text)
+			missingIndices = append(missingIndices, index)
+		}
 	}
 
 	const embedBatchSize = 64
+	var toPersist []personaVectorPersistEntry
 	for offset := 0; offset < len(missingTexts); offset += embedBatchSize {
 		end := offset + embedBatchSize
 		if end > len(missingTexts) {
 			end = len(missingTexts)
 		}
-		computed, err := a.remoteEmbeddings(ctx, endpoint, missingTexts[offset:end])
+		computed, err := a.remoteEmbeddings(embCtx, endpoint, missingTexts[offset:end])
 		if err != nil {
 			// 远程批量补算失败时降级：已命中的缓存仍可参与打分，未命中者跳过，不影响聊天主流程
 			break
 		}
 		for i, vec := range computed {
+			if offset+i >= len(missingIndices) {
+				break
+			}
 			if len(vec) != len(queryVector) {
 				continue
 			}
 			targetIdx := missingIndices[offset+i]
 			vectors[targetIdx] = vec
 			a.setCachedPersonaVector(candidates[targetIdx].cacheKey, vec)
-			a.savePersistedPersonaVector(ctx, endpoint, candidates[targetIdx].kind, candidates[targetIdx].id, candidates[targetIdx].hash, vec)
+			toPersist = append(toPersist, personaVectorPersistEntry{
+				kind:        candidates[targetIdx].kind,
+				id:          candidates[targetIdx].id,
+				contentHash: candidates[targetIdx].hash,
+				vec:         vec,
+			})
 		}
+	}
+	if len(toPersist) > 0 {
+		a.savePersistedPersonaVectorsBatch(ctx, endpoint, toPersist)
 	}
 
 	type scoredCandidate struct {
@@ -812,7 +1066,9 @@ func (a *AgentRuntime) WarmupSemanticVectorsAsync(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	a.workers.Add(1)
 	go func() {
+		defer a.workers.Done()
 		defer func() { _ = recover() }()
 		select {
 		case <-time.After(2 * time.Second):
@@ -826,40 +1082,148 @@ func (a *AgentRuntime) WarmupSemanticVectorsAsync(ctx context.Context) {
 		if !policy.Enabled || policy.VectorAlgorithm != "remote_embedding" || strings.TrimSpace(policy.EmbeddingEndpoint) == "" {
 			return
 		}
+		endpoint, epErr := a.semanticEndpoint(policy.EmbeddingEndpoint, "embedding")
+		if epErr != nil {
+			return
+		}
 
 		if policy.PersonaSemanticEnabled {
-			personaIDs := make([]string, 0, 8)
-			seenPersonas := map[string]bool{}
-			addPersona := func(id string) {
+			type personaKey struct{ namespace, id string }
+			personas := make([]personaKey, 0, 8)
+			seenPersonas := map[personaKey]bool{}
+			addPersona := func(ns, id string) {
+				ns = strings.TrimSpace(ns)
+				if ns == "" {
+					ns = "default"
+				}
 				id = strings.TrimSpace(id)
-				if id != "" && !seenPersonas[id] {
-					seenPersonas[id] = true
-					personaIDs = append(personaIDs, id)
+				k := personaKey{namespace: ns, id: id}
+				if id != "" && !seenPersonas[k] {
+					seenPersonas[k] = true
+					personas = append(personas, k)
 				}
 			}
 			if config, err := a.configStore.runtimeConfig(); err == nil && config.ActivePersonaID != nil {
-				addPersona(*config.ActivePersonaID)
+				addPersona("default", *config.ActivePersonaID)
 			}
-			if rows, err := a.configStore.db.QueryContext(warmCtx, `SELECT id FROM personas ORDER BY id`); err == nil {
+			if rows, err := a.configStore.readOrPrimaryDB().QueryContext(warmCtx, `SELECT namespace, id FROM personas ORDER BY namespace, id`); err == nil {
 				for rows.Next() {
-					var pid string
-					if rows.Scan(&pid) == nil {
-						addPersona(pid)
+					var ns, pid string
+					if rows.Scan(&ns, &pid) == nil {
+						addPersona(ns, pid)
 					}
 				}
 				_ = rows.Close()
 			}
-			for _, pid := range personaIDs {
+			type warmCandidate struct {
+				kind     string
+				id       string
+				text     string
+				hash     string
+				cacheKey string
+			}
+			var allMissing []warmCandidate
+			sampleHashes := make(map[string]string)
+			wbHashes := make(map[string]string)
+			var allCands []warmCandidate
+			seenCand := make(map[string]struct{})
+			appendCand := func(kind, id, text string) {
+				if id == "" || text == "" {
+					return
+				}
+				dedupKey := kind + "\x00" + id
+				if _, dup := seenCand[dedupKey]; dup {
+					return
+				}
+				seenCand[dedupKey] = struct{}{}
+				hash := knowledgeChunkHash(text)
+				ck := a.personaVectorCacheKey(endpoint, kind, id, hash)
+				if _, cached := a.getCachedPersonaVector(ck); cached {
+					return
+				}
+				allCands = append(allCands, warmCandidate{kind: kind, id: id, text: text, hash: hash, cacheKey: ck})
+				if kind == "sample" {
+					sampleHashes[id] = hash
+				} else {
+					wbHashes[id] = hash
+				}
+			}
+			for _, pk := range personas {
 				if warmCtx.Err() != nil {
 					break
 				}
-				var dummy preparedRuntimeData
-				_ = a.enrichPreparedPersonaWithSemantics(warmCtx, "", pid, "你好", &dummy)
+				if sp, sErr := a.configStore.listPersonaSamples(pk.namespace, pk.id, 200, 0); sErr == nil {
+					for _, s := range sp.Items {
+						if s.Enabled {
+							appendCand("sample", s.ID, personaSampleSemanticText(s))
+						}
+					}
+				}
+				if wp, wErr := a.configStore.listWorldbook(pk.namespace, pk.id, 200, 0); wErr == nil {
+					for _, e := range wp.Items {
+						if e.Enabled && !e.Constant {
+							appendCand("worldbook", e.ID, worldbookSemanticText(e))
+						}
+					}
+				}
+				if sharedEntries, hasShared, swErr := a.configStore.listLinkedSharedWorldbookEntries(pk.namespace, pk.id); swErr == nil && hasShared {
+					for _, e := range sharedEntries {
+						if e.Enabled && !e.Constant {
+							appendCand("worldbook", e.ID, worldbookSemanticText(e))
+						}
+					}
+				}
+			}
+			persistedSamples := a.loadPersistedPersonaVectorsBatch(warmCtx, endpoint, "sample", sampleHashes, 0)
+			persistedWBs := a.loadPersistedPersonaVectorsBatch(warmCtx, endpoint, "worldbook", wbHashes, 0)
+			for _, c := range allCands {
+				if c.kind == "sample" {
+					if _, ok := persistedSamples[c.id]; ok {
+						continue
+					}
+				} else {
+					if _, ok := persistedWBs[c.id]; ok {
+						continue
+					}
+				}
+				allMissing = append(allMissing, c)
+			}
+			const embedBatchSize = 64
+			var toPersist []personaVectorPersistEntry
+			for offset := 0; offset < len(allMissing) && warmCtx.Err() == nil; offset += embedBatchSize {
+				end := offset + embedBatchSize
+				if end > len(allMissing) {
+					end = len(allMissing)
+				}
+				texts := make([]string, end-offset)
+				for i := range texts {
+					texts[i] = allMissing[offset+i].text
+				}
+				computed, embErr := a.remoteEmbeddings(warmCtx, endpoint, texts)
+				if embErr != nil {
+					break
+				}
+				for i, vec := range computed {
+					if offset+i >= end || len(vec) == 0 {
+						continue
+					}
+					c := allMissing[offset+i]
+					a.setCachedPersonaVector(c.cacheKey, vec)
+					toPersist = append(toPersist, personaVectorPersistEntry{
+						kind:        c.kind,
+						id:          c.id,
+						contentHash: c.hash,
+						vec:         vec,
+					})
+				}
+			}
+			if len(toPersist) > 0 {
+				a.savePersistedPersonaVectorsBatch(warmCtx, endpoint, toPersist)
 			}
 		}
 
 		namespaces := []string{"default"}
-		if rows, err := a.configStore.db.QueryContext(warmCtx, `SELECT DISTINCT namespace FROM knowledge_documents WHERE trim(namespace) != ''`); err == nil {
+		if rows, err := a.configStore.readOrPrimaryDB().QueryContext(warmCtx, `SELECT DISTINCT namespace FROM knowledge_documents WHERE trim(namespace) != ''`); err == nil {
 			for rows.Next() {
 				var ns string
 				if rows.Scan(&ns) == nil && strings.TrimSpace(ns) != "" {
@@ -877,8 +1241,6 @@ func (a *AgentRuntime) WarmupSemanticVectorsAsync(ctx context.Context) {
 		if err != nil || len(chunks) == 0 {
 			return
 		}
-		if endpoint, epErr := a.semanticEndpoint(policy.EmbeddingEndpoint, "embedding"); epErr == nil {
-			_, _ = a.ensureRemoteChunkEmbeddings(warmCtx, endpoint, chunks)
-		}
+		_, _ = a.ensureRemoteChunkEmbeddings(warmCtx, endpoint, chunks)
 	}()
 }

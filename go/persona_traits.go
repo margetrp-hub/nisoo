@@ -76,7 +76,7 @@ func scanNativePersonaTrait(scanner interface{ Scan(...any) error }) (nativePers
 }
 
 func (s *coreConfigStore) personaTrait(namespace, personaID, id string) (nativePersonaTrait, bool, error) {
-	value, err := scanNativePersonaTrait(s.db.QueryRow(`
+	value, err := scanNativePersonaTrait(s.readOrPrimaryDB().QueryRow(`
 		SELECT `+nativePersonaTraitColumns+` FROM persona_traits
 		WHERE persona_id = ? AND id = ?
 		AND EXISTS (SELECT 1 FROM personas p WHERE p.id = persona_id AND p.namespace = ?)
@@ -89,13 +89,14 @@ func (s *coreConfigStore) personaTrait(namespace, personaID, id string) (nativeP
 
 func (s *coreConfigStore) listPersonaTraits(namespace, personaID string, limit, offset int) (corePage[nativePersonaTrait], error) {
 	result := corePage[nativePersonaTrait]{Items: []nativePersonaTrait{}, Limit: limit, Offset: offset}
-	if err := s.db.QueryRow(`
+	db := s.readOrPrimaryDB()
+	if err := db.QueryRow(`
 		SELECT count(*) FROM persona_traits WHERE persona_id = ?
 		AND EXISTS (SELECT 1 FROM personas p WHERE p.id = persona_id AND p.namespace = ?)
 	`, personaID, namespace).Scan(&result.Total); err != nil {
 		return result, err
 	}
-	rows, err := s.db.Query(`
+	rows, err := db.Query(`
 		SELECT `+nativePersonaTraitColumns+` FROM persona_traits WHERE persona_id = ?
 		AND EXISTS (SELECT 1 FROM personas p WHERE p.id = persona_id AND p.namespace = ?)
 		ORDER BY weight DESC, name, id LIMIT ? OFFSET ?
@@ -306,7 +307,8 @@ func (s *coreConfigStore) selectPersonaTraits(personaID string, query personaSam
 	if personaID == "" || limit <= 0 {
 		return []nativePersonaTrait{}, nil
 	}
-	rows, err := s.db.Query(`
+	prepared := preparePersonaSampleQuery(query)
+	rows, err := s.readOrPrimaryDB().Query(`
 		SELECT `+nativePersonaTraitColumns+` FROM persona_traits
 		WHERE persona_id = ? AND enabled = 1 ORDER BY weight DESC, id
 	`, personaID)
@@ -329,27 +331,42 @@ func (s *coreConfigStore) selectPersonaTraits(personaID string, query personaSam
 		value nativePersonaTrait
 		score float64
 	}
-	scores := map[string]float64{}
-	byReference := map[string]nativePersonaTrait{}
+	baseScores := make(map[string]float64, len(values))
+	byReference := make(map[string]nativePersonaTrait, len(values)*2)
 	for _, value := range values {
 		byReference[strings.ToLower(value.ID)] = value
 		byReference[strings.ToLower(value.Name)] = value
+		triggerBonus := 0.0
+		matched := false
 		for _, trigger := range value.Triggers {
 			trigger = strings.ToLower(strings.TrimSpace(trigger))
 			switch {
 			case trigger == "*":
-				scores[value.ID] += value.Weight + 0.1
-			case trigger != "" && strings.Contains(strings.ToLower(query.Message), trigger):
-				scores[value.ID] += value.Weight + 4
-			case trigger != "" && recentMessageContains(query.RecentMessages, trigger):
-				scores[value.ID] += value.Weight + 1.25
-			case personaContextMatches(trigger, query.RelationshipStage) || personaContextMatches(trigger, query.Emotion):
-				scores[value.ID] += value.Weight + 2
+				matched = true
+				triggerBonus += 0.1
+			case trigger != "" && strings.Contains(prepared.messageLower, trigger):
+				matched = true
+				triggerBonus += 4
+			case trigger != "" && recentLowerContains(prepared.recentMessagesLower, trigger):
+				matched = true
+				triggerBonus += 1.25
+			case personaContextMatchesPrepared(trigger, prepared.relationshipStageLower) || personaContextMatchesPrepared(trigger, prepared.emotionLower):
+				matched = true
+				triggerBonus += 2
 			}
 		}
+		if matched {
+			baseScores[value.ID] = value.Weight + triggerBonus
+		}
+	}
+	// Propagate Supports/Conflicts from immutable baseScores snapshot so iteration order
+	// never causes cascading inflation or asymmetric suppression.
+	scores := make(map[string]float64, len(values))
+	for id, sc := range baseScores {
+		scores[id] = sc
 	}
 	for _, value := range values {
-		if scores[value.ID] == 0 {
+		if baseScores[value.ID] <= 0 {
 			continue
 		}
 		for _, reference := range value.Supports {
@@ -358,7 +375,7 @@ func (s *coreConfigStore) selectPersonaTraits(personaID string, query personaSam
 			}
 		}
 		for _, reference := range value.Conflicts {
-			if target, ok := byReference[strings.ToLower(strings.TrimSpace(reference))]; ok && scores[target.ID] > 0 {
+			if target, ok := byReference[strings.ToLower(strings.TrimSpace(reference))]; ok && baseScores[target.ID] > 0 {
 				scores[target.ID] -= value.Weight * 0.25
 			}
 		}

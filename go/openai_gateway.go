@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 type streamEventSinkKey struct{}
@@ -76,21 +78,41 @@ var thinkTagPairs = []struct {
 	{"【心声:", "】"},
 }
 
+// asciiToLower lowercases ASCII A-Z without allocating when no uppercase bytes
+// are present and without ever changing byte length (immune to Unicode İ drift).
+func asciiToLower(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			b := make([]byte, len(s))
+			copy(b, s[:i])
+			for j := i; j < len(s); j++ {
+				c := s[j]
+				if c >= 'A' && c <= 'Z' {
+					c += 'a' - 'A'
+				}
+				b[j] = c
+			}
+			return string(b)
+		}
+	}
+	return s
+}
+
 func indexCaseInsensitive(haystack, needle string) int {
 	if needle == "" || len(haystack) < len(needle) {
 		return -1
 	}
-	return strings.Index(strings.ToLower(haystack), needle)
+	return strings.Index(asciiToLower(haystack), needle)
 }
 
-func trailingTagPrefixCut(s string) int {
+func trailingTagPrefixCut(s, lowerS string) int {
 	best := len(s)
 	for _, startMarker := range []string{"<", "[", "【"} {
 		lastIdx := strings.LastIndex(s, startMarker)
 		if lastIdx < 0 || lastIdx >= best {
 			continue
 		}
-		tail := strings.ToLower(s[lastIdx:])
+		tail := lowerS[lastIdx:]
 		if len(tail) > 16 {
 			continue
 		}
@@ -107,6 +129,11 @@ func trailingTagPrefixCut(s string) int {
 func (f *streamingThinkFilter) Push(chunk string) string {
 	if chunk == "" {
 		return ""
+	}
+	// Zero-allocation fast-path for ordinary streamed tokens when not inside a
+	// thinking block and no partial buffer or tag-opener character is present.
+	if !f.inThink && f.buf.Len() == 0 && !strings.ContainsAny(chunk, "<[【") {
+		return chunk
 	}
 	f.buf.WriteString(chunk)
 	var out strings.Builder
@@ -140,11 +167,20 @@ func (f *streamingThinkFilter) Push(chunk string) string {
 			break
 		}
 
+		if !strings.ContainsAny(cur, "<[【") {
+			out.WriteString(cur)
+			f.buf.Reset()
+			break
+		}
+		lowerCur := asciiToLower(cur)
 		earliestIdx := -1
 		matchedOpen := ""
 		matchedClose := ""
 		for _, pair := range thinkTagPairs {
-			if idx := indexCaseInsensitive(cur, pair.open); idx >= 0 && (earliestIdx < 0 || idx < earliestIdx) {
+			if len(lowerCur) < len(pair.open) {
+				continue
+			}
+			if idx := strings.Index(lowerCur, pair.open); idx >= 0 && (earliestIdx < 0 || idx < earliestIdx) {
 				earliestIdx = idx
 				matchedOpen = pair.open
 				matchedClose = pair.close
@@ -162,7 +198,7 @@ func (f *streamingThinkFilter) Push(chunk string) string {
 			continue
 		}
 
-		cut := trailingTagPrefixCut(cur)
+		cut := trailingTagPrefixCut(cur, lowerCur)
 		if cut > 0 {
 			out.WriteString(cur[:cut])
 		}
@@ -191,7 +227,7 @@ const (
 )
 
 func mobileAPIToken() string {
-	return strings.TrimSpace(os.Getenv("ERDAI_MOBILE_API_TOKEN"))
+	return strings.TrimSpace(nisooEnv("MOBILE_API_TOKEN"))
 }
 
 func setOpenAICORSHeaders(w http.ResponseWriter, r *http.Request) {
@@ -403,9 +439,9 @@ func (a *AgentRuntime) handleOpenAIChatCompletions(w http.ResponseWriter, r *htt
 			if delta == "" {
 				return
 			}
-			streamedCount.Add(int64(len([]rune(delta))))
+			streamedCount.Add(int64(utf8.RuneCountInString(delta)))
 			writeMu.Lock()
-			writeOpenAISSEChunk(w, completionID, created, resolvedModel, map[string]any{"content": delta}, nil)
+			writeOpenAISSEContentChunk(w, completionID, created, resolvedModel, delta)
 			if flusher != nil {
 				flusher.Flush()
 			}
@@ -451,6 +487,54 @@ func (a *AgentRuntime) handleOpenAIChatCompletions(w http.ResponseWriter, r *htt
 	_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	if flusher != nil {
 		flusher.Flush()
+	}
+}
+
+type openAISSEDelta struct {
+	Role    string `json:"role,omitempty"`
+	Content string `json:"content,omitempty"`
+}
+
+type openAISSEChoice struct {
+	Index        int            `json:"index"`
+	Delta        openAISSEDelta `json:"delta"`
+	FinishReason *string        `json:"finish_reason"`
+}
+
+type openAISSEChunkPayload struct {
+	ID      string             `json:"id"`
+	Object  string             `json:"object"`
+	Created int64              `json:"created"`
+	Model   string             `json:"model"`
+	Choices [1]openAISSEChoice `json:"choices"`
+}
+
+var openAISSEBufPool = sync.Pool{
+	New: func() any {
+		return bytes.NewBuffer(make([]byte, 0, 256))
+	},
+}
+
+func writeOpenAISSEContentChunk(w http.ResponseWriter, id string, created int64, model, content string) {
+	buf := openAISSEBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	buf.WriteString("data: ")
+	enc := json.NewEncoder(buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(openAISSEChunkPayload{
+		ID:      id,
+		Object:  "chat.completion.chunk",
+		Created: created,
+		Model:   model,
+		Choices: [1]openAISSEChoice{{
+			Index: 0,
+			Delta: openAISSEDelta{Content: content},
+		}},
+	})
+	buf.WriteByte('\n')
+	_, _ = w.Write(buf.Bytes())
+	if buf.Cap() <= 16*1024 {
+		openAISSEBufPool.Put(buf)
 	}
 }
 
@@ -1096,8 +1180,16 @@ func (a *AgentRuntime) stageMobileImageAttachment(rawURL string, idx int) (trans
 			ext = ".webp"
 			mime = "image/webp"
 		}
-		decoded, err := base64.StdEncoding.DecodeString(rawURL[comma+1:])
+		rawB64 := rawURL[comma+1:]
+		if base64.StdEncoding.DecodedLen(len(rawB64)) > maxImageBytes+3 {
+			return transportAttachment{}, false
+		}
+		decoded, err := base64.StdEncoding.DecodeString(rawB64)
 		if err != nil || len(decoded) == 0 || len(decoded) > maxImageBytes {
+			return transportAttachment{}, false
+		}
+		detected := strings.ToLower(strings.TrimSpace(http.DetectContentType(decoded)))
+		if !strings.HasPrefix(detected, "image/") {
 			return transportAttachment{}, false
 		}
 		mobileDir := filepath.Join(a.mediaDir, "mobile-uploads")

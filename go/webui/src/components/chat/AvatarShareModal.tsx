@@ -11,12 +11,13 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AVATAR_STATE_SLOTS,
   applyAvatarMedia,
   isVideoMediaURL,
 } from '../stage/avatarPackApi';
+import { useStageVisibilityPaused } from '../stage/ChibiStateStageMedia';
 import type { PersonaVisualCardData } from './usePersonaVisualCard';
 
 type ShareMediaItem = {
@@ -25,7 +26,7 @@ type ShareMediaItem = {
   label: string;
 };
 
-export function AvatarShareModal({
+export const AvatarShareModal = memo(function AvatarShareModal({
   open,
   onOpenChange,
   personaId,
@@ -54,9 +55,14 @@ export function AvatarShareModal({
 }) {
   const toast = useToast();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
   const [activeIndex, setActiveIndex] = useState(0);
   const [applying, setApplying] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
+  const videoPaused = useStageVisibilityPaused(stageRef, !open, open);
 
   const mediaItems = useMemo<ShareMediaItem[]>(() => {
     const collected: ShareMediaItem[] = [];
@@ -148,7 +154,7 @@ export function AvatarShareModal({
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    const onClose = () => onOpenChange(false);
+    const onClose = () => onOpenChangeRef.current(false);
     dialog.addEventListener('close', onClose);
     let outsideDown = false;
     const isOutside = (ev: PointerEvent) => {
@@ -171,7 +177,7 @@ export function AvatarShareModal({
       dialog.removeEventListener('pointerdown', onDown);
       dialog.removeEventListener('pointerup', onUp);
     };
-  }, [onOpenChange]);
+  }, []);
 
   const safeIndex = mediaItems.length > 0 ? Math.min(activeIndex, mediaItems.length - 1) : 0;
   const currentItem = mediaItems[safeIndex];
@@ -179,6 +185,16 @@ export function AvatarShareModal({
   useEffect(() => {
     setVideoFailed(false);
   }, [currentItem?.url]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (videoPaused) {
+      video.pause();
+    } else {
+      void video.play().catch(() => {});
+    }
+  }, [videoPaused, currentItem?.url]);
 
   const handleStep = (delta: number) => {
     if (mediaItems.length <= 1) return;
@@ -285,6 +301,7 @@ export function AvatarShareModal({
         }
       }}
     >
+      {open ? (
       <div className="muse-share-card">
         <header className="muse-share-head">
           <h2>分享我的虚拟形象</h2>
@@ -300,14 +317,15 @@ export function AvatarShareModal({
         </header>
 
         <div className="muse-share-stage-wrap">
-          <div className="muse-share-stage">
+          <div ref={stageRef} className="muse-share-stage">
             {currentItem ? (
               currentItem.isVideo && !videoFailed ? (
                 <video
+                  ref={videoRef}
                   key={currentItem.url}
                   src={currentItem.url}
                   className="muse-share-media"
-                  autoPlay
+                  autoPlay={!videoPaused}
                   loop
                   muted
                   playsInline
@@ -444,6 +462,7 @@ export function AvatarShareModal({
           </button>
         </div>
       </div>
+      ) : null}
     </dialog>
   );
-}
+});

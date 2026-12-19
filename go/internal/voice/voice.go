@@ -198,6 +198,7 @@ func synthesizeOnce(ctx context.Context, client *http.Client, endpoint string, c
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		retryable := resp.StatusCode == http.StatusTooManyRequests ||
 			resp.StatusCode == http.StatusBadGateway ||
 			resp.StatusCode == http.StatusServiceUnavailable ||
@@ -281,31 +282,42 @@ func Transcribe(ctx context.Context, client *http.Client, cfg STTConfig, audio [
 		name = "voice.webm"
 	}
 
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	fw, err := mw.CreateFormFile("file", name)
-	if err != nil {
-		return "", err
-	}
-	if _, err = fw.Write(audio); err != nil {
-		return "", err
-	}
-	_ = mw.WriteField("model", model)
-	if lang := strings.TrimSpace(cfg.Language); lang != "" {
-		_ = mw.WriteField("language", lang)
-	}
-	if err = mw.Close(); err != nil {
-		return "", err
-	}
+	// Stream multipart body through io.Pipe so a 20 MiB audio buffer is never duplicated in memory.
+	pr, pw := io.Pipe()
+	mw := multipart.NewWriter(pw)
+	contentType := mw.FormDataContentType()
+	go func() {
+		fw, wErr := mw.CreateFormFile("file", name)
+		if wErr != nil {
+			_ = pw.CloseWithError(wErr)
+			return
+		}
+		if _, wErr = fw.Write(audio); wErr != nil {
+			_ = pw.CloseWithError(wErr)
+			return
+		}
+		if wErr = mw.WriteField("model", model); wErr != nil {
+			_ = pw.CloseWithError(wErr)
+			return
+		}
+		if lang := strings.TrimSpace(cfg.Language); lang != "" {
+			if wErr = mw.WriteField("language", lang); wErr != nil {
+				_ = pw.CloseWithError(wErr)
+				return
+			}
+		}
+		_ = pw.CloseWithError(mw.Close())
+	}()
 
 	runCtx, cancel := context.WithTimeout(ctx, timeoutFromSeconds(cfg.TimeoutSeconds))
 	defer cancel()
-	req, err := http.NewRequestWithContext(runCtx, http.MethodPost, endpoint, &buf)
+	defer pr.Close()
+	req, err := http.NewRequestWithContext(runCtx, http.MethodPost, endpoint, pr)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.APIKey))
-	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Content-Type", contentType)
 
 	if client == nil {
 		client = http.DefaultClient
@@ -316,12 +328,14 @@ func Transcribe(ctx context.Context, client *http.Client, cfg STTConfig, audio [
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		errRaw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return "", fmt.Errorf("stt provider returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(errRaw)))
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
 	if err != nil {
 		return "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("stt provider returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	var parsed struct {
 		Text string `json:"text"`

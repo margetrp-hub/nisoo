@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestManagementInstallationStatusRedactsCredentialValues(t *testing.T) {
@@ -202,5 +205,121 @@ func TestInstallationStatusChecksAppearanceReferenceFile(t *testing.T) {
 	missing := findCheck()
 	if missing.Configured || !strings.Contains(missing.Detail, "磁盘参考图缺失:") {
 		t.Fatalf("expected missing disk reference warning, got %+v", missing)
+	}
+}
+
+func TestManagementStableUpdateCacheRefreshUTF8AndHardening(t *testing.T) {
+	runtime := newManagementRuntime(t)
+	nextVersion := nextStableTestVersion(t)
+	nextTag := "v" + nextVersion
+	nextAsset := "nisoo-stable-" + nextTag + ".tar.gz"
+	chineseNotes := strings.Repeat("更新内容修复稳定版", 100)
+	var hits atomic.Int32
+	started := make(chan struct{})
+	gate := make(chan struct{})
+	var closeStarted sync.Once
+	var closeGate sync.Once
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			closeStarted.Do(func() { close(started) })
+			<-gate
+		}
+		w.Header().Set("content-type", "application/json")
+		_ = json.NewEncoder(w).Encode([]githubRelease{{
+			TagName: nextTag, HTMLURL: "https://github.com/example/nisoo/releases/tag/" + nextTag,
+			PublishedAt: "2026-08-24T00:00:00Z", Body: chineseNotes,
+			Assets: []githubReleaseAsset{{
+				Name:               nextAsset,
+				BrowserDownloadURL: "https://github.com/example/nisoo/releases/download/" + nextTag + "/" + nextAsset,
+				Digest:             "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+				Size:               123,
+			}},
+		}})
+	}))
+	defer server.Close()
+	runtime.client = server.Client()
+	runtime.updateRepository = "example/nisoo"
+	runtime.updateAPIBaseURL = server.URL
+
+	// Concurrent callers coalesce via singleflight into 1 upstream request.
+	var launched sync.WaitGroup
+	var wg sync.WaitGroup
+	codes := make(chan int, 4)
+	for range 4 {
+		launched.Add(1)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/update/check", nil)
+			rec := httptest.NewRecorder()
+			launched.Done()
+			if !runtime.handleNativeManagement(rec, req, req.URL.Path) {
+				codes <- -1
+				return
+			}
+			codes <- rec.Code
+		}()
+	}
+	launched.Wait()
+	<-started
+	time.Sleep(40 * time.Millisecond)
+	closeGate.Do(func() { close(gate) })
+	wg.Wait()
+	close(codes)
+	for code := range codes {
+		if code != http.StatusOK {
+			t.Fatalf("concurrent update check failed with status %d", code)
+		}
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("expected 1 coalesced upstream hit, got %d", got)
+	}
+
+	// Cached hit returns valid UTF-8 truncated release notes without hitting upstream again.
+	cached := managementRequest(t, runtime, http.MethodGet, "/api/v1/update/check", nil, "")
+	if cached.Code != http.StatusOK {
+		t.Fatalf("cached update check = %d: %s", cached.Code, cached.Body.String())
+	}
+	var body struct {
+		Data stableUpdate `json:"data"`
+	}
+	managementData(t, cached, &body)
+	if !utf8.ValidString(body.Data.ReleaseNotes) || !strings.HasSuffix(body.Data.ReleaseNotes, "...") {
+		t.Fatalf("invalid UTF-8 release notes: %q", body.Data.ReleaseNotes)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("expected cache hit without upstream call, got %d hits", got)
+	}
+
+	// ?refresh=1 bypasses cache and re-fetches.
+	refreshed := managementRequest(t, runtime, http.MethodGet, "/api/v1/update/check?refresh=1", nil, "")
+	if refreshed.Code != http.StatusOK || hits.Load() != 2 {
+		t.Fatalf("refresh=1 failed: code=%d hits=%d", refreshed.Code, hits.Load())
+	}
+
+	// Hardened repo & asset URL validation.
+	for _, badRepo := range []string{"../evil", "owner/..", "owner/repo?x=1", "owner/repo#frag", "owner/repo%2f.."} {
+		if validGitHubRepository(badRepo) {
+			t.Fatalf("invalid GitHub repository accepted: %q", badRepo)
+		}
+	}
+	for _, badAsset := range []string{
+		"https://user:pass@github.com/example/nisoo/releases/download/v1.0.0/a.tar.gz",
+		"https://github.com/other/repo/releases/download/v1.0.0/a.tar.gz",
+		"https://github.com/example/nisoo/releases/download/../../evil",
+		"https://github.com/example/nisoo/releases/download/v1.0.0/a.tar.gz?token=1",
+	} {
+		if validGitHubAssetURLForRepo(badAsset, "example/nisoo") {
+			t.Fatalf("unsafe GitHub asset URL accepted: %q", badAsset)
+		}
+	}
+
+	// configuredIntegration rejects non-runtime credential refs such as PATH or ERDAI_ADMIN_TOKEN.
+	t.Setenv("ERDAI_GROK_API_KEY", "")
+	if _, err := runtime.configStore.db.Exec(`UPDATE integration_settings SET config_json = '{"credentialRef":"PATH"}' WHERE id = 'grok_policy'`); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.configuredIntegration("grok_policy", "ERDAI_GROK_API_KEY") {
+		t.Fatal("configuredIntegration falsely treated PATH as configured credential")
 	}
 }

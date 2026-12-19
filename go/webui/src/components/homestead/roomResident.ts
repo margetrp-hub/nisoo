@@ -17,12 +17,23 @@ export function createResident(id: string) {
   const sphere = new THREE.SphereGeometry(1, 22, 16);
   const rim = new THREE.TorusGeometry(.135,.014,8,30);
   const materials = new Map<number, THREE.MeshStandardMaterial>();
-  function part(parent: THREE.Group, color:number, x:number,y:number,z:number,w:number,h:number,d:number,geometry:THREE.BufferGeometry=sphere) {
-    if(!materials.has(color)) materials.set(color,new THREE.MeshStandardMaterial({color,roughness:.76}));
-    const mesh=new THREE.Mesh(geometry,materials.get(color));
-    mesh.scale.set(w,h,d);
-    mesh.position.set(x,y,z);
-    mesh.castShadow = true;
+  function part(
+    parent: THREE.Group,
+    color: number,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    geometry: THREE.BufferGeometry = sphere,
+    castShadow = true,
+  ) {
+    if (!materials.has(color)) materials.set(color, new THREE.MeshStandardMaterial({ color, roughness: 0.76 }));
+    const mesh = new THREE.Mesh(geometry, materials.get(color));
+    mesh.scale.set(w, h, d);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = castShadow;
     parent.add(mesh);
     return mesh;
   }
@@ -51,20 +62,20 @@ export function createResident(id: string) {
     const eye = new THREE.Group();
     eye.position.set(side*.195,-.062,.513);
     eye.rotation.y=side*.36;
-    part(eye,ink,0,0,0,.066,.093,.028);
-    part(eye,0xffffff,-.019,.036,.023,.019,.021,.012);
+    part(eye,ink,0,0,0,.066,.093,.028,sphere,false);
+    part(eye,0xffffff,-.019,.036,.023,.019,.021,.012,sphere,false);
     eyes.push(eye);
     head.add(eye);
-    if(id==='kmei') part(head,ink,side*.187,-.056,.56,1,1,1,rim).rotation.y=side*.28;
-    part(head,0xf28b80,side*.29,-.169,.447,.073,.032,.019).rotation.y=side*.55;
+    if(id==='kmei') part(head,ink,side*.187,-.056,.56,1,1,1,rim,false).rotation.y=side*.28;
+    part(head,0xf28b80,side*.29,-.169,.447,.073,.032,.019,sphere,false).rotation.y=side*.55;
     if(id==='hajimi' || id==='dafeiyu') {
       part(head,hair,.388*side,.463,-.012,.154,.241,.131).rotation.z=-side*.36;
-      part(head,pin,.386*side,.478,.08,.074,.132,.046).rotation.z=-side*.36;
+      part(head,pin,.386*side,.478,.08,.074,.132,.046,sphere,false).rotation.z=-side*.36;
     }
   }
-  if(id==='kmei') part(head,ink,0,-.037,.595,.063,.014,.014);
-  part(head,0x913f43,0,-.191,.534,.044,.018,.009);
-  for(const a of [-.32,.32])part(head,pin,.434,.233+a*.11,.401,.103,.034,.029).rotation.z=a+.51;
+  if(id==='kmei') part(head,ink,0,-.037,.595,.063,.014,.014,sphere,false);
+  part(head,0x913f43,0,-.191,.534,.044,.018,.009,sphere,false);
+  for(const a of [-.32,.32])part(head,pin,.434,.233+a*.11,.401,.103,.034,.029,sphere,false).rotation.z=a+.51;
   function pose(yaw:number, tilt:number, t:number, jump:number, blink:boolean) {
     root.rotation.y=yaw;
     head.rotation.x=-Math.min(.74,tilt*.72);

@@ -15,7 +15,8 @@ type companionAutoCapture struct {
 }
 
 var (
-	reReminderActionTrim = regexp.MustCompile(`^(?:(?:每天|今天|明天|今晚|稍后|待会|一会|\d+\s*(?:分钟|分|小时|钟头|hrs?|hours?|mins?|minutes?)\s*后?|半小时后?)\s*)*(?:请|帮我|麻烦)?\s*(?:定时)?(?:提醒我|叫我|催我|喊我|别让我忘(?:记|了)?|记得(?:叫|提醒)我)[：:，,\s]*`)
+	companionAutoCaptureSem = make(chan struct{}, 4)
+	reReminderActionTrim    = regexp.MustCompile(`^(?:(?:每天|今天|明天|今晚|稍后|待会|一会|\d+\s*(?:分钟|分|小时|钟头|hrs?|hours?|mins?|minutes?)\s*后?|半小时后?)\s*)*(?:请|帮我|麻烦)?\s*(?:定时)?(?:提醒我|叫我|催我|喊我|别让我忘(?:记|了)?|记得(?:叫|提醒)我)[：:，,\s]*`)
 	reExplicitRemember   = regexp.MustCompile(`^(?:请|帮我|麻烦)?(?:记住|记一下|记下来|别忘了)[：:，,\s]*(.{2,140})$`)
 	reExplicitNickname   = regexp.MustCompile(`(?:以后|今后)(?:请)?(?:叫我|称呼我)[：:，,\s]*([^\s，。！？,.!?]{1,20})`)
 )
@@ -174,7 +175,15 @@ func (a *AgentRuntime) asyncCaptureSemanticMemory(run runRecord, message string,
 		return
 	}
 
+	select {
+	case companionAutoCaptureSem <- struct{}{}:
+	default:
+		return
+	}
+	a.workers.Add(1)
 	go func() {
+		defer a.workers.Done()
+		defer func() { <-companionAutoCaptureSem }()
 		defer func() { _ = recover() }()
 		bgCtx, cancel := context.WithTimeout(withoutStreamEventSink(context.Background()), 6*time.Second)
 		defer cancel()
@@ -185,7 +194,7 @@ func (a *AgentRuntime) asyncCaptureSemanticMemory(run runRecord, message string,
 					"role": "system",
 					"content": `你是静默记忆抽取器。判断用户这句话是否包含值得长期记住的个人稳定事实（偏好、忌口/过敏、作息、职业、常驻城市、称呼变化、养宠、重要目标）。
 纯闲聊、提问或一次性临时情绪一律输出 {"should_save":false}。
-如果值得保存，仅返回严格 JSON：{"should_save":true,"category":"preference|habit|identity|nickname|fact","title":"12字内短标题","content":"简洁客观描述","supersedes":"若推翻旧偏好填旧关键词否则空串"}`,
+如果值得保存，仅返回严格 JSON：{"should_save":true,"category":"preference|routine|nickname|milestone|recent","title":"12字内短标题","content":"简洁客观描述","supersedes":"若推翻旧偏好填旧关键词否则空串"}`,
 				},
 				{"role": "user", "content": trimmed},
 			},
@@ -223,12 +232,11 @@ func (a *AgentRuntime) asyncCaptureSemanticMemory(run runRecord, message string,
 		if utf8.RuneCountInString(content) < 2 || containsSensitiveMemory(content) {
 			return
 		}
-		cat := strings.TrimSpace(parsed.Category)
-		switch cat {
-		case "preference", "habit", "identity", "nickname", "fact":
-		default:
-			cat = "preference"
+		rawCat := strings.ToLower(strings.TrimSpace(parsed.Category))
+		if rawCat == "habit" {
+			rawCat = "routine"
 		}
+		cat := normalizeRelationshipCategory(rawCat)
 		title := truncateRunes(strings.TrimSpace(parsed.Title), 24)
 		if title == "" {
 			title = truncateRunes(content, 24)

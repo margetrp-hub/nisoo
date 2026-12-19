@@ -5,16 +5,18 @@ package main
 import (
 	"encoding/base64"
 	"errors"
+	"runtime"
 	"strings"
-	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 const dpapiPrefix = "dpapi:v1:"
 
 var (
-	modCrypt32             = syscall.NewLazyDLL("crypt32.dll")
-	modKernel32DPAPI       = syscall.NewLazyDLL("kernel32.dll")
+	modCrypt32             = windows.NewLazySystemDLL("crypt32.dll")
+	modKernel32DPAPI       = windows.NewLazySystemDLL("kernel32.dll")
 	procCryptProtectData   = modCrypt32.NewProc("CryptProtectData")
 	procCryptUnprotectData = modCrypt32.NewProc("CryptUnprotectData")
 	procLocalFree          = modKernel32DPAPI.NewProc("LocalFree")
@@ -54,14 +56,13 @@ func protectDesktopSecret(plaintext string) (string, error) {
 		cryptProtectUIForbidden,
 		uintptr(unsafe.Pointer(&outBlob)),
 	)
+	runtime.KeepAlive(inBytes)
 	if r1 == 0 {
 		return "", callErr
 	}
 	defer procLocalFree.Call(uintptr(unsafe.Pointer(outBlob.pbData)))
 	cipher := unsafe.Slice(outBlob.pbData, int(outBlob.cbData))
-	copied := make([]byte, len(cipher))
-	copy(copied, cipher)
-	return dpapiPrefix + base64.StdEncoding.EncodeToString(copied), nil
+	return dpapiPrefix + base64.StdEncoding.EncodeToString(cipher), nil
 }
 
 // unprotectDesktopSecret decrypts a Windows DPAPI blob produced by protectDesktopSecret.
@@ -89,6 +90,7 @@ func unprotectDesktopSecret(encoded string) (string, error) {
 		cryptProtectUIForbidden,
 		uintptr(unsafe.Pointer(&outBlob)),
 	)
+	runtime.KeepAlive(cipher)
 	if r1 == 0 {
 		return "", callErr
 	}

@@ -4,17 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"erdai-agent-core/internal/netguard"
 	"errors"
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func (a *AgentRuntime) acceptEvent(w http.ResponseWriter, r *http.Request) {
@@ -319,22 +320,6 @@ func (a *AgentRuntime) acceptTransportEventWithTrust(ctx context.Context, event 
 		// unanswered messages first, the newest message last.
 		message = strings.Join(append(mergedBurst, message), "\n")
 	}
-	isProactive := event.Conversation.Kind == "group" && !event.Flags.IsWake && !event.Flags.IsMentionBot &&
-		!event.Flags.IsCommand && isProactiveOwnershipReason(decisionReason)
-	if isProactive {
-		a.participationMu.Lock()
-		defer a.participationMu.Unlock()
-		admitted, admissionReason, admissionErr := a.admitProactiveRun(ctx, event, personaID)
-		if admissionErr != nil {
-			return nil, newTransportRuntimeError(http.StatusInternalServerError, "proactive_admission_failed", admissionErr)
-		}
-		if !admitted {
-			return map[string]any{
-				"accepted": true, "disposition": "observe", "runId": nil,
-				"state": "observed", "reason": admissionReason,
-			}, nil
-		}
-	}
 	attachments := transientAttachments(event.Message.Attachments)
 	if len(attachments) == 0 && len(inheritedAttachments) > 0 {
 		attachments = inheritedAttachments
@@ -357,6 +342,30 @@ func (a *AgentRuntime) acceptTransportEventWithTrust(ctx context.Context, event 
 	runID, err := randomID("run")
 	if err != nil {
 		return nil, newTransportRuntimeError(http.StatusInternalServerError, "id_failed", err)
+	}
+	isProactive := event.Conversation.Kind == "group" && !event.Flags.IsWake && !event.Flags.IsMentionBot &&
+		!event.Flags.IsCommand && isProactiveOwnershipReason(decisionReason)
+	participationLocked := false
+	unlockParticipation := func() {
+		if participationLocked {
+			participationLocked = false
+			a.participationMu.Unlock()
+		}
+	}
+	defer unlockParticipation()
+	if isProactive {
+		a.participationMu.Lock()
+		participationLocked = true
+		admitted, admissionReason, admissionErr := a.admitProactiveRun(ctx, event, personaID)
+		if admissionErr != nil {
+			return nil, newTransportRuntimeError(http.StatusInternalServerError, "proactive_admission_failed", admissionErr)
+		}
+		if !admitted {
+			return map[string]any{
+				"accepted": true, "disposition": "observe", "runId": nil,
+				"state": "observed", "reason": admissionReason,
+			}, nil
+		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	replyToMessageID := ""
@@ -398,6 +407,9 @@ func (a *AgentRuntime) acceptTransportEventWithTrust(ctx context.Context, event 
 	if err = tx.Commit(); err != nil {
 		return nil, newTransportRuntimeError(http.StatusInternalServerError, "run_persist_failed", err)
 	}
+	// Release proactive admission lock immediately after the run row is committed
+	// rather than holding it across post-commit audit/stage I/O.
+	unlockParticipation()
 	if intent != nil && intent.PreviousRunID != "" && (intent.Action == "correction" || intent.Action == "redo" || intent.Action == "stop") {
 		a.cancelSupersededTaskContexts(ctx, intent.TaskID)
 	}
@@ -410,10 +422,16 @@ func (a *AgentRuntime) acceptTransportEventWithTrust(ctx context.Context, event 
 			stageDetails["mergedBurst"] = len(mergedBurst)
 		}
 		_ = a.recordRunStage(runID, "event_accepted", time.Now(), stageDetails)
-	}
-	decision, ok := a.eventDecision(event.EventID)
-	if !ok {
-		return nil, newTransportRuntimeError(http.StatusInternalServerError, "run_persist_failed", nil)
+		decision = map[string]any{
+			"accepted": true, "disposition": "owned", "runId": runID,
+			"state": "queued", "reason": "go_core_owned",
+		}
+	} else {
+		var ok bool
+		decision, ok = a.eventDecision(event.EventID)
+		if !ok {
+			return nil, newTransportRuntimeError(http.StatusInternalServerError, "run_persist_failed", nil)
+		}
 	}
 	a.signalWorker()
 	return decision, nil
@@ -437,7 +455,11 @@ func (a *AgentRuntime) recordTransportAudit(event transportEvent, idempotencyKey
 		disposition = "rejected"
 		reason = decisionErr.Error()
 		if len(reason) > 500 {
-			reason = reason[:500]
+			cut := 500
+			for cut > 0 && !utf8.RuneStart(reason[cut]) {
+				cut--
+			}
+			reason = reason[:cut]
 		}
 	}
 	agentInstanceID := strings.TrimSpace(resolvedInstanceID)
@@ -586,7 +608,7 @@ func (a *AgentRuntime) coalesceQueuedWakeRuns(
 	}
 	currentIsPing := looksLikeDirectPing(message)
 	cutoff := time.Now().UTC().Add(-30 * time.Second).Format(time.RFC3339Nano)
-	rows, err := a.db.QueryContext(ctx, `
+	rows, err := a.readOrPrimaryDB().QueryContext(ctx, `
 		SELECT id, input_cipher
 		FROM agent_runs
 		WHERE conversation_ref = ? AND sender_ref = ? AND persona_id = ?
@@ -625,7 +647,7 @@ func (a *AgentRuntime) coalesceQueuedWakeRuns(
 		// If the current message is another ping, keep only the newest one.
 		// If it is substantive, discard only the stale ping and process the new
 		// task normally.
-		if currentIsPing || looksLikeNewRequest(message) || len([]rune(message)) > 12 {
+		if currentIsPing || looksLikeNewRequest(message) || utf8.RuneCountInString(message) > 12 {
 			candidates = append(candidates, sibling{id: id})
 		}
 	}
@@ -636,16 +658,25 @@ func (a *AgentRuntime) coalesceQueuedWakeRuns(
 	if err = rows.Close(); err != nil {
 		return nil, 0, err
 	}
+	if len(candidates) == 0 {
+		return nil, 0, nil
+	}
 	// A worker may claim a sibling between the SELECT and this UPDATE. The
 	// state guard makes the cancel a no-op then, and only actually-cancelled
 	// text is folded in — otherwise the burst would get answered twice.
 	merged := []string{}
 	cancelled := 0
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, candidate := range candidates {
-		result, execErr := a.db.ExecContext(ctx, `
+		result, execErr := tx.ExecContext(ctx, `
 			UPDATE agent_runs
 			SET state = 'cancelled', error_code = 'coalesced_by_newer_dialogue', updated_at = ?
-			WHERE id = ? AND state = 'queued'`, time.Now().UTC().Format(time.RFC3339Nano), candidate.id)
+			WHERE id = ? AND state = 'queued'`, nowStr, candidate.id)
 		if execErr != nil {
 			return nil, 0, execErr
 		}
@@ -658,11 +689,15 @@ func (a *AgentRuntime) coalesceQueuedWakeRuns(
 			merged = append(merged, candidate.text)
 		}
 	}
+	if err = tx.Commit(); err != nil {
+		return nil, 0, err
+	}
 	return merged, cancelled, nil
 }
 
 func (a *AgentRuntime) downloadInboundAttachment(ctx context.Context, rawURL string, limit int64) ([]byte, string, error) {
-	endpoint, err := validateNativeMCPEndpoint(ctx, rawURL, net.DefaultResolver)
+	allowLoopback := a != nil && a.webFetchAllowLoopbackForTest
+	endpoint, err := netguard.ValidateSafePublicURL(ctx, rawURL, allowLoopback)
 	if err != nil {
 		return nil, "", err
 	}
@@ -670,13 +705,28 @@ func (a *AgentRuntime) downloadInboundAttachment(ctx context.Context, rawURL str
 	if err != nil {
 		return nil, "", err
 	}
-	client := *a.client
-	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-		if len(via) >= 5 {
-			return errors.New("too many attachment redirects")
+	timeout := 30 * time.Second
+	if a != nil && a.client != nil && a.client.Timeout > 0 {
+		timeout = a.client.Timeout
+	}
+	var client *http.Client
+	if a != nil && a.client != nil && a.client.Transport != nil {
+		if _, isStd := a.client.Transport.(*http.Transport); !isStd {
+			// Preserve explicit custom mock RoundTripper in unit tests while still
+			// re-validating redirect targets.
+			cloned := *a.client
+			cloned.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return errors.New("too many attachment redirects")
+				}
+				_, redirectErr := netguard.ValidateSafePublicURL(next.Context(), next.URL.String(), allowLoopback)
+				return redirectErr
+			}
+			client = &cloned
 		}
-		_, redirectErr := validateNativeMCPEndpoint(next.Context(), next.URL.String(), net.DefaultResolver)
-		return redirectErr
+	}
+	if client == nil {
+		client = a.safePublicClient(timeout)
 	}
 	response, err := client.Do(request)
 	if err != nil {
@@ -750,7 +800,7 @@ func (a *AgentRuntime) transportPolicy() (string, bool, error) {
 
 func (a *AgentRuntime) eventDecision(eventID string) (map[string]any, bool) {
 	var runID, state string
-	err := a.db.QueryRow("SELECT id, state FROM agent_runs WHERE event_id = ?", eventID).Scan(&runID, &state)
+	err := a.readOrPrimaryDB().QueryRow("SELECT id, state FROM agent_runs WHERE event_id = ?", eventID).Scan(&runID, &state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false
 	}

@@ -13,8 +13,8 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // Direct routes skip the model's tool loop, but must retain its authority,
@@ -636,7 +636,7 @@ func (a *AgentRuntime) generate(ctx context.Context, run runRecord, message stri
 	runCtx := withSlimLoRAMode(withPatchRunID(withPatchRouteClassification(withPatchRouteChitchat(ctx, skipSemanticByRoute), routeRes, routeOK), run.ID), slimLoRA || styleLoRA)
 	systemPrompt += a.untrustedConversationContext(runCtx, run, message, personaContext.ConversationTurnEventIDs)
 	models := providerModelCandidates(model, provider, prepared.Data.RouteDecision)
-	apiKey := a.modelAPIKey
+	apiKey := a.getModelAPIKey()
 	if ref := strings.TrimSpace(provider.CredentialRef); ref != "" {
 		apiKey = a.providerCredential(ref)
 	}
@@ -674,7 +674,7 @@ func (a *AgentRuntime) providerConnection(provider string) (providerConnectionCo
 		return providerConnectionConfig{}, false, nil
 	}
 	var value providerConnectionConfig
-	err := a.configStore.db.QueryRow(`SELECT id, provider, protocol, api_base, credential_ref, timeout_seconds
+	err := a.configStore.readOrPrimaryDB().QueryRow(`SELECT id, provider, protocol, api_base, credential_ref, timeout_seconds
 		FROM provider_connections WHERE provider = ? AND enabled = 1`, provider).
 		Scan(&value.ID, &value.Provider, &value.Protocol, &value.APIBase, &value.CredentialRef, &value.TimeoutSeconds)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -689,7 +689,7 @@ func (a *AgentRuntime) providerConnectionByID(ctx context.Context, id string) (p
 		return providerConnectionConfig{}, false, nil
 	}
 	var value providerConnectionConfig
-	err := a.configStore.db.QueryRowContext(ctx, `SELECT id, provider, protocol, api_base, credential_ref, timeout_seconds
+	err := a.configStore.readOrPrimaryDB().QueryRowContext(ctx, `SELECT id, provider, protocol, api_base, credential_ref, timeout_seconds
 		FROM provider_connections WHERE id = ? AND enabled = 1`, id).
 		Scan(&value.ID, &value.Provider, &value.Protocol, &value.APIBase, &value.CredentialRef, &value.TimeoutSeconds)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -703,19 +703,26 @@ func (a *AgentRuntime) providerConnectionForEndpoint(endpointID, provider string
 	if endpointID == "" || a == nil || a.configStore == nil {
 		return a.providerConnection(provider)
 	}
-	var connectionID string
-	err := a.configStore.db.QueryRow(`SELECT connection_id FROM model_endpoint_connections WHERE endpoint_id = ?`, endpointID).Scan(&connectionID)
+	var boundID string
+	var value providerConnectionConfig
+	err := a.configStore.readOrPrimaryDB().QueryRow(`
+		SELECT mec.connection_id,
+		       COALESCE(pc.id, ''), COALESCE(pc.provider, ''), COALESCE(pc.protocol, ''),
+		       COALESCE(pc.api_base, ''), COALESCE(pc.credential_ref, ''), COALESCE(pc.timeout_seconds, 0)
+		FROM model_endpoint_connections mec
+		LEFT JOIN provider_connections pc ON pc.id = mec.connection_id AND pc.enabled = 1
+		WHERE mec.endpoint_id = ?
+	`, endpointID).Scan(&boundID, &value.ID, &value.Provider, &value.Protocol, &value.APIBase, &value.CredentialRef, &value.TimeoutSeconds)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a.providerConnection(provider)
 	}
 	if err != nil {
 		return providerConnectionConfig{}, false, err
 	}
-	value, found, err := a.providerConnectionByID(context.Background(), connectionID)
-	if err == nil && !found {
-		err = fmt.Errorf("endpoint %s has a disabled or missing bound connection", endpointID)
+	if value.ID == "" {
+		return providerConnectionConfig{}, false, fmt.Errorf("endpoint %s has a disabled or missing bound connection", endpointID)
 	}
-	return value, found, err
+	return value, true, nil
 }
 
 type runtimeProviderTarget struct {
@@ -952,7 +959,7 @@ func (a *AgentRuntime) untrustedConversationContext(ctx context.Context, run run
 	dialogueHint := inferDialogueProtocolHint(recent, run.EventID, query)
 	reasoningHint := dialogueReasoningHint(recent, run.EventID, query)
 	socialHint := conversationSocialHint(recent, run.EventID, query)
-	if socialHint == conversationSocialHint(nil, "", query) {
+	if socialHint != "" && socialHint == conversationSocialHint(nil, "", query) {
 		socialHint = ""
 	}
 	styleHint := conversationStyleHint(recent, run.EventID)
@@ -1033,7 +1040,7 @@ func assembleContextWithinBudget(sections []contextBudgetSection, tokenBudget in
 }
 
 func approximateContextTokens(value string) int {
-	runes := len([]rune(strings.TrimSpace(value)))
+	runes := utf8.RuneCountInString(strings.TrimSpace(value))
 	if runes == 0 {
 		return 0
 	}
@@ -1150,7 +1157,7 @@ func (a *AgentRuntime) contextualMediaCaptionTargets(ctx context.Context) []runt
 	if _, err := a.providerPolicy(ctx); err != nil {
 		return nil
 	}
-	rows, err := a.configStore.db.QueryContext(ctx, `
+	rows, err := a.configStore.readOrPrimaryDB().QueryContext(ctx, `
 		SELECT id, provider, model
 		FROM model_endpoints
 		WHERE enabled = 1 AND execution_kind = 'llm' AND capabilities_json LIKE '%"chat"%'
@@ -1214,7 +1221,7 @@ func (a *AgentRuntime) generateContextualMediaCaption(
 	message string,
 	scene string,
 ) string {
-	if testing.Testing() {
+	if isTestRun {
 		return ""
 	}
 	if a == nil || a.configStore == nil || a.configStore.db == nil || a.client == nil {

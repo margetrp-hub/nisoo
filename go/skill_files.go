@@ -1,11 +1,13 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -14,6 +16,24 @@ const (
 	maxFileSkillCount = 64
 	maxFileSkillBytes = 32 * 1024
 )
+
+type fileSkillCacheEntry struct {
+	size    int64
+	modNano int64
+	skill   mgmtSkill
+	ok      bool
+}
+
+var (
+	fileSkillCacheMu sync.RWMutex
+	fileSkillCache   = make(map[string]fileSkillCacheEntry)
+)
+
+func invalidateFileSkillCache() {
+	fileSkillCacheMu.Lock()
+	clear(fileSkillCache)
+	fileSkillCacheMu.Unlock()
+}
 
 func resolveSkillsDirs(configDBPath string) []string {
 	var dirs []string
@@ -107,16 +127,46 @@ func loadSingleFileSkill(realRoot, slug, candidatePath string) (mgmtSkill, bool)
 	if !isPathWithinRoot(realRoot, realPath) {
 		return mgmtSkill{}, false
 	}
-	info, err := os.Stat(realPath)
-	if err != nil || info.IsDir() || info.Size() == 0 || info.Size() > maxFileSkillBytes {
+	statInfo, err := os.Stat(realPath)
+	if err != nil || !statInfo.Mode().IsRegular() || statInfo.Size() == 0 || statInfo.Size() > maxFileSkillBytes {
 		return mgmtSkill{}, false
 	}
-	rawBytes, err := os.ReadFile(realPath)
+	cacheKey := realRoot + "\x00" + slug + "\x00" + realPath
+	modNano := statInfo.ModTime().UnixNano()
+	fileSkillCacheMu.RLock()
+	if cached, hit := fileSkillCache[cacheKey]; hit && cached.size == statInfo.Size() && cached.modNano == modNano {
+		fileSkillCacheMu.RUnlock()
+		return cached.skill, cached.ok
+	}
+	fileSkillCacheMu.RUnlock()
+
+	f, err := os.Open(realPath)
 	if err != nil {
 		return mgmtSkill{}, false
 	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxFileSkillBytes {
+		return mgmtSkill{}, false
+	}
+	rawBytes, err := io.ReadAll(io.LimitReader(f, maxFileSkillBytes+1))
+	if err != nil || len(rawBytes) == 0 || len(rawBytes) > maxFileSkillBytes {
+		return mgmtSkill{}, false
+	}
 	skill := parseSkillMarkdown(slug, string(rawBytes), info.ModTime().UTC().Format("2006-01-02T15:04:05Z"))
-	return skill, skill.Name != "" && skill.Instructions != ""
+	ok := skill.Name != "" && skill.Instructions != ""
+	fileSkillCacheMu.Lock()
+	if len(fileSkillCache) >= maxFileSkillCount*4 {
+		clear(fileSkillCache)
+	}
+	fileSkillCache[cacheKey] = fileSkillCacheEntry{
+		size:    info.Size(),
+		modNano: info.ModTime().UnixNano(),
+		skill:   skill,
+		ok:      ok,
+	}
+	fileSkillCacheMu.Unlock()
+	return skill, ok
 }
 
 func isPathWithinRoot(rootDir, targetPath string) bool {
@@ -131,6 +181,7 @@ func isPathWithinRoot(rootDir, targetPath string) bool {
 }
 
 func parseSkillMarkdown(slug, raw, modTime string) mgmtSkill {
+	raw = strings.TrimPrefix(raw, "\uFEFF")
 	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
 	meta := map[string][]string{}
 	body := strings.TrimSpace(normalized)
@@ -163,6 +214,11 @@ func parseSkillMarkdown(slug, raw, modTime string) mgmtSkill {
 	priority := 50
 	if rawPriority := firstFrontmatterValue(meta, "priority", ""); rawPriority != "" {
 		if parsed, err := strconv.Atoi(rawPriority); err == nil {
+			if parsed < -1000 {
+				parsed = -1000
+			} else if parsed > 1000 {
+				parsed = 1000
+			}
 			priority = parsed
 		}
 	}
@@ -253,7 +309,12 @@ func appendYAMLValues(target map[string][]string, key string, rawVal any) {
 
 func isCommaSplitSkillKey(key string) bool {
 	switch key {
-	case "triggers", "keywords", "required_tools", "tools", "allowed_authorities", "authority", "persona_ids", "personaids":
+	case "triggers", "keywords",
+		"required_tools", "requiredtools", "tools",
+		"allowed_authorities", "allowedauthorities", "authority",
+		"attachment_kinds", "attachmentkinds", "attachments",
+		"required_mcp_servers", "requiredmcpservers", "mcp",
+		"persona_ids", "personaids":
 		return true
 	}
 	return false

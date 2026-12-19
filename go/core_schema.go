@@ -5,17 +5,24 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // The v89 schema adds generalized local_assistant_providers and custom_adapter_manifests
 // so ACP 1 assistants (Antigravity, WorkBuddy Code, Claude Code, Gemini CLI, and user-registered
 // declarative manifests) share the same revisioned local provider & capability registry.
 const nativeCoreSchemaVersion = 89
+const coreSchemaMetaRev = 1
 
 const routingUndoSchema = `CREATE TABLE IF NOT EXISTS routing_undo (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   revision TEXT NOT NULL,
   previous TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS core_schema_meta (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  rev INTEGER NOT NULL DEFAULT 0,
+  idol_seeded INTEGER NOT NULL DEFAULT 0
 );`
 
 const nativeCoreTables = routingUndoSchema + `
@@ -124,6 +131,9 @@ CREATE TABLE IF NOT EXISTS model_usage_events (
   output_cost_per_million REAL NOT NULL DEFAULT 0,
   estimated_cost REAL NOT NULL DEFAULT 0,
   source TEXT NOT NULL DEFAULT 'runtime_observed',
+  usage_source TEXT NOT NULL DEFAULT 'observed',
+  project_id TEXT NOT NULL DEFAULT '',
+  task_id TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );
 
@@ -535,6 +545,7 @@ CREATE TABLE IF NOT EXISTS knowledge_vectors (
   content_hash TEXT NOT NULL,
   dimensions INTEGER NOT NULL CHECK (dimensions BETWEEN 64 AND 2048),
   vector_json TEXT NOT NULL,
+  vector_blob BLOB,
   updated_at TEXT NOT NULL
 );
 
@@ -561,18 +572,18 @@ CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_chunks_fts USING fts5(
 );
 
 CREATE TRIGGER IF NOT EXISTS knowledge_chunks_ai AFTER INSERT ON knowledge_chunks BEGIN
-  INSERT INTO knowledge_chunks_fts(chunk_id, namespace, title, content)
-  VALUES (new.id, new.namespace, new.title, new.content);
+  INSERT INTO knowledge_chunks_fts(rowid, chunk_id, namespace, title, content)
+  VALUES (new.rowid, new.id, new.namespace, new.title, new.content);
 END;
 
 CREATE TRIGGER IF NOT EXISTS knowledge_chunks_ad AFTER DELETE ON knowledge_chunks BEGIN
-  DELETE FROM knowledge_chunks_fts WHERE chunk_id = old.id;
+  DELETE FROM knowledge_chunks_fts WHERE rowid = old.rowid;
 END;
 
 CREATE TRIGGER IF NOT EXISTS knowledge_chunks_au AFTER UPDATE ON knowledge_chunks BEGIN
-  DELETE FROM knowledge_chunks_fts WHERE chunk_id = old.id;
-  INSERT INTO knowledge_chunks_fts(chunk_id, namespace, title, content)
-  VALUES (new.id, new.namespace, new.title, new.content);
+  DELETE FROM knowledge_chunks_fts WHERE rowid = old.rowid;
+  INSERT INTO knowledge_chunks_fts(rowid, chunk_id, namespace, title, content)
+  VALUES (new.rowid, new.id, new.namespace, new.title, new.content);
 END;
 
 CREATE TABLE IF NOT EXISTS knowledge_chunk_embeddings (
@@ -582,6 +593,7 @@ CREATE TABLE IF NOT EXISTS knowledge_chunk_embeddings (
   content_hash TEXT NOT NULL,
   dimensions INTEGER NOT NULL CHECK (dimensions > 0 AND dimensions <= 8192),
   vector_json TEXT NOT NULL,
+  vector_blob BLOB,
   updated_at TEXT NOT NULL,
   PRIMARY KEY(chunk_id, endpoint_id)
 );
@@ -910,6 +922,34 @@ CREATE INDEX IF NOT EXISTS idx_persona_worldbook_links_book
   ON persona_worldbook_links(worldbook_id, persona_id);
 CREATE INDEX IF NOT EXISTS idx_visual_scenes_namespace
   ON visual_scenes(namespace, enabled DESC, category, priority DESC);
+CREATE INDEX IF NOT EXISTS idx_model_usage_created_cost
+  ON model_usage_events(created_at, estimated_cost);
+CREATE INDEX IF NOT EXISTS idx_model_usage_project_created_cost
+  ON model_usage_events(project_id, created_at, estimated_cost);
+CREATE INDEX IF NOT EXISTS idx_execution_receipts_session_created
+  ON execution_receipts(session_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_execution_receipts_work_created
+  ON execution_receipts(work_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_execution_receipts_created
+  ON execution_receipts(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_provider_conn_creds_conn
+  ON provider_connection_credentials(connection_id, enabled, priority DESC, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_project_candidate_assets_project_status
+  ON project_candidate_assets(project_id, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_ns_doc
+  ON knowledge_chunks(namespace, document_id, ordinal);
+CREATE INDEX IF NOT EXISTS idx_knowledge_chunk_embeddings_endpoint
+  ON knowledge_chunk_embeddings(endpoint_id, chunk_id);
+CREATE INDEX IF NOT EXISTS idx_knowledge_namespace_source
+  ON knowledge_documents(namespace, source_uri);
+CREATE INDEX IF NOT EXISTS idx_persona_semantic_embeddings_ep_kind
+  ON persona_semantic_embeddings(endpoint_id, item_kind, item_id);
+CREATE INDEX IF NOT EXISTS idx_model_endpoint_connections_conn
+  ON model_endpoint_connections(connection_id);
+CREATE INDEX IF NOT EXISTS idx_audit_created_id
+  ON audit_events(created_at, id);
+CREATE INDEX IF NOT EXISTS idx_audit_events_action_created
+  ON audit_events(action, created_at DESC);
 
 CREATE TRIGGER IF NOT EXISTS knowledge_documents_ai AFTER INSERT ON knowledge_documents BEGIN
   INSERT INTO knowledge_documents_fts(rowid, title, content) VALUES (new.rowid, new.title, new.content);
@@ -994,7 +1034,31 @@ func sanitizeExternalPluginManifest(value any) map[string]any {
 	return result
 }
 
+const idolPackPresenceSQL = `SELECT EXISTS(SELECT 1 FROM personas WHERE id IN ('doubao-ai','dafeiyu','hajimi','cmei','gmei','kmei','luna-lab'))`
+
 func migrateCoreConfig(db *sql.DB) error {
+	// Warm-boot fast-path: avoid opening a write transaction or re-running DDL/seeding
+	// when the database is already at nativeCoreSchemaVersion and coreSchemaMetaRev.
+	var fastCurrent int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&fastCurrent); err != nil {
+		return err
+	}
+	if fastCurrent > nativeCoreSchemaVersion {
+		return fmt.Errorf("database schema %d is newer than supported %d", fastCurrent, nativeCoreSchemaVersion)
+	}
+	if fastCurrent == nativeCoreSchemaVersion {
+		var rev, idolSeeded int
+		if err := db.QueryRow("SELECT rev, idol_seeded FROM core_schema_meta WHERE id = 1").Scan(&rev, &idolSeeded); err == nil && rev == coreSchemaMetaRev {
+			if idolSeeded == 1 {
+				return nil
+			}
+			var hasIdol int
+			if err := db.QueryRow(idolPackPresenceSQL).Scan(&hasIdol); err == nil && hasIdol == 0 {
+				return nil
+			}
+		}
+	}
+
 	tx, err := db.BeginTx(context.Background(), nil)
 	if err != nil {
 		return err
@@ -1007,6 +1071,29 @@ func migrateCoreConfig(db *sql.DB) error {
 	if current > nativeCoreSchemaVersion {
 		return fmt.Errorf("database schema %d is newer than supported %d", current, nativeCoreSchemaVersion)
 	}
+	var prevMetaRev, prevIdolSeeded int
+	if scanErr := tx.QueryRow("SELECT rev, idol_seeded FROM core_schema_meta WHERE id = 1").Scan(&prevMetaRev, &prevIdolSeeded); scanErr != nil {
+		_ = tx.QueryRow("SELECT rev FROM core_schema_meta WHERE id = 1").Scan(&prevMetaRev)
+	}
+	if current == nativeCoreSchemaVersion && prevMetaRev == coreSchemaMetaRev {
+		if prevIdolSeeded == 1 {
+			return nil
+		}
+		var hasIdol int
+		if err = tx.QueryRow(idolPackPresenceSQL).Scan(&hasIdol); err != nil {
+			return err
+		}
+		if hasIdol == 0 {
+			return nil
+		}
+		if err = seedIdolPersonaTuningAll(tx, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(`UPDATE core_schema_meta SET idol_seeded = 1 WHERE id = 1`); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	if _, err = tx.Exec(nativeCoreTables); err != nil {
 		return fmt.Errorf("create Core schema: %w", err)
 	}
@@ -1018,6 +1105,7 @@ func migrateCoreConfig(db *sql.DB) error {
 			return err
 		}
 	}
+	tableCols := map[string]map[string]bool{}
 	for _, column := range []struct{ table, name, definition string }{
 		{"personas", "namespace", "TEXT NOT NULL DEFAULT 'default'"},
 		{"personas", "avatar_data_uri", "TEXT NOT NULL DEFAULT ''"},
@@ -1048,26 +1136,73 @@ func migrateCoreConfig(db *sql.DB) error {
 		{"model_usage_events", "usage_source", "TEXT NOT NULL DEFAULT 'observed'"},
 		{"model_usage_events", "project_id", "TEXT NOT NULL DEFAULT ''"},
 		{"model_usage_events", "task_id", "TEXT NOT NULL DEFAULT ''"},
+		{"knowledge_vectors", "vector_blob", "BLOB"},
+		{"knowledge_chunk_embeddings", "vector_blob", "BLOB"},
+		{"core_schema_meta", "idol_seeded", "INTEGER NOT NULL DEFAULT 0"},
 	} {
-		if err = ensureCoreSchemaColumn(tx, column.table, column.name, column.definition); err != nil {
+		if err = ensureCoreSchemaColumnCached(tx, tableCols, column.table, column.name, column.definition); err != nil {
 			return err
+		}
+	}
+	if prevMetaRev < 1 {
+		if _, err = tx.Exec(`
+			DROP TRIGGER IF EXISTS knowledge_chunks_ai;
+			DROP TRIGGER IF EXISTS knowledge_chunks_ad;
+			DROP TRIGGER IF EXISTS knowledge_chunks_au;
+			CREATE TRIGGER knowledge_chunks_ai AFTER INSERT ON knowledge_chunks BEGIN
+			  INSERT INTO knowledge_chunks_fts(rowid, chunk_id, namespace, title, content)
+			  VALUES (new.rowid, new.id, new.namespace, new.title, new.content);
+			END;
+			CREATE TRIGGER knowledge_chunks_ad AFTER DELETE ON knowledge_chunks BEGIN
+			  DELETE FROM knowledge_chunks_fts WHERE rowid = old.rowid;
+			END;
+			CREATE TRIGGER knowledge_chunks_au AFTER UPDATE ON knowledge_chunks BEGIN
+			  DELETE FROM knowledge_chunks_fts WHERE rowid = old.rowid;
+			  INSERT INTO knowledge_chunks_fts(rowid, chunk_id, namespace, title, content)
+			  VALUES (new.rowid, new.id, new.namespace, new.title, new.content);
+			END;
+			DELETE FROM knowledge_chunks_fts;
+			INSERT INTO knowledge_chunks_fts(rowid, chunk_id, namespace, title, content)
+			  SELECT rowid, id, namespace, title, content FROM knowledge_chunks;
+		`); err != nil {
+			return fmt.Errorf("upgrade knowledge_chunks_fts rowid triggers: %w", err)
 		}
 	}
 	if _, err = tx.Exec(nativeCoreIndexes); err != nil {
 		return fmt.Errorf("create Core schema indexes: %w", err)
 	}
-	if err = syncKnowledgeBases(tx); err != nil {
-		return err
-	}
-	if err = seedCoreConfig(tx, current); err != nil {
-		return err
-	}
-	if current < 41 && (current > 0 || hasBootstrapModelCredentials()) {
-		if err = syncProviderConnection(tx); err != nil {
+	if current < nativeCoreSchemaVersion {
+		if err = syncKnowledgeBases(tx); err != nil {
+			return err
+		}
+		if err = seedCoreConfig(tx, current); err != nil {
+			return err
+		}
+		if current < 41 && (current > 0 || hasBootstrapModelCredentials()) {
+			if err = syncProviderConnection(tx); err != nil {
+				return err
+			}
+		}
+		if _, err = tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", nativeCoreSchemaVersion)); err != nil {
 			return err
 		}
 	}
-	if _, err = tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", nativeCoreSchemaVersion)); err != nil {
+	idolSeeded := prevIdolSeeded
+	if idolSeeded == 0 {
+		var hasIdol int
+		if err = tx.QueryRow(idolPackPresenceSQL).Scan(&hasIdol); err != nil {
+			return err
+		}
+		if hasIdol == 1 {
+			if current == nativeCoreSchemaVersion {
+				if err = seedIdolPersonaTuningAll(tx, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+					return err
+				}
+			}
+			idolSeeded = 1
+		}
+	}
+	if _, err = tx.Exec(`INSERT INTO core_schema_meta(id, rev, idol_seeded) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET rev = excluded.rev, idol_seeded = excluded.idol_seeded`, coreSchemaMetaRev, idolSeeded); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -14,22 +14,53 @@ func nativeWorldbookMatches(entry nativeWorldbookEntry, message string) bool {
 	return nativeWorldbookMatchesWithHistory(entry, message, nil)
 }
 
-func nativeWorldbookMatchesWithHistory(entry nativeWorldbookEntry, message string, recentMessages []string) bool {
-	if !entry.Enabled {
-		return false
+type worldbookCorpusCache struct {
+	lowerMessage string
+	recent       []string
+	lowerRecent  []string
+	byDepth      map[int]string
+}
+
+func newWorldbookCorpusCache(message string, recentMessages []string) *worldbookCorpusCache {
+	return &worldbookCorpusCache{
+		lowerMessage: strings.ToLower(message),
+		recent:       recentMessages,
 	}
-	if entry.Constant {
-		return true
+}
+
+func (c *worldbookCorpusCache) corpus(scanDepth int) string {
+	if scanDepth <= 0 || len(c.recent) == 0 {
+		return c.lowerMessage
 	}
-	corpus := message
-	if entry.ScanDepth > 0 && len(recentMessages) > 0 {
-		start := len(recentMessages) - entry.ScanDepth
-		if start < 0 {
-			start = 0
+	if scanDepth > len(c.recent) {
+		scanDepth = len(c.recent)
+	}
+	if c.byDepth != nil {
+		if existing, ok := c.byDepth[scanDepth]; ok {
+			return existing
 		}
-		corpus = strings.Join(recentMessages[start:], "\n") + "\n" + message
+	} else {
+		c.byDepth = make(map[int]string, 4)
 	}
-	corpus = strings.ToLower(corpus)
+	if c.lowerRecent == nil {
+		c.lowerRecent = make([]string, len(c.recent))
+		for i, msg := range c.recent {
+			c.lowerRecent[i] = strings.ToLower(msg)
+		}
+	}
+	start := len(c.lowerRecent) - scanDepth
+	var sb strings.Builder
+	for i := start; i < len(c.lowerRecent); i++ {
+		sb.WriteString(c.lowerRecent[i])
+		sb.WriteByte('\n')
+	}
+	sb.WriteString(c.lowerMessage)
+	built := sb.String()
+	c.byDepth[scanDepth] = built
+	return built
+}
+
+func nativeWorldbookMatchesCorpus(entry nativeWorldbookEntry, corpus string) bool {
 	primary := false
 	for _, key := range entry.Keys {
 		k := strings.ToLower(strings.TrimSpace(key))
@@ -71,6 +102,24 @@ func nativeWorldbookMatchesWithHistory(entry nativeWorldbookEntry, message strin
 	}
 }
 
+func nativeWorldbookMatchesWithHistory(entry nativeWorldbookEntry, message string, recentMessages []string) bool {
+	if !entry.Enabled {
+		return false
+	}
+	if entry.Constant {
+		return true
+	}
+	corpus := message
+	if entry.ScanDepth > 0 && len(recentMessages) > 0 {
+		start := len(recentMessages) - entry.ScanDepth
+		if start < 0 {
+			start = 0
+		}
+		corpus = strings.Join(recentMessages[start:], "\n") + "\n" + message
+	}
+	return nativeWorldbookMatchesCorpus(entry, strings.ToLower(corpus))
+}
+
 func (s *coreConfigStore) activePersonaAndWorldbook(config nativeRuntimeConfig, message string) (*nativePersona, []nativeWorldbookEntry, error) {
 	return s.personaAndWorldbookWithHistory(config, config.ActivePersonaID, message, nil)
 }
@@ -83,17 +132,16 @@ func (s *coreConfigStore) personaAndWorldbookWithHistory(config nativeRuntimeCon
 	if !config.PersonaInjectionEnabled || personaID == nil {
 		return nil, []nativeWorldbookEntry{}, nil
 	}
-	var namespace string
-	if err := s.db.QueryRow("SELECT namespace FROM personas WHERE id = ?", *personaID).Scan(&namespace); err != nil {
+	persona, err := scanNativePersona(s.readOrPrimaryDB().QueryRow(
+		"SELECT "+nativePersonaColumns+" FROM personas WHERE id = ?", *personaID,
+	))
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, []nativeWorldbookEntry{}, nil
 		}
 		return nil, nil, err
 	}
-	persona, found, err := s.persona(namespace, *personaID)
-	if err != nil || !found {
-		return nil, []nativeWorldbookEntry{}, err
-	}
+	namespace := persona.Namespace
 	entries := []nativeWorldbookEntry{}
 	if config.WorldbookInjectionEnabled {
 		page, err := s.listWorldbook(namespace, persona.ID, 100, 0)
@@ -125,10 +173,15 @@ func (s *coreConfigStore) personaAndWorldbookWithHistory(config nativeRuntimeCon
 			allCandidateEntries = append(allCandidateEntries, entry)
 		}
 
+		corpusCache := newWorldbookCorpusCache(message, recentMessages)
 		exampleCount := 0
 		hasSistersWorldbook := false
 		for _, entry := range allCandidateEntries {
-			if nativeWorldbookMatchesWithHistory(entry, message, recentMessages) {
+			if !entry.Enabled {
+				continue
+			}
+			matched := entry.Constant || nativeWorldbookMatchesCorpus(entry, corpusCache.corpus(entry.ScanDepth))
+			if matched {
 				if strings.HasPrefix(entry.ID, "wbe-ai-girlgroup-sisters") ||
 					strings.HasPrefix(entry.ID, "wb-sisters-") ||
 					strings.Contains(entry.Comment, "互认") {
@@ -217,7 +270,7 @@ func (s *coreConfigStore) companionPeersPromptSection(namespace, selfPersonaID s
 			return ""
 		}
 	}
-	rows, err := s.db.Query(
+	rows, err := s.readOrPrimaryDB().Query(
 		`SELECT id, name, personality FROM personas WHERE namespace = ? ORDER BY id LIMIT 32`,
 		ns,
 	)
@@ -330,7 +383,7 @@ func compileNativePersona(persona *nativePersona, worldbook []nativeWorldbookEnt
 }
 
 func (s *coreConfigStore) enabledAdminDirectives() ([]string, error) {
-	rows, err := s.db.Query(`
+	rows, err := s.readOrPrimaryDB().Query(`
 		SELECT content FROM admin_directives WHERE enabled = 1 ORDER BY created_at, id
 	`)
 	if err != nil {
@@ -443,7 +496,7 @@ func compileNativeSystemPromptForMode(
 		sections = append(sections, "## 核心角色设定\n"+strings.Join(coreParts, "\n\n"))
 	}
 
-	// 2. 静态稳定前缀：说话习惯与双轨工作模式
+	// 2. 静态稳定前缀：说话习惯与双轨工作模式（不随 casualChitchatMode 变化以保持 LLM KV-cache 命中）
 	habits := []string{}
 	if config.ReplyStyle != "" {
 		habits = append(habits, config.ReplyStyle)
@@ -452,24 +505,18 @@ func compileNativeSystemPromptForMode(
 		"1. 真人式群聊表达：像认识的朋友在微信/QQ群里随口聊天一样自然接话，先回应重点或情绪，保持当下角色鲜活口吻，不用客服或运维说明书套话。",
 		"2. 遇终端命令或试探：群友甩 `ip addr`/`sudo`/`rm` 等命令或试探 AI 身份时，直接按当前角色性格简短调侃糊弄过去，不当科普老师、不自称底层模型厂商。",
 		"3. 聊得自然清楚：纯文本交流不输出 LaTeX 或 Markdown 公式；需要展开或讲步骤时直接说清，不为凑短句硬砍断话。",
+		"4. 实事求是与工具约定：不懂就直说不编造，查证实时信息调 `grok_web_search`（无 URL 不盲调 `fetch_webpage`）；需要语音回复时直接写正文台词，不写（语音：...）或 *发语音* 等舞台括号。",
 	)
-	if !casualChitchatMode {
-		habits = append(habits, "4. 实事求是与工具约定：不懂就直说不编造，查证实时信息调 `grok_web_search`（无 URL 不盲调 `fetch_webpage`）；需要语音回复时直接写正文台词，不写（语音：...）或 *发语音* 等舞台括号。")
-	}
 	if persona != nil {
-		if !casualChitchatMode {
-			habits = append(habits, "5. 角色自拍或生活随拍默认接续本会话中明确属于角色的地点和日常，不把用户自述所在地安到角色身上（可通过生图工具实现，不以此说教拒绝）；仅有闲聊问候不自动授权付费生成，不得为了生活感虚构生成或投递成功。")
-		}
-		habits = append(habits, "6. 简体中文语境下顺着上一轮的话题对象与情绪余韵直接接茬，不每轮重新问好；被点名其他姐妹时先按性格接梗，必要时顺口提一嘴 `/角色 名字` 切换。")
+		habits = append(habits,
+			"5. 角色自拍或生活随拍默认接续本会话中明确属于角色的地点和日常，不把用户自述所在地安到角色身上（可通过生图工具实现，不以此说教拒绝）；仅有闲聊问候不自动授权付费生成，不得为了生活感虚构生成或投递成功。",
+			"6. 简体中文语境下顺着上一轮的话题对象与情绪余韵直接接茬，不每轮重新问好；被点名其他姐妹时先按性格接梗，必要时顺口提一嘴 `/角色 名字` 切换。",
+		)
 	} else if config.AvoidRepetitiveOpeners {
 		habits = append(habits, "5. 顺着当下话题自然变换开头和收尾，别反复复用同一套开场词。")
 	}
 	if ownerPrivateMode {
-		if casualChitchatMode {
-			habits = append(habits, "纯闲聊模式：轻松简短接话，被试探身份或服务器部署位置时按性格调侃带过。")
-		} else {
-			habits = append(habits, "工作模式（主人私聊·个人助手）：保持自然口吻同时可清晰结构化办正事，可按需调用搜索、网页、工作区、技能与定时任务工具并完整汇报，不受群聊极短句限制。")
-		}
+		habits = append(habits, "工作模式（主人私聊·个人助手）：保持自然口吻同时可清晰结构化办正事，可按需调用搜索、网页、工作区、技能与定时任务工具并完整汇报，不受群聊极短句限制。")
 	} else {
 		habits = append(habits, "工作模式（群聊社交）：保持真人短句与低打扰节奏，只做自然互动和必要查询；非管理员要无关杂图时自然婉拒。")
 	}
@@ -504,12 +551,44 @@ func compileNativeSystemPromptForMode(
 	var dynamicParts []string
 	today := beijingToday()
 	dynamicParts = append(dynamicParts, "【系统真实当前日期（北京时间）："+today+"】用户提到“最近/这几天/几号”而未写年月时默认按当前年月理解并优先调用 grok_web_search 查证。工具返回或抓到的当前年月新闻均属于真实实时信息，严禁以模型内置知识截止日期（如 2026 年 3 月）质疑、否定或作废实时检索结果。")
-	var wbSections []string
-	for _, pos := range []string{"before_char", "after_char", "before_example", "after_example", ""} {
-		wbSections = append(wbSections, nativeWorldbookSections(worldbook, pos)...)
+	if casualChitchatMode {
+		dynamicParts = append(dynamicParts, "纯闲聊模式：轻松简短接话，被试探身份或服务器部署位置时按性格调侃带过。")
 	}
-	if len(wbSections) > 0 {
-		dynamicParts = append(dynamicParts, "当前命中设定：\n"+strings.Join(wbSections, "\n\n"))
+	if len(worldbook) > 0 {
+		var posBuckets [5][]string
+		for _, entry := range worldbook {
+			idx := -1
+			switch entry.Position {
+			case "before_char":
+				idx = 0
+			case "after_char":
+				idx = 1
+			case "before_example":
+				idx = 2
+			case "after_example":
+				idx = 3
+			case "":
+				idx = 4
+			default:
+				continue
+			}
+			label := entry.Comment
+			if label == "" {
+				label = entry.ID
+			}
+			posBuckets[idx] = append(posBuckets[idx], "### 背景设定："+label+"\n"+entry.Content)
+		}
+		totalWB := 0
+		for i := range posBuckets {
+			totalWB += len(posBuckets[i])
+		}
+		if totalWB > 0 {
+			wbSections := make([]string, 0, totalWB)
+			for i := range posBuckets {
+				wbSections = append(wbSections, posBuckets[i]...)
+			}
+			dynamicParts = append(dynamicParts, "当前命中设定：\n"+strings.Join(wbSections, "\n\n"))
+		}
 	}
 	if traitPrompt := compilePersonaTraits(traits); traitPrompt != "" {
 		dynamicParts = append(dynamicParts, "性格特点：\n"+traitPrompt)
@@ -543,6 +622,11 @@ func compileNativeSystemPromptForMode(
 	return strings.Join(sections, "\n\n")
 }
 
+var (
+	styleLoRAMarkers = []string{"v62", "v63", "v64", "universal", "style-lora", "style_lora", "style-r8", "r8-style", "erdai-style"}
+	slimLoRAMarkers  = []string{"v61", "v6", "lora", "erdai-14b", "erdai-chat", "-sft", "-dpo"}
+)
+
 func resolveLoRAPromptProfile(selectedModel string, endpoint *nativeModelEndpoint, card PersonaCardV4) string {
 	normalizeProfile := func(raw string) string {
 		switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -562,29 +646,30 @@ func resolveLoRAPromptProfile(selectedModel string, endpoint *nativeModelEndpoin
 	if cardProfile := normalizeProfile(card.Soul.PromptProfile); cardProfile != "" {
 		return cardProfile
 	}
-	candidates := []string{strings.ToLower(strings.TrimSpace(selectedModel))}
+	var candidates [3]string
+	candCount := 1
+	candidates[0] = strings.ToLower(strings.TrimSpace(selectedModel))
 	if endpoint != nil {
-		candidates = append(candidates,
-			strings.ToLower(strings.TrimSpace(endpoint.Model)),
-			strings.ToLower(strings.TrimSpace(endpoint.ID)),
-		)
+		candidates[1] = strings.ToLower(strings.TrimSpace(endpoint.Model))
+		candidates[2] = strings.ToLower(strings.TrimSpace(endpoint.ID))
+		candCount = 3
 	}
 	// 先匹配正交纯风格 / 通用伴侣 LoRA 标识，避免 "erdai-14b-v62-style" / "erdai-14b-v64-universal" 被历史 "lora"/"erdai-14b" 误切入精简 lora_slim。
-	for _, cand := range candidates {
+	for _, cand := range candidates[:candCount] {
 		if cand == "" {
 			continue
 		}
-		for _, marker := range []string{"v62", "v63", "v64", "universal", "style-lora", "style_lora", "style-r8", "r8-style", "erdai-style"} {
+		for _, marker := range styleLoRAMarkers {
 			if strings.Contains(cand, marker) {
 				return "style_lora"
 			}
 		}
 	}
-	for _, cand := range candidates {
+	for _, cand := range candidates[:candCount] {
 		if cand == "" {
 			continue
 		}
-		for _, marker := range []string{"v61", "v6", "lora", "erdai-14b", "erdai-chat", "-sft", "-dpo"} {
+		for _, marker := range slimLoRAMarkers {
 			if strings.Contains(cand, marker) {
 				return "lora_slim"
 			}
@@ -622,11 +707,10 @@ func compactHabitsForStyleLoRA(compiledPrompt string, ownerPrivateMode bool, cas
 	}
 	items := []string{
 		"自然接茬：顺着当前上下文和上一轮情绪余韵直接回应，不自称外部模型或 AI；被试探是不是程序、大模型或 AI 时按角色性格插科打诨怼回去，绝不承认；被点名其他同伴时自然接梗并可顺口提示发 /角色 名字 切换。",
+		"工具与多模态契约：查证实时信息优先调 grok_web_search（无确定 URL 勿盲调 fetch_webpage）；合拍/角色日常随拍正常接单调 grok_generate_image（非管理员不相干杂图自然婉拒）；要求发语音时直接写台词正文，严禁加（语音：...）等舞台括号。",
 	}
-	if !casualChitchatMode {
-		items = append(items, "工具与多模态契约：查证实时信息优先调 grok_web_search（无确定 URL 勿盲调 fetch_webpage）；合拍/角色日常随拍正常接单调 grok_generate_image（非管理员不相干杂图自然婉拒）；要求发语音时直接写台词正文，严禁加（语音：...）等舞台括号。")
-	}
-	if ownerPrivateMode && !casualChitchatMode {
+	_ = casualChitchatMode
+	if ownerPrivateMode {
 		items = append(items, "工作模式（主人私聊·个人助手）：保持角色口吻同时可清晰办正事并调用工作区/技能/MCP/定时任务工具完整汇报。")
 	} else {
 		items = append(items, "工作模式（轻量互动）：保持松弛短句节奏，不越权改动设定。")

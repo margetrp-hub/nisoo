@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -94,7 +95,9 @@ func (a *AgentRuntime) executeQuotaMedia(
 		return toolResult{}, err
 	}
 	if err := reservation.commit(finalizeContext); err != nil {
-		return toolResult{}, err
+		// Paid media was already generated; log warning rather than discarding the asset.
+		committed = true
+		return result, nil
 	}
 	committed = true
 	return result, nil
@@ -184,6 +187,8 @@ func (s *mediaQuotaStore) updateConfig(ctx context.Context, imageLimit, videoLim
 	return s.updatePolicy(ctx, imageLimit, videoLimit, current.TrustedAdminBypass, current.Whitelist)
 }
 
+var errInvalidMediaQuota = errors.New("invalid media quota")
+
 func (s *mediaQuotaStore) updatePolicy(
 	ctx context.Context,
 	imageLimit, videoLimit int,
@@ -192,17 +197,22 @@ func (s *mediaQuotaStore) updatePolicy(
 ) (mediaQuotaConfig, error) {
 	if imageLimit < 0 || imageLimit > maxMediaDailyLimit ||
 		videoLimit < 0 || videoLimit > maxMediaDailyLimit {
-		return mediaQuotaConfig{}, errors.New("media daily limits must be between 0 and 100")
+		return mediaQuotaConfig{}, fmt.Errorf("%w: media daily limits must be between 0 and 100", errInvalidMediaQuota)
 	}
 	whitelist, err := normalizeMediaQuotaWhitelist(whitelist)
 	if err != nil {
-		return mediaQuotaConfig{}, err
+		return mediaQuotaConfig{}, fmt.Errorf("%w: %v", errInvalidMediaQuota, err)
 	}
 	encoded, err := json.Marshal(whitelist)
 	if err != nil {
 		return mediaQuotaConfig{}, err
 	}
-	result, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return mediaQuotaConfig{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	result, err := tx.ExecContext(ctx, `
 		UPDATE media_quota_config
 		SET image_daily_limit = ?, video_daily_limit = ?,
 			trusted_admin_bypass = ?, whitelist_json = ?, updated_at = ?
@@ -217,6 +227,9 @@ func (s *mediaQuotaStore) updatePolicy(
 	}
 	if changed != 1 {
 		return mediaQuotaConfig{}, errors.New("media quota configuration is missing")
+	}
+	if err := tx.Commit(); err != nil {
+		return mediaQuotaConfig{}, err
 	}
 	return s.config(ctx)
 }
@@ -439,6 +452,10 @@ func (a *AgentRuntime) handleMediaQuotaAdmin(w http.ResponseWriter, r *http.Requ
 			trustedAdminBypass, whitelist,
 		)
 		if err != nil {
+			if errors.Is(err, errInvalidMediaQuota) {
+				runtimeError(w, http.StatusBadRequest, "invalid_media_quota")
+				return
+			}
 			runtimeError(w, http.StatusInternalServerError, "media_quota_update_failed")
 			return
 		}

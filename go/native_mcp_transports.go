@@ -26,7 +26,14 @@ type nativeMCPTransportClient interface {
 	Close() error
 }
 
-func (c *nativeMCPClient) Close() error { return nil }
+func (c *nativeMCPClient) Close() error {
+	if c != nil && c.ownsTransport && c.httpClient != nil {
+		if tr, ok := c.httpClient.Transport.(*http.Transport); ok && tr != nil {
+			tr.CloseIdleConnections()
+		}
+	}
+	return nil
+}
 
 func (c *nativeMCPClient) protocolDetails() (string, map[string]any) {
 	return c.protocolVersion, c.serverInfo
@@ -49,7 +56,8 @@ func newNativeMCPTransportClient(
 		}
 		return &nativeMCPLegacySSEClient{
 			streamEndpoint: httpClient.endpoint, httpClient: httpClient.httpClient,
-			headers: httpClient.headers, events: make(chan []byte, 32),
+			ownsTransport: httpClient.ownsTransport,
+			headers:       httpClient.headers, events: make(chan []byte, 32),
 			errors: make(chan error, 1), endpointReady: make(chan struct{}),
 		}, nil
 	case "stdio":
@@ -76,11 +84,14 @@ type nativeMCPStdioClient struct {
 	server          nativeMCPServerConfig
 	cmd             *exec.Cmd
 	stdin           io.WriteCloser
+	stdout          io.ReadCloser
 	scan            *bufio.Scanner
 	protocolVersion string
 	serverInfo      map[string]any
 	nextID          int64
 	mu              sync.Mutex
+	closeMu         sync.Mutex
+	closed          bool
 }
 
 func newNativeMCPStdioClient(server nativeMCPServerConfig) (*nativeMCPStdioClient, error) {
@@ -91,13 +102,20 @@ func newNativeMCPStdioClient(server nativeMCPServerConfig) (*nativeMCPStdioClien
 }
 
 func (c *nativeMCPStdioClient) start(ctx context.Context) error {
+	c.closeMu.Lock()
+	if c.closed {
+		c.closeMu.Unlock()
+		return nativeMCPFailure("stdio_closed", nil)
+	}
 	if c.cmd != nil {
+		c.closeMu.Unlock()
 		return nil
 	}
-	c.cmd = exec.CommandContext(ctx, c.server.Command, c.server.Args...)
+	cmd := exec.CommandContext(ctx, c.server.Command, c.server.Args...)
 	environment := []string{}
 	for _, name := range []string{
 		"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TZ", "ERDAI_CONFIG_DATABASE",
+		"SystemRoot", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "COMSPEC",
 	} {
 		if value, found := os.LookupEnv(name); found {
 			environment = append(environment, name+"="+value)
@@ -106,25 +124,36 @@ func (c *nativeMCPStdioClient) start(ctx context.Context) error {
 	if c.server.SecretRef != "" {
 		value := getenv(c.server.SecretRef)
 		if value == "" {
+			c.closeMu.Unlock()
 			return nativeMCPFailure("missing_secret", nil)
 		}
 		environment = append(environment, c.server.SecretRef+"="+value)
 	}
-	c.cmd.Env = environment
-	stdout, err := c.cmd.StdoutPipe()
+	cmd.Env = environment
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		c.closeMu.Unlock()
 		return nativeMCPFailure("stdio_start_failed", err)
 	}
-	c.stdin, err = c.cmd.StdinPipe()
+	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		_ = stdout.Close()
+		c.closeMu.Unlock()
 		return nativeMCPFailure("stdio_start_failed", err)
 	}
-	c.cmd.Stderr = io.Discard
-	if err = c.cmd.Start(); err != nil {
+	cmd.Stderr = io.Discard
+	if err = cmd.Start(); err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		c.closeMu.Unlock()
 		return nativeMCPFailure("stdio_start_failed", err)
 	}
+	c.cmd = cmd
+	c.stdin = stdin
+	c.stdout = stdout
 	c.scan = bufio.NewScanner(stdout)
 	c.scan.Buffer(make([]byte, 64*1024), nativeMCPMaxResponse)
+	c.closeMu.Unlock()
 	return nil
 }
 
@@ -167,11 +196,23 @@ func (c *nativeMCPStdioClient) rpc(ctx context.Context, method string, params an
 	if err := c.write(payload); err != nil {
 		return nil, err
 	}
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = c.Close()
+		case <-done:
+		}
+	}()
 	for {
 		if ctx.Err() != nil {
 			return nil, nativeMCPFailure("timeout", ctx.Err())
 		}
 		if !c.scan.Scan() {
+			if ctx.Err() != nil {
+				return nil, nativeMCPFailure("timeout", ctx.Err())
+			}
 			return nil, nativeMCPFailure("stdio_closed", c.scan.Err())
 		}
 		line := bytes.TrimSpace(c.scan.Bytes())
@@ -225,20 +266,34 @@ func (c *nativeMCPStdioClient) callTool(ctx context.Context, name string, argume
 }
 
 func (c *nativeMCPStdioClient) Close() error {
-	if c.stdin != nil {
-		_ = c.stdin.Close()
-	}
-	if c.cmd == nil || c.cmd.Process == nil {
+	c.closeMu.Lock()
+	if c.closed {
+		c.closeMu.Unlock()
 		return nil
 	}
-	_ = c.cmd.Process.Kill()
-	return c.cmd.Wait()
+	c.closed = true
+	stdin := c.stdin
+	stdout := c.stdout
+	cmd := c.cmd
+	c.closeMu.Unlock()
+	if stdin != nil {
+		_ = stdin.Close()
+	}
+	if stdout != nil {
+		_ = stdout.Close()
+	}
+	if cmd == nil || cmd.Process == nil {
+		return nil
+	}
+	_ = cmd.Process.Kill()
+	return cmd.Wait()
 }
 
 type nativeMCPLegacySSEClient struct {
 	streamEndpoint  *url.URL
 	postEndpoint    *url.URL
 	httpClient      *http.Client
+	ownsTransport   bool
 	headers         http.Header
 	protocolVersion string
 	serverInfo      map[string]any
@@ -247,6 +302,7 @@ type nativeMCPLegacySSEClient struct {
 	errors          chan error
 	endpointReady   chan struct{}
 	readyOnce       sync.Once
+	closeOnce       sync.Once
 	nextID          int64
 }
 
@@ -310,8 +366,10 @@ func (c *nativeMCPLegacySSEClient) readEvents() {
 		joined := strings.Join(data, "\n")
 		if eventType == "endpoint" {
 			if endpoint, err := c.resolvePostEndpoint(joined); err == nil {
-				c.postEndpoint = endpoint
-				c.readyOnce.Do(func() { close(c.endpointReady) })
+				c.readyOnce.Do(func() {
+					c.postEndpoint = endpoint
+					close(c.endpointReady)
+				})
 			} else {
 				select {
 				case c.errors <- err:
@@ -435,8 +493,16 @@ func (c *nativeMCPLegacySSEClient) callTool(ctx context.Context, name string, ar
 }
 
 func (c *nativeMCPLegacySSEClient) Close() error {
-	if c.response != nil {
-		return c.response.Body.Close()
-	}
-	return nil
+	var err error
+	c.closeOnce.Do(func() {
+		if c.response != nil && c.response.Body != nil {
+			err = c.response.Body.Close()
+		}
+		if c.ownsTransport && c.httpClient != nil {
+			if tr, ok := c.httpClient.Transport.(*http.Transport); ok && tr != nil {
+				tr.CloseIdleConnections()
+			}
+		}
+	})
+	return err
 }

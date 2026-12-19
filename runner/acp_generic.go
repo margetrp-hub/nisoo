@@ -102,17 +102,17 @@ func askACPWithExecutable(ctx context.Context, spec ACPSpec, x executable, home,
 		}
 	}
 	// 1. Version verification before execution (A34).
-	verOut, err := x.isolatedCommand(ctx, home, "--version").Output()
+	verOut, err := cachedVersionOutput(ctx, x, home)
 	if err != nil {
 		return
 	}
 	aSpec := adapter{id: spec.ID, binary: spec.Binary, protocol: "ACP 1", version: spec.ExpectedVersion, args: spec.Args, acpGeneric: true}
-	ver := extractVersionToken(aSpec, string(verOut))
+	ver := extractVersionToken(aSpec, verOut)
 	if ver == "" {
 		receipt.State = "incompatible"
 		return
 	}
-	if spec.ExpectedVersion != "" && !strings.HasPrefix(spec.ExpectedVersion, ">=") && ver != spec.ExpectedVersion {
+	if !versionSatisfies(ver, spec.ExpectedVersion) {
 		receipt.State = "unverified"
 		return
 	}
@@ -141,6 +141,7 @@ func askACPWithExecutable(ctx context.Context, spec ACPSpec, x executable, home,
 	lines.Buffer(make([]byte, 4096), 2<<20)
 	enc := json.NewEncoder(in)
 	var reply strings.Builder
+	replyTruncated := false
 
 	call := func(id int, method string, params any, dst any) bool {
 		if enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}) != nil {
@@ -149,7 +150,7 @@ func askACPWithExecutable(ctx context.Context, spec ACPSpec, x executable, home,
 		for lines.Scan() {
 			var frame struct {
 				JSONRPC, Method string
-				ID              *int
+				ID              json.RawMessage
 				Result, Error   json.RawMessage
 				Params          struct {
 					SessionID string `json:"sessionId"`
@@ -173,7 +174,8 @@ func askACPWithExecutable(ctx context.Context, spec ACPSpec, x executable, home,
 			if json.Unmarshal(lines.Bytes(), &frame) != nil || frame.JSONRPC != "2.0" || frame.Error != nil {
 				return false
 			}
-			if frame.ID != nil {
+			hasID := len(frame.ID) > 0 && string(frame.ID) != "null"
+			if hasID {
 				if frame.Method != "" {
 					if frame.Method == "session/request_permission" && hooks.OnPermission != nil {
 						reqKey := frame.Params.ToolCall.ToolCallID
@@ -198,7 +200,7 @@ func askACPWithExecutable(ctx context.Context, spec ACPSpec, x executable, home,
 						}
 						if enc.Encode(map[string]any{
 							"jsonrpc": "2.0",
-							"id":      *frame.ID,
+							"id":      frame.ID,
 							"result":  map[string]any{"outcome": outcome},
 						}) != nil {
 							return false
@@ -208,15 +210,20 @@ func askACPWithExecutable(ctx context.Context, spec ACPSpec, x executable, home,
 					receipt.State = "blocked"
 					return false
 				}
-				return *frame.ID == id && json.Unmarshal(frame.Result, dst) == nil
+				var gotID int
+				return json.Unmarshal(frame.ID, &gotID) == nil && gotID == id && json.Unmarshal(frame.Result, dst) == nil
 			}
 			if frame.Method == "session/update" && id == 3 {
 				switch frame.Params.Update.SessionUpdate {
 				case "agent_message_chunk":
 					if frame.Params.Update.Content.Type == "text" {
 						chunk := frame.Params.Update.Content.Text
-						if reply.Len()+len(chunk) <= 32000 {
-							reply.WriteString(chunk)
+						if !replyTruncated {
+							if reply.Len()+len(chunk) <= 32000 {
+								reply.WriteString(chunk)
+							} else {
+								replyTruncated = true
+							}
 						}
 						if hooks.OnEvent != nil && chunk != "" {
 							hooks.OnEvent(ACPStreamEvent{Kind: "delta", Text: chunk})
@@ -304,5 +311,7 @@ func askACPWithExecutable(ctx context.Context, spec ACPSpec, x executable, home,
 	} else {
 		receipt.State = promptRes.StopReason
 	}
+	_ = in.Close()
+	_ = waitOrKillChild(cmd, 1500*time.Millisecond)
 	return receipt
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 var secretPatterns = []*regexp.Regexp{
@@ -30,6 +31,16 @@ func SanitizeCommandReceipt(cmd, output string, maxBytes int) (redactedCmd strin
 	}
 	headLen := maxBytes / 3
 	tailLen := maxBytes - headLen
+	for headLen > 0 && headLen < len(cleanOut) && !utf8.RuneStart(cleanOut[headLen]) {
+		headLen--
+	}
+	tailStart := len(cleanOut) - tailLen
+	if tailStart < headLen {
+		tailStart = headLen
+	}
+	for tailStart < len(cleanOut) && !utf8.RuneStart(cleanOut[tailStart]) {
+		tailStart++
+	}
 	marker := fmt.Sprintf("\n... [已按 1/3 头 + 2/3 尾截断，原始 %d 字节] ...\n", len(cleanOut))
-	return redactedCmd, cleanOut[:headLen] + marker + cleanOut[len(cleanOut)-tailLen:], true
+	return redactedCmd, cleanOut[:headLen] + marker + cleanOut[tailStart:], true
 }

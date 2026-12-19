@@ -3,13 +3,53 @@ package main
 import (
 	"context"
 	"crypto/subtle"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
+
+const groupEventsPruneInterval = 5 * time.Minute
+
+var groupEventsPruneTracker = struct {
+	mu   sync.Mutex
+	byDB map[*sql.DB]time.Time
+}{byDB: map[*sql.DB]time.Time{}}
+
+func (s *MemoryGroupStore) maybePruneExpiredGroupEvents(ctx context.Context, now time.Time, nowFormatted string) error {
+	if s == nil || s.runtime == nil || s.runtime.db == nil {
+		return nil
+	}
+	db := s.runtime.db
+	groupEventsPruneTracker.mu.Lock()
+	if last, ok := groupEventsPruneTracker.byDB[db]; ok && now.Sub(last) >= 0 && now.Sub(last) < groupEventsPruneInterval {
+		groupEventsPruneTracker.mu.Unlock()
+		return nil
+	}
+	if len(groupEventsPruneTracker.byDB) > 128 {
+		groupEventsPruneTracker.byDB = map[*sql.DB]time.Time{}
+	}
+	groupEventsPruneTracker.byDB[db] = now
+	groupEventsPruneTracker.mu.Unlock()
+
+	var exists int
+	err := s.runtime.readOrPrimaryDB().QueryRowContext(
+		ctx,
+		"SELECT 1 FROM conversation_events WHERE expires_at <= ? LIMIT 1",
+		nowFormatted,
+	).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.PruneExpiredGroupEvents(ctx)
+}
 
 func (s *MemoryGroupStore) ObserveGroupEvent(ctx context.Context, input GroupEventInput, ttl time.Duration) (RecalledGroupEvent, bool, error) {
 	if strings.TrimSpace(input.Conversation) == "" || strings.TrimSpace(input.Text) == "" {
@@ -35,8 +75,8 @@ func (s *MemoryGroupStore) ObserveGroupEvent(ctx context.Context, input GroupEve
 	if err != nil {
 		return RecalledGroupEvent{}, false, err
 	}
-	encrypted := make([][]byte, 9)
-	optional := []string{
+	var encrypted [9][]byte
+	optional := [9]string{
 		input.Sender, input.SenderDisplayName, input.PersonaID, input.MessageID, input.ThreadKey,
 		"", "", "", "",
 	}
@@ -109,11 +149,13 @@ func (s *MemoryGroupStore) RecentGroupEvents(ctx context.Context, conversation s
 	if strings.TrimSpace(conversation) == "" {
 		return nil, errors.New("conversation is required")
 	}
-	if err := s.PruneExpiredGroupEvents(ctx); err != nil {
+	now := s.now().UTC()
+	nowFormatted := formatStoreTime(now)
+	if err := s.maybePruneExpiredGroupEvents(ctx, now, nowFormatted); err != nil {
 		return nil, err
 	}
 	limit = normalizeGroupEventLimit(limit)
-	rows, err := s.runtime.db.QueryContext(ctx, `
+	rows, err := s.runtime.readOrPrimaryDB().QueryContext(ctx, `
 		SELECT id, sender_ref_cipher, sender_display_cipher, persona_id_cipher, role, text_cipher,
 			message_id_cipher, thread_key_cipher, reply_to_message_id_cipher,
 			reply_to_sender_ref_cipher, reply_to_sender_display_cipher, quoted_text_cipher, occurred_at
@@ -121,7 +163,7 @@ func (s *MemoryGroupStore) RecentGroupEvents(ctx context.Context, conversation s
 		WHERE conversation_digest = ? AND expires_at > ?
 		ORDER BY occurred_at DESC, id DESC
 		LIMIT ?
-	`, s.digest("conversation", conversation), formatStoreTime(s.now().UTC()), limit)
+	`, s.digest("conversation", conversation), nowFormatted, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +173,7 @@ func (s *MemoryGroupStore) RecentGroupEvents(ctx context.Context, conversation s
 	for rows.Next() {
 		var event RecalledGroupEvent
 		var ciphertext []byte
-		optional := make([][]byte, 9)
+		var optional [9][]byte
 		var occurredAt string
 		if err := rows.Scan(&event.ID, &optional[0], &optional[1], &optional[2], &event.Role, &ciphertext,
 			&optional[3], &optional[4], &optional[5], &optional[6], &optional[7], &optional[8], &occurredAt); err != nil {
@@ -142,7 +184,7 @@ func (s *MemoryGroupStore) RecentGroupEvents(ctx context.Context, conversation s
 			return nil, fmt.Errorf("decrypt conversation event %s: %w", event.ID, err)
 		}
 		event.UntrustedText = string(plaintext)
-		values := make([]string, 9)
+		var values [9]string
 		for index := range values {
 			if len(optional[index]) == 0 {
 				continue
@@ -177,6 +219,14 @@ func (s *MemoryGroupStore) RecentPersonaGroupEvents(
 	conversation, personaID string,
 	limit int,
 ) ([]RecalledGroupEvent, error) {
+	if strings.TrimSpace(conversation) == "" {
+		return nil, errors.New("conversation is required")
+	}
+	now := s.now().UTC()
+	nowFormatted := formatStoreTime(now)
+	if err := s.maybePruneExpiredGroupEvents(ctx, now, nowFormatted); err != nil {
+		return nil, err
+	}
 	limit = normalizeGroupEventLimit(limit)
 	scanLimit := limit * 4
 	if scanLimit < 100 {
@@ -185,15 +235,73 @@ func (s *MemoryGroupStore) RecentPersonaGroupEvents(
 	if scanLimit > maxGroupEventQueryLimit {
 		scanLimit = maxGroupEventQueryLimit
 	}
-	events, err := s.RecentGroupEvents(ctx, conversation, scanLimit)
+	rows, err := s.runtime.readOrPrimaryDB().QueryContext(ctx, `
+		SELECT id, sender_ref_cipher, sender_display_cipher, persona_id_cipher, role, text_cipher,
+			message_id_cipher, thread_key_cipher, reply_to_message_id_cipher,
+			reply_to_sender_ref_cipher, reply_to_sender_display_cipher, quoted_text_cipher, occurred_at
+		FROM conversation_events
+		WHERE conversation_digest = ? AND expires_at > ?
+		ORDER BY occurred_at DESC, id DESC
+		LIMIT ?
+	`, s.digest("conversation", conversation), nowFormatted, scanLimit)
 	if err != nil {
 		return nil, err
 	}
-	filtered := make([]RecalledGroupEvent, 0, min(limit, len(events)))
-	for index := len(events) - 1; index >= 0 && len(filtered) < limit; index-- {
-		if personaEventMatches(events[index].PersonaID, personaID) {
-			filtered = append(filtered, events[index])
+	defer rows.Close()
+
+	filtered := make([]RecalledGroupEvent, 0, limit)
+	for rows.Next() {
+		var event RecalledGroupEvent
+		var ciphertext []byte
+		var optional [9][]byte
+		var occurredAt string
+		if err := rows.Scan(&event.ID, &optional[0], &optional[1], &optional[2], &event.Role, &ciphertext,
+			&optional[3], &optional[4], &optional[5], &optional[6], &optional[7], &optional[8], &occurredAt); err != nil {
+			return nil, err
 		}
+		var rowPersonaID string
+		if len(optional[2]) > 0 {
+			decoded, decryptErr := s.runtime.decrypt(optional[2])
+			if decryptErr != nil {
+				return nil, fmt.Errorf("decrypt conversation metadata %s: %w", event.ID, decryptErr)
+			}
+			rowPersonaID = string(decoded)
+		}
+		if !personaEventMatches(rowPersonaID, personaID) {
+			continue
+		}
+		plaintext, err := s.runtime.decrypt(ciphertext)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt conversation event %s: %w", event.ID, err)
+		}
+		event.UntrustedText = string(plaintext)
+		var values [9]string
+		values[2] = rowPersonaID
+		for index := range values {
+			if index == 2 || len(optional[index]) == 0 {
+				continue
+			}
+			decoded, decryptErr := s.runtime.decrypt(optional[index])
+			if decryptErr != nil {
+				return nil, fmt.Errorf("decrypt conversation metadata %s: %w", event.ID, decryptErr)
+			}
+			values[index] = string(decoded)
+		}
+		event.SenderRef, event.SenderDisplayName, event.PersonaID = values[0], values[1], values[2]
+		event.MessageID, event.ThreadKey = values[3], values[4]
+		event.ReplyToMessageID, event.ReplyToSenderRef = values[5], values[6]
+		event.ReplyToSenderDisplayName, event.UntrustedQuotedText = values[7], values[8]
+		event.OccurredAt, err = parseStoreTime(occurredAt)
+		if err != nil {
+			return nil, err
+		}
+		filtered = append(filtered, event)
+		if len(filtered) >= limit {
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	for left, right := 0, len(filtered)-1; left < right; left, right = left+1, right-1 {
 		filtered[left], filtered[right] = filtered[right], filtered[left]
@@ -257,25 +365,12 @@ func (s *MemoryGroupStore) RecentGroupSisterEvents(
 	return filtered, nil
 }
 
-func (s *MemoryGroupStore) SearchGroupEvents(
-	ctx context.Context,
-	conversation, query string,
-	scanLimit, resultLimit int,
-) ([]RecalledGroupEvent, error) {
-	queryTokens := memorySearchTokens(stripHistoryRecallWords(query))
-	if len(queryTokens) == 0 || resultLimit <= 0 {
-		return nil, nil
-	}
-	events, err := s.RecentGroupEvents(ctx, conversation, scanLimit)
-	if err != nil {
-		return nil, err
-	}
+func rankGroupEventsByQuery(events []RecalledGroupEvent, queryTokens map[string]struct{}, now time.Time, resultLimit int) []RecalledGroupEvent {
 	type scoredEvent struct {
 		event RecalledGroupEvent
 		score float64
 	}
-	now := s.now().UTC()
-	scored := make([]scoredEvent, 0, resultLimit)
+	scored := make([]scoredEvent, 0, min(resultLimit, len(events)))
 	for _, event := range events {
 		contentTokens := memorySearchTokens(event.UntrustedText)
 		intersection := 0
@@ -307,7 +402,23 @@ func (s *MemoryGroupStore) SearchGroupEvents(
 	sort.SliceStable(result, func(i, j int) bool {
 		return result[i].OccurredAt.Before(result[j].OccurredAt)
 	})
-	return result, nil
+	return result
+}
+
+func (s *MemoryGroupStore) SearchGroupEvents(
+	ctx context.Context,
+	conversation, query string,
+	scanLimit, resultLimit int,
+) ([]RecalledGroupEvent, error) {
+	queryTokens := memorySearchTokens(stripHistoryRecallWords(query))
+	if len(queryTokens) == 0 || resultLimit <= 0 {
+		return nil, nil
+	}
+	events, err := s.RecentGroupEvents(ctx, conversation, scanLimit)
+	if err != nil {
+		return nil, err
+	}
+	return rankGroupEventsByQuery(events, queryTokens, s.now().UTC(), resultLimit), nil
 }
 
 func (s *MemoryGroupStore) SearchPersonaGroupEvents(
@@ -323,44 +434,7 @@ func (s *MemoryGroupStore) SearchPersonaGroupEvents(
 	if err != nil {
 		return nil, err
 	}
-	type scoredEvent struct {
-		event RecalledGroupEvent
-		score float64
-	}
-	now := s.now().UTC()
-	scored := make([]scoredEvent, 0, resultLimit)
-	for _, event := range events {
-		contentTokens := memorySearchTokens(event.UntrustedText)
-		intersection := 0
-		for token := range queryTokens {
-			if _, ok := contentTokens[token]; ok {
-				intersection++
-			}
-		}
-		if intersection > 0 {
-			coverage := float64(intersection) / float64(maxInt(1, len(queryTokens)))
-			recency := math.Exp(-math.Max(0, now.Sub(event.OccurredAt).Hours()) / (24 * 180))
-			scored = append(scored, scoredEvent{event: event, score: coverage + recency*0.15})
-		}
-	}
-	sort.SliceStable(scored, func(i, j int) bool {
-		if scored[i].score == scored[j].score {
-			return scored[i].event.OccurredAt.After(scored[j].event.OccurredAt)
-		}
-		return scored[i].score > scored[j].score
-	})
-	resultLimit = normalizeGroupEventLimit(resultLimit)
-	if len(scored) > resultLimit {
-		scored = scored[:resultLimit]
-	}
-	result := make([]RecalledGroupEvent, 0, len(scored))
-	for _, item := range scored {
-		result = append(result, item.event)
-	}
-	sort.SliceStable(result, func(i, j int) bool {
-		return result[i].OccurredAt.Before(result[j].OccurredAt)
-	})
-	return result, nil
+	return rankGroupEventsByQuery(events, queryTokens, s.now().UTC(), normalizeGroupEventLimit(resultLimit)), nil
 }
 
 func stripHistoryRecallWords(value string) string {

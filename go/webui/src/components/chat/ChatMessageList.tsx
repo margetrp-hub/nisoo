@@ -1,7 +1,6 @@
 import { UiApprovalCard } from '@ai-design-system/react';
 import {
   ArrowDown,
-  ArrowUpRight,
   BookmarkPlus,
   Camera,
   Check,
@@ -31,10 +30,17 @@ import { MarkdownText } from '../MarkdownText';
 import { ChibiStateStageMedia, useStageVisibilityPaused } from '../stage/ChibiStateStageMedia';
 import type { PresenceStateCode } from '../stage/avatarPackApi';
 import { ExecutionReceiptCards, type ExecutionReceiptItem } from './ExecutionReceiptCards';
+import { useSpeakingLevel } from './speakingLevelStore';
 import type { ArtifactPreviewItem, ChatAttachment, ChatMessage, UsedMemoryRef } from './types';
 import type { BridgeApprovalNotice } from './useCompanionEvents';
+import { WorkProgress } from './WorkProgress';
 
 const DEFAULT_HERO_POSTER_URL = '/avatars/default-poster.jpg';
+const BUBBLE_TIME_FMT = new Intl.DateTimeFormat('zh-CN', {
+  hour: 'numeric',
+  minute: '2-digit',
+  hour12: false,
+});
 
 function stripMoodTag(text: string): string {
   return text
@@ -59,7 +65,7 @@ function formatBubbleTime(ts: number): string {
   if (!ts) return '';
   const dt = new Date(ts);
   if (Number.isNaN(dt.getTime())) return '';
-  return dt.toLocaleTimeString('zh-CN', { hour: 'numeric', minute: '2-digit', hour12: false });
+  return BUBBLE_TIME_FMT.format(dt);
 }
 
 function shouldShowTimestamp(messages: ChatMessage[], idx: number): boolean {
@@ -71,15 +77,80 @@ function shouldShowTimestamp(messages: ChatMessage[], idx: number): boolean {
   return cur.createdAt - prev.createdAt >= 5 * 60 * 1000;
 }
 
+const VoiceCallStage = memo(function VoiceCallStage({
+  activeHeroVideoUrl,
+  activeHeroPosterUrl,
+  personaName,
+  speakingLevelProp,
+  vadHint,
+  sending,
+  onToggleCallMode,
+}: {
+  activeHeroVideoUrl: string;
+  activeHeroPosterUrl: string;
+  personaName?: string;
+  speakingLevelProp?: number;
+  vadHint: string;
+  sending: boolean;
+  onToggleCallMode?: () => void;
+}) {
+  const stageRef = useRef<HTMLElement | null>(null);
+  const paused = useStageVisibilityPaused(stageRef);
+  const storeLevel = useSpeakingLevel(speakingLevelProp === undefined);
+  const speakingLevel = speakingLevelProp ?? storeLevel;
+
+  return (
+    <section ref={stageRef} className="muse-voice-call-stage" aria-label="实时语音通话中">
+      <div
+        className="muse-voice-call-orb"
+        style={{ '--voice-pulse': (1 + Math.min(0.24, speakingLevel * 0.35)).toFixed(3) } as React.CSSProperties}
+      >
+        <span className="muse-voice-call-ring" aria-hidden="true" />
+        <div className="muse-voice-call-media">
+          {activeHeroVideoUrl ? (
+            <ChibiStateStageMedia
+              url={activeHeroVideoUrl}
+              forceVideo
+              paused={paused}
+              mediaClassName="muse-empty-avatar-video"
+              alt={`${personaName || '阿栖'} 实时语音形象`}
+            />
+          ) : (
+            <img src={activeHeroPosterUrl} alt={personaName || '阿栖'} />
+          )}
+        </div>
+      </div>
+      <div className="muse-voice-call-meta">
+        <div className="muse-voice-call-status">
+          <span className="muse-voice-live-dot" aria-hidden="true" />
+          <strong>{personaName || '阿栖'} · 全双工通话中</strong>
+        </div>
+        <p>{vadHint || (sending ? '正在组织回复并合成声线…' : '正在聆听你说话，说完自动回应')}</p>
+      </div>
+      {onToggleCallMode ? (
+        <button
+          type="button"
+          className="muse-voice-hangup-btn"
+          onClick={onToggleCallMode}
+          title="挂断实时语音通话"
+          aria-label="挂断语音通话"
+        >
+          <PhoneOff size={16} /> 挂断
+        </button>
+      ) : null}
+    </section>
+  );
+});
+
 const ChatMessageItem = memo(function ChatMessageItem({
   msg,
   bubbleMode,
   groupPos,
   personaName,
   personaAvatarUrl,
-  isLastAssistant,
+  isLastMessage,
+  canRegenerate,
   showTime,
-  sending,
   isSpeaking,
   isCopied,
   isSavingMemory,
@@ -112,9 +183,9 @@ const ChatMessageItem = memo(function ChatMessageItem({
   groupPos: 'single' | 'first' | 'middle' | 'last';
   personaName?: string;
   personaAvatarUrl?: string;
-  isLastAssistant: boolean;
+  isLastMessage: boolean;
+  canRegenerate: boolean;
   showTime: boolean;
-  sending: boolean;
   isSpeaking: boolean;
   isCopied: boolean;
   isSavingMemory: boolean;
@@ -154,7 +225,7 @@ const ChatMessageItem = memo(function ChatMessageItem({
   }, [bubbleMode, msg.role, msg.segments, msg.statusText, msg.text]);
 
   return (
-    <div className="muse-msg-group">
+    <div className={isLastMessage ? 'muse-msg-group is-last-msg' : 'muse-msg-group'}>
       {showTime ? (
         <div className="muse-time-divider" aria-label="消息时间">
           {formatBubbleTime(msg.createdAt)}
@@ -482,7 +553,7 @@ const ChatMessageItem = memo(function ChatMessageItem({
                 <GitBranch size={12} /> 支线
               </button>
             ) : null}
-            {isLastAssistant && !sending ? (
+            {canRegenerate ? (
               <button type="button" onClick={() => void onRegenerateLast()}>
                 <RotateCcw size={12} /> 重说
               </button>
@@ -569,6 +640,9 @@ const ChatMessageItem = memo(function ChatMessageItem({
 
 export const ChatMessageList = memo(function ChatMessageList({
   workProgress,
+  trackedWorkId,
+  onOpenTrackedWork,
+  onDismissTrackedWork,
   messages,
   bubbleMode,
   sending,
@@ -585,7 +659,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   personaFirstMessage,
   moodLabel,
   callMode = false,
-  speakingLevel = 0,
+  speakingLevel,
   vadHint = '',
   onToggleCallMode,
   onOpenWardrobe,
@@ -620,6 +694,9 @@ export const ChatMessageList = memo(function ChatMessageList({
   onOpenMemoryDetail,
 }: {
   workProgress?: ReactNode;
+  trackedWorkId?: string;
+  onOpenTrackedWork?: () => void;
+  onDismissTrackedWork?: () => void;
   messages: ChatMessage[];
   bubbleMode: boolean;
   sending: boolean;
@@ -680,7 +757,9 @@ export const ChatMessageList = memo(function ChatMessageList({
   const [heroVideoFailedUrl, setHeroVideoFailedUrl] = useState('');
   const [heroPosterFailed, setHeroPosterFailed] = useState(false);
   const heroStageRef = useRef<HTMLDivElement | null>(null);
-  const heroMediaPaused = useStageVisibilityPaused(heroStageRef);
+  const hasWorkProgress = Boolean(workProgress || trackedWorkId);
+  const heroVisible = !messages.length && !hasWorkProgress;
+  const heroMediaPaused = useStageVisibilityPaused(heroStageRef, false, heroVisible);
 
   useEffect(() => {
     setHeroVideoFailedUrl('');
@@ -833,48 +912,18 @@ export const ChatMessageList = memo(function ChatMessageList({
     >
       <div className="assistant-chat-stream">
         {callMode ? (
-          <section className="muse-voice-call-stage" aria-label="实时语音通话中">
-            <div
-              className="muse-voice-call-orb"
-              style={{ '--voice-pulse': (1 + Math.min(0.24, speakingLevel * 0.35)).toFixed(3) } as React.CSSProperties}
-            >
-              <span className="muse-voice-call-ring" aria-hidden="true" />
-              <div className="muse-voice-call-media">
-                {activeHeroVideoUrl ? (
-                  <ChibiStateStageMedia
-                    url={activeHeroVideoUrl}
-                    forceVideo
-                    paused={heroMediaPaused}
-                    mediaClassName="muse-empty-avatar-video"
-                    alt={`${personaName || '阿栖'} 实时语音形象`}
-                  />
-                ) : (
-                  <img src={activeHeroPosterUrl} alt={personaName || '阿栖'} />
-                )}
-              </div>
-            </div>
-            <div className="muse-voice-call-meta">
-              <div className="muse-voice-call-status">
-                <span className="muse-voice-live-dot" aria-hidden="true" />
-                <strong>{personaName || '阿栖'} · 全双工通话中</strong>
-              </div>
-              <p>{vadHint || (sending ? '正在组织回复并合成声线…' : '正在聆听你说话，说完自动回应')}</p>
-            </div>
-            {onToggleCallMode ? (
-              <button
-                type="button"
-                className="muse-voice-hangup-btn"
-                onClick={onToggleCallMode}
-                title="挂断实时语音通话"
-                aria-label="挂断语音通话"
-              >
-                <PhoneOff size={16} /> 挂断
-              </button>
-            ) : null}
-          </section>
+          <VoiceCallStage
+            activeHeroVideoUrl={activeHeroVideoUrl}
+            activeHeroPosterUrl={activeHeroPosterUrl}
+            personaName={personaName}
+            speakingLevelProp={speakingLevel}
+            vadHint={vadHint}
+            sending={sending}
+            onToggleCallMode={onToggleCallMode}
+          />
         ) : null}
 
-        {!messages.length && !workProgress ? (
+        {heroVisible ? (
           <section className="assistant-chat-empty is-meta-hero">
             <div ref={heroStageRef} className="muse-empty-avatar-wrap" data-presence={presenceState}>
               <button
@@ -984,6 +1033,7 @@ export const ChatMessageList = memo(function ChatMessageList({
             const nextSame = idx < messages.length - 1 && messages[idx + 1].role === msg.role && !shouldShowTimestamp(messages, idx + 1);
             const groupPos: 'single' | 'first' | 'middle' | 'last' =
               prevSame && nextSame ? 'middle' : prevSame ? 'last' : nextSame ? 'first' : 'single';
+            const isLast = idx === messages.length - 1;
             return (
               <ChatMessageItem
                 key={msg.id}
@@ -992,9 +1042,9 @@ export const ChatMessageList = memo(function ChatMessageList({
                 groupPos={groupPos}
                 personaName={personaName}
                 personaAvatarUrl={activeHeroPosterUrl}
-                isLastAssistant={msg.role === 'assistant' && idx === messages.length - 1}
+                isLastMessage={isLast}
+                canRegenerate={msg.role === 'assistant' && isLast && !sending}
                 showTime={shouldShowTimestamp(messages, idx)}
-                sending={sending}
                 isSpeaking={speakingMsgId === msg.id}
                 isCopied={copiedMsgId === msg.id}
                 isSavingMemory={savingId === msg.id}
@@ -1025,7 +1075,16 @@ export const ChatMessageList = memo(function ChatMessageList({
             );
           })
         )}
-        {workProgress}
+        {workProgress ??
+          (trackedWorkId && onOpenTrackedWork && onDismissTrackedWork ? (
+            <WorkProgress
+              key={trackedWorkId}
+              id={trackedWorkId}
+              expanded={!messages.length}
+              onOpen={onOpenTrackedWork}
+              onDismiss={onDismissTrackedWork}
+            />
+          ) : null)}
         {receipts.length > 0 ? (
           <ExecutionReceiptCards items={receipts} onUpdated={onReceiptUpdated} />
         ) : null}

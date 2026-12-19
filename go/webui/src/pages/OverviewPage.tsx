@@ -42,6 +42,7 @@ import {
   type StableUpdate,
   type UpdateStatus,
 } from '../lib/api';
+import { useVisibleInterval } from '../lib/useVisibleInterval';
 
 const FirstLaunchSetupPage = lazy(() =>
   import('../components/FirstLaunchSetupPage').then((m) => ({ default: m.FirstLaunchSetupPage })),
@@ -70,8 +71,17 @@ const checkCopy: Record<string, { label: string; detail: string }> = {
   image: { label: '图片生成服务', detail: '在「素材与生成 -> 生成与额度」管理生图策略与模型。' },
 };
 
+const zhOverviewNumber = new Intl.NumberFormat('zh-CN');
+const zhOverviewDateTime = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  timeZone: 'Asia/Shanghai',
+});
+
 function numberValue(value: number | undefined) {
-  return value === undefined ? '—' : new Intl.NumberFormat('zh-CN').format(value);
+  return value === undefined ? '—' : zhOverviewNumber.format(value);
 }
 
 function updateStateLabel(state: string) {
@@ -127,13 +137,7 @@ function runStateLabel(state: string) {
 
 function recentTime(value: unknown) {
   if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) return '时间未记录';
-  return new Intl.DateTimeFormat('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'Asia/Shanghai',
-  }).format(new Date(value));
+  return zhOverviewDateTime.format(new Date(value));
 }
 
 const participationFailures: Record<string, string> = {
@@ -247,82 +251,89 @@ export function OverviewPage({
   ];
 
   useEffect(() => {
-    let current = true;
+    const ctrl = new AbortController();
+    const opts = { signal: ctrl.signal };
     setRecentRuns(null);
     setPlatforms(null);
     setRunsError('');
     setPlatformError('');
     void Promise.allSettled([
-      apiRequest<unknown>('/api/v1/runs')
+      apiRequest<unknown>('/api/v1/runs', opts)
         .then((value) => {
-          if (current) setRecentRuns(collectionItems<JsonMap>(value).slice(0, 5));
+          if (!ctrl.signal.aborted) setRecentRuns(collectionItems<JsonMap>(value).slice(0, 5));
         })
         .catch((cause) => {
-          if (current) setRunsError(cause instanceof Error ? cause.message : '任务记录读取失败');
+          if (!ctrl.signal.aborted) setRunsError(cause instanceof Error ? cause.message : '任务记录读取失败');
         }),
-      apiRequest<unknown>('/api/v1/platforms/runtime-status')
+      apiRequest<unknown>('/api/v1/platforms/runtime-status', opts)
         .then((value) => {
-          if (current) setPlatforms(collectionItems<JsonMap>(value));
+          if (!ctrl.signal.aborted) setPlatforms(collectionItems<JsonMap>(value));
         })
         .catch((cause) => {
-          if (current) setPlatformError(cause instanceof Error ? cause.message : '平台状态读取失败');
+          if (!ctrl.signal.aborted) setPlatformError(cause instanceof Error ? cause.message : '平台状态读取失败');
         }),
-      apiRequest<ObservabilityTrends>('/api/v1/observability/trends')
+      apiRequest<ObservabilityTrends>('/api/v1/observability/trends', opts)
         .then((value) => {
-          if (current) setTrends(value);
+          if (!ctrl.signal.aborted) setTrends(value);
         })
         .catch(() => {}),
       apiRequest<{
         engines?: Array<{ id?: string; name?: string; configured?: boolean; healthy?: boolean; latencyMs?: number; details?: JsonMap }>;
         summary?: { configured?: number; healthy?: number; total?: number };
-      }>('/api/v1/system/local-engines')
+      }>('/api/v1/system/local-engines', opts)
         .then((value) => {
-          if (current) setLocalEngines(value);
+          if (!ctrl.signal.aborted) setLocalEngines(value);
         })
         .catch(() => {}),
     ]);
     return () => {
-      current = false;
+      ctrl.abort();
     };
   }, [data, detailsNonce]);
 
+  const activePersonaId = activePersona?.id || '';
+
   useEffect(() => {
-    let current = true;
-    if (!activePersona) {
+    if (!activePersonaId) {
       setAppearanceName('先选择角色');
       return;
     }
+    const ctrl = new AbortController();
     setAppearanceName('读取中…');
     apiRequest<{ libraryId?: string; library?: AppearanceLibrary }>(
-      `/api/v1/personas/${encodeURIComponent(activePersona.id)}/appearance-library?namespace=default`,
+      `/api/v1/personas/${encodeURIComponent(activePersonaId)}/appearance-library?namespace=default`,
+      { signal: ctrl.signal },
     )
       .then((value) => {
-        if (current) setAppearanceName(value.library?.name || (value.libraryId ? '已关联外观库' : '尚未选择'));
+        if (!ctrl.signal.aborted) setAppearanceName(value.library?.name || (value.libraryId ? '已关联外观库' : '尚未选择'));
       })
       .catch(() => {
-        if (current) setAppearanceName('暂时无法读取');
+        if (!ctrl.signal.aborted) setAppearanceName('暂时无法读取');
       });
-    void fetchAvatarPack(activePersona.id)
+    void fetchAvatarPack(activePersonaId)
       .then((pack) => {
-        if (current) setAvatarPack(pack);
+        if (!ctrl.signal.aborted) setAvatarPack(pack);
       })
       .catch(() => {});
     return () => {
-      current = false;
+      ctrl.abort();
     };
-  }, [activePersona, detailsNonce]);
+  }, [activePersonaId, detailsNonce]);
 
-  useEffect(() => {
-    if (updateStatus?.state !== 'pending' && updateStatus?.state !== 'running') return;
-    const timer = window.setInterval(async () => {
+  const isUpdateRunning = updateStatus?.state === 'pending' || updateStatus?.state === 'running';
+  useVisibleInterval(
+    async (signal) => {
       try {
-        setUpdateStatus(await apiRequest<UpdateStatus>('/api/v1/update/status'));
+        const next = await apiRequest<UpdateStatus>('/api/v1/update/status', { signal });
+        if (!signal.aborted) setUpdateStatus(next);
       } catch (cause) {
+        if (signal.aborted || (cause instanceof Error && cause.name === 'AbortError')) return;
         setUpdateError(cause instanceof Error ? cause.message : '升级状态读取失败');
       }
-    }, 3000);
-    return () => window.clearInterval(timer);
-  }, [updateStatus?.state]);
+    },
+    3000,
+    isUpdateRunning,
+  );
 
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);

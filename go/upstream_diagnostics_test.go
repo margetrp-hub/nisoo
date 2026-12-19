@@ -88,3 +88,67 @@ func TestObservabilityTrendsEndpointReturnsSeriesUsageAndAlerts(t *testing.T) {
 		t.Fatalf("expected insufficient_balance alert, got %+v", body.Data.Alerts)
 	}
 }
+
+func TestObservabilityTrendsIncludesTodayAndCurrentHour(t *testing.T) {
+	t.Parallel()
+	rt := newManagementRuntime(t)
+	now := time.Now().UTC()
+	if err := ensureProviderUsageTable(rt.configStore.db); err != nil {
+		t.Fatal(err)
+	}
+	// Populate 25 consecutive hourly buckets (now-24h .. now) and 8 daily buckets (now-7d .. now)
+	// so LIMIT 24 / LIMIT 7 with unaligned lookback would previously drop the current hour & today.
+	for h := 0; h <= 24; h++ {
+		ts := now.Truncate(time.Hour).Add(-time.Duration(h) * time.Hour).Add(5 * time.Minute).Format(time.RFC3339Nano)
+		if _, err := rt.configStore.db.Exec(`
+			INSERT INTO model_health_samples (endpoint_id, healthy, latency_ms, error_rate, status_message, checked_at)
+			VALUES ('ep-trend', 1, 100, 0, '', ?)`, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for d := 0; d <= 7; d++ {
+		dayTS := now.Truncate(24*time.Hour).AddDate(0, 0, -d).Add(1 * time.Hour).Format(time.RFC3339Nano)
+		if _, err := rt.configStore.db.Exec(`
+			INSERT INTO model_usage_events (id, run_id, endpoint_id, provider, model, prompt_tokens, completion_tokens, total_tokens, estimated_cost, source, created_at)
+			VALUES (?, 'r-trend', 'ep-trend', 'fast', 'gpt-test', 10, 5, 15, 0.001, 'runtime', ?)`,
+			"u-day-"+time.Duration(d).String(), dayTS); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rec := managementRequest(t, rt, http.MethodGet, "/api/v1/observability/trends", nil, "admin")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("trends status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Data struct {
+			LatencySeries []observabilityLatencyPoint `json:"latencySeries"`
+			DailyUsage    []observabilityDailyUsage   `json:"dailyUsage"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	wantHour := now.Truncate(time.Hour).Format("2006-01-02T15") + ":00Z"
+	foundHour := false
+	for _, pt := range body.Data.LatencySeries {
+		if pt.Hour == wantHour {
+			foundHour = true
+			break
+		}
+	}
+	if !foundHour {
+		t.Fatalf("expected current hour %q in latencySeries, got %+v", wantHour, body.Data.LatencySeries)
+	}
+	wantDay := now.Format("2006-01-02")
+	foundDay := false
+	for _, item := range body.Data.DailyUsage {
+		if item.Date == wantDay {
+			foundDay = true
+			break
+		}
+	}
+	if !foundDay {
+		t.Fatalf("expected today %q in dailyUsage, got %+v", wantDay, body.Data.DailyUsage)
+	}
+}

@@ -102,6 +102,7 @@ func (m *BridgeManager) SubmitPipeline(req PipelineRequest) (*DevJob, error) {
 	}
 
 	jobCtx, cancel := context.WithTimeout(context.Background(), m.TaskTimeout*time.Duration(len(resolved)))
+	doneCh := make(chan struct{})
 	job := &DevJob{
 		ID:            jobID,
 		Runner:        RunnerID("pipeline:" + strings.Join(stepNames, "->")),
@@ -115,19 +116,29 @@ func (m *BridgeManager) SubmitPipeline(req PipelineRequest) (*DevJob, error) {
 		CreatedAt:     now,
 		UpdatedAt:     now,
 		cancelFn:      cancel,
+		doneCh:        doneCh,
 		worktreeUsed:  worktreeUsed,
 	}
 
 	m.mu.Lock()
 	m.jobs[jobID] = job
+	m.evictOldJobsLocked()
+	snapshot := m.cloneJobLocked(job)
 	m.mu.Unlock()
 
+	m.bgWG.Add(1)
 	go func() {
+		defer m.bgWG.Done()
+		defer close(doneCh)
+		defer cancel()
+
 		var reports []string
 		prevSummary := ""
-		m.updateJob(job.ID, func(j *DevJob) {
+		if !m.updateJobIfActive(snapshot.ID, func(j *DevJob) {
 			j.Status = JobRunning
-		})
+		}) {
+			return
+		}
 		for idx, st := range resolved {
 			prompt := st.goal
 			if prevSummary != "" {
@@ -139,43 +150,53 @@ func (m *BridgeManager) SubmitPipeline(req PipelineRequest) (*DevJob, error) {
 			}
 			res, execErr := executeRunnerCommand(jobCtx, st.status, RunnerExecRequest{
 				Runner:  st.status.ID,
-				WorkDir: job.WorkDir,
+				WorkDir: snapshot.WorkDir,
 				Mode:    st.mode,
 				Phase:   phase,
 				Prompt:  prompt,
-				JobID:   fmt.Sprintf("%s-s%d", job.ID, idx+1),
+				JobID:   fmt.Sprintf("%s-s%d", snapshot.ID, idx+1),
 			})
 			if jobCtx.Err() == context.Canceled {
-				m.updateJob(job.ID, func(j *DevJob) {
+				m.updateJob(snapshot.ID, func(j *DevJob) {
 					j.Status = JobCancelled
 					j.ErrorText = "pipeline cancelled"
 				})
+				if worktreeUsed && m.claimWorktreeCleanup(snapshot.ID) {
+					runner.RemoveIsolatedWorktree(snapshot.RepoRoot, snapshot.WorkDir, snapshot.Branch)
+				}
 				return
 			}
 			if execErr != nil {
-				m.updateJob(job.ID, func(j *DevJob) {
+				updated := m.updateJobIfActive(snapshot.ID, func(j *DevJob) {
 					j.Status = JobFailed
 					j.ErrorText = fmt.Sprintf("step %d (%s) failed: %v", idx+1, st.status.ID, execErr)
 					j.Summary = strings.Join(reports, "\n\n")
 				})
-				snap := m.cloneJob(job)
-				m.notifyJobEvent("dev_bridge_failed", fmt.Sprintf("接力链第 %d 步失败", idx+1), execErr.Error(), snap, false)
+				if worktreeUsed && m.claimWorktreeCleanup(snapshot.ID) {
+					runner.RemoveIsolatedWorktree(snapshot.RepoRoot, snapshot.WorkDir, snapshot.Branch)
+				}
+				if updated {
+					latest, _ := m.GetTask(snapshot.ID)
+					m.notifyJobEvent("dev_bridge_failed", fmt.Sprintf("接力链第 %d 步失败", idx+1), execErr.Error(), latest, false)
+				}
 				return
 			}
 			prevSummary = res.Summary
 			reports = append(reports, fmt.Sprintf("### Step %d · %s (%s)\n%s", idx+1, st.status.ID, st.mode, res.Summary))
 		}
-		_, diffStat, changed := runner.CollectGitSummary(job.WorkDir)
+		_, diffStat, changed := runner.CollectGitSummary(snapshot.WorkDir)
 		joined := strings.Join(reports, "\n\n")
-		m.updateJob(job.ID, func(j *DevJob) {
+		if !m.updateJobIfActive(snapshot.ID, func(j *DevJob) {
 			j.Status = JobCompleted
 			j.Summary = joined
 			j.ChangedFiles = changed
 			j.DiffStat = diffStat
-		})
-		snap := m.cloneJob(job)
-		m.notifyJobEvent("job_completed", "多引擎接力链已完成", fmt.Sprintf("任务 %s（%s）全部 %d 步已完成。\n%s", job.ID, strings.Join(stepNames, " → "), len(resolved), joined), snap, false)
+		}) {
+			return
+		}
+		latest, _ := m.GetTask(snapshot.ID)
+		m.notifyJobEvent("job_completed", "多引擎接力链已完成", fmt.Sprintf("任务 %s（%s）全部 %d 步已完成。\n%s", snapshot.ID, strings.Join(stepNames, " → "), len(resolved), joined), latest, false)
 	}()
 
-	return m.cloneJob(job), nil
+	return snapshot, nil
 }

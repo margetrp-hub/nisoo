@@ -557,3 +557,229 @@ func TestManagementOverviewNorthStarMetrics(t *testing.T) {
 		t.Fatalf("unexpected model fallback rate: %+v", ns)
 	}
 }
+
+func TestPutModelHealthUpdatesModelHealthTable(t *testing.T) {
+	runtime := newManagementRuntime(t)
+	created := managementRequest(t, runtime, http.MethodPut, "/api/v1/model-endpoints/health-check-ep", map[string]any{
+		"provider": "test", "model": "health-check-model", "capabilities": []string{"chat"},
+		"qualityScore": 0.9, "maxContextTokens": 64000, "inputCostPerMillion": 1.5, "outputCostPerMillion": 3.0,
+	}, "admin")
+	if created.Code != http.StatusOK {
+		t.Fatalf("create model endpoint = %d: %s", created.Code, created.Body.String())
+	}
+
+	missing := managementRequest(t, runtime, http.MethodPut, "/api/v1/model-health/does-not-exist", map[string]any{
+		"status": "healthy", "latencyMs": 10, "errorRate": 0.0,
+		"checkedAt": time.Now().UTC().Format(time.RFC3339Nano),
+	}, "runtime")
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("missing endpoint health put = %d: %s", missing.Code, missing.Body.String())
+	}
+
+	t1 := time.Now().UTC().Add(-20 * time.Minute).Format(time.RFC3339Nano)
+	firstFail := managementRequest(t, runtime, http.MethodPut, "/api/v1/model-health/health-check-ep", map[string]any{
+		"status": "unhealthy", "statusMessage": "upstream 503", "latencyMs": nil,
+		"errorRate": 1.0, "checkedAt": t1,
+	}, "runtime")
+	if firstFail.Code != http.StatusOK {
+		t.Fatalf("first unhealthy put = %d: %s", firstFail.Code, firstFail.Body.String())
+	}
+	var putBody struct {
+		Data mgmtModelHealth `json:"data"`
+	}
+	managementData(t, firstFail, &putBody)
+	if putBody.Data.Status != "unhealthy" || putBody.Data.ConsecutiveFailures != 1 || putBody.Data.Healthy == nil || *putBody.Data.Healthy {
+		t.Fatalf("unexpected first unhealthy put body: %+v", putBody.Data)
+	}
+
+	secondFail := managementRequest(t, runtime, http.MethodPut, "/api/v1/model-health/health-check-ep", map[string]any{
+		"status": "unhealthy", "statusMessage": "upstream 502", "latencyMs": nil,
+		"errorRate": 1.0, "checkedAt": t1,
+	}, "runtime")
+	if secondFail.Code != http.StatusOK {
+		t.Fatalf("second unhealthy put = %d: %s", secondFail.Code, secondFail.Body.String())
+	}
+	managementData(t, secondFail, &putBody)
+	if putBody.Data.ConsecutiveFailures != 2 {
+		t.Fatalf("expected consecutiveFailures=2, got %+v", putBody.Data)
+	}
+
+	listResp := managementRequest(t, runtime, http.MethodGet, "/api/v1/model-health", nil, "")
+	if listResp.Code != http.StatusOK {
+		t.Fatalf("get model-health = %d: %s", listResp.Code, listResp.Body.String())
+	}
+	var listBody struct {
+		Data []mgmtModelHealth `json:"data"`
+	}
+	managementData(t, listResp, &listBody)
+	if len(listBody.Data) != 1 || listBody.Data[0].EndpointID != "health-check-ep" ||
+		listBody.Data[0].Status != "unhealthy" || listBody.Data[0].ConsecutiveFailures != 2 ||
+		listBody.Data[0].StatusMessage != "upstream 502" {
+		t.Fatalf("GET /api/v1/model-health did not reflect PUT state: %+v", listBody.Data)
+	}
+
+	endpointsResp := managementRequest(t, runtime, http.MethodGet, "/api/v1/model-endpoints", nil, "")
+	if endpointsResp.Code != http.StatusOK {
+		t.Fatalf("get model-endpoints = %d: %s", endpointsResp.Code, endpointsResp.Body.String())
+	}
+	var endpointsBody struct {
+		Data []mgmtModelEndpoint `json:"data"`
+	}
+	managementData(t, endpointsResp, &endpointsBody)
+	if len(endpointsBody.Data) != 1 || endpointsBody.Data[0].Health == nil ||
+		endpointsBody.Data[0].Health.Status != "unhealthy" || endpointsBody.Data[0].Health.ConsecutiveFailures != 2 ||
+		!endpointsBody.Data[0].Usage.PricingConfigured || endpointsBody.Data[0].Usage.Source != "runtime_observed" {
+		t.Fatalf("GET /api/v1/model-endpoints did not reflect health/usage: %+v", endpointsBody.Data)
+	}
+
+	// Recover with healthy check at 20m ago to also verify maxHealthAgeMs override in routing simulation.
+	recovered := managementRequest(t, runtime, http.MethodPut, "/api/v1/model-health/health-check-ep", map[string]any{
+		"status": "healthy", "statusMessage": "should clear", "latencyMs": 42,
+		"errorRate": 0.0, "checkedAt": t1,
+	}, "runtime")
+	if recovered.Code != http.StatusOK {
+		t.Fatalf("healthy recovery put = %d: %s", recovered.Code, recovered.Body.String())
+	}
+	var recoveredBody struct {
+		Data mgmtModelHealth `json:"data"`
+	}
+	managementData(t, recovered, &recoveredBody)
+	if recoveredBody.Data.Status != "healthy" || recoveredBody.Data.ConsecutiveFailures != 0 || recoveredBody.Data.StatusMessage != "" ||
+		recoveredBody.Data.LatencyMS == nil || *recoveredBody.Data.LatencyMS != 42 {
+		t.Fatalf("unexpected healthy recovery response: %+v", recoveredBody.Data)
+	}
+
+	listResp = managementRequest(t, runtime, http.MethodGet, "/api/v1/model-health", nil, "")
+	var listBodyAfter struct {
+		Data []mgmtModelHealth `json:"data"`
+	}
+	managementData(t, listResp, &listBodyAfter)
+	if len(listBodyAfter.Data) != 1 || listBodyAfter.Data[0].Status != "healthy" || listBodyAfter.Data[0].ConsecutiveFailures != 0 || listBodyAfter.Data[0].StatusMessage != "" {
+		t.Fatalf("GET /api/v1/model-health did not reset after healthy PUT: %+v", listBodyAfter.Data)
+	}
+
+	historyResp := managementRequest(t, runtime, http.MethodGet, "/api/v1/model-health/health-check-ep/history", nil, "")
+	if historyResp.Code != http.StatusOK {
+		t.Fatalf("get model-health history = %d: %s", historyResp.Code, historyResp.Body.String())
+	}
+	var historyBody struct {
+		Data []map[string]any `json:"data"`
+	}
+	managementData(t, historyResp, &historyBody)
+	if len(historyBody.Data) != 3 {
+		t.Fatalf("expected 3 health samples, got %d", len(historyBody.Data))
+	}
+
+	// Default 15m stale filter rejects 20m-old health, while explicit 30m maxHealthAgeMs accepts it.
+	staleSim := managementRequest(t, runtime, http.MethodPost, "/api/v1/routing/simulate", map[string]any{"lane": "chat"}, "admin")
+	if staleSim.Code != http.StatusOK || !strings.Contains(staleSim.Body.String(), `"selected":null`) {
+		t.Fatalf("default stale check should reject 20m health: %d %s", staleSim.Code, staleSim.Body.String())
+	}
+	overrideSim := managementRequest(t, runtime, http.MethodPost, "/api/v1/routing/simulate", map[string]any{
+		"lane": "chat", "maxHealthAgeMs": 30 * 60 * 1000,
+	}, "admin")
+	if overrideSim.Code != http.StatusOK || !strings.Contains(overrideSim.Body.String(), `"id":"health-check-ep"`) || strings.Contains(overrideSim.Body.String(), `"selected":null`) {
+		t.Fatalf("explicit maxHealthAgeMs should override default 15m limit: %d %s", overrideSim.Code, overrideSim.Body.String())
+	}
+}
+
+func TestContentBoundaryPolicyPutStringSlicesAndNegativeTimezone(t *testing.T) {
+	runtime := newCompleteManagementRuntime(t)
+
+	// 1. PUT content_boundary_policy updating all 4 *Replies arrays succeeds.
+	updatedBoundary := managementRequest(t, runtime, http.MethodPut, "/api/v1/integrations/content_boundary_policy", map[string]any{
+		"sexualReplies":      []string{"不聊这个哦"},
+		"violenceReplies":    []string{"别说这么危险的事"},
+		"abuseReplies":       []string{"好好说话呀"},
+		"provocationReplies": []string{"冷静一点"},
+	}, "admin")
+	if updatedBoundary.Code != http.StatusOK || !strings.Contains(updatedBoundary.Body.String(), "不聊这个哦") ||
+		!strings.Contains(updatedBoundary.Body.String(), "冷静一点") {
+		t.Fatalf("PUT content_boundary_policy replies = %d: %s", updatedBoundary.Code, updatedBoundary.Body.String())
+	}
+
+	emptyReplies := managementRequest(t, runtime, http.MethodPut, "/api/v1/integrations/content_boundary_policy", map[string]any{
+		"sexualReplies": []string{},
+	}, "admin")
+	if emptyReplies.Code != http.StatusBadRequest {
+		t.Fatalf("empty sexualReplies must be rejected, got %d: %s", emptyReplies.Code, emptyReplies.Body.String())
+	}
+
+	// 2. Negative timezoneOffsetMinutes (-720..-1) succeeds; out-of-range rejected.
+	negTZ := managementRequest(t, runtime, http.MethodPut, "/api/v1/integrations/memory_policy", map[string]any{
+		"timezoneOffsetMinutes": -480,
+	}, "admin")
+	if negTZ.Code != http.StatusOK || !strings.Contains(negTZ.Body.String(), `"timezoneOffsetMinutes":-480`) {
+		t.Fatalf("negative timezoneOffsetMinutes = %d: %s", negTZ.Code, negTZ.Body.String())
+	}
+	minTZ := managementRequest(t, runtime, http.MethodPut, "/api/v1/integrations/memory_policy", map[string]any{
+		"timezoneOffsetMinutes": -720,
+	}, "admin")
+	if minTZ.Code != http.StatusOK {
+		t.Fatalf("min timezoneOffsetMinutes (-720) = %d: %s", minTZ.Code, minTZ.Body.String())
+	}
+	for _, invalidOffset := range []int{-721, 841} {
+		badTZ := managementRequest(t, runtime, http.MethodPut, "/api/v1/integrations/memory_policy", map[string]any{
+			"timezoneOffsetMinutes": invalidOffset,
+		}, "admin")
+		if badTZ.Code != http.StatusBadRequest {
+			t.Fatalf("out-of-range timezoneOffsetMinutes %d accepted: %d %s", invalidOffset, badTZ.Code, badTZ.Body.String())
+		}
+	}
+
+	// 3. ttsCredentialRef, ttsApiBase, summaryUrl, registerBaseUrl security validation.
+	for _, badRef := range []string{"sk-plaintext-secret", "ERDAI_ADMIN_TOKEN", "PATH", strings.Repeat("A", 97)} {
+		resp := managementRequest(t, runtime, http.MethodPut, "/api/v1/integrations/grok_policy", map[string]any{
+			"ttsCredentialRef": badRef,
+		}, "admin")
+		if resp.Code != http.StatusBadRequest {
+			t.Fatalf("unsafe ttsCredentialRef %q accepted: %d %s", badRef, resp.Code, resp.Body.String())
+		}
+	}
+	if resp := managementRequest(t, runtime, http.MethodPut, "/api/v1/integrations/grok_policy", map[string]any{
+		"ttsCredentialRef": "ERDAI_FISH_API_KEY",
+		"ttsApiBase":       "https://api.example.com/v1beta",
+	}, "admin"); resp.Code != http.StatusOK {
+		t.Fatalf("valid tts settings rejected: %d %s", resp.Code, resp.Body.String())
+	}
+	if resp := managementRequest(t, runtime, http.MethodPut, "/api/v1/integrations/grok_policy", map[string]any{
+		"ttsCredentialRef": "",
+		"ttsApiBase":       "",
+	}, "admin"); resp.Code != http.StatusOK {
+		t.Fatalf("clearing optional tts settings rejected: %d %s", resp.Code, resp.Body.String())
+	}
+	for _, badURL := range []string{
+		"http://169.254.169.254/v1beta",
+		"https://169.254.169.254/v1beta",
+		"https://metadata.google.internal/v1beta",
+		"http://public.example/v1beta",
+	} {
+		resp := managementRequest(t, runtime, http.MethodPut, "/api/v1/integrations/voice_policy", map[string]any{
+			"ttsApiBase": badURL,
+		}, "admin")
+		if resp.Code != http.StatusBadRequest {
+			t.Fatalf("unsafe ttsApiBase %q accepted: %d %s", badURL, resp.Code, resp.Body.String())
+		}
+	}
+	if resp := managementRequest(t, runtime, http.MethodPut, "/api/v1/integrations/affiliate_policy", map[string]any{
+		"summaryUrl": "http://public.example/summary",
+	}, "admin"); resp.Code != http.StatusBadRequest {
+		t.Fatalf("cleartext summaryUrl accepted: %d %s", resp.Code, resp.Body.String())
+	}
+	if resp := managementRequest(t, runtime, http.MethodPut, "/api/v1/integrations/affiliate_policy", map[string]any{
+		"registerBaseUrl": "javascript:alert(1)",
+	}, "admin"); resp.Code != http.StatusBadRequest {
+		t.Fatalf("non-HTTP registerBaseUrl accepted: %d %s", resp.Code, resp.Body.String())
+	}
+	if resp := managementRequest(t, runtime, http.MethodPut, "/api/v1/integrations/affiliate_policy", map[string]any{
+		"summaryUrl": "", "registerBaseUrl": "",
+	}, "admin"); resp.Code != http.StatusOK {
+		t.Fatalf("clearing optional affiliate URLs rejected: %d %s", resp.Code, resp.Body.String())
+	}
+
+	// 4. PATCH mutations on handleNativeManagement require admin auth just like POST/PUT/DELETE.
+	unauthPatch := managementRequest(t, runtime, http.MethodPatch, "/api/v1/preset-songs/test-song-id", map[string]any{"title": "hacked"}, "")
+	if unauthPatch.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated PATCH must return 401, got %d: %s", unauthPatch.Code, unauthPatch.Body.String())
+	}
+}

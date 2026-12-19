@@ -42,10 +42,64 @@ var BlockedPrefixes = []netip.Prefix{
 // IsReservedHost reports whether host is a local or internal DNS suffix.
 func IsReservedHost(host string) bool {
 	lower := strings.ToLower(strings.TrimSpace(host))
+	lower = strings.TrimPrefix(strings.TrimSuffix(lower, "]"), "[")
+	lower = strings.TrimRight(lower, ".")
 	return lower == "localhost" ||
 		strings.HasSuffix(lower, ".localhost") ||
 		strings.HasSuffix(lower, ".local") ||
 		strings.HasSuffix(lower, ".internal")
+}
+
+// IsLinkLocalOrMetadataAddr reports whether addr is link-local (including cloud
+// instance metadata 169.254.169.254 and IPv6 fe80::/10) or unspecified.
+func IsLinkLocalOrMetadataAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified()
+}
+
+// ValidateQuickSetupBaseURL checks an admin-configured model API base URL so
+// loopback/LAN engines (e.g., Ollama, vLLM) continue to work while non-HTTP(S)
+// schemes and cloud metadata / link-local targets are rejected.
+func ValidateQuickSetupBaseURL(ctx context.Context, rawURL string) (*url.URL, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return nil, errors.New("url is required")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed == nil {
+		return nil, errors.New("url is invalid")
+	}
+	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	if scheme != "http" && scheme != "https" {
+		return nil, errors.New("only http and https URLs are allowed")
+	}
+	host := strings.TrimRight(strings.ToLower(strings.TrimSpace(parsed.Hostname())), ".")
+	if host == "" {
+		return nil, errors.New("url host is missing")
+	}
+	if host == "metadata.google.internal" || host == "metadata.goog" || host == "metadata" {
+		return nil, errors.New("blocked_metadata_endpoint")
+	}
+	if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
+		if IsLinkLocalOrMetadataAddr(ip) {
+			return nil, errors.New("blocked_metadata_endpoint")
+		}
+		return parsed, nil
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	addrs, lookupErr := net.DefaultResolver.LookupIPAddr(lookupCtx, host)
+	if lookupErr != nil || len(addrs) == 0 {
+		// Allow caller's HTTP dialer to surface network error if DNS is offline,
+		// while still rejecting any resolved link-local/metadata addresses.
+		return parsed, nil
+	}
+	for _, item := range addrs {
+		if addr, ok := netip.AddrFromSlice(item.IP); ok && IsLinkLocalOrMetadataAddr(addr) {
+			return nil, errors.New("blocked_metadata_endpoint")
+		}
+	}
+	return parsed, nil
 }
 
 // IsBlockedAddr reports whether addr falls within a denied non-public range.
@@ -166,6 +220,53 @@ func SafePublicDialContext(allowLoopback bool, onBlocked func(host, reason strin
 			lastErr = errors.New("dial failed")
 		}
 		return nil, lastErr
+	}
+}
+
+// NewSafePublicTransport constructs a reusable, keep-alive-enabled http.Transport
+// pinned to SafePublicDialContext with Proxy disabled so environment proxies
+// cannot bypass SSRF host/IP checks. Callers should share one transport and
+// close idle connections on shutdown.
+func NewSafePublicTransport(allowLoopback bool) *http.Transport {
+	var tr *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+		tr = base.Clone()
+	} else {
+		tr = &http.Transport{}
+	}
+	tr.Proxy = nil
+	tr.DialContext = SafePublicDialContext(allowLoopback, nil)
+	if tr.MaxIdleConns < 64 {
+		tr.MaxIdleConns = 64
+	}
+	if tr.MaxIdleConnsPerHost < 16 {
+		tr.MaxIdleConnsPerHost = 16
+	}
+	tr.ForceAttemptHTTP2 = true
+	return tr
+}
+
+// NewSafePublicHTTPClientWithTransport returns a lightweight http.Client backed
+// by a shared safe transport with SSRF redirect re-validation (no per-call
+// transport cloning or idle connection leaks).
+func NewSafePublicHTTPClientWithTransport(tr *http.Transport, timeout time.Duration, allowLoopback bool) *http.Client {
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	if tr == nil {
+		tr = NewSafePublicTransport(allowLoopback)
+	}
+	const maxRedirects = 4
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxRedirects {
+				return errors.New("too many redirects")
+			}
+			_, err := ValidateSafePublicURL(req.Context(), req.URL.String(), allowLoopback)
+			return err
+		},
 	}
 }
 

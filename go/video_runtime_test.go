@@ -719,3 +719,33 @@ func waitForDeliveryWithin(t *testing.T, runtime *AgentRuntime, runID string, ti
 func testMP4() []byte {
 	return []byte{0, 0, 0, 24, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0, 'i', 's', 'o', 'm', 'm', 'p', '4', '2'}
 }
+
+func TestResolveVideoCredentialForRouteNormalizesBase(t *testing.T) {
+	t.Setenv("NISOO_VIDEO_NORM_KEY", "sk-video-route-normalized-secret")
+	rt := newIdleRuntime(t)
+	defer rt.Close()
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := rt.configStore.db.Exec(`
+		INSERT OR REPLACE INTO provider_connections (id, provider, protocol, api_base, credential_ref, timeout_seconds, enabled, created_at, updated_at)
+		VALUES ('conn-video-norm', 'openai-video', 'openai', 'https://video-norm.example.com', 'NISOO_VIDEO_NORM_KEY', 60, 1, ?, ?)
+	`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	insertTestEndpoint(t, rt.configStore.db, "ep-video-norm", "grok-imagine-video", []string{"video_generation"}, "media", "openai")
+	if _, err := rt.configStore.db.Exec(`
+		INSERT OR REPLACE INTO model_endpoint_connections (endpoint_id, connection_id, updated_at)
+		VALUES ('ep-video-norm', 'conn-video-norm', ?)
+	`, now); err != nil {
+		t.Fatal(err)
+	}
+	setTestIntegration(t, rt.configStore.db, "grok_policy", map[string]any{
+		"mediaConnectionIds": []string{"conn-video-norm"},
+	})
+
+	// targetBase is normalized with /v1 suffix; resolveVideoCredentialForRoute must normalize connection api_base too.
+	got := rt.resolveVideoCredentialForRoute(context.Background(), "https://video-norm.example.com/v1", "grok-imagine-video")
+	if got != "sk-video-route-normalized-secret" {
+		t.Fatalf("expected normalized connection credential, got %q", got)
+	}
+}

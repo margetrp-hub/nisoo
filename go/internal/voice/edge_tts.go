@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"math/bits"
 	"net/http"
 	"net/url"
@@ -17,6 +19,13 @@ import (
 
 	"github.com/gorilla/websocket"
 )
+
+var defaultEdgeWSDialer = &websocket.Dialer{
+	HandshakeTimeout: 12 * time.Second,
+	TLSClientConfig: &tls.Config{
+		ClientSessionCache: tls.NewLRUClientSessionCache(64),
+	},
+}
 
 const (
 	EdgeTrustedClientToken = "6A5AA1D4EAFF4E9FB37E23D68491D6F4" //gitleaks:allow Public Microsoft Edge Read-Aloud client identifier
@@ -528,12 +537,12 @@ func SynthesizeEdge(ctx context.Context, cfg EdgeTTSConfig, text string) ([]byte
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	dialer := &websocket.Dialer{
-		HandshakeTimeout: 12 * time.Second,
-	}
+	dialer := defaultEdgeWSDialer
 	if proxyRaw := strings.TrimSpace(cfg.HTTPProxy); proxyRaw != "" {
 		if parsedProxy, pErr := url.ParseRequestURI(proxyRaw); pErr == nil {
-			dialer.Proxy = http.ProxyURL(parsedProxy)
+			cloned := *defaultEdgeWSDialer
+			cloned.Proxy = http.ProxyURL(parsedProxy)
+			dialer = &cloned
 		}
 	}
 
@@ -549,16 +558,27 @@ func SynthesizeEdge(ctx context.Context, cfg EdgeTTSConfig, text string) ([]byte
 	conn, resp, err := dialer.DialContext(runCtx, parsedURL.String(), headers)
 	if err != nil {
 		if resp != nil {
+			if resp.Body != nil {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+				_ = resp.Body.Close()
+			}
 			return nil, "", fmt.Errorf("edge tts handshake HTTP %d: %w", resp.StatusCode, err)
 		}
 		return nil, "", fmt.Errorf("edge tts dial failed: %w", err)
 	}
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 	defer conn.Close()
 
-	go func() {
-		<-runCtx.Done()
+	if deadline, ok := runCtx.Deadline(); ok {
+		_ = conn.SetReadDeadline(deadline)
+		_ = conn.SetWriteDeadline(deadline)
+	}
+	stopCancel := context.AfterFunc(runCtx, func() {
 		_ = conn.Close()
-	}()
+	})
+	defer stopCancel()
 
 	voiceID := sanitizeEdgeVoiceID(cfg.Voice)
 	rate := sanitizeEdgeProsody(cfg.Rate, "+0%")

@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -209,6 +211,19 @@ func (a *AgentRuntime) executeWorkspaceNoteTool(ctx context.Context, run runReco
 	if err != nil {
 		realRoot = notesRoot
 	}
+	rootFS, err := os.OpenRoot(realRoot)
+	if err != nil {
+		return toolResult{}, err
+	}
+	defer rootFS.Close()
+
+	if info, lErr := rootFS.Lstat(safeName); lErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return toolResult{}, errors.New("symlink or non-regular note access is denied")
+		}
+	} else if !errors.Is(lErr, os.ErrNotExist) {
+		return toolResult{}, lErr
+	}
 	targetPath := filepath.Join(realRoot, safeName)
 	if !isPathWithinRoot(realRoot, targetPath) {
 		return toolResult{}, errors.New("note path escapes workspace root")
@@ -216,12 +231,17 @@ func (a *AgentRuntime) executeWorkspaceNoteTool(ctx context.Context, run runReco
 
 	switch action {
 	case "read":
-		data, readErr := os.ReadFile(targetPath)
+		f, openErr := rootFS.Open(safeName)
+		if openErr != nil {
+			return toolResult{}, openErr
+		}
+		data, readErr := io.ReadAll(io.LimitReader(f, maxWorkspaceNoteBytes+1))
+		_ = f.Close()
 		if readErr != nil {
 			return toolResult{}, readErr
 		}
 		if len(data) > maxWorkspaceNoteBytes {
-			data = data[:maxWorkspaceNoteBytes]
+			data = trimUTF8Bytes(data[:maxWorkspaceNoteBytes])
 		}
 		encoded, _ := json.Marshal(map[string]any{
 			"ok": true, "action": "read", "filename": safeName, "content": string(data),
@@ -235,22 +255,48 @@ func (a *AgentRuntime) executeWorkspaceNoteTool(ctx context.Context, run runReco
 		}
 		finalContent := content
 		if action == "append" {
-			existing, _ := os.ReadFile(targetPath)
-			if len(existing) > 0 && existing[len(existing)-1] != '\n' {
-				finalContent = string(existing) + "\n" + content
-			} else if len(existing) > 0 {
-				finalContent = string(existing) + content
+			if f, openErr := rootFS.Open(safeName); openErr == nil {
+				existing, readErr := io.ReadAll(io.LimitReader(f, maxWorkspaceNoteBytes+1))
+				_ = f.Close()
+				if readErr != nil {
+					return toolResult{}, readErr
+				}
+				if len(existing) > maxWorkspaceNoteBytes {
+					return toolResult{}, fmt.Errorf("note exceeds %d bytes limit", maxWorkspaceNoteBytes)
+				}
+				if len(existing) > 0 && existing[len(existing)-1] != '\n' {
+					finalContent = string(existing) + "\n" + content
+				} else if len(existing) > 0 {
+					finalContent = string(existing) + content
+				}
+			} else if !errors.Is(openErr, os.ErrNotExist) {
+				return toolResult{}, openErr
 			}
 		}
 		if len(finalContent) > maxWorkspaceNoteBytes {
 			return toolResult{}, fmt.Errorf("note exceeds %d bytes limit", maxWorkspaceNoteBytes)
 		}
-		tmp := targetPath + ".tmp"
-		if err = os.WriteFile(tmp, []byte(finalContent), 0o600); err != nil {
+		tmpFile, tmpErr := os.CreateTemp(realRoot, ".note-*.tmp")
+		if tmpErr != nil {
+			return toolResult{}, tmpErr
+		}
+		tmpPath := tmpFile.Name()
+		if err = tmpFile.Chmod(0o600); err != nil {
+			_ = tmpFile.Close()
+			_ = os.Remove(tmpPath)
 			return toolResult{}, err
 		}
-		if err = os.Rename(tmp, targetPath); err != nil {
-			_ = os.Remove(tmp)
+		if _, err = tmpFile.WriteString(finalContent); err != nil {
+			_ = tmpFile.Close()
+			_ = os.Remove(tmpPath)
+			return toolResult{}, err
+		}
+		if err = tmpFile.Close(); err != nil {
+			_ = os.Remove(tmpPath)
+			return toolResult{}, err
+		}
+		if err = os.Rename(tmpPath, targetPath); err != nil {
+			_ = os.Remove(tmpPath)
 			return toolResult{}, err
 		}
 		encoded, _ := json.Marshal(map[string]any{
@@ -259,7 +305,7 @@ func (a *AgentRuntime) executeWorkspaceNoteTool(ctx context.Context, run runReco
 		return toolResult{Content: string(encoded)}, nil
 
 	case "delete":
-		if err = os.Remove(targetPath); err != nil {
+		if err = rootFS.Remove(safeName); err != nil {
 			return toolResult{}, err
 		}
 		encoded, _ := json.Marshal(map[string]any{"ok": true, "action": "delete", "filename": safeName})
@@ -268,6 +314,13 @@ func (a *AgentRuntime) executeWorkspaceNoteTool(ctx context.Context, run runReco
 	default:
 		return toolResult{}, fmt.Errorf("unsupported workspace_note action %q", action)
 	}
+}
+
+func trimUTF8Bytes(data []byte) []byte {
+	for len(data) > 0 && !utf8.Valid(data) {
+		data = data[:len(data)-1]
+	}
+	return data
 }
 
 func (a *AgentRuntime) executeSaveSkillFileTool(run runRecord, args map[string]any) (toolResult, error) {

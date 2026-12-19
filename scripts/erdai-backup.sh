@@ -33,13 +33,16 @@ send_failure_alert() {
 }
 
 OUT_GZ=$(python3 - "$SRC_DB" "$BK_DIR" "$KEEP_LOCAL" <<'PY'
-import datetime, glob, gzip, os, shutil, sqlite3, sys
+import datetime, glob, gzip, os, shutil, sqlite3, sys, tempfile
 
 src_db, bk_dir, keep = sys.argv[1], sys.argv[2], max(1, int(sys.argv[3]))
 os.makedirs(bk_dir, mode=0o700, exist_ok=True)
 ts = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d-%H%M%S')
-tmp_db = f'/tmp/erdai-backup-{ts}.sqlite3'
 out_gz = os.path.join(bk_dir, f'erdai-core-{ts}.sqlite3.gz')
+fd, tmp_db = tempfile.mkstemp(prefix=f'.erdai-backup-{ts}-', suffix='.sqlite3', dir=bk_dir)
+os.close(fd)
+os.chmod(tmp_db, 0o600)
+tmp_gz = out_gz + '.tmp'
 
 try:
     src = sqlite3.connect(f'file:{src_db}?mode=ro', uri=True, timeout=30)
@@ -49,12 +52,14 @@ try:
     dst.close()
     src.close()
 
-    with open(tmp_db, 'rb') as fin, gzip.open(out_gz, 'wb', compresslevel=6) as fout:
+    with open(tmp_db, 'rb') as fin, gzip.open(tmp_gz, 'wb', compresslevel=6) as fout:
         shutil.copyfileobj(fin, fout)
-    os.chmod(out_gz, 0o600)
+    os.chmod(tmp_gz, 0o600)
+    os.replace(tmp_gz, out_gz)
 finally:
-    if os.path.exists(tmp_db):
-        os.remove(tmp_db)
+    for p in (tmp_db, tmp_gz):
+        if os.path.exists(p):
+            os.remove(p)
 
 files = sorted(glob.glob(os.path.join(bk_dir, 'erdai-core-*.sqlite3.gz')))
 for old in files[:-keep]:

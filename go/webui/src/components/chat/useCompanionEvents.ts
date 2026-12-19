@@ -1,4 +1,4 @@
-import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from 'react';
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from 'react';
 import { getCloudConnectionConfig } from '../../lib/api';
 import { notifyDesktop } from '../../lib/desktopBridge';
 import { emitAvatarPackUpdated, type AvatarPackInfo } from '../stage/avatarPackApi';
@@ -214,21 +214,32 @@ export function useCompanionEvents({
         openSource();
       }
     };
+    const onOnline = () => {
+      if (!es || es.readyState === EventSource.CLOSED) {
+        openSource();
+      }
+    };
 
     openSource();
     document.addEventListener('visibilitychange', onVisibilityChange, { passive: true });
+    window.addEventListener('online', onOnline, { passive: true });
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('online', onOnline);
       closeSource();
     };
   }, [setMessages]);
 
+  const dismissUpstreamNotice = useCallback(() => setUpstreamNotice(null), []);
+  const dismissPendingApproval = useCallback(() => setPendingApproval(null), []);
+  const dismissLatestBubble = useCallback(() => setLatestBubble(null), []);
+
   return {
     upstreamNotice,
-    dismissUpstreamNotice: () => setUpstreamNotice(null),
+    dismissUpstreamNotice,
     pendingApproval,
-    dismissPendingApproval: () => setPendingApproval(null),
+    dismissPendingApproval,
     latestBubble,
-    dismissLatestBubble: () => setLatestBubble(null),
+    dismissLatestBubble,
   };
 }

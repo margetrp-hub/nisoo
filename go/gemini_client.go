@@ -421,7 +421,50 @@ func extractChatToolCalls(raw any) []chatToolCall {
 	return nil
 }
 
+func convertToolMapToGeminiDecl(entry map[string]any) (map[string]any, bool) {
+	fn, _ := entry["function"].(map[string]any)
+	if fn == nil {
+		return nil, false
+	}
+	name, _ := fn["name"].(string)
+	if name == "" {
+		return nil, false
+	}
+	desc, _ := fn["description"].(string)
+	decl := map[string]any{
+		"name":        name,
+		"description": desc,
+	}
+	if params, ok := fn["parameters"].(map[string]any); ok && len(params) > 0 {
+		decl["parameters"] = sanitizeGeminiSchema(params)
+	}
+	return decl, true
+}
+
 func convertToolsToGemini(raw any) []map[string]any {
+	if raw == nil {
+		return nil
+	}
+	switch tools := raw.(type) {
+	case []map[string]any:
+		declarations := make([]map[string]any, 0, len(tools))
+		for _, entry := range tools {
+			if decl, ok := convertToolMapToGeminiDecl(entry); ok {
+				declarations = append(declarations, decl)
+			}
+		}
+		return declarations
+	case []any:
+		declarations := make([]map[string]any, 0, len(tools))
+		for _, rawEntry := range tools {
+			if entry, ok := rawEntry.(map[string]any); ok {
+				if decl, ok := convertToolMapToGeminiDecl(entry); ok {
+					declarations = append(declarations, decl)
+				}
+			}
+		}
+		return declarations
+	}
 	encoded, err := json.Marshal(raw)
 	if err != nil || len(encoded) == 0 || string(encoded) == "null" {
 		return nil

@@ -36,11 +36,28 @@ safe_value() {
 persist_env_value() {
   key=$1
   value=$2
-  if grep -q "^${key}=" "$env_file"; then
-    sed -i "s|^${key}=.*|${key}=${value}|" "$env_file"
-  else
-    printf '%s=%s\n' "$key" "$value" >> "$env_file"
-  fi
+  python3 - "$env_file" "$key" "$value" <<'PY'
+import os, stat, sys
+from pathlib import Path
+
+env_path, key, value = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+prefix = key + "="
+out, updated = [], False
+for line in lines:
+    if line.startswith(prefix):
+        out.append(prefix + value)
+        updated = True
+    else:
+        out.append(line)
+if not updated:
+    out.append(prefix + value)
+tmp = env_path.with_name("." + env_path.name + ".tmp")
+mode = stat.S_IMODE(env_path.stat().st_mode) if env_path.exists() else 0o600
+tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
+os.chmod(tmp, mode)
+os.replace(tmp, env_path)
+PY
 }
 cleanup() {
   status=$?

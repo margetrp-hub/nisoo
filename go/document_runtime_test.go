@@ -379,3 +379,61 @@ func TestOfficeDocumentRequestIntentSeparatesCreateFromRead(t *testing.T) {
 		}
 	}
 }
+
+func TestDocumentRuntimeZipBombAggregateCapAndSlideNumericOrder(t *testing.T) {
+	// 1. Numeric ordering for PPTX slides (slide2.xml must precede slide10.xml).
+	slideFiles := map[string]string{}
+	for _, n := range []int{10, 2, 1, 9, 3, 8, 4, 7, 5, 6} {
+		slideFiles[fmt.Sprintf("ppt/slides/slide%d.xml", n)] = fmt.Sprintf(`<sld><p><r><t>SLIDE-%d</t></r></p></sld>`, n)
+	}
+	pptxData := officeArchive(t, slideFiles)
+	pptxText, truncated, err := extractDocumentContext(context.Background(), pptxData, ".pptx", 20000)
+	if err != nil || truncated {
+		t.Fatalf("extractDocumentContext(pptx) = %q truncated=%v err=%v", pptxText, truncated, err)
+	}
+	idx2 := strings.Index(pptxText, "SLIDE-2")
+	idx10 := strings.Index(pptxText, "SLIDE-10")
+	if idx2 < 0 || idx10 < 0 || idx2 >= idx10 {
+		t.Fatalf("slides sorted lexicographically instead of numerically: idx2=%d idx10=%d text=%q", idx2, idx10, pptxText)
+	}
+	if !strings.Contains(pptxText, "第 2 页\nSLIDE-2") || !strings.Contains(pptxText, "第 10 页\nSLIDE-10") {
+		t.Fatalf("unexpected numbered slide headers: %q", pptxText)
+	}
+
+	// 2. Numeric ordering for XLSX worksheets (sheet2.xml must precede sheet10.xml).
+	sheetFiles := map[string]string{}
+	for _, n := range []int{10, 2, 1, 3} {
+		sheetFiles[fmt.Sprintf("xl/worksheets/sheet%d.xml", n)] = fmt.Sprintf(
+			`<worksheet><sheetData><row><c r="A1" t="inlineStr"><is><t>SHEET-%d</t></is></c></row></sheetData></worksheet>`, n,
+		)
+	}
+	xlsxData := officeArchive(t, sheetFiles)
+	xlsxText, truncated, err := extractDocumentContext(context.Background(), xlsxData, ".xlsx", 20000)
+	if err != nil || truncated {
+		t.Fatalf("extractDocumentContext(xlsx) = %q truncated=%v err=%v", xlsxText, truncated, err)
+	}
+	s2 := strings.Index(xlsxText, "SHEET-2")
+	s10 := strings.Index(xlsxText, "SHEET-10")
+	if s2 < 0 || s10 < 0 || s2 >= s10 {
+		t.Fatalf("worksheets sorted lexicographically: s2=%d s10=%d text=%q", s2, s10, xlsxText)
+	}
+
+	// 3. Aggregate zip-bomb cap across multiple parts (each part < per-part limit,
+	//    but aggregate uncompressed bytes exceed archive budget 8*len(data)+1MB).
+	bombFiles := map[string]string{}
+	commentPad := "<!-- " + strings.Repeat("a", 120*1024) + " -->"
+	for i := 1; i <= 20; i++ {
+		bombFiles[fmt.Sprintf("ppt/slides/slide%d.xml", i)] = `<sld>` + commentPad + `<p><r><t>ok</t></r></p></sld>`
+	}
+	bombData := officeArchive(t, bombFiles)
+	if _, _, err := extractDocumentContext(context.Background(), bombData, ".pptx", 20000); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("expected aggregate zip bomb rejection, got err=%v (compressed=%d bytes)", err, len(bombData))
+	}
+
+	// 4. Context cancellation aborts extraction cleanly.
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := extractDocumentContext(cancelled, pptxData, ".pptx", 20000); err == nil {
+		t.Fatal("expected cancelled context to abort document extraction")
+	}
+}

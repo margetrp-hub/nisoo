@@ -217,23 +217,32 @@ func (a *AgentRuntime) dreamPersonaIDs(ctx context.Context, targetPersonaID stri
 }
 
 func (a *AgentRuntime) listAllPersonaMemoriesForDream(ctx context.Context, personaID string) ([]RecalledMemory, error) {
-	all := []RecalledMemory{}
-	offset := 0
-	for len(all) < 2000 {
-		batch, total, err := a.memory.ListPersonaMemories(ctx, personaID, "", 100, offset)
-		if err != nil {
-			return nil, err
-		}
-		if len(batch) == 0 {
-			break
-		}
-		all = append(all, batch...)
-		offset += len(batch)
-		if offset >= total {
-			break
-		}
+	personaID = strings.TrimSpace(personaID)
+	if personaID == "" {
+		return nil, errors.New("persona is required")
 	}
-	return all, nil
+	rows, err := a.readOrPrimaryDB().QueryContext(ctx, `
+		SELECT id, content_cipher, source, kind, confidence, importance, access_count,
+			last_accessed_at, expires_at, created_at, updated_at,
+			persona_id, scope_kind, scope_ref_cipher
+		FROM agent_memories
+		WHERE persona_id = ? AND (expires_at IS NULL OR expires_at > ?)
+		ORDER BY updated_at DESC, id DESC
+		LIMIT 2000
+	`, personaID, formatStoreTime(a.memory.now().UTC()))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	all := make([]RecalledMemory, 0, 128)
+	for rows.Next() {
+		memory, scanErr := a.memory.scanManagedMemory(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		all = append(all, memory)
+	}
+	return all, rows.Err()
 }
 
 func normalizeDreamMemoryKey(raw string) string {
@@ -279,8 +288,8 @@ func (a *AgentRuntime) renderWorkspaceMarkdown(ctx context.Context, requestedPer
 	var soul strings.Builder
 	soul.WriteString("# SOUL.md — 角色与人格工作区\n\n")
 	if persona != nil {
-		soul.WriteString(fmt.Sprintf("- **角色 ID**: `%s`\n", persona.ID))
-		soul.WriteString(fmt.Sprintf("- **名称**: %s\n\n", persona.Name))
+		fmt.Fprintf(&soul, "- **角色 ID**: `%s`\n", persona.ID)
+		fmt.Fprintf(&soul, "- **名称**: %s\n\n", persona.Name)
 		if strings.TrimSpace(persona.Description) != "" {
 			soul.WriteString("## 角色简介\n\n" + strings.TrimSpace(persona.Description) + "\n\n")
 		}
@@ -305,12 +314,12 @@ func (a *AgentRuntime) renderWorkspaceMarkdown(ctx context.Context, requestedPer
 	if strings.TrimSpace(config.ProtectedRules) != "" {
 		soul.WriteString(strings.TrimSpace(config.ProtectedRules) + "\n\n")
 	}
-	soul.WriteString(fmt.Sprintf("- 内容边界开关: `%v`（越界动作: 色情=%s, 暴力=%s, 辱骂=%s）\n",
-		boundaryPolicy.Enabled, boundaryPolicy.SexualAction, boundaryPolicy.ViolenceAction, boundaryPolicy.AbuseAction))
+	fmt.Fprintf(&soul, "- 内容边界开关: `%v`（越界动作: 色情=%s, 暴力=%s, 辱骂=%s）\n",
+		boundaryPolicy.Enabled, boundaryPolicy.SexualAction, boundaryPolicy.ViolenceAction, boundaryPolicy.AbuseAction)
 
 	var memMD strings.Builder
 	memMD.WriteString("# MEMORY.md — 长期记忆视图\n\n")
-	memMD.WriteString(fmt.Sprintf("> 角色：`%s` · 导出时间：%s\n\n", personaID, time.Now().Format("2006-01-02 15:04:05")))
+	fmt.Fprintf(&memMD, "> 角色：`%s` · 导出时间：%s\n\n", personaID, time.Now().Format("2006-01-02 15:04:05"))
 	if blocks, bErr := a.configStore.listCoreMemoryBlocks(personaID); bErr == nil && len(blocks) > 0 {
 		hasNonEmpty := false
 		for _, blk := range blocks {
@@ -323,7 +332,7 @@ func (a *AgentRuntime) renderWorkspaceMarkdown(ctx context.Context, requestedPer
 			memMD.WriteString("## 核心陪伴侧写\n\n")
 			for _, blk := range blocks {
 				if strings.TrimSpace(blk.Content) != "" {
-					memMD.WriteString(fmt.Sprintf("- **%s** (`%s` v%d)：%s\n", blk.Label, blk.BlockKey, blk.Version, strings.TrimSpace(blk.Content)))
+					fmt.Fprintf(&memMD, "- **%s** (`%s` v%d)：%s\n", blk.Label, blk.BlockKey, blk.Version, strings.TrimSpace(blk.Content))
 				}
 			}
 			memMD.WriteString("\n## 长期事实档案\n\n")
@@ -337,8 +346,8 @@ func (a *AgentRuntime) renderWorkspaceMarkdown(ctx context.Context, requestedPer
 				if strings.TrimSpace(item.ScopeReference) != "" {
 					scopeLabel += ":" + item.ScopeReference
 				}
-				memMD.WriteString(fmt.Sprintf("- `[%s]` (%s · 重要度 %.2f) %s\n",
-					scopeLabel, item.Source, item.Importance, strings.TrimSpace(item.UntrustedContent)))
+				fmt.Fprintf(&memMD, "- `[%s]` (%s · 重要度 %.2f) %s\n",
+					scopeLabel, item.Source, item.Importance, strings.TrimSpace(item.UntrustedContent))
 			}
 		} else {
 			memMD.WriteString("（当前暂无长期记忆条目）\n")
@@ -362,8 +371,8 @@ func (a *AgentRuntime) renderWorkspaceMarkdown(ctx context.Context, requestedPer
 			if len(sk.Triggers) > 0 {
 				triggers = strings.Join(sk.Triggers, ", ")
 			}
-			skillsMD.WriteString(fmt.Sprintf("- **%s** (`%s` · 来源 `%s` · 启用=%v) — %s\n  - 触发词: %s\n",
-				sk.Name, sk.ID, source, sk.Enabled, strings.TrimSpace(sk.Description), triggers))
+			fmt.Fprintf(&skillsMD, "- **%s** (`%s` · 来源 `%s` · 启用=%v) — %s\n  - 触发词: %s\n",
+				sk.Name, sk.ID, source, sk.Enabled, strings.TrimSpace(sk.Description), triggers)
 		}
 	}
 
@@ -400,12 +409,24 @@ func (a *AgentRuntime) syncWorkspaceMarkdown(ctx context.Context, requestedPerso
 	synced := make([]string, 0, len(files))
 	for _, f := range files {
 		target := filepath.Join(dir, f.name)
-		tmp := target + ".tmp"
-		if err = os.WriteFile(tmp, []byte(f.content), 0o600); err != nil {
-			return snapshot, err
+		tmpFile, tmpErr := os.CreateTemp(dir, "."+f.name+".*.tmp")
+		if tmpErr != nil {
+			return snapshot, tmpErr
 		}
-		if err = os.Rename(tmp, target); err != nil {
-			_ = os.Remove(tmp)
+		tmpName := tmpFile.Name()
+		writeErr := tmpFile.Chmod(0o600)
+		if writeErr == nil {
+			_, writeErr = tmpFile.WriteString(f.content)
+		}
+		if closeErr := tmpFile.Close(); writeErr == nil {
+			writeErr = closeErr
+		}
+		if writeErr != nil {
+			_ = os.Remove(tmpName)
+			return snapshot, writeErr
+		}
+		if err = os.Rename(tmpName, target); err != nil {
+			_ = os.Remove(tmpName)
 			return snapshot, err
 		}
 		synced = append(synced, target)

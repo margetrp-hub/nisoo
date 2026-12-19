@@ -27,7 +27,7 @@ func readForegroundWindowNative() (string, string) {
 			out, cmdErr := exec.CommandContext(ctx, "xdotool", "getwindowfocus", "getwindowname").Output()
 			if cmdErr == nil {
 				title := strings.TrimSpace(string(out))
-				return "", title
+				return title, ""
 			}
 		}
 	}

@@ -80,7 +80,7 @@ class MediaCheckTest(unittest.TestCase):
 
     def test_http_authentication_and_request_validation(self):
         with patch.object(server, "TOKEN", "test-only-token"):
-            httpd = server.HTTPServer(("127.0.0.1", 0), server.Handler)
+            httpd = server.MediaHTTPServer(("127.0.0.1", 0), server.Handler)
             thread = threading.Thread(target=httpd.serve_forever, daemon=True)
             thread.start()
             try:
@@ -138,6 +138,69 @@ class MediaCheckTest(unittest.TestCase):
         self.assertIn("alimiter=", af_expr)
         self.assertNotIn("loudnorm", af_expr)
         self.assertEqual(recorded_pilk[0][2:], (24000, 30000, True))
+
+    def test_media_check_trim_audio_protocol_whitelist_and_concurrent_healthz(self):
+        audio_path = self.root / "clip_01.mp3"
+        audio_path.write_bytes(b"ID3" + b"\x00" * 64)
+        calls = []
+
+        def fake_run_process(command, fd, deadline, limit):
+            calls.append(command)
+            self.assertIn("-protocol_whitelist", command)
+            self.assertEqual(command[command.index("-protocol_whitelist") + 1], "file,pipe")
+            if command[0] == "ffprobe":
+                return b"15.5\n"
+            self.assertIn("-xerror", command)
+            self.assertEqual(command[-1], "pipe:1")
+            return b"\xff\xfb" + b"\x00" * 512
+
+        with patch.object(server, "run_process", side_effect=fake_run_process):
+            trimmed, dur = server.trim_audio("clip_01.mp3", start_sec=1.0, duration_sec=8.0)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(dur, 8.0)
+        self.assertGreaterEqual(len(trimmed), 256)
+
+        # Verify /healthz responds immediately while a slow /inspect POST is in flight.
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_inspect(_name):
+            started.set()
+            release.wait(timeout=3)
+            return {"valid": True}
+
+        with patch.object(server, "TOKEN", "test-only-token"), patch.object(server, "inspect_video", side_effect=slow_inspect):
+            httpd = server.MediaHTTPServer(("127.0.0.1", 0), server.Handler)
+            srv_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            srv_thread.start()
+            try:
+                origin = f"http://127.0.0.1:{httpd.server_port}"
+                post_done = []
+
+                def do_slow_post():
+                    req = urllib.request.Request(
+                        origin + "/inspect",
+                        data=json.dumps({"name": "sample.mp4"}).encode(),
+                        headers={"Authorization": "Bearer test-only-token", "Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        post_done.append(resp.status)
+
+                worker = threading.Thread(target=do_slow_post, daemon=True)
+                worker.start()
+                self.assertTrue(started.wait(timeout=2), "slow inspect never entered")
+                t0 = time.monotonic()
+                with urllib.request.urlopen(origin + "/healthz", timeout=1.5) as hresp:
+                    self.assertEqual(hresp.status, 200)
+                self.assertLess(time.monotonic() - t0, 1.0, "/healthz was blocked by in-flight media job")
+                release.set()
+                worker.join(timeout=3)
+                self.assertEqual(post_done, [200])
+            finally:
+                release.set()
+                httpd.shutdown()
+                httpd.server_close()
+                srv_thread.join(timeout=2)
 
 
 if __name__ == "__main__":

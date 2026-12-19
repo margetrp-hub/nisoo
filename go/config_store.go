@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"erdai-agent-core/internal/sqliteutil"
 )
@@ -384,7 +385,7 @@ func normalizeCoreText(value, name string, maximum int, required bool) (string, 
 	if required && value == "" {
 		return "", coreInvalid(name + " is required")
 	}
-	if len([]rune(value)) > maximum {
+	if utf8.RuneCountInString(value) > maximum {
 		return "", coreInvalid(name + " is too long")
 	}
 	return value, nil
@@ -1428,9 +1429,9 @@ func (s *coreConfigStore) integrationRaw(id string) (json.RawMessage, error) {
 		}
 		return nil, err
 	}
-	var object map[string]any
-	if json.Unmarshal([]byte(raw), &object) != nil || object == nil {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "{") || !json.Valid([]byte(trimmed)) {
 		return json.RawMessage(`{}`), nil
 	}
-	return json.RawMessage(raw), nil
+	return json.RawMessage(trimmed), nil
 }

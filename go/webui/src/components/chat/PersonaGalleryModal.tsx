@@ -19,6 +19,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  lazy,
+  memo,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -30,8 +33,15 @@ import {
   type FormEvent,
 } from 'react';
 import { apiRequest, resolveMediaUrl, collectionItems, type Persona } from '../../lib/api';
-import { NisooPackDialog } from '../NisooPackDialog';
-import { PersonaWorkshopPanel, type PersonaWorkshopBlueprint } from './PersonaWorkshopPanel';
+import { useStageVisibilityPaused } from '../stage/ChibiStateStageMedia';
+import type { PersonaWorkshopBlueprint } from './PersonaWorkshopPanel';
+
+const NisooPackDialog = lazy(() =>
+  import('../NisooPackDialog').then((m) => ({ default: m.NisooPackDialog })),
+);
+const PersonaWorkshopPanel = lazy(() =>
+  import('./PersonaWorkshopPanel').then((m) => ({ default: m.PersonaWorkshopPanel })),
+);
 
 export type WorkshopSection = 'archetypes' | 'home' | 'wardrobe';
 type GalleryTabId = WorkshopSection | 'import' | 'custom';
@@ -185,11 +195,20 @@ function resolveArchetypeGradient(id: string): string {
 }
 
 function MotionPreview({name, src}: {name: string; src: string}) {
+  const btnRef = useRef<HTMLButtonElement>(null);
   const ref = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
   const [failed, setFailed] = useState(false);
+  const pausedByVisibility = useStageVisibilityPaused(btnRef);
+
+  useEffect(() => {
+    if (pausedByVisibility && ref.current && !ref.current.paused) {
+      ref.current.pause();
+    }
+  }, [pausedByVisibility]);
+
   if (failed) return <span className="muse-archetype-avatar" style={{background: resolveArchetypeGradient(name)}}>{name.slice(0,1)}</span>;
-  return <button className="studio-motion" type="button" aria-label={`${playing ? '暂停' : '预览'}${name}动作`} onClick={() => {
+  return <button ref={btnRef} className="studio-motion" type="button" aria-label={`${playing ? '暂停' : '预览'}${name}动作`} onClick={() => {
     const el = ref.current;
     if (el?.paused) void el.play().catch(() => setFailed(true));
     else el?.pause();
@@ -199,7 +218,7 @@ function MotionPreview({name, src}: {name: string; src: string}) {
   </button>;
 }
 
-export function PersonaGalleryModal({
+export const PersonaGalleryModal = memo(function PersonaGalleryModal({
   open,
   onOpenChange,
   activePersonaId,
@@ -219,6 +238,9 @@ export function PersonaGalleryModal({
   const toast = useToast();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  const archetypesAbortRef = useRef<AbortController | null>(null);
 
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<GalleryTabId>('archetypes');
@@ -264,21 +286,35 @@ export function PersonaGalleryModal({
   );
 
   const loadArchetypes = useCallback(async () => {
+    archetypesAbortRef.current?.abort();
+    const controller = new AbortController();
+    archetypesAbortRef.current = controller;
     setLoadingArchetypes(true);
     setArchetypesError('');
     try {
       const res = await apiRequest<{ items?: PersonaArchetypeItem[]; unavailable?: number } | PersonaArchetypeItem[]>(
         '/api/v1/companion/persona-archetypes',
-        { credentials: 'include' },
+        { credentials: 'include', signal: controller.signal },
       );
+      if (controller.signal.aborted) return;
       if (!Array.isArray(res) && res.unavailable) setArchetypesError(`${res.unavailable} 个扩展暂不可用，请检查内容或角色身份。`);
       setArchetypes(collectionItems<PersonaArchetypeItem>(res));
     } catch (err) {
+      if (controller.signal.aborted) return;
       setArchetypesError(err instanceof Error ? err.message : '加载精选角色库失败，请稍后重试');
     } finally {
-      setLoadingArchetypes(false);
+      if (!controller.signal.aborted) {
+        setLoadingArchetypes(false);
+      }
     }
   }, []);
+
+  useEffect(
+    () => () => {
+      archetypesAbortRef.current?.abort();
+    },
+    [],
+  );
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -306,13 +342,19 @@ export function PersonaGalleryModal({
   }, [open, initialSection]);
 
   useEffect(() => {
-    if (open && tab === 'archetypes') void loadArchetypes();
+    if (open && tab === 'archetypes') {
+      void loadArchetypes();
+      return () => {
+        archetypesAbortRef.current?.abort();
+      };
+    }
+    return undefined;
   }, [open, tab, loadArchetypes]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    const onClose = () => onOpenChange(false);
+    const onClose = () => onOpenChangeRef.current(false);
     dialog.addEventListener('close', onClose);
     let outsideDown = false;
     const isOutside = (ev: PointerEvent) => {
@@ -335,15 +377,22 @@ export function PersonaGalleryModal({
       dialog.removeEventListener('pointerdown', onDown);
       dialog.removeEventListener('pointerup', onUp);
     };
-  }, [onOpenChange]);
+  }, []);
 
   const filteredArchetypes = useMemo(
     () => {
+      const needle = search.trim().toLowerCase();
       const catalog = new Set(archetypes.map(item => item.personaId || item.id));
       const personal: PersonaArchetypeItem[] = localPersonas.filter(p => !catalog.has(p.id))
         .map(p => ({ id: p.id, name: p.name || p.id, installed: true, tagline: '我的角色', category: '我的' }));
-      return [...archetypes, ...personal].filter(item => matchesCategory(item, categoryFilter) &&
-      [item.name, item.id, item.tagline, item.description, ...item.tags || []].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
+      return [...archetypes, ...personal].filter(item => {
+        if (!matchesCategory(item, categoryFilter)) return false;
+        if (!needle) return true;
+        return [item.name, item.id, item.tagline, item.description, ...(item.tags || [])]
+          .join(' ')
+          .toLowerCase()
+          .includes(needle);
+      });
     },
     [archetypes, localPersonas, categoryFilter, search],
   );
@@ -849,8 +898,17 @@ export function PersonaGalleryModal({
 
           {tab === 'import' ? (
             <div className="muse-gallery-pane" role="tabpanel" aria-label="角色导入与导出">
-              <NisooPackDialog embedded open={open} onOpenChange={onOpenChange} personas={localPersonas}
-                defaultPersonaId={activePersonaId} onChanged={() => onAssetsChanged(activePersonaId)} />
+              <Suspense
+                fallback={
+                  <div className="muse-gallery-empty">
+                    <LoaderCircle size={20} className="muse-spin" />
+                    <span>正在加载角色包工具…</span>
+                  </div>
+                }
+              >
+                <NisooPackDialog embedded open={open} onOpenChange={onOpenChange} personas={localPersonas}
+                  defaultPersonaId={activePersonaId} onChanged={() => onAssetsChanged(activePersonaId)} />
+              </Suspense>
               <details className="workshop-card-compat" open={!!cardPreview || undefined}>
               <summary>导入 PNG、V2 卡或转入六维库编辑</summary>
               <input
@@ -1006,18 +1064,27 @@ export function PersonaGalleryModal({
 
           {tab === 'custom' ? (
             customMode === 'workshop' ? (
-              <PersonaWorkshopPanel
-                active={open && tab === 'custom' && customMode === 'workshop'}
-                editPersonaId={editingPersonaId}
-                importedBlueprint={importedBlueprint}
-                onClearEditMode={() => {
-                  setEditingPersonaId('');
-                  setImportedBlueprint(null);
-                }}
-                onActivated={onPersonaActivated}
-                onCloseModal={() => onOpenChange(false)}
-                onSwitchToSimpleForm={() => setCustomMode('simple')}
-              />
+              <Suspense
+                fallback={
+                  <div className="muse-gallery-empty">
+                    <LoaderCircle size={20} className="muse-spin" />
+                    <span>正在加载六维角色工坊…</span>
+                  </div>
+                }
+              >
+                <PersonaWorkshopPanel
+                  active={open && tab === 'custom' && customMode === 'workshop'}
+                  editPersonaId={editingPersonaId}
+                  importedBlueprint={importedBlueprint}
+                  onClearEditMode={() => {
+                    setEditingPersonaId('');
+                    setImportedBlueprint(null);
+                  }}
+                  onActivated={onPersonaActivated}
+                  onCloseModal={() => onOpenChange(false)}
+                  onSwitchToSimpleForm={() => setCustomMode('simple')}
+                />
+              </Suspense>
             ) : (
               <form className="muse-gallery-pane muse-custom-form" onSubmit={(ev) => void handleSubmitCustom(ev)}>
                 <div className="muse-custom-template-row muse-workshop-simple-bar">
@@ -1141,4 +1208,4 @@ export function PersonaGalleryModal({
       </div>
     </dialog>
   );
-}
+});

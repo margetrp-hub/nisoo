@@ -62,11 +62,6 @@ html[data-erdai-theme="muse"] .auth-grid {
   display: none;
 }
 
-html[data-erdai-theme="muse"] .friendly-auth .auth-panel {
-  position: relative;
-  z-index: 3;
-}
-
 html[data-erdai-theme="muse"] :is(
   .auth-panel h1,
   .workspace-context strong,
@@ -99,12 +94,6 @@ html[data-erdai-theme="muse"] :is(
   border-color: var(--line);
   color: var(--text);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
-}
-
-html[data-erdai-theme="muse"] .topbar {
-  background: rgba(255, 255, 255, 0.92);
-  border-color: var(--line-soft);
-  backdrop-filter: blur(12px);
 }
 
 html[data-erdai-theme="muse"] :is(.brand-mark, .auth-mark) {
@@ -240,15 +229,6 @@ html[data-erdai-theme="muse"] .personal-space-graph-canvas {
   background: #fafafa;
 }
 
-html[data-erdai-theme="muse"] .erdai-pet-shell {
-  background: #ffffff;
-}
-
-html[data-erdai-theme="muse"] .erdai-l2d-badge {
-  background: rgba(255, 255, 255, 0.92);
-  color: #52525b;
-}
-
 /* 无图角色柔和兜底（不再把空态主视窗压成单色圆圈） */
 html[data-erdai-theme="muse"] .muse-avatar-fallback {
   background: #f3ece4;
@@ -261,17 +241,13 @@ html[data-erdai-theme="muse"] :is(.instance-switch, .input-wrap, .nav-search, .t
   color: var(--text);
 }
 
-html[data-erdai-theme="muse"] .friendly-shell .nav-item.is-active {
-  background: #f4f4f5;
-  color: #111827;
-  font-weight: 600;
-}
-
 html[data-erdai-theme="muse"] .friendly-auth {
   background: #fafafa;
 }
 
 html[data-erdai-theme="muse"] .friendly-auth .auth-panel {
+  position: relative;
+  z-index: 3;
   border-radius: 16px;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
 }

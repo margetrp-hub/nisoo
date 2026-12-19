@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,20 +20,25 @@ import (
 const qqOfficialWebhookTransport = "qq_official_webhook"
 
 const (
-	qqWebhookSignatureHeader = "X-Signature-Ed25519"
-	qqWebhookTimestampHeader = "X-Signature-Timestamp"
-	qqWebhookLegacyPath      = "/astrbot-qo-webhook/callback"
+	qqWebhookSignatureHeader     = "X-Signature-Ed25519"
+	qqWebhookTimestampHeader     = "X-Signature-Timestamp"
+	qqWebhookLegacyPath          = "/astrbot-qo-webhook/callback"
+	qqWebhookTimestampMaxSkewSec = 300
+	qqWebhookDedupeSweepInterval = time.Minute
 )
 
+var qqChallengeTokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
 type qqOfficialWebhookConnector struct {
-	qq          *qqOfficialConnector
-	webhookUUID string
-	host        string
-	port        int
-	cancel      context.CancelFunc
-	server      *platformWebhookServer
-	dedupeMu    sync.Mutex
-	dedupe      map[string]time.Time
+	qq            *qqOfficialConnector
+	webhookUUID   string
+	host          string
+	port          int
+	cancel        context.CancelFunc
+	server        *platformWebhookServer
+	dedupeMu      sync.Mutex
+	dedupe        map[string]time.Time
+	lastDedupeRun time.Time
 }
 
 type qqOfficialWebhookEnvelope struct {
@@ -54,11 +60,16 @@ func newQQOfficialWebhookConnector(runtime *AgentRuntime, platform mgmtPlatform)
 	}
 	qq.transport = qqOfficialWebhookTransport
 	host, _ := platform.Settings["callback_server_host"].(string)
-	if strings.TrimSpace(host) == "" {
+	host = strings.TrimSpace(host)
+	if host == "" {
 		host = "0.0.0.0"
 	}
+	webhookUUID := resolvePlatformCredential(platform, "webhook_uuid")
+	if webhookUUID == "" && !isLoopbackBindHost(host) {
+		return nil, errors.New("webhook_uuid is required when QQ webhook listens outside loopback")
+	}
 	return &qqOfficialWebhookConnector{
-		qq: qq, webhookUUID: resolvePlatformCredential(platform, "webhook_uuid"),
+		qq: qq, webhookUUID: webhookUUID,
 		host: host, port: platformIntSetting(platform, "port", 6196), dedupe: map[string]time.Time{},
 	}, nil
 }
@@ -125,6 +136,12 @@ func (c *qqOfficialWebhookConnector) handleWebhook(w http.ResponseWriter, r *htt
 		return
 	}
 	if envelope.OpCode == 13 {
+		if sig := strings.TrimSpace(r.Header.Get(qqWebhookSignatureHeader)); sig != "" {
+			if !verifyQQWebhookSignature(c.qq.secret, r.Header.Get(qqWebhookTimestampHeader), sig, body) {
+				http.Error(w, "invalid signature", http.StatusUnauthorized)
+				return
+			}
+		}
 		c.handleChallenge(w, envelope.Data)
 		return
 	}
@@ -133,6 +150,10 @@ func (c *qqOfficialWebhookConnector) handleWebhook(w http.ResponseWriter, r *htt
 		return
 	}
 	if envelope.OpCode == 0 && envelope.Type != "" {
+		if strings.TrimSpace(envelope.ID) == "" {
+			http.Error(w, "missing event id", http.StatusBadRequest)
+			return
+		}
 		key, duplicate := c.claimEvent(envelope.ID)
 		if !duplicate {
 			if err = c.handleEvent(r.Context(), envelope); err != nil {
@@ -145,9 +166,28 @@ func (c *qqOfficialWebhookConnector) handleWebhook(w http.ResponseWriter, r *htt
 	writeQQWebhookJSON(w, http.StatusOK, map[string]any{"opcode": 12})
 }
 
+func validQQWebhookTimestamp(raw string, now time.Time) bool {
+	if raw == "" || len(raw) > 19 {
+		return false
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return false
+		}
+	}
+	ts, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return false
+	}
+	delta := now.Unix() - ts
+	return delta >= -qqWebhookTimestampMaxSkewSec && delta <= qqWebhookTimestampMaxSkewSec
+}
+
 func (c *qqOfficialWebhookConnector) handleChallenge(w http.ResponseWriter, raw json.RawMessage) {
 	var challenge qqOfficialWebhookChallenge
-	if json.Unmarshal(raw, &challenge) != nil || challenge.PlainToken == "" {
+	if json.Unmarshal(raw, &challenge) != nil ||
+		!validQQWebhookTimestamp(challenge.EventTimestamp, time.Now()) ||
+		!qqChallengeTokenRe.MatchString(challenge.PlainToken) {
 		http.Error(w, "invalid challenge", http.StatusBadRequest)
 		return
 	}
@@ -174,8 +214,8 @@ func (c *qqOfficialWebhookConnector) handleEvent(ctx context.Context, envelope q
 	if kind == "" || (kind == "guild_dm" && !c.qq.guildDM) {
 		return nil
 	}
-	var message qqOfficialRawMessage
-	if err := json.Unmarshal(envelope.Data, &message); err != nil {
+	message, err := parseQQOfficialRawData(envelope.Data)
+	if err != nil {
 		return err
 	}
 	// Mirror the gateway path: without these two passes a webhook inbound never
@@ -195,13 +235,28 @@ func (c *qqOfficialWebhookConnector) claimEvent(eventID string) (string, bool) {
 	now := time.Now()
 	c.dedupeMu.Lock()
 	defer c.dedupeMu.Unlock()
-	for key, expiresAt := range c.dedupe {
-		if !now.Before(expiresAt) {
-			delete(c.dedupe, key)
-		}
+	if c.dedupe == nil {
+		c.dedupe = map[string]time.Time{}
 	}
 	if expiresAt, found := c.dedupe[eventID]; found && now.Before(expiresAt) {
 		return eventID, true
+	}
+	if len(c.dedupe) >= qqOfficialInboundDedupeLimit || now.Sub(c.lastDedupeRun) >= qqWebhookDedupeSweepInterval {
+		oldestKey := ""
+		var oldest time.Time
+		for key, expiresAt := range c.dedupe {
+			if !now.Before(expiresAt) {
+				delete(c.dedupe, key)
+				continue
+			}
+			if oldestKey == "" || expiresAt.Before(oldest) {
+				oldestKey, oldest = key, expiresAt
+			}
+		}
+		c.lastDedupeRun = now
+		if len(c.dedupe) >= qqOfficialInboundDedupeLimit && oldestKey != "" {
+			delete(c.dedupe, oldestKey)
+		}
 	}
 	c.dedupe[eventID] = now.Add(qqOfficialInboundDedupeTTL)
 	return eventID, false
@@ -228,7 +283,7 @@ func qqWebhookPrivateKey(secret string) (ed25519.PrivateKey, error) {
 }
 
 func verifyQQWebhookSignature(secret, timestamp, signatureHex string, body []byte) bool {
-	if timestamp == "" || signatureHex == "" {
+	if !validQQWebhookTimestamp(timestamp, time.Now()) || signatureHex == "" {
 		return false
 	}
 	signature, err := hex.DecodeString(signatureHex)

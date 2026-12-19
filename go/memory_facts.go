@@ -63,7 +63,13 @@ func (s *MemoryGroupStore) captureMemoryFact(ctx context.Context, scope string, 
 	}
 	defer tx.Rollback()
 	var blocked int
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM memory_revocations WHERE scope=? AND (content=? OR (event=? AND event IS NOT NULL) OR (fact=? AND julianday(revoked)>=julianday(?))))`, scopeDigest, contentDigest, nullableBytes(eventDigest), factDigest, formatStoreTime(observedAt)).Scan(&blocked)
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM memory_revocations WHERE scope=? AND content=?
+		UNION ALL
+		SELECT 1 FROM memory_revocations WHERE scope=? AND event=? AND event IS NOT NULL
+		UNION ALL
+		SELECT 1 FROM memory_revocations WHERE scope=? AND fact=? AND fact IS NOT NULL AND julianday(revoked)>=julianday(?)
+	)`, scopeDigest, contentDigest, scopeDigest, nullableBytes(eventDigest), scopeDigest, factDigest, formatStoreTime(observedAt)).Scan(&blocked)
 	if err != nil || blocked != 0 {
 		return err
 	}
@@ -136,9 +142,17 @@ func (s *MemoryGroupStore) captureMemoryFact(ctx context.Context, scope string, 
 	if err == nil && existingSource != "auto_capture" {
 		return nil
 	}
-	for _, oldID := range replace {
+	if len(replace) > 0 {
+		nowText := formatStoreTime(now)
+		placeholders := make([]string, len(replace))
+		args := make([]any, 0, len(replace)+2)
+		args = append(args, nowText, nowText)
+		for i, oldID := range replace {
+			placeholders[i] = "?"
+			args = append(args, oldID)
+		}
 		if _, err = tx.ExecContext(ctx, `UPDATE agent_memories SET expires_at=?
-			WHERE id=? AND (expires_at IS NULL OR expires_at>?)`, formatStoreTime(now), oldID, formatStoreTime(now)); err != nil {
+			WHERE (expires_at IS NULL OR expires_at>?) AND id IN (`+strings.Join(placeholders, ",")+`)`, args...); err != nil {
 			return err
 		}
 	}

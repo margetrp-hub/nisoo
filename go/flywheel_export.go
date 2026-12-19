@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 var (
@@ -37,7 +38,7 @@ func scrubPIIForTraining(raw string) (string, bool) {
 	cleaned = flywheelMobileRe.ReplaceAllString(cleaned, "[PHONE]")
 	cleaned = flywheelLongDigitsRe.ReplaceAllString(cleaned, "[ID]")
 	cleaned = strings.TrimSpace(cleaned)
-	if len([]rune(cleaned)) < 2 {
+	if utf8.RuneCountInString(cleaned) < 2 {
 		return "", false
 	}
 	return truncateRunes(cleaned, 360), true
@@ -102,8 +103,9 @@ func (a *AgentRuntime) handleFlywheelTrainingExport(w http.ResponseWriter, r *ht
 		textCipher    []byte
 		personaCipher []byte
 	}
+	rdb := a.readOrPrimaryDB()
 	var rawConvRows []rawConvRow
-	if rows, err := a.db.QueryContext(r.Context(), `
+	if rows, err := rdb.QueryContext(r.Context(), `
 		SELECT conversation_digest, role, text_cipher, persona_id_cipher
 		FROM conversation_events
 		ORDER BY occurred_at DESC
@@ -213,7 +215,7 @@ func (a *AgentRuntime) handleFlywheelTrainingExport(w http.ResponseWriter, r *ht
 		guardTriggered         bool
 	}
 	stageByRun := map[string]*stageMeta{}
-	if rows, err := a.db.QueryContext(r.Context(), `
+	if rows, err := rdb.QueryContext(r.Context(), `
 		SELECT run_id, stage, details_json
 		FROM run_stage_events
 		WHERE stage IN ('patch_route', 'patch_guard')
@@ -268,7 +270,7 @@ func (a *AgentRuntime) handleFlywheelTrainingExport(w http.ResponseWriter, r *ht
 	}
 
 	deliveries := make([]flywheelDeliverySample, 0, 256)
-	if rows, err := a.db.QueryContext(r.Context(), `
+	if rows, err := rdb.QueryContext(r.Context(), `
 		SELECT d.run_id, d.payload_json, COALESCE(r.persona_id, '')
 		FROM agent_deliveries d
 		LEFT JOIN agent_runs r ON r.id = d.run_id

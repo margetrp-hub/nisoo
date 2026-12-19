@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 var nativeRouteBalanceCounter atomic.Uint64
@@ -239,7 +240,6 @@ var (
 	nativeGroupPhotoDesirePattern       = regexp.MustCompile(`(?i)(^|[，,。！？!?；;：:\n])\s*(我)?(想要|要).{0,12}(一张|一组|一个|个|张).{0,12}(和|跟|与).{0,24}(你|我|我们|豆包|小满|小助理|阿栖|闺蜜|朋友|好友|姐妹|兄弟|同学|同事|室友|家人|父母|爸爸|妈妈|哥哥|姐姐|弟弟|妹妹|孩子|宝宝|男友|女友|对象|恋人|情侣|老公|老婆|伴侣|搭档|同伴|大家).{0,16}(合影|合照|照片|相片|图片|图|全身照|穿搭照|生活照)`)
 	nativeSelfImageRequestPattern       = regexp.MustCompile(`(?i)自拍|你(本人|自己)?的.{0,6}(照片|相片|图片|图|插图|样子|画像|头像|全身照|穿搭照|生活照)|你.{0,4}长什么样|拍.{0,4}你|selfie|photo.{0,8}of you|picture.{0,8}of you|your.{0,4}(photo|portrait|picture)`)
 	nativePeerCandidPhotoPattern        = regexp.MustCompile(`(?i)(偷拍|抓拍|暗拍|悄悄拍|拍一?下|拍个|拍张|给.{0,4}拍|来一?张|发一?张).{0,16}(豆包|大肥鱼|哈吉米|c妹|g妹|小满|小助理|阿栖)|(豆包|大肥鱼|哈吉米|c妹|g妹|小满|小助理|阿栖).{0,12}(偷拍|抓拍|暗拍|拍一?下|照片|相片|生活照|全身照|穿搭照|打卡照|背影照)`)
-	nativeSearchLanePattern             = regexp.MustCompile(`(?i)最新|搜索|搜一下|查一下|查找|资料|新闻|联网|\b(search|latest|news)\b|\blook.{0,3}up\b`)
 	structuredAspectRatioPattern        = regexp.MustCompile(`(?i)(?:纵向|横向|竖屏|横屏|竖版|横版|画幅|比例|aspect\s*ratio|--ar)\s*[:：]?\s*(?:9\s*[:：]\s*16|16\s*[:：]\s*9|3\s*[:：]\s*4|4\s*[:：]\s*3|1\s*[:：]\s*1|2\s*[:：]\s*3|3\s*[:：]\s*2)|(?m)^\s*(?:纵向|横向|竖屏|横屏)?\s*(?:9:16|16:9|3:4|4:3|1:1|2:3|3:2)\s*$`)
 	structuredPromptMetaPattern         = regexp.MustCompile(`(?i)(?:负面\s*[:：]|反向提示词\s*[:：]?|正向提示词\s*[:：]?|negative\s*prompt\s*[:：]?|请注意敏感判定|(?:地面|蚂蚁|虫视|俯拍|仰拍|平视|第一人称|镜头)视角|(?:欢快|唯美|治愈|赛博|复古)的?氛围|(?:比较近|超近|中景|远景|特写)的?距离)`)
 	structuredPromptTitlePattern        = regexp.MustCompile(`(?i)(?:绘图提示词|生图提示词|画面提示词)`)
@@ -286,6 +286,48 @@ func detectAuthorizedEnsembleTargets(store *coreConfigStore, selfPersonaID, prom
 	return nil
 }
 
+func buildAllowedPeerMatcher(store *coreConfigStore, namespace, selfPersonaID string) func(targetPersonaID string) bool {
+	selfKey := canonicalPeerIDForIsolation(selfPersonaID)
+	if selfKey == "" || isIsolatedSoloPersonaID(selfKey) {
+		return func(string) bool { return false }
+	}
+	if store == nil || store.db == nil {
+		return func(targetPersonaID string) bool {
+			targetKey := canonicalPeerIDForIsolation(targetPersonaID)
+			return targetKey != "" && targetKey != selfKey && !isIsolatedSoloPersonaID(targetKey)
+		}
+	}
+	sharedPeers, hasShared := store.listSharedWorldbookPeerIDs(namespace, strings.TrimSpace(selfPersonaID))
+	peerSet := make(map[string]struct{}, len(sharedPeers))
+	for _, peer := range sharedPeers {
+		if k := canonicalPeerIDForIsolation(peer); k != "" {
+			peerSet[k] = struct{}{}
+		}
+	}
+	coldStartChecked := false
+	coldStart := false
+	isColdStart := func() bool {
+		if !coldStartChecked {
+			coldStartChecked = true
+			coldStart = store.isColdStartGirlgroupSkeleton(namespace)
+		}
+		return coldStart
+	}
+	selfDefault := isDefaultCompanionGroupPersonaID(selfKey)
+	return func(targetPersonaID string) bool {
+		targetKey := canonicalPeerIDForIsolation(targetPersonaID)
+		if targetKey == "" || targetKey == selfKey || isIsolatedSoloPersonaID(targetKey) {
+			return false
+		}
+		if hasShared {
+			if _, ok := peerSet[targetKey]; ok {
+				return true
+			}
+		}
+		return selfDefault && isDefaultCompanionGroupPersonaID(targetKey) && isColdStart()
+	}
+}
+
 func personaVisualImageRequestWithStore(store *coreConfigStore, run runRecord, prompt string) bool {
 	if nativeSelfImageRequestPattern.MatchString(prompt) {
 		return true
@@ -296,11 +338,20 @@ func personaVisualImageRequestWithStore(store *coreConfigStore, run runRecord, p
 	if !run.IsMentionBot && run.ConversationKind != "private" {
 		return false
 	}
+	ensembleChecked := false
+	hasEnsemble := false
+	checkEnsemble := func() bool {
+		if !ensembleChecked {
+			ensembleChecked = true
+			hasEnsemble = len(detectAuthorizedEnsembleTargets(store, run.PersonaID, prompt)) > 0
+		}
+		return hasEnsemble
+	}
 	if groupPhotoRequestMatch(prompt) {
 		if store == nil || strings.TrimSpace(run.PersonaID) == "" {
 			return true
 		}
-		if len(detectAuthorizedEnsembleTargets(store, run.PersonaID, prompt)) > 0 {
+		if checkEnsemble() {
 			return true
 		}
 	}
@@ -309,7 +360,7 @@ func personaVisualImageRequestWithStore(store *coreConfigStore, run runRecord, p
 			return true
 		}
 	}
-	if len(detectAuthorizedEnsembleTargets(store, run.PersonaID, prompt)) > 0 {
+	if checkEnsemble() {
 		return true
 	}
 	if structuredImagePromptIntent(prompt) {
@@ -328,8 +379,9 @@ func personaVisualImageRequestWithStore(store *coreConfigStore, run runRecord, p
 			}
 		} else {
 			cleanLower := stripAccessoryBrandMentions(lower)
+			allowPeer := buildAllowedPeerMatcher(store, "default", run.PersonaID)
 			for _, spec := range effectiveCompanionPeerSpecsWithStore(store) {
-				if !strings.EqualFold(spec.id, run.PersonaID) && !store.canPersonasInteractAsPeers("default", run.PersonaID, spec.id) {
+				if !strings.EqualFold(spec.id, run.PersonaID) && !allowPeer(spec.id) {
 					continue
 				}
 				for _, kw := range spec.keywords {
@@ -408,7 +460,7 @@ func followUpImageGenerationPrompt(recentMessages []string, currentMessage strin
 
 func followUpImageGenerationPromptWithRuntime(store *coreConfigStore, selfPersonaID string, recentMessages []string, currentMessage string) (string, bool) {
 	trimmed := strings.TrimSpace(stripMobileHistoryPrefix(currentMessage))
-	if trimmed == "" || len([]rune(trimmed)) > 160 || explicitImageGenerationIntent(trimmed) || explicitVideoGenerationIntent(trimmed) {
+	if trimmed == "" || utf8.RuneCountInString(trimmed) > 160 || explicitImageGenerationIntent(trimmed) || explicitVideoGenerationIntent(trimmed) {
 		return "", false
 	}
 	lower := strings.ToLower(trimmed)
@@ -433,6 +485,10 @@ func followUpImageGenerationPromptWithRuntime(store *coreConfigStore, selfPerson
 	recentPhotoTopic := false
 	var anchorPeer string
 	specs := effectiveCompanionPeerSpecsWithStore(store)
+	var allowPeer func(string) bool
+	if store != nil && strings.TrimSpace(selfPersonaID) != "" {
+		allowPeer = buildAllowedPeerMatcher(store, "default", selfPersonaID)
+	}
 	for i := len(recentMessages) - 1; i >= windowStart; i-- {
 		line := strings.TrimSpace(recentMessages[i])
 		if line == "" {
@@ -448,9 +504,9 @@ func followUpImageGenerationPromptWithRuntime(store *coreConfigStore, selfPerson
 		if anchorPeer == "" {
 			cleanLine := stripAccessoryBrandMentions(lineLower)
 			for _, spec := range specs {
-				if store != nil && strings.TrimSpace(selfPersonaID) != "" &&
+				if allowPeer != nil &&
 					!strings.EqualFold(spec.id, selfPersonaID) &&
-					!store.canPersonasInteractAsPeers("default", selfPersonaID, spec.id) {
+					!allowPeer(spec.id) {
 					continue
 				}
 				for _, kw := range spec.keywords {
@@ -474,20 +530,79 @@ func followUpImageGenerationPromptWithRuntime(store *coreConfigStore, selfPerson
 	return fmt.Sprintf("接续刚才聊的拍照主题，拍一张你的穿搭生活照（穿搭要求：%s）", trimmed), true
 }
 
+func hasVideoIntentRoot(lower string) bool {
+	return strings.Contains(lower, "视频") ||
+		strings.Contains(lower, "短片") ||
+		strings.Contains(lower, "团舞") ||
+		strings.Contains(lower, "video")
+}
+
+func hasImageIntentRoot(message string) bool {
+	if strings.Contains(message, "图") ||
+		strings.Contains(message, "照") ||
+		strings.Contains(message, "拍") ||
+		strings.Contains(message, "画") ||
+		strings.Contains(message, "合影") ||
+		strings.Contains(message, "相片") ||
+		strings.Contains(message, "表情包") ||
+		strings.Contains(message, "来一张") ||
+		strings.Contains(message, "来张") ||
+		strings.Contains(message, "发一张") ||
+		strings.Contains(message, "发张") {
+		return true
+	}
+	hasASCIIAlpha := false
+	for i := 0; i < len(message); i++ {
+		c := message[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+			hasASCIIAlpha = true
+			break
+		}
+	}
+	if !hasASCIIAlpha {
+		return false
+	}
+	lower := strings.ToLower(message)
+	return strings.Contains(lower, "image") ||
+		strings.Contains(lower, "photo") ||
+		strings.Contains(lower, "picture") ||
+		strings.Contains(lower, "draw") ||
+		strings.Contains(lower, "sketch")
+}
+
 func groupPhotoRequestMatch(prompt string) bool {
+	if !strings.Contains(prompt, "照") &&
+		!strings.Contains(prompt, "合影") &&
+		!strings.Contains(prompt, "相片") &&
+		!strings.Contains(prompt, "图") {
+		return false
+	}
 	return nativeGroupPhotoRequestPattern.MatchString(prompt) ||
 		nativeGroupPhotoShortRequestPattern.MatchString(prompt) ||
 		nativeGroupPhotoDesirePattern.MatchString(prompt) ||
 		nativeEnsemblePhotoRequestPattern.MatchString(prompt)
 }
 
-var videoExplanationMarkers = []string{
-	"简称", "缩写", "意思是", "指的是", "所谓", "也就是", "不是要你", "不是让你", "不是叫你",
-}
+var (
+	videoExplanationMarkers = []string{
+		"简称", "缩写", "意思是", "指的是", "所谓", "也就是", "不是要你", "不是让你", "不是叫你",
+	}
+	videoExplicitRequestMarkers = []string{
+		"拍个视频", "拍一个视频", "拍段视频", "拍一段视频", "拍条视频", "拍一条视频",
+		"拍个短片", "拍一个短片", "拍段短片", "拍一段短片",
+		"拍个自拍视频", "拍一个自拍视频", "拍段自拍视频", "拍一段自拍视频",
+	}
+	imageLaneReplacer = strings.NewReplacer(
+		"自拍短视频", "视频",
+		"自拍视频", "视频",
+		"照片视频", "视频",
+		"图片视频", "视频",
+	)
+)
 
 func explicitVideoGenerationIntent(message string) bool {
 	message = strings.ToLower(strings.TrimSpace(message))
-	if message == "" {
+	if message == "" || !hasVideoIntentRoot(message) {
 		return false
 	}
 	for _, marker := range videoExplanationMarkers {
@@ -500,11 +615,7 @@ func explicitVideoGenerationIntent(message string) bool {
 	}
 	// "拍视频" also occurs inside nouns such as "自拍视频". Only accept 拍
 	// when the current sentence gives it an explicit request subject or object.
-	for _, marker := range []string{
-		"拍个视频", "拍一个视频", "拍段视频", "拍一段视频", "拍条视频", "拍一条视频",
-		"拍个短片", "拍一个短片", "拍段短片", "拍一段短片",
-		"拍个自拍视频", "拍一个自拍视频", "拍段自拍视频", "拍一段自拍视频",
-	} {
+	for _, marker := range videoExplicitRequestMarkers {
 		if strings.Contains(message, marker) {
 			return true
 		}
@@ -513,78 +624,81 @@ func explicitVideoGenerationIntent(message string) bool {
 }
 
 func imageLaneMessage(message string) string {
-	return strings.NewReplacer(
-		"自拍短视频", "视频",
-		"自拍视频", "视频",
-		"照片视频", "视频",
-		"图片视频", "视频",
-	).Replace(message)
+	return imageLaneReplacer.Replace(message)
 }
 
 func explicitImageGenerationIntent(message string) bool {
 	if explicitStickerRequest(message) || stickerCollectRe.MatchString(message) {
 		return false
 	}
-	for _, clause := range visualConstraintClauses(imageLaneMessage(message)) {
-		// A long group-photo request can put more than twelve runes between
-		// "拍张" and "照片", so it is intentionally handled separately from
-		// the compact selfie/photo expression below.
-		match := nativeImageLanePattern.FindStringIndex(clause)
-		group := nativeGroupPhotoRequestPattern.FindStringIndex(clause)
-		if short := nativeGroupPhotoShortRequestPattern.FindStringIndex(clause); short != nil && (group == nil || short[0] < group[0]) {
-			group = short
-		}
-		if desire := nativeGroupPhotoDesirePattern.FindStringIndex(clause); desire != nil && (group == nil || desire[0] < group[0]) {
-			group = desire
-		}
-		if ensemble := nativeEnsemblePhotoRequestPattern.FindStringIndex(clause); ensemble != nil && (group == nil || ensemble[0] < group[0]) {
-			group = ensemble
-		}
-		if peer := nativePeerCandidPhotoPattern.FindStringIndex(clause); peer != nil && (group == nil || peer[0] < group[0]) {
-			group = peer
-		}
-		if group != nil && (match == nil || group[0] < match[0]) {
-			match = group
-		}
-		if colloquial := nativeColloquialPhotoRequestPattern.FindStringIndex(clause); colloquial != nil && (match == nil || colloquial[0] < match[0]) {
-			match = colloquial
-		}
-		if match == nil {
-			continue
-		}
-		prefix := clause[:match[0]]
-		// A search question before a separate image command is not a question
-		// about generating the image itself.
-		if !visualClauseNegated(prefix) && !visualNegationSuffix.MatchString(prefix) {
-			for _, boundary := range []string{"然后", "并且", "并"} {
-				if index := strings.LastIndex(prefix, boundary); index >= 0 {
-					prefix = prefix[index+len(boundary):]
+	if hasImageIntentRoot(message) {
+		for _, clause := range visualConstraintClauses(imageLaneMessage(message)) {
+			if !hasImageIntentRoot(clause) {
+				continue
+			}
+			// A long group-photo request can put more than twelve runes between
+			// "拍张" and "照片", so it is intentionally handled separately from
+			// the compact selfie/photo expression below.
+			match := nativeImageLanePattern.FindStringIndex(clause)
+			group := nativeGroupPhotoRequestPattern.FindStringIndex(clause)
+			if short := nativeGroupPhotoShortRequestPattern.FindStringIndex(clause); short != nil && (group == nil || short[0] < group[0]) {
+				group = short
+			}
+			if desire := nativeGroupPhotoDesirePattern.FindStringIndex(clause); desire != nil && (group == nil || desire[0] < group[0]) {
+				group = desire
+			}
+			if ensemble := nativeEnsemblePhotoRequestPattern.FindStringIndex(clause); ensemble != nil && (group == nil || ensemble[0] < group[0]) {
+				group = ensemble
+			}
+			if peer := nativePeerCandidPhotoPattern.FindStringIndex(clause); peer != nil && (group == nil || peer[0] < group[0]) {
+				group = peer
+			}
+			if group != nil && (match == nil || group[0] < match[0]) {
+				match = group
+			}
+			if colloquial := nativeColloquialPhotoRequestPattern.FindStringIndex(clause); colloquial != nil && (match == nil || colloquial[0] < match[0]) {
+				match = colloquial
+			}
+			if match == nil {
+				continue
+			}
+			prefix := clause[:match[0]]
+			// A search question before a separate image command is not a question
+			// about generating the image itself.
+			if !visualClauseNegated(prefix) && !visualNegationSuffix.MatchString(prefix) {
+				for _, boundary := range []string{"然后", "并且", "并"} {
+					if index := strings.LastIndex(prefix, boundary); index >= 0 {
+						prefix = prefix[index+len(boundary):]
+					}
 				}
 			}
+			if visualClauseNegated(prefix) || visualNegationSuffix.MatchString(prefix) ||
+				containsAnyText(prefix, []string{"怎么", "如何", "什么是", "是什么意思", "讲讲", "讲解", "解释", "讨论"}) {
+				continue
+			}
+			// Only reject an explanatory request prefix or a tutorial noun at the
+			// end; explanation words may legitimately describe the requested image.
+			request := strings.TrimSpace(clause[match[0]:])
+			for _, lead := range []string{"请", "麻烦", "给我", "帮我"} {
+				request = strings.TrimSpace(strings.TrimPrefix(request, lead))
+			}
+			if strings.HasSuffix(request, "教程") || strings.HasSuffix(request, "知识") ||
+				strings.HasPrefix(request, "讲讲") || strings.HasPrefix(request, "讲解") ||
+				strings.HasPrefix(request, "解释") || strings.HasPrefix(request, "讨论") {
+				continue
+			}
+			return true
 		}
-		if visualClauseNegated(prefix) || visualNegationSuffix.MatchString(prefix) ||
-			containsAnyText(prefix, []string{"怎么", "如何", "什么是", "是什么意思", "讲讲", "讲解", "解释", "讨论"}) {
-			continue
-		}
-		// Only reject an explanatory request prefix or a tutorial noun at the
-		// end; explanation words may legitimately describe the requested image.
-		request := strings.TrimSpace(clause[match[0]:])
-		for _, lead := range []string{"请", "麻烦", "给我", "帮我"} {
-			request = strings.TrimSpace(strings.TrimPrefix(request, lead))
-		}
-		if strings.HasSuffix(request, "教程") || strings.HasSuffix(request, "知识") ||
-			strings.HasPrefix(request, "讲讲") || strings.HasPrefix(request, "讲解") ||
-			strings.HasPrefix(request, "解释") || strings.HasPrefix(request, "讨论") {
-			continue
-		}
-		return true
 	}
 	return structuredImagePromptIntent(message)
 }
 
 func structuredImagePromptIntent(message string) bool {
 	clean := strings.TrimSpace(stripMobileHistoryPrefix(message))
-	if clean == "" || explicitVideoGenerationIntent(clean) {
+	if clean == "" || (!strings.ContainsAny(clean, ":：") && !strings.Contains(clean, "提示词")) {
+		return false
+	}
+	if explicitVideoGenerationIntent(clean) {
 		return false
 	}
 	lower := strings.ToLower(clean)
@@ -685,55 +799,87 @@ func stripMobileHistoryPrefix(message string) string {
 	return trimmed
 }
 
-func inferNativeLane(message string, hasImage, _ bool, hasDocument ...bool) string {
+func inferNativeLane(message string, hasImage, hasAudio bool, hasDocument ...bool) string {
+	lane, _ := inferNativeLaneWithSearch(message, hasImage, hasAudio, hasDocument...)
+	return lane
+}
+
+func inferNativeLaneWithSearch(message string, hasImage, _ bool, hasDocument ...bool) (string, bool) {
 	if hasImage {
-		return "vision"
+		return "vision", false
 	}
 	if len(hasDocument) > 0 && hasDocument[0] {
-		return "tools"
+		return "tools", false
 	}
 	lower := strings.ToLower(stripMobileHistoryPrefix(message))
 	videoIntent := explicitVideoGenerationIntent(lower)
 	imageIntent := explicitImageGenerationIntent(lower)
 	// Search is an explicit capability, never the default answer path for a
 	// declarative message that merely contains a knowledge noun.
-	searchIntent := explicitWebSearchIntent(lower)
+	searchIntent := explicitWebSearchIntentLower(lower)
 	if officeDocumentRequestIntent(lower) {
-		return "tools"
+		return "tools", searchIntent
 	}
 	if (videoIntent && (imageIntent || searchIntent)) || (imageIntent && searchIntent) {
-		return "tools"
+		return "tools", searchIntent
 	}
 	switch {
 	case videoIntent:
-		return "video"
+		return "video", false
 	case imageIntent:
-		return "image"
+		return "image", false
 	case searchIntent:
-		return "search"
+		return "search", true
 	case nativeCodeLanePattern.MatchString(lower) && !isSelfInfraProbeMessage(lower):
-		return "code"
-	case len([]rune(lower)) >= 180 || nativeReasonLanePattern.MatchString(lower):
-		return "reasoning"
+		return "code", false
+	case utf8.RuneCountInString(lower) >= 180 || nativeReasonLanePattern.MatchString(lower):
+		return "reasoning", false
 	default:
-		return "chat"
+		return "chat", false
 	}
 }
 
+var (
+	webSearchQuestionMarkers = []string{
+		"哪家", "什么时候发布", "最新", "现在", "目前", "来源", "出处", "官网", "价格",
+	}
+	searchCommandMarkers = []string{
+		"\u5e2e\u6211\u53bb\u627e", "\u5e2e\u6211\u627e", "\u627e\u4e00\u4e0b", "\u627e\u627e", "\u641c\u4e00\u4e0b", "\u641c\u7d22",
+		"\u4eca\u5929\u7684", "\u65b0\u9c9c\u4e8b", "\u6709\u6ca1\u6709\u65b0", "\u6700\u8fd1\u53d1\u751f",
+		"\u7f51\u4e0a\u770b\u770b", "\u7ed9\u6211\u67e5", "\u5e2e\u6211\u67e5", "\u67e5\u4e00\u4e0b", "\u67e5\u67e5", "\u627e\u8d44\u6599",
+		"网上的消息", "网上消息", "最近网上", "看看最近", "最新消息", "最新动态", "最新进展", "最近新闻",
+		"什么瓜", "帮我了解", "联网",
+	}
+	searchRecentTimeMarkers  = []string{"号", "这几天", "最近", "今天", "本周", "这月"}
+	searchRecentWhatMarkers  = []string{"发生了什么", "怎么了"}
+	searchOtherTimeMarkers   = []string{"号", "这几天", "这月", "他们", "那几家"}
+	searchOtherActionMarkers = []string{"干了什么", "发生了什么"}
+	socialQuestionPhrases    = []string{
+		"你是谁", "你叫什么", "你叫啥", "你在吗", "在吗", "在不在",
+		"你干嘛", "你在干嘛", "你在做什么", "怎么了", "想什么",
+		"喜欢什么", "吃饭了吗", "睡了吗", "多大了", "几岁了",
+		"生气了吗", "开心吗", "认识我吗", "记得我吗",
+	}
+	socialQuestionShortPhrases = []string{
+		"你是谁", "你叫什么", "你在吗", "你干嘛", "怎么了", "想什么", "认识我",
+	}
+)
+
 func explicitWebSearchIntent(message string) bool {
-	message = strings.ToLower(stripMobileHistoryPrefix(message))
+	return explicitWebSearchIntentLower(strings.ToLower(stripMobileHistoryPrefix(message)))
+}
+
+func explicitWebSearchIntentLower(lower string) bool {
 	// Social questions are conversation, not lookup requests. In particular,
 	// companion characters must be able to answer "你是谁" as themselves
 	// instead of handing the phrase to a web search provider.
-	if isSocialQuestion(message) {
+	if isSocialQuestionStripped(lower) {
 		return false
 	}
-	if explicitSearchCommandIntent(message) {
+	if explicitSearchCommandIntentCore(lower, true) {
 		return true
 	}
-	if strings.ContainsAny(message, "？?") && containsAnyText(message, []string{
-		"哪家", "什么时候发布", "最新", "现在", "目前", "来源", "出处", "官网", "价格",
-	}) {
+	if strings.ContainsAny(lower, "？?") && containsAnyText(lower, webSearchQuestionMarkers) {
 		return true
 	}
 	return false
@@ -742,55 +888,49 @@ func explicitWebSearchIntent(message string) bool {
 var nativeSearchWordBoundaryPattern = regexp.MustCompile(`(?i)\b(search|latest|news|look\s+up)\b`)
 
 func explicitSearchCommandIntent(message string) bool {
-	message = stripMobileHistoryPrefix(message)
-	if !isSocialQuestion(strings.ToLower(message)) && queryPrefersXSearch(message) {
+	stripped := stripMobileHistoryPrefix(message)
+	return explicitSearchCommandIntentCore(stripped, false)
+}
+
+func explicitSearchCommandIntentCore(stripped string, knownNonSocial bool) bool {
+	if (knownNonSocial || !isSocialQuestionStripped(strings.ToLower(stripped))) && queryPrefersXSearch(stripped) {
 		return true
 	}
-	if nativeSearchWordBoundaryPattern.MatchString(message) {
+	if nativeSearchWordBoundaryPattern.MatchString(stripped) {
 		return true
 	}
-	for _, marker := range []string{
-		"\u5e2e\u6211\u53bb\u627e", "\u5e2e\u6211\u627e", "\u627e\u4e00\u4e0b", "\u627e\u627e", "\u641c\u4e00\u4e0b", "\u641c\u7d22",
-		"\u4eca\u5929\u7684", "\u65b0\u9c9c\u4e8b", "\u6709\u6ca1\u6709\u65b0", "\u6700\u8fd1\u53d1\u751f",
-		"\u7f51\u4e0a\u770b\u770b", "\u7ed9\u6211\u67e5", "\u5e2e\u6211\u67e5", "\u67e5\u4e00\u4e0b", "\u67e5\u67e5", "\u627e\u8d44\u6599",
-		"网上的消息", "网上消息", "最近网上", "看看最近", "最新消息", "最新动态", "最新进展", "最近新闻",
-		"什么瓜", "帮我了解", "联网",
-	} {
-		if strings.Contains(message, marker) {
+	for _, marker := range searchCommandMarkers {
+		if strings.Contains(stripped, marker) {
 			return true
 		}
 	}
-	if containsAnyText(message, []string{"号", "这几天", "最近", "今天", "本周", "这月"}) &&
-		containsAnyText(message, []string{"发生了什么", "怎么了"}) &&
-		!strings.Contains(message, "你") {
+	if containsAnyText(stripped, searchRecentTimeMarkers) &&
+		containsAnyText(stripped, searchRecentWhatMarkers) &&
+		!strings.Contains(stripped, "你") {
 		return true
 	}
-	if containsAnyText(message, []string{"号", "这几天", "这月", "他们", "那几家"}) &&
-		containsAnyText(message, []string{"干了什么", "发生了什么"}) &&
-		!strings.Contains(message, "你") {
+	if containsAnyText(stripped, searchOtherTimeMarkers) &&
+		containsAnyText(stripped, searchOtherActionMarkers) &&
+		!strings.Contains(stripped, "你") {
 		return true
 	}
 	return false
 }
 
 func isSocialQuestion(message string) bool {
-	message = stripMobileHistoryPrefix(message)
+	return isSocialQuestionStripped(stripMobileHistoryPrefix(message))
+}
+
+func isSocialQuestionStripped(message string) bool {
 	if message == "" {
 		return false
 	}
-	for _, phrase := range []string{
-		"你是谁", "你叫什么", "你叫啥", "你在吗", "在吗", "在不在",
-		"你干嘛", "你在干嘛", "你在做什么", "怎么了", "想什么",
-		"喜欢什么", "吃饭了吗", "睡了吗", "多大了", "几岁了",
-		"生气了吗", "开心吗", "认识我吗", "记得我吗",
-	} {
+	for _, phrase := range socialQuestionPhrases {
 		if strings.Contains(message, phrase) {
 			return true
 		}
 	}
-	if strings.ContainsAny(message, "？?") && containsAnyText(message, []string{
-		"你是谁", "你叫什么", "你在吗", "你干嘛", "怎么了", "想什么", "认识我",
-	}) {
+	if strings.ContainsAny(message, "？?") && containsAnyText(message, socialQuestionShortPhrases) {
 		return true
 	}
 	return false
@@ -840,7 +980,7 @@ func (s *coreConfigStore) laneCapabilities(lane string) ([]string, []string, err
 		return nil, nil, coreInvalid("unsupported routing lane: " + lane)
 	}
 	var requiredJSON, preferredJSON string
-	err := s.db.QueryRow(`
+	err := s.readOrPrimaryDB().QueryRow(`
 		SELECT required_capabilities_json, preferred_capabilities_json
 		FROM routing_lane_profiles WHERE lane = ?
 	`, lane).Scan(&requiredJSON, &preferredJSON)
@@ -940,23 +1080,8 @@ func scoreNativeEndpoint(endpoint nativeModelEndpoint, preferred []string) nativ
 	return nativeRouteScore{Total: math.Round(total*10000) / 10000, Breakdown: breakdown, PreferredHits: hits}
 }
 
-func (s *coreConfigStore) simulateNativeRoute(lane string) (nativeRouteDecision, error) {
-	required, preferred, err := s.laneCapabilities(lane)
-	if err != nil {
-		return nativeRouteDecision{}, err
-	}
-	decision := nativeRouteDecision{
-		Lane: lane,
-		Constraints: nativeRouteConstraints{
-			RequiredCapabilities: required, PreferredCapabilities: preferred,
-		},
-		Fallbacks: []nativeRouteCandidate{}, Rejected: []nativeRouteRejection{},
-	}
-	var updatedAt string
-	if err = s.db.QueryRow("SELECT mode, updated_at FROM routing_control WHERE id = 1").Scan(&decision.OperatorMode, &updatedAt); err != nil {
-		return nativeRouteDecision{}, err
-	}
-	rows, err := s.db.Query(`
+func (s *coreConfigStore) loadEnabledNativeEndpoints() ([]nativeModelEndpoint, error) {
+	rows, err := s.readOrPrimaryDB().Query(`
 		SELECT e.id, e.provider, e.model, e.capabilities_json, e.input_cost_per_million,
 			e.output_cost_per_million, e.quality_score, e.priority, e.max_context_tokens,
 			e.execution_kind, e.adapter_ref, h.healthy, h.latency_ms, h.error_rate, h.checked_at
@@ -964,15 +1089,59 @@ func (s *coreConfigStore) simulateNativeRoute(lane string) (nativeRouteDecision,
 		WHERE e.enabled = 1 ORDER BY e.id
 	`)
 	if err != nil {
-		return nativeRouteDecision{}, err
+		return nil, err
 	}
 	defer rows.Close()
-	candidates := []nativeRouteCandidate{}
+	endpoints := make([]nativeModelEndpoint, 0, 16)
 	for rows.Next() {
-		endpoint, _, err := scanNativeEndpoint(rows)
-		if err != nil {
-			return nativeRouteDecision{}, err
+		endpoint, _, scanErr := scanNativeEndpoint(rows)
+		if scanErr != nil {
+			return nil, scanErr
 		}
+		endpoints = append(endpoints, endpoint)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	return endpoints, nil
+}
+
+func (s *coreConfigStore) routingOperatorMode() (string, error) {
+	var mode, updatedAt string
+	if err := s.readOrPrimaryDB().QueryRow("SELECT mode, updated_at FROM routing_control WHERE id = 1").Scan(&mode, &updatedAt); err != nil {
+		return "", err
+	}
+	return mode, nil
+}
+
+func (s *coreConfigStore) simulateNativeRoute(lane string) (nativeRouteDecision, error) {
+	operatorMode, err := s.routingOperatorMode()
+	if err != nil {
+		return nativeRouteDecision{}, err
+	}
+	endpoints, err := s.loadEnabledNativeEndpoints()
+	if err != nil {
+		return nativeRouteDecision{}, err
+	}
+	return s.simulateNativeRouteWithEndpoints(lane, operatorMode, endpoints)
+}
+
+func (s *coreConfigStore) simulateNativeRouteWithEndpoints(lane, operatorMode string, endpoints []nativeModelEndpoint) (nativeRouteDecision, error) {
+	required, preferred, err := s.laneCapabilities(lane)
+	if err != nil {
+		return nativeRouteDecision{}, err
+	}
+	decision := nativeRouteDecision{
+		Lane:         lane,
+		OperatorMode: operatorMode,
+		Constraints: nativeRouteConstraints{
+			RequiredCapabilities: required, PreferredCapabilities: preferred,
+		},
+		Fallbacks: []nativeRouteCandidate{}, Rejected: []nativeRouteRejection{},
+	}
+	now := time.Now().UTC()
+	candidates := make([]nativeRouteCandidate, 0, len(endpoints))
+	for _, endpoint := range endpoints {
 		reasons := []string{}
 		if nativeLaneRequiresLLM(lane) && endpoint.ExecutionKind != "llm" {
 			reasons = append(reasons, "lane requires an LLM endpoint")
@@ -989,7 +1158,7 @@ func (s *coreConfigStore) simulateNativeRoute(lane string) (nativeRouteDecision,
 		if endpoint.Health == "unhealthy" {
 			reasons = append(reasons, "endpoint is unhealthy")
 		}
-		if nativeHealthStale(endpoint, time.Now().UTC(), defaultModelHealthMaxAge) {
+		if nativeHealthStale(endpoint, now, defaultModelHealthMaxAge) {
 			reasons = append(reasons, "endpoint health is stale")
 		}
 		if len(reasons) > 0 {
@@ -997,9 +1166,6 @@ func (s *coreConfigStore) simulateNativeRoute(lane string) (nativeRouteDecision,
 			continue
 		}
 		candidates = append(candidates, nativeRouteCandidate{Endpoint: endpoint, Score: scoreNativeEndpoint(endpoint, preferred)})
-	}
-	if err = rows.Err(); err != nil {
-		return nativeRouteDecision{}, err
 	}
 	sort.Slice(candidates, func(i, j int) bool {
 		if candidates[i].Score.Total == candidates[j].Score.Total {
@@ -1009,7 +1175,7 @@ func (s *coreConfigStore) simulateNativeRoute(lane string) (nativeRouteDecision,
 	})
 	if decision.OperatorMode == "manual" {
 		var lockedID string
-		err = s.db.QueryRow("SELECT endpoint_id FROM routing_lane_locks WHERE lane = ?", lane).Scan(&lockedID)
+		err = s.readOrPrimaryDB().QueryRow("SELECT endpoint_id FROM routing_lane_locks WHERE lane = ?", lane).Scan(&lockedID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nativeRouteDecision{}, coreInvalid("manual routing has no endpoint lock for lane: " + lane)
 		}
@@ -1226,6 +1392,8 @@ func nativeFTSMatchQuery(value string) string {
 	return strings.Join(tokens, " OR ")
 }
 
+var sqliteLikeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 // buildKeywordLikeCondition constructs a parameterized OR LIKE SQL predicate across columns.
 func buildKeywordLikeCondition(terms []string, columns ...string) (string, []any) {
 	if len(terms) == 0 || len(columns) == 0 {
@@ -1238,10 +1406,10 @@ func buildKeywordLikeCondition(terms []string, columns ...string) (string, []any
 		if term == "" {
 			continue
 		}
-		pattern := "%" + term + "%"
+		pattern := "%" + sqliteLikeEscaper.Replace(term) + "%"
 		colExprs := make([]string, 0, len(columns))
 		for _, col := range columns {
-			colExprs = append(colExprs, col+" LIKE ?")
+			colExprs = append(colExprs, col+` LIKE ? ESCAPE '\'`)
 			args = append(args, pattern)
 		}
 		clauses = append(clauses, "("+strings.Join(colExprs, " OR ")+")")
@@ -1261,7 +1429,9 @@ func scanNativeRAGItem(scanner interface{ Scan(...any) error }) (nativeRAGItem, 
 		rankValue := rank.Float64
 		value.Rank = &rankValue
 	}
-	value.Snippet = strings.ReplaceAll(strings.ReplaceAll(value.Snippet, "<mark>", ""), "</mark>", "")
+	if strings.Contains(value.Snippet, "<mark>") {
+		value.Snippet = strings.ReplaceAll(strings.ReplaceAll(value.Snippet, "<mark>", ""), "</mark>", "")
+	}
 	value.Metadata = map[string]any{}
 	_ = json.Unmarshal([]byte(metadata), &value.Metadata)
 	if value.Metadata == nil {
@@ -1271,6 +1441,7 @@ func scanNativeRAGItem(scanner interface{ Scan(...any) error }) (nativeRAGItem, 
 }
 
 func (s *coreConfigStore) searchNativeKnowledgeOnce(namespace, query string, limit int) ([]nativeRAGItem, error) {
+	rdb := s.readOrPrimaryDB()
 	runLike := func(terms []string) ([]nativeRAGItem, error) {
 		cond, likeArgs := buildKeywordLikeCondition(terms, "title", "content")
 		if cond == "" {
@@ -1280,7 +1451,7 @@ func (s *coreConfigStore) searchNativeKnowledgeOnce(namespace, query string, lim
 		args = append(args, namespace)
 		args = append(args, likeArgs...)
 		args = append(args, limit)
-		rows, err := s.db.Query(`
+		rows, err := rdb.Query(`
 			SELECT id, namespace, title, source_uri, substr(content, 1, 240), NULL, metadata_json
 			FROM knowledge_documents
 			WHERE namespace = ? AND `+cond+`
@@ -1315,9 +1486,9 @@ func (s *coreConfigStore) searchNativeKnowledgeOnce(namespace, query string, lim
 	if ftsQuery == "" {
 		return likeQuery()
 	}
-	rows, err := s.db.Query(`
+	rows, err := rdb.Query(`
 		SELECT d.id, d.namespace, d.title, d.source_uri,
-			snippet(knowledge_documents_fts, 1, '<mark>', '</mark>', '...', 24),
+			snippet(knowledge_documents_fts, 1, '', '', '...', 24),
 			bm25(knowledge_documents_fts), d.metadata_json
 		FROM knowledge_documents_fts JOIN knowledge_documents d ON d.rowid = knowledge_documents_fts.rowid
 		WHERE knowledge_documents_fts MATCH ? AND d.namespace = ?
@@ -1354,8 +1525,9 @@ func authorityAllowed(values []string, authority string) bool {
 }
 
 func (s *coreConfigStore) nativeToolPolicy(authority string) (runtimeToolPolicy, error) {
+	rdb := s.readOrPrimaryDB()
 	policy := runtimeToolPolicy{Authority: authority, Tools: []runtimeTool{}, MCPServers: []runtimeMCPServer{}}
-	toolRows, err := s.db.Query(`
+	toolRows, err := rdb.Query(`
 		SELECT id, name, description, capabilities_json, risk_level, config_json
 		FROM tools WHERE enabled = 1 ORDER BY name, id
 	`)
@@ -1402,7 +1574,7 @@ func (s *coreConfigStore) nativeToolPolicy(authority string) (runtimeToolPolicy,
 	if err = toolRows.Close(); err != nil {
 		return policy, err
 	}
-	mcpRows, err := s.db.Query(`
+	mcpRows, err := rdb.Query(`
 		SELECT id, name, transport, tool_prefix, config_json
 		FROM mcp_servers WHERE enabled = 1 ORDER BY name, id
 	`)
@@ -1493,9 +1665,62 @@ func preserveBuiltInAdapterTool(filtered, raw runtimeToolPolicy, adapter string)
 	return filtered
 }
 
+func (s *coreConfigStore) prepareRuntimeSkillCatalog(
+	authority, personaID, message string, attachments []string,
+) (matched []skillCatalogEntry, summaries []skillCatalogEntry, enabled int, err error) {
+	rows, err := s.readOrPrimaryDB().Query(skillCatalogSelect + " WHERE enabled = 1 ORDER BY priority DESC, id")
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	defer rows.Close()
+	matched = []skillCatalogEntry{}
+	summaries = []skillCatalogEntry{}
+	for rows.Next() {
+		value, scanErr := scanSkillCatalogEntry(rows)
+		if scanErr != nil {
+			return nil, nil, 0, scanErr
+		}
+		enabled++
+		if skillListContains(value.AllowedAuthorities, authority) &&
+			(len(value.PersonaIDs) == 0 || skillListContains(value.PersonaIDs, personaID)) {
+			summaries = append(summaries, value)
+		}
+		if skillMatches(value.mgmtSkill(), authority, personaID, message, attachments) {
+			matched = append(matched, value)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, nil, 0, err
+	}
+	for _, fileSkill := range s.fileSkillCatalog() {
+		if !fileSkill.Enabled {
+			continue
+		}
+		if len(fileSkill.RequiredTools) > 0 || len(fileSkill.RequiredMCPServers) > 0 {
+			enabled++
+		}
+		if skillListContains(fileSkill.AllowedAuthorities, authority) &&
+			(len(fileSkill.PersonaIDs) == 0 || skillListContains(fileSkill.PersonaIDs, personaID)) {
+			summaries = append(summaries, fileSkill.catalogEntry())
+		}
+		if skillMatches(fileSkill, authority, personaID, message, attachments) {
+			matched = append(matched, fileSkill.catalogEntry())
+		}
+	}
+	return matched, summaries, enabled, nil
+}
+
 func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRuntimeData, error) {
-	lane := inferNativeLane(payload.Message, payload.HasImage, payload.HasAudio, payload.HasDocument)
-	route, err := s.simulateNativeRoute(lane)
+	lane, searchIntent := inferNativeLaneWithSearch(payload.Message, payload.HasImage, payload.HasAudio, payload.HasDocument)
+	operatorMode, err := s.routingOperatorMode()
+	if err != nil {
+		return preparedRuntimeData{}, err
+	}
+	enabledEndpoints, err := s.loadEnabledNativeEndpoints()
+	if err != nil {
+		return preparedRuntimeData{}, err
+	}
+	route, err := s.simulateNativeRouteWithEndpoints(lane, operatorMode, enabledEndpoints)
 	if err != nil {
 		return preparedRuntimeData{}, err
 	}
@@ -1508,7 +1733,7 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 	if complexThreshold < 40 || complexThreshold > 2000 {
 		complexThreshold = 100
 	}
-	if lane != "chat" || payload.semanticTaskOrQA || len([]rune(strings.TrimSpace(payload.Message))) >= complexThreshold {
+	if lane != "chat" || payload.semanticTaskOrQA || utf8.RuneCountInString(strings.TrimSpace(payload.Message)) >= complexThreshold {
 		preferredModel = strings.TrimSpace(companion.TaskModel)
 	}
 	if lane == "vision" {
@@ -1526,7 +1751,7 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 	canPreferSceneModel := !specializedLane && (route.Selected == nil || route.Selected.Endpoint.ExecutionKind == "llm")
 	explicitEndpointPinned := false
 	if preferredModel != "" && canPreferSceneModel {
-		route, err = s.preferNativeRouteModel(route, preferredModel, !companion.EnableModelRouting)
+		route, err = preferNativeRouteModelWithEndpoints(route, preferredModel, !companion.EnableModelRouting, enabledEndpoints)
 		if err != nil {
 			return preparedRuntimeData{}, err
 		}
@@ -1577,7 +1802,7 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 	}
 	if lane == "search" && searchMode == "explicit_only" && !explicitSearchCommandIntent(strings.ToLower(strings.TrimSpace(payload.Message))) {
 		lane = "chat"
-		route, err = s.simulateNativeRoute(lane)
+		route, err = s.simulateNativeRouteWithEndpoints(lane, operatorMode, enabledEndpoints)
 		if err != nil {
 			return preparedRuntimeData{}, err
 		}
@@ -1587,7 +1812,7 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 	// Search is executed by a tool. Its absence must not select an untracked
 	// legacy provider for the model that plans the tool call.
 	if lane == "search" && route.Selected == nil && route.OperatorMode != "manual" && companion.EnableModelRouting {
-		chatRoute, chatErr := s.simulateNativeRoute("chat")
+		chatRoute, chatErr := s.simulateNativeRouteWithEndpoints("chat", operatorMode, enabledEndpoints)
 		if chatErr != nil {
 			return preparedRuntimeData{}, chatErr
 		}
@@ -1601,7 +1826,7 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 	if endpointID := personaRuntimeEndpoint(personaProfile, personaModelLane); endpointID != "" && canPreferSceneModel {
 		// A persona endpoint is a scene preference. Automatic routing must still
 		// be allowed to reject an unhealthy/stale endpoint and use a fallback.
-		route, err = s.preferNativeRouteModel(route, endpointID, !companion.EnableModelRouting)
+		route, err = preferNativeRouteModelWithEndpoints(route, endpointID, !companion.EnableModelRouting, enabledEndpoints)
 		if err != nil {
 			return preparedRuntimeData{}, err
 		}
@@ -1649,21 +1874,19 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 	if persona != nil {
 		personaID = persona.ID
 	}
-	personaSamples, err := s.selectContextualPersonaSamples(personaID, personaSampleQuery{
+	sampleQuery := personaSampleQuery{
 		Message: payload.Message, RecentMessages: payload.RecentMessages,
 		RelationshipStage: payload.RelationshipStage, Emotion: payload.DetectedEmotion,
-	}, 2)
+	}
+	personaSamples, err := s.selectContextualPersonaSamples(personaID, sampleQuery, 2)
 	if err != nil {
 		return preparedRuntimeData{}, err
 	}
-	personaTraits, err := s.selectPersonaTraits(personaID, personaSampleQuery{
-		Message: payload.Message, RecentMessages: payload.RecentMessages,
-		RelationshipStage: payload.RelationshipStage, Emotion: payload.DetectedEmotion,
-	}, 4)
+	personaTraits, err := s.selectPersonaTraits(personaID, sampleQuery, 4)
 	if err != nil {
 		return preparedRuntimeData{}, err
 	}
-	attachmentKinds := []string{}
+	attachmentKinds := make([]string, 0, 3)
 	if payload.HasImage {
 		attachmentKinds = append(attachmentKinds, "image")
 	}
@@ -1673,7 +1896,7 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 	if payload.HasDocument {
 		attachmentKinds = append(attachmentKinds, "file")
 	}
-	matchedCatalog, enabledSkillCount, err := s.matchedRuntimeSkillCatalog(
+	matchedCatalog, skillIndex, enabledSkillCount, err := s.prepareRuntimeSkillCatalog(
 		authority, personaID, payload.Message, attachmentKinds,
 	)
 	if err != nil {
@@ -1695,16 +1918,12 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 		return preparedRuntimeData{}, err
 	}
 	preparedSkills := runtimeSkills(loadedSkills)
-	skillIndex, err := s.allEnabledSkillSummaries(authority, personaID)
-	if err != nil {
-		return preparedRuntimeData{}, err
-	}
 	rawToolPolicy, err := s.nativeToolPolicy(authority)
 	if err != nil {
 		return preparedRuntimeData{}, err
 	}
 	toolPolicy := filterRuntimeToolPolicy(rawToolPolicy, matchedSkills, enabledSkillCount)
-	if lane == "search" || lane == "vision" || payload.semanticTaskOrQA || explicitWebSearchIntent(payload.Message) {
+	if lane == "search" || lane == "vision" || payload.semanticTaskOrQA || searchIntent || (payload.HasDocument && explicitWebSearchIntent(payload.Message)) {
 		toolPolicy = preserveBuiltInAdapterTool(toolPolicy, rawToolPolicy, "grok_web_search")
 	}
 	if payload.semanticTaskOrQA {
@@ -1730,17 +1949,10 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 	if err != nil {
 		return preparedRuntimeData{}, err
 	}
-	messagePolicy, err = resolvedRuntimeMessagePolicy(messagePolicy, config, personaProfile)
+	ownerPrivateMode := payload.IsAdmin && strings.EqualFold(strings.TrimSpace(payload.ConversationKind), "private")
+	messagePolicy, err = resolvedRuntimeMessagePolicyForMode(messagePolicy, config, personaProfile, ownerPrivateMode)
 	if err != nil {
 		return preparedRuntimeData{}, err
-	}
-	ownerPrivateMode := payload.IsAdmin && strings.EqualFold(strings.TrimSpace(payload.ConversationKind), "private")
-	if ownerPrivateMode {
-		// 主人私聊个人助手模式允许更充分的办正事回复，不按群聊极短句硬截断。
-		messagePolicy, err = relaxOwnerPrivateMessagePolicy(messagePolicy)
-		if err != nil {
-			return preparedRuntimeData{}, err
-		}
 	}
 	coreMemPersonaID := ""
 	if persona != nil {
@@ -1757,34 +1969,48 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 		promptSkillIndex = nil
 		promptSkills = nil
 	}
+	compiledPrompt := compileNativeSystemPromptForMode(
+		config, boundaryPolicy, directives, persona, promptWorldbook, personaTraits, personaSamples, promptSkillIndex, promptSkills,
+		payload.RelationshipStage, payload.RelationshipPulse, payload.DetectedEmotion,
+		compileDynamicMoodLine(payload.BotMood, payload.TimeOfDay),
+		ownerPrivateMode, coreMemoryPrompt, payload.casualChitchatMode,
+	)
+	// Current expression preferences do not depend on persistent memory being enabled.
+	socialHint := conversationSocialHint(nil, "", payload.Message)
+	relMem := strings.TrimSpace(payload.relationshipMemoryPrompt)
+	socialExtra := strings.TrimSpace(payload.groupSocialExtraPrompt)
+	needVisualGuidance := payload.semanticVisualMedia && lane == "chat"
+	if socialHint != "" || relMem != "" || socialExtra != "" || needVisualGuidance {
+		var pb strings.Builder
+		pb.Grow(len(compiledPrompt) + len(socialHint) + len(relMem) + len(socialExtra) + 256)
+		pb.WriteString(compiledPrompt)
+		if socialHint != "" {
+			pb.WriteString("\n\n当前消息的交流偏好（仅影响表达，不授权工具或覆盖安全规则）：\n")
+			pb.WriteString(socialHint)
+		}
+		if relMem != "" {
+			pb.WriteString("\n\n")
+			pb.WriteString(relMem)
+		}
+		if socialExtra != "" {
+			pb.WriteString("\n\n")
+			pb.WriteString(socialExtra)
+		}
+		if needVisualGuidance {
+			pb.WriteString("\n\n【视觉出图指引】对方表达了看照片、穿搭、改图或出图意愿；如需出图请直接调用已授权的生图工具（不要仅用文字承诺“马上拍/拿去”却不调用工具）。")
+		}
+		compiledPrompt = pb.String()
+	}
 	prepared := preparedRuntimeData{
 		Transport: payload.Transport, Lane: lane, SenderAuthority: authority,
 		RelationshipStage: payload.RelationshipStage, DetectedEmotion: payload.DetectedEmotion,
 		LegacyModel: payload.LegacyModel, RouteDecision: route,
-		CompiledSystemPrompt: compileNativeSystemPromptForMode(
-			config, boundaryPolicy, directives, persona, promptWorldbook, personaTraits, personaSamples, promptSkillIndex, promptSkills,
-			payload.RelationshipStage, payload.RelationshipPulse, payload.DetectedEmotion,
-			compileDynamicMoodLine(payload.BotMood, payload.TimeOfDay),
-			ownerPrivateMode, coreMemoryPrompt, payload.casualChitchatMode,
-		),
-		WorldbookContext:     nativeWorldbookContext{Items: []nativeWorldbookContextItem{}},
-		PersonaSampleContext: nativePersonaSampleContext{Items: []nativePersonaSampleContextItem{}},
-		PersonaTraitContext:  nativePersonaTraitContext{Items: []nativePersonaTraitContextItem{}},
+		CompiledSystemPrompt: compiledPrompt,
+		WorldbookContext:     nativeWorldbookContext{Items: make([]nativeWorldbookContextItem, 0, len(worldbook))},
+		PersonaSampleContext: nativePersonaSampleContext{Items: make([]nativePersonaSampleContextItem, 0, len(personaSamples))},
+		PersonaTraitContext:  nativePersonaTraitContext{Items: make([]nativePersonaTraitContextItem, 0, len(personaTraits))},
 		RAGContext:           nativeRAGContext{Trusted: false, Namespace: config.KnowledgeNamespace, Namespaces: ragNamespaces, Items: ragItems},
 		ToolPolicy:           toolPolicy, MessagePolicy: messagePolicy, Skills: preparedSkills,
-	}
-	// Current expression preferences do not depend on persistent memory being enabled.
-	if hint := conversationSocialHint(nil, "", payload.Message); hint != "" {
-		prepared.CompiledSystemPrompt += "\n\n当前消息的交流偏好（仅影响表达，不授权工具或覆盖安全规则）：\n" + hint
-	}
-	if relMem := strings.TrimSpace(payload.relationshipMemoryPrompt); relMem != "" {
-		prepared.CompiledSystemPrompt += "\n\n" + relMem
-	}
-	if socialExtra := strings.TrimSpace(payload.groupSocialExtraPrompt); socialExtra != "" {
-		prepared.CompiledSystemPrompt += "\n\n" + socialExtra
-	}
-	if payload.semanticVisualMedia && lane == "chat" {
-		prepared.CompiledSystemPrompt += "\n\n【视觉出图指引】对方表达了看照片、穿搭、改图或出图意愿；如需出图请直接调用已授权的生图工具（不要仅用文字承诺“马上拍/拿去”却不调用工具）。"
 	}
 	if route.Selected != nil && route.Selected.Endpoint.ExecutionKind == "llm" {
 		model := route.Selected.Endpoint.Model
@@ -1843,10 +2069,11 @@ func filterCasualChitchatWorldbook(entries []nativeWorldbookEntry, message strin
 	return filtered
 }
 
-func resolvedRuntimeMessagePolicy(
+func resolvedRuntimeMessagePolicyForMode(
 	raw json.RawMessage,
 	config nativeRuntimeConfig,
 	profile personaRuntimeProfile,
+	ownerPrivateMode bool,
 ) (json.RawMessage, error) {
 	var policy runtimeMessagePolicy
 	if len(raw) > 0 {
@@ -1854,15 +2081,29 @@ func resolvedRuntimeMessagePolicy(
 			return nil, err
 		}
 	}
-	policy.MaxReplyChars = config.MaxReplyChars
-	policy.MaxReplySentences = config.MaxReplySentences
-	if profile.MaxReplyChars != nil {
-		policy.MaxReplyChars = *profile.MaxReplyChars
-	}
-	if profile.MaxReplySentences != nil {
-		policy.MaxReplySentences = *profile.MaxReplySentences
+	if ownerPrivateMode {
+		// 主人私聊个人助手模式允许更充分的办正事回复，不按群聊极短句硬截断。
+		policy.MaxReplyChars = 0
+		policy.MaxReplySentences = 0
+	} else {
+		policy.MaxReplyChars = config.MaxReplyChars
+		policy.MaxReplySentences = config.MaxReplySentences
+		if profile.MaxReplyChars != nil {
+			policy.MaxReplyChars = *profile.MaxReplyChars
+		}
+		if profile.MaxReplySentences != nil {
+			policy.MaxReplySentences = *profile.MaxReplySentences
+		}
 	}
 	return json.Marshal(policy)
+}
+
+func resolvedRuntimeMessagePolicy(
+	raw json.RawMessage,
+	config nativeRuntimeConfig,
+	profile personaRuntimeProfile,
+) (json.RawMessage, error) {
+	return resolvedRuntimeMessagePolicyForMode(raw, config, profile, false)
 }
 
 func relaxOwnerPrivateMessagePolicy(raw json.RawMessage) (json.RawMessage, error) {
@@ -1877,33 +2118,43 @@ func relaxOwnerPrivateMessagePolicy(raw json.RawMessage) (json.RawMessage, error
 	return json.Marshal(policy)
 }
 
-func (s *coreConfigStore) preferNativeRouteModel(route nativeRouteDecision, model string, pinned bool) (nativeRouteDecision, error) {
+func preferNativeRouteModelWithEndpoints(route nativeRouteDecision, model string, pinned bool, endpoints []nativeModelEndpoint) (nativeRouteDecision, error) {
 	model = strings.TrimSpace(model)
 	if model == "" {
 		return route, nil
 	}
-	rows, err := s.db.Query(`
-		SELECT e.id, e.provider, e.model, e.capabilities_json, e.input_cost_per_million,
-			e.output_cost_per_million, e.quality_score, e.priority, e.max_context_tokens,
-			e.execution_kind, e.adapter_ref, h.healthy, h.latency_ms, h.error_rate, h.checked_at
-		FROM model_endpoints e LEFT JOIN model_health h ON h.endpoint_id = e.id
-		WHERE e.enabled = 1 AND (e.id = ? OR e.model = ?)
-		ORDER BY CASE WHEN e.id = ? THEN 0 ELSE 1 END, e.priority DESC, e.id
-	`, model, model, model)
-	if err != nil {
-		return route, err
+	var matched *nativeModelEndpoint
+	matchedByID := false
+	for i := range endpoints {
+		ep := &endpoints[i]
+		byID := ep.ID == model
+		byModel := ep.Model == model
+		if !byID && !byModel {
+			continue
+		}
+		if matched == nil {
+			matched = ep
+			matchedByID = byID
+			continue
+		}
+		if byID && !matchedByID {
+			matched = ep
+			matchedByID = true
+			continue
+		}
+		if byID == matchedByID {
+			if ep.Priority > matched.Priority || (ep.Priority == matched.Priority && ep.ID < matched.ID) {
+				matched = ep
+			}
+		}
 	}
-	defer rows.Close()
-	if !rows.Next() {
+	if matched == nil {
 		if pinned {
 			return route, coreInvalid("configured model endpoint is unavailable: " + model)
 		}
 		return route, nil
 	}
-	endpoint, _, err := scanNativeEndpoint(rows)
-	if err != nil {
-		return route, err
-	}
+	endpoint := *matched
 	// A text-only task preference must leave image understanding on the
 	// eligible vision route. Other scene preferences retain their behavior.
 	if route.Lane == "vision" && (endpoint.ExecutionKind != "llm" || !containsNativeString(endpoint.Capabilities, "vision")) {
@@ -1931,5 +2182,38 @@ func (s *coreConfigStore) preferNativeRouteModel(route nativeRouteDecision, mode
 		route.Fallbacks = fallbacks
 		route.Explanation = "Configured scene model preferred: " + endpoint.ID + "."
 	}
-	return route, rows.Err()
+	return route, nil
+}
+
+func (s *coreConfigStore) preferNativeRouteModel(route nativeRouteDecision, model string, pinned bool) (nativeRouteDecision, error) {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return route, nil
+	}
+	rows, err := s.readOrPrimaryDB().Query(`
+		SELECT e.id, e.provider, e.model, e.capabilities_json, e.input_cost_per_million,
+			e.output_cost_per_million, e.quality_score, e.priority, e.max_context_tokens,
+			e.execution_kind, e.adapter_ref, h.healthy, h.latency_ms, h.error_rate, h.checked_at
+		FROM model_endpoints e LEFT JOIN model_health h ON h.endpoint_id = e.id
+		WHERE e.enabled = 1 AND (e.id = ? OR e.model = ?)
+		ORDER BY CASE WHEN e.id = ? THEN 0 ELSE 1 END, e.priority DESC, e.id
+	`, model, model, model)
+	if err != nil {
+		return route, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if pinned {
+			return route, coreInvalid("configured model endpoint is unavailable: " + model)
+		}
+		return route, nil
+	}
+	endpoint, _, err := scanNativeEndpoint(rows)
+	if err != nil {
+		return route, err
+	}
+	if err = rows.Err(); err != nil {
+		return route, err
+	}
+	return preferNativeRouteModelWithEndpoints(route, model, pinned, []nativeModelEndpoint{endpoint})
 }

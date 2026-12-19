@@ -26,6 +26,10 @@ type workspaceBudgetPolicy struct {
 }
 
 func (a *AgentRuntime) loadBudgetPolicy(ctx context.Context, scopeType, scopeID string) (workspaceBudgetPolicy, error) {
+	return a.loadBudgetPolicyWithSpend(ctx, scopeType, scopeID, true)
+}
+
+func (a *AgentRuntime) loadBudgetPolicyWithSpend(ctx context.Context, scopeType, scopeID string, alwaysComputeSpend bool) (workspaceBudgetPolicy, error) {
 	if scopeType == "" {
 		scopeType = "workspace"
 	}
@@ -40,7 +44,7 @@ func (a *AgentRuntime) loadBudgetPolicy(ctx context.Context, scopeType, scopeID 
 	if a == nil || a.configStore == nil || a.configStore.db == nil {
 		return pol, nil
 	}
-	db := a.configStore.db
+	db := a.configStore.readOrPrimaryDB()
 	var enabled int
 	err := db.QueryRowContext(ctx,
 		`SELECT hard_limit_usd, warn_ratio, max_turn_tokens, enabled, updated_at
@@ -50,13 +54,16 @@ func (a *AgentRuntime) loadBudgetPolicy(ctx context.Context, scopeType, scopeID 
 		return pol, err
 	}
 	pol.Enabled = enabled == 1
+	if !alwaysComputeSpend && (!pol.Enabled || pol.HardLimitUSD <= 0) {
+		return pol, nil
+	}
 
 	monthStart := time.Now().UTC().Format("2006-01") + "-01T00:00:00Z"
 	var spent float64
 	if scopeType == "project" && scopeID != "" && scopeID != "default" {
 		_ = db.QueryRowContext(ctx,
-			`SELECT COALESCE(SUM(estimated_cost), 0) FROM model_usage_events WHERE created_at >= ? AND project_id = ?`,
-			monthStart, scopeID).Scan(&spent)
+			`SELECT COALESCE(SUM(estimated_cost), 0) FROM model_usage_events WHERE project_id = ? AND created_at >= ?`,
+			scopeID, monthStart).Scan(&spent)
 	} else {
 		_ = db.QueryRowContext(ctx,
 			`SELECT COALESCE(SUM(estimated_cost), 0) FROM model_usage_events WHERE created_at >= ?`,
@@ -76,7 +83,7 @@ func (a *AgentRuntime) checkBudgetAllowance(ctx context.Context, projectID strin
 	if a == nil || a.configStore == nil || a.configStore.db == nil {
 		return nil
 	}
-	wsPol, err := a.loadBudgetPolicy(ctx, "workspace", "default")
+	wsPol, err := a.loadBudgetPolicyWithSpend(ctx, "workspace", "default", false)
 	if err == nil && wsPol.Enabled && wsPol.HardLimitUSD > 0 && wsPol.SpentMonthUSD >= wsPol.HardLimitUSD {
 		return &coreAPIError{
 			status:  http.StatusTooManyRequests,
@@ -84,8 +91,8 @@ func (a *AgentRuntime) checkBudgetAllowance(ctx context.Context, projectID strin
 			message: fmt.Sprintf("本月全局模型费用（$%.4f）已达预算硬上限（$%.2f），本次付费调用已停止。可在「设置 → 模型与用量」调整上限或切换本机免费模型。", wsPol.SpentMonthUSD, wsPol.HardLimitUSD),
 		}
 	}
-	if strings.TrimSpace(projectID) != "" && projectID != "default" {
-		pPol, pErr := a.loadBudgetPolicy(ctx, "project", strings.TrimSpace(projectID))
+	if pid := strings.TrimSpace(projectID); pid != "" && pid != "default" {
+		pPol, pErr := a.loadBudgetPolicyWithSpend(ctx, "project", pid, false)
 		if pErr == nil && pPol.Enabled && pPol.HardLimitUSD > 0 && pPol.SpentMonthUSD >= pPol.HardLimitUSD {
 			return &coreAPIError{
 				status:  http.StatusTooManyRequests,

@@ -10,8 +10,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
+
+var managedEnvFileMu sync.Mutex
 
 // The admin UI may manage provider/platform credentials, but never the keys
 // that protect the database or the administrator session itself.
@@ -216,20 +219,21 @@ func updateManagedEnvFileAllow(path, name, value string, allow func(string) bool
 	if allow == nil || !allow(name) {
 		return errors.New("凭据名称不在允许的管理范围内")
 	}
-	lines, exists, err := managedEnvLines(path)
-	if err != nil {
-		return fmt.Errorf("读取托管凭据文件: %w", err)
-	}
+	managedEnvFileMu.Lock()
+	defer managedEnvFileMu.Unlock()
 	var original []byte
-	if exists {
-		original, err = os.ReadFile(path)
-		if err != nil {
+	var lines []string
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("读取托管凭据文件: %w", err)
 		}
-	} else {
 		if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return fmt.Errorf("创建托管凭据目录: %w", err)
 		}
+	} else {
+		original = raw
+		lines = strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
 	}
 	backupPath := path + ".bak"
 	if err := os.WriteFile(backupPath, original, 0600); err != nil {
@@ -432,6 +436,8 @@ func loadManagedCredentialsFile(path string) error {
 		value := strings.TrimSpace(line[strings.IndexByte(line, '=')+1:])
 		if len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'' {
 			value = strings.ReplaceAll(value[1:len(value)-1], "\\'", "'")
+		} else if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+			value = strings.ReplaceAll(value[1:len(value)-1], `\"`, `"`)
 		}
 		if value != "" {
 			if err := os.Setenv(name, value); err != nil {
@@ -448,18 +454,39 @@ func (a *AgentRuntime) applyManagedCredential(name, value string) {
 	} else {
 		_ = os.Setenv(name, value)
 	}
+	if a == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(value)
+	a.credUpdateMu.Lock()
+	var next runtimeCredentials
+	if prev := a.credOverride.Load(); prev != nil {
+		next = *prev
+	}
+	changed := true
 	switch name {
 	case "ERDAI_RUNTIME_TOKEN":
-		a.runtimeToken = strings.TrimSpace(value)
+		next.runtimeToken = trimmed
+		next.hasRuntime = true
 	case "ERDAI_MODEL_API_KEY":
-		a.modelAPIKey = strings.TrimSpace(value)
+		next.modelAPIKey = trimmed
+		next.hasModel = true
 	case "ERDAI_GROK_API_KEY":
-		a.grokAPIKey = strings.TrimSpace(value)
+		next.grokAPIKey = trimmed
+		next.hasGrok = true
 	case "ERDAI_IMAGE_API_KEY":
-		a.imageAPIKey = strings.TrimSpace(value)
+		next.imageAPIKey = trimmed
+		next.hasImage = true
 	case "ERDAI_OPS_TOKEN":
-		a.opsToken = strings.TrimSpace(value)
+		next.opsToken = trimmed
+		next.hasOps = true
+	default:
+		changed = false
 	}
+	if changed {
+		a.credOverride.Store(&next)
+	}
+	a.credUpdateMu.Unlock()
 }
 
 func (a *AgentRuntime) handleManagedCredentials(w http.ResponseWriter, r *http.Request, path string) error {

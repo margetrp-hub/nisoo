@@ -74,9 +74,37 @@ export const AVATAR_STATE_SLOTS: ReadonlyArray<{
   { slot: 'sleeping', label: '深夜休眠', hint: '深夜时段或困倦语气状态' },
 ];
 
+export const DEFAULT_AVATAR_PERSONA_ID = 'aqi';
+const STARTUP_PLAYED_SESSION_KEY = 'erdai:startup-played:v1';
+
+export function hasStartupPlayedInSession(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage.getItem(STARTUP_PLAYED_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markStartupPlayedInSession(): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem(STARTUP_PLAYED_SESSION_KEY, '1');
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 export const AVATAR_PACK_UPDATED_EVENT = 'erdai:avatar-pack-updated';
 
+const avatarPackInflight = new Map<string, Promise<AvatarPackInfo>>();
+const avatarPackCache = new Map<string, { value: AvatarPackInfo; at: number }>();
+const AVATAR_PACK_CACHE_TTL_MS = 15000;
+
 export function emitAvatarPackUpdated(pack: AvatarPackInfo) {
+  const key = (pack?.personaId || DEFAULT_AVATAR_PERSONA_ID).trim() || DEFAULT_AVATAR_PERSONA_ID;
+  avatarPackCache.set(key, { value: pack, at: Date.now() });
+  avatarPackInflight.delete(key);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent<AvatarPackInfo>(AVATAR_PACK_UPDATED_EVENT, { detail: pack }));
   }
@@ -233,17 +261,26 @@ export function preloadAvatarPackStates(pack: AvatarPackInfo | null | undefined)
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const imageUrls: string[] = [];
   const videoUrls: string[] = [];
+  const activeImages: Array<{ img: HTMLImageElement; url: string }> = [];
+  const primaryVideoSlots = new Set<string>([pack.states.idle || '', pack.states.talking || ''].filter(Boolean));
   for (const u of orderedUrls) {
-    if (isVideoMediaURL(u)) videoUrls.push(u);
-    else imageUrls.push(u);
+    if (isVideoMediaURL(u)) {
+      if (primaryVideoSlots.size === 0 || primaryVideoSlots.has(u)) {
+        videoUrls.push(u);
+      }
+    } else {
+      imageUrls.push(u);
+    }
   }
 
   for (const url of imageUrls) {
     inflightPreloadUrls.add(url);
     const img = new Image();
     img.decoding = 'async';
+    activeImages.push({ img, url });
     img.onload = () => {
       inflightPreloadUrls.delete(url);
+      if (cancelled) return;
       preloadedMediaUrls.add(url);
       trimPreloadCache();
       if (typeof img.decode === 'function') {
@@ -256,42 +293,56 @@ export function preloadAvatarPackStates(pack: AvatarPackInfo | null | undefined)
     img.src = url;
   }
 
-  // 视频分批温和预热（最多 2 并发），页面切后台立即中止省带宽与解码资源
+  // 视频仅在空闲时温和预热待机/说话首态（流式读完即释放缓冲，不驻留整段 ArrayBuffer）
+  let videoIdleTimer = 0;
   const runVideoQueue = async () => {
-    const queue = videoUrls.slice();
-    const worker = async () => {
-      while (!cancelled && queue.length > 0) {
-        if (isDocumentConservingResources()) return;
-        const url = queue.shift();
-        if (!url) return;
-        inflightPreloadUrls.add(url);
-        try {
-          const resp = await fetch(url, {
-            credentials: 'include',
-            signal: controller?.signal,
-          });
-          if (resp.ok) {
-            await resp.arrayBuffer();
+    const queue = videoUrls.slice(0, 2);
+    while (!cancelled && queue.length > 0) {
+      if (isDocumentConservingResources()) return;
+      const url = queue.shift();
+      if (!url) return;
+      inflightPreloadUrls.add(url);
+      try {
+        const resp = await fetch(url, {
+          credentials: 'include',
+          signal: controller?.signal,
+        });
+        if (resp.ok) {
+          if (resp.body?.getReader) {
+            const reader = resp.body.getReader();
+            while (!cancelled) {
+              const { done } = await reader.read();
+              if (done) break;
+            }
+            if (cancelled) {
+              void reader.cancel().catch(() => {});
+            }
+          } else {
+            await resp.blob();
+          }
+          if (!cancelled) {
             preloadedMediaUrls.add(url);
             trimPreloadCache();
           }
-        } catch {
-          // 忽略取消或网络错误
-        } finally {
-          inflightPreloadUrls.delete(url);
         }
+      } catch {
+        // 忽略取消或网络错误
+      } finally {
+        inflightPreloadUrls.delete(url);
       }
-    };
-    await Promise.all([worker(), worker()]);
+    }
   };
 
   if (videoUrls.length > 0) {
-    void runVideoQueue();
+    videoIdleTimer = window.setTimeout(() => {
+      if (!cancelled) void runVideoQueue();
+    }, 900);
   }
 
   const onVisibilityChange = () => {
     if (isDocumentConservingResources()) {
       cancelled = true;
+      if (videoIdleTimer) window.clearTimeout(videoIdleTimer);
       controller?.abort();
     }
   };
@@ -299,12 +350,17 @@ export function preloadAvatarPackStates(pack: AvatarPackInfo | null | undefined)
 
   return () => {
     cancelled = true;
+    if (videoIdleTimer) window.clearTimeout(videoIdleTimer);
     controller?.abort();
+    for (const { img, url } of activeImages) {
+      img.onload = null;
+      img.onerror = null;
+      img.src = '';
+      inflightPreloadUrls.delete(url);
+    }
     document.removeEventListener('visibilitychange', onVisibilityChange);
   };
 }
-
-const DEFAULT_AVATAR_PERSONA_ID = 'aqi';
 
 function normalizeAvatarPackMediaUrls(pack: AvatarPackInfo): AvatarPackInfo {
   if (!pack || typeof pack !== 'object') return pack;
@@ -327,10 +383,48 @@ function normalizeAvatarPackMediaUrls(pack: AvatarPackInfo): AvatarPackInfo {
   };
 }
 
-export async function fetchAvatarPack(personaId: string): Promise<AvatarPackInfo> {
-  const pid = encodeURIComponent(personaId || DEFAULT_AVATAR_PERSONA_ID);
-  const res = await apiRequest<AvatarPackInfo>(`/api/v1/companion/avatar-pack?personaId=${pid}`);
-  return normalizeAvatarPackMediaUrls(res);
+function raceWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+export async function fetchAvatarPack(personaId?: string, signal?: AbortSignal): Promise<AvatarPackInfo> {
+  const key = (personaId || DEFAULT_AVATAR_PERSONA_ID).trim() || DEFAULT_AVATAR_PERSONA_ID;
+  const cached = avatarPackCache.get(key);
+  if (cached && Date.now() - cached.at < AVATAR_PACK_CACHE_TTL_MS) {
+    return cached.value;
+  }
+  let inflight = avatarPackInflight.get(key);
+  if (!inflight) {
+    const pid = encodeURIComponent(key);
+    inflight = apiRequest<AvatarPackInfo>(`/api/v1/companion/avatar-pack?personaId=${pid}`)
+      .then((res) => {
+        const normalized = normalizeAvatarPackMediaUrls(res);
+        avatarPackCache.set(key, { value: normalized, at: Date.now() });
+        return normalized;
+      })
+      .finally(() => {
+        avatarPackInflight.delete(key);
+      });
+    avatarPackInflight.set(key, inflight);
+  }
+  return raceWithSignal(inflight, signal);
 }
 
 export async function setAvatarPackMode(

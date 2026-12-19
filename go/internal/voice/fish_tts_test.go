@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -131,5 +132,38 @@ func TestSynthesizeFishS3ProSamplingParamsAndFreeFallback(t *testing.T) {
 	}
 	if captured["temperature"] != 0.7 || captured["top_p"] != 0.7 || captured["repetition_penalty"] != 1.2 || captured["max_new_tokens"] != float64(1024) {
 		t.Fatalf("unexpected S3-Pro sampling baseline: %+v", captured)
+	}
+}
+
+func TestFishNegativeEntitlementCacheScopedByKeyAndModel(t *testing.T) {
+	t.Parallel()
+
+	var proHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("model") == PreferredFishTTSProModel {
+			proHits.Add(1)
+			w.WriteHeader(http.StatusPaymentRequired)
+			_, _ = w.Write([]byte(`{"message":"payment required"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("ID3\x04\x00free-ok"))
+	}))
+	defer srv.Close()
+
+	cfg := FishTTSConfig{
+		APIBase:                   srv.URL,
+		APIKey:                    "isolated-entitlement-key",
+		Model:                     PreferredFishTTSProModel,
+		ReferenceID:               "33f931ec7a8749c88cda37f1100a4809",
+		PreferProWithFreeFallback: true,
+	}
+	for i := range 3 {
+		if _, _, err := SynthesizeFish(context.Background(), srv.Client(), cfg, "测试缓存"); err != nil {
+			t.Fatalf("call %d failed: %v", i, err)
+		}
+	}
+	if proHits.Load() != 1 {
+		t.Fatalf("expected s3-pro to be attempted only once across 3 calls, got %d", proHits.Load())
 	}
 }

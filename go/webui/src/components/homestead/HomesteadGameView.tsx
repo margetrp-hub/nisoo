@@ -1,9 +1,12 @@
-import { Live2DStageCanvas } from '../stage/Live2DStageCanvas';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoom } from './roomScene';
 import { ArrowLeft, Check, ChevronDown, Gift, Heart, Home, LoaderCircle, Lock, Maximize2, Move3d, RotateCw, Scan, Sparkles, Store, Trash2, X } from 'lucide-react';
 import type { HomesteadMaterialItem, HomesteadPayload, HomesteadPlacement } from './HomesteadView';
 import '../../styles/homestead-game.css';
+
+const Live2DStageCanvas = lazy(() =>
+  import('../stage/Live2DStageCanvas').then((m) => ({ default: m.Live2DStageCanvas })),
+);
 
 type Props = {
   onOpenWorkshop?: () => void;
@@ -53,6 +56,13 @@ function HomeCollection(props: Props) {
     props.onPlace?.(item.id);
   };
   const items = data.catalog.filter(i=>category==='style' ? ['lighting','backdrop','window'].includes(i.slot) : i.slot===category);
+  const placementCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of data.placements) {
+      counts.set(p.itemId, (counts.get(p.itemId) || 0) + 1);
+    }
+    return counts;
+  }, [data.placements]);
   return <div className="homestead-game-root studio-home">
     <aside className={`hg-workshop-drawer${showcase && category!=='style' ? ' is-showcase' : ''}`}>
         <div className="hg-drawer-head"><h2>{props.currentPersona?.name}的小屋</h2>
@@ -68,7 +78,7 @@ function HomeCollection(props: Props) {
             <div><strong>{item.name}</strong><small>{item.tagline}</small></div>
             <button disabled={busy} onClick={()=>void choose(item)}>{item.unlocked?'应用':'领取应用'}</button>
           </article>;
-          const count = data.placements.filter(p=>p.itemId===item.id).length;
+          const count = placementCounts.get(item.id) || 0;
           const action = item.isCustom?'缺少模型':data.slotMode?(count?'使用中':item.unlocked?'换上':'领取换上'):count?'再放一件':item.unlocked?'摆放':'领取布置';
           return <article key={item.id}>
             <button className="hg-miniature" disabled={busy || item.isCustom || (data.slotMode && count>0)} title={`${item.name} · ${action}`}
@@ -133,20 +143,45 @@ function Room(props: Props) {
   };
   const latest = useRef(commit);
   latest.current = commit;
+  const initPersonaRef = useRef(personaId);
+  initPersonaRef.current = personaId;
+  const initRoomRef = useRef(data.room);
+  initRoomRef.current = data.room;
+
   useEffect(()=>{
     setReady(false);
     setError('');
     try {
       const active = createRoom(host.current!, {
-        persona:personaId, anchor:anchor.current!,
+        persona: initPersonaRef.current,
+        initialRoom: initRoomRef.current,
+        anchor: anchor.current!,
         ready:()=>setReady(true), error:setError, select, change:items=>void latest.current(items),
       });
       scene.current = active;
       return ()=>{ active.dispose();scene.current=null; };
     } catch { setError('当前设备无法启动 3D 画面，请检查硬件加速。'); }
-  },[attempt,personaId]);
-  useEffect(()=>scene.current?.useLive(showLive && liveReady && !liveFailed),[showLive,liveFailed,liveReady,attempt,personaId]);
-  useEffect(()=>scene.current?.sync(data.placements),[data.placements,attempt]);
+  },[attempt]);
+
+  const prevPersonaRef = useRef(personaId);
+  useEffect(() => {
+    if (prevPersonaRef.current === personaId) return;
+    prevPersonaRef.current = personaId;
+    setEdit(false);
+    place('');
+    select(null);
+    setLiveReady(false);
+    setLiveFailed(false);
+    scene.current?.setPersona(personaId);
+  }, [personaId]);
+
+  useEffect(() => {
+    setLiveReady(false);
+    setLiveFailed(false);
+  }, [live?.modelJsonUrl]);
+
+  useEffect(()=>scene.current?.useLive(showLive && liveReady && !liveFailed),[showLive,liveFailed,liveReady,attempt,personaId,ready]);
+  useEffect(()=>scene.current?.sync(data.placements),[data.placements,attempt,ready]);
   useEffect(()=>scene.current?.style(data.room),[data.room,attempt,ready]);
   useEffect(()=>scene.current?.mode(edit,placing,saving),[edit,placing,saving,attempt,ready]);
   const fullscreen = async () => {
@@ -182,7 +217,11 @@ function Room(props: Props) {
         <div ref={host} className="hg-viewport" onPointerDown={()=>setMenu(false)}>
           <button ref={anchor} type="button" className="hg-resident" aria-label={`摸摸${name}`} title={`摸摸${name}`}
             hidden={edit || !ready || !!error} disabled={busy} onClick={()=>interact('pet')}>
-            {showLive && live && <Live2DStageCanvas key={live.modelJsonUrl} onLoadFailure={setLiveFailed} {...live} compact paused={edit} presenceState="idle" speakingLevel={0} isSpeaking={false} onReady={setLiveReady}/>}
+            {showLive && live && (
+              <Suspense fallback={null}>
+                <Live2DStageCanvas key={live.modelJsonUrl} onLoadFailure={setLiveFailed} {...live} compact paused={edit} presenceState="idle" speakingLevel={0} isSpeaking={false} onReady={setLiveReady}/>
+              </Suspense>
+            )}
           </button>
           {!ready && !error && <div className="hg-loading"><LoaderCircle size={20}/>正在打开家园…</div>}
           {error && <div className="hg-error" role="alert">{error}<button onClick={()=>{place('');retry(attempt+1);}}>重试</button></div>}

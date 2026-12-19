@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -28,6 +29,7 @@ var mgmtCapabilityCatalog = []mgmtCapability{
 	{ID: "video_generation", Label: "Video generation", Description: "Generate videos"},
 	{ID: "embedding", Label: "Embedding", Description: "Create semantic embeddings"},
 	{ID: "document_reading", Label: "Document reading", Description: "Read Word, PowerPoint, Excel and text attachments"},
+	{ID: "rerank", Label: "Rerank", Description: "Rerank retrieved passages by relevance"},
 	{ID: "code", Label: "Code", Description: "Code-oriented reasoning and generation"},
 }
 
@@ -35,7 +37,7 @@ func (s *coreConfigStore) handleManagementCapabilities(w http.ResponseWriter, r 
 	if r.Method != http.MethodGet {
 		return mgmtMethodNotAllowed()
 	}
-	profiles, err := s.mgmtLaneProfiles()
+	profiles, err := s.mgmtLaneProfilesContext(r.Context())
 	if err != nil {
 		return err
 	}
@@ -88,12 +90,34 @@ func scanMgmtKnowledge(scanner interface{ Scan(...any) error }, includeContent b
 	return value, nil
 }
 
+func scanMgmtKnowledgeList(scanner interface{ Scan(...any) error }) (mgmtKnowledgeDocument, error) {
+	var value mgmtKnowledgeDocument
+	var metadataJSON string
+	err := scanner.Scan(
+		&value.ID, &value.Namespace, &value.Title, &value.SourceURI,
+		&value.ContentHash, &metadataJSON, &value.CreatedAt, &value.UpdatedAt,
+	)
+	if err != nil {
+		return value, err
+	}
+	value.Metadata = mgmtJSONObject(metadataJSON)
+	return value, nil
+}
+
 const mgmtKnowledgeSelect = `
 	SELECT id, namespace, title, source_uri, content, content_hash, metadata_json,
 		created_at, updated_at FROM knowledge_documents`
 
+const mgmtKnowledgeListSelect = `
+	SELECT id, namespace, title, source_uri, content_hash, metadata_json,
+		created_at, updated_at FROM knowledge_documents`
+
 func (s *coreConfigStore) mgmtKnowledge(namespace, id string) (mgmtKnowledgeDocument, bool, error) {
-	value, err := scanMgmtKnowledge(s.db.QueryRow(
+	return s.mgmtKnowledgeContext(context.Background(), namespace, id)
+}
+
+func (s *coreConfigStore) mgmtKnowledgeContext(ctx context.Context, namespace, id string) (mgmtKnowledgeDocument, bool, error) {
+	value, err := scanMgmtKnowledge(s.readOrPrimaryDB().QueryRowContext(ctx,
 		mgmtKnowledgeSelect+" WHERE namespace = ? AND id = ?", namespace, id,
 	), true)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -103,13 +127,17 @@ func (s *coreConfigStore) mgmtKnowledge(namespace, id string) (mgmtKnowledgeDocu
 }
 
 func (s *coreConfigStore) mgmtKnowledgeList(namespace string, limit, offset int) (map[string]any, error) {
+	return s.mgmtKnowledgeListContext(context.Background(), namespace, limit, offset)
+}
+
+func (s *coreConfigStore) mgmtKnowledgeListContext(ctx context.Context, namespace string, limit, offset int) (map[string]any, error) {
 	var total int64
-	if err := s.db.QueryRow(
+	if err := s.readOrPrimaryDB().QueryRowContext(ctx,
 		"SELECT count(*) FROM knowledge_documents WHERE namespace = ?", namespace,
 	).Scan(&total); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(mgmtKnowledgeSelect+`
+	rows, err := s.readOrPrimaryDB().QueryContext(ctx, mgmtKnowledgeListSelect+`
 		WHERE namespace = ? ORDER BY updated_at DESC, id LIMIT ? OFFSET ?
 	`, namespace, limit, offset)
 	if err != nil {
@@ -118,7 +146,7 @@ func (s *coreConfigStore) mgmtKnowledgeList(namespace string, limit, offset int)
 	defer rows.Close()
 	items := []mgmtKnowledgeDocument{}
 	for rows.Next() {
-		value, scanErr := scanMgmtKnowledge(rows, false)
+		value, scanErr := scanMgmtKnowledgeList(rows)
 		if scanErr != nil {
 			return nil, scanErr
 		}
@@ -381,7 +409,7 @@ func (s *coreConfigStore) handleManagementKnowledge(w http.ResponseWriter, r *ht
 			if err != nil {
 				return err
 			}
-			value, err := s.mgmtKnowledgeList(namespace, limit, offset)
+			value, err := s.mgmtKnowledgeListContext(r.Context(), namespace, limit, offset)
 			if err == nil {
 				mgmtWriteData(w, http.StatusOK, value)
 			}
@@ -410,7 +438,7 @@ func (s *coreConfigStore) handleManagementKnowledge(w http.ResponseWriter, r *ht
 	}
 	switch r.Method {
 	case http.MethodGet:
-		value, found, err := s.mgmtKnowledge(namespace, id)
+		value, found, err := s.mgmtKnowledgeContext(r.Context(), namespace, id)
 		if err != nil {
 			return err
 		}
@@ -465,7 +493,11 @@ func scanMgmtDirective(scanner interface{ Scan(...any) error }) (mgmtAdminDirect
 }
 
 func (s *coreConfigStore) mgmtDirective(id string) (mgmtAdminDirective, bool, error) {
-	value, err := scanMgmtDirective(s.db.QueryRow(`
+	return s.mgmtDirectiveContext(context.Background(), id)
+}
+
+func (s *coreConfigStore) mgmtDirectiveContext(ctx context.Context, id string) (mgmtAdminDirective, bool, error) {
+	value, err := scanMgmtDirective(s.readOrPrimaryDB().QueryRowContext(ctx, `
 		SELECT id, content, enabled, created_by_authority, created_at, updated_at
 		FROM admin_directives WHERE id = ?
 	`, id))
@@ -476,11 +508,15 @@ func (s *coreConfigStore) mgmtDirective(id string) (mgmtAdminDirective, bool, er
 }
 
 func (s *coreConfigStore) mgmtDirectiveList(limit, offset int) (map[string]any, error) {
+	return s.mgmtDirectiveListContext(context.Background(), limit, offset)
+}
+
+func (s *coreConfigStore) mgmtDirectiveListContext(ctx context.Context, limit, offset int) (map[string]any, error) {
 	var total int64
-	if err := s.db.QueryRow("SELECT count(*) FROM admin_directives").Scan(&total); err != nil {
+	if err := s.readOrPrimaryDB().QueryRowContext(ctx, "SELECT count(*) FROM admin_directives").Scan(&total); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(`
+	rows, err := s.readOrPrimaryDB().QueryContext(ctx, `
 		SELECT id, content, enabled, created_by_authority, created_at, updated_at
 		FROM admin_directives ORDER BY created_at, id LIMIT ? OFFSET ?
 	`, limit, offset)
@@ -594,7 +630,7 @@ func (s *coreConfigStore) handleManagementDirectives(w http.ResponseWriter, r *h
 			if err != nil {
 				return err
 			}
-			value, err := s.mgmtDirectiveList(limit, offset)
+			value, err := s.mgmtDirectiveListContext(r.Context(), limit, offset)
 			if err == nil {
 				mgmtWriteData(w, http.StatusOK, value)
 			}
@@ -619,7 +655,7 @@ func (s *coreConfigStore) handleManagementDirectives(w http.ResponseWriter, r *h
 	}
 	switch r.Method {
 	case http.MethodGet:
-		value, found, err := s.mgmtDirective(id)
+		value, found, err := s.mgmtDirectiveContext(r.Context(), id)
 		if err != nil {
 			return err
 		}
@@ -686,7 +722,11 @@ func scanMgmtCandidate(scanner interface{ Scan(...any) error }) (mgmtKnowledgeCa
 }
 
 func (s *coreConfigStore) mgmtCandidate(id string) (mgmtKnowledgeCandidate, bool, error) {
-	value, err := scanMgmtCandidate(s.db.QueryRow(`
+	return s.mgmtCandidateContext(context.Background(), id)
+}
+
+func (s *coreConfigStore) mgmtCandidateContext(ctx context.Context, id string) (mgmtKnowledgeCandidate, bool, error) {
+	value, err := scanMgmtCandidate(s.readOrPrimaryDB().QueryRowContext(ctx, `
 		SELECT id, status, title, content, source_uri, tags_json, created_at, reviewed_at
 		FROM knowledge_candidates WHERE id = ?
 	`, id))
@@ -697,6 +737,10 @@ func (s *coreConfigStore) mgmtCandidate(id string) (mgmtKnowledgeCandidate, bool
 }
 
 func (s *coreConfigStore) mgmtCandidateList(status string, limit, offset int) (map[string]any, error) {
+	return s.mgmtCandidateListContext(context.Background(), status, limit, offset)
+}
+
+func (s *coreConfigStore) mgmtCandidateListContext(ctx context.Context, status string, limit, offset int) (map[string]any, error) {
 	where := ""
 	parameters := []any{}
 	if status != "" {
@@ -704,11 +748,11 @@ func (s *coreConfigStore) mgmtCandidateList(status string, limit, offset int) (m
 		parameters = append(parameters, status)
 	}
 	var total int64
-	if err := s.db.QueryRow("SELECT count(*) FROM knowledge_candidates"+where, parameters...).Scan(&total); err != nil {
+	if err := s.readOrPrimaryDB().QueryRowContext(ctx, "SELECT count(*) FROM knowledge_candidates"+where, parameters...).Scan(&total); err != nil {
 		return nil, err
 	}
 	parameters = append(parameters, limit, offset)
-	rows, err := s.db.Query(`
+	rows, err := s.readOrPrimaryDB().QueryContext(ctx, `
 		SELECT id, status, title, content, source_uri, tags_json, created_at, reviewed_at
 		FROM knowledge_candidates`+where+` ORDER BY created_at DESC, id LIMIT ? OFFSET ?
 	`, parameters...)
@@ -893,7 +937,7 @@ func (s *coreConfigStore) mgmtReviewCandidate(r *http.Request, id string) (mgmtC
 	namespace := ""
 	if input.KnowledgeNamespace != nil {
 		namespace = *input.KnowledgeNamespace
-	} else if err = s.db.QueryRow("SELECT knowledge_namespace FROM runtime_config WHERE id = 1").Scan(&namespace); err != nil {
+	} else if err = s.readOrPrimaryDB().QueryRowContext(r.Context(), "SELECT knowledge_namespace FROM runtime_config WHERE id = 1").Scan(&namespace); err != nil {
 		return mgmtCandidateReviewResult{}, true, err
 	}
 	if namespace, err = normalizeCoreNamespace(namespace); err != nil {
@@ -971,7 +1015,7 @@ func (s *coreConfigStore) handleManagementKnowledgeCandidates(w http.ResponseWri
 			if status != "" && status != "pending" && status != "approved" && status != "rejected" {
 				return coreInvalid("knowledge candidate status is not supported")
 			}
-			value, err := s.mgmtCandidateList(status, limit, offset)
+			value, err := s.mgmtCandidateListContext(r.Context(), status, limit, offset)
 			if err == nil {
 				mgmtWriteData(w, http.StatusOK, value)
 			}
@@ -1019,7 +1063,7 @@ func (s *coreConfigStore) handleManagementKnowledgeCandidates(w http.ResponseWri
 	}
 	switch r.Method {
 	case http.MethodGet:
-		value, found, err := s.mgmtCandidate(id)
+		value, found, err := s.mgmtCandidateContext(r.Context(), id)
 		if err != nil {
 			return err
 		}
@@ -1052,4 +1096,3 @@ func (s *coreConfigStore) handleManagementKnowledgeCandidates(w http.ResponseWri
 		return mgmtMethodNotAllowed()
 	}
 }
-

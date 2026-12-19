@@ -15,6 +15,7 @@ import (
 	"net/textproto"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const maxImageProviderResponseBytes = ((maxImageBytes + 2) / 3 * 4) + 1024*1024
@@ -70,6 +71,7 @@ func (a *AgentRuntime) postGPTImageEditMulti(ctx context.Context, endpoint, key,
 	}
 	multiMode := len(parts) >= 2
 	pipeReader, pipeWriter := io.Pipe()
+	defer pipeReader.Close()
 	tmpWriter := multipart.NewWriter(pipeWriter)
 	contentType := tmpWriter.FormDataContentType()
 	go func() {
@@ -204,16 +206,22 @@ func (a *AgentRuntime) isPersonaRelatedImageRequest(run runRecord, message, prom
 		}
 	}
 	for _, spec := range effectiveCompanionPeerSpecsWithStore(store) {
+		matchedKW := false
+		for _, kw := range spec.keywords {
+			if kw != "" && strings.Contains(combined, kw) {
+				matchedKW = true
+				break
+			}
+		}
+		if !matchedKW {
+			continue
+		}
 		if store != nil && strings.TrimSpace(run.PersonaID) != "" &&
 			!strings.EqualFold(spec.id, run.PersonaID) &&
 			!store.canPersonasInteractAsPeers("default", run.PersonaID, spec.id) {
 			continue
 		}
-		for _, kw := range spec.keywords {
-			if kw != "" && strings.Contains(combined, kw) {
-				return true
-			}
-		}
+		return true
 	}
 	return false
 }
@@ -659,6 +667,7 @@ func (a *AgentRuntime) generateImageOnceWithRefs(ctx context.Context, prompt str
 			timeout: imageProviderAttemptTimeout(0, false),
 		})
 	}
+	fittedPrompt := fitImageProviderPrompt(prompt)
 	var lastErr error
 	for _, target := range targets {
 		if guard, ok := ctx.Value(visualGenerationGuardKey{}).(func() error); ok {
@@ -681,7 +690,7 @@ func (a *AgentRuntime) generateImageOnceWithRefs(ctx context.Context, prompt str
 				URL    string `json:"url"`
 			} `json:"data"`
 		}
-		payload := map[string]any{"model": target.model, "prompt": fitImageProviderPrompt(prompt), "n": 1}
+		payload := map[string]any{"model": target.model, "prompt": fittedPrompt, "n": 1}
 		if !isGPTImageModel(target.model) {
 			payload["response_format"] = "b64_json"
 			aspectRatio, fromRequest := ctx.Value(imageRequestAspectRatioKey{}).(string)
@@ -701,13 +710,13 @@ func (a *AgentRuntime) generateImageOnceWithRefs(ctx context.Context, prompt str
 		attemptContext, cancelAttempt := context.WithTimeout(ctx, target.timeout)
 		if strings.TrimSpace(reference) != "" && isGPTImageModel(target.model) {
 			if len(ensembleRefs) >= 2 {
-				err = a.postGPTImageEditMulti(attemptContext, endpoint, target.key, target.model, fitImageProviderPrompt(prompt), ensembleRefs, &response)
+				err = a.postGPTImageEditMulti(attemptContext, endpoint, target.key, target.model, fittedPrompt, ensembleRefs, &response)
 				if err != nil && isGPTMultiRefUnsupportedError(err) {
 					log.Printf("gpt image multi-ref fallback to composite sheet: %v", err)
-					err = a.postGPTImageEdit(attemptContext, endpoint, target.key, target.model, fitImageProviderPrompt(prompt), reference, &response)
+					err = a.postGPTImageEdit(attemptContext, endpoint, target.key, target.model, fittedPrompt, reference, &response)
 				}
 			} else {
-				err = a.postGPTImageEdit(attemptContext, endpoint, target.key, target.model, fitImageProviderPrompt(prompt), reference, &response)
+				err = a.postGPTImageEdit(attemptContext, endpoint, target.key, target.model, fittedPrompt, reference, &response)
 			}
 		} else if isGPTImageModel(target.model) {
 			err = a.postProviderJSONWithLimit(attemptContext, endpoint, target.key, payload, &response, maxImageProviderResponseBytes)
@@ -840,7 +849,7 @@ func imageAspectRatioForPrompt(prompt string) string {
 
 func fitImageProviderPrompt(prompt string) string {
 	prompt = strings.TrimSpace(prompt)
-	if len([]byte(prompt)) <= maxImagePromptBytes {
+	if len(prompt) <= maxImagePromptBytes {
 		return prompt
 	}
 	const tailBytes = 1200
@@ -854,35 +863,28 @@ func utf8Prefix(value string, maxBytes int) string {
 	if maxBytes <= 0 {
 		return ""
 	}
-	used := 0
-	result := make([]rune, 0, len(value))
-	for _, character := range value {
-		size := len(string(character))
-		if used+size > maxBytes {
-			break
-		}
-		result = append(result, character)
-		used += size
+	if len(value) <= maxBytes {
+		return value
 	}
-	return string(result)
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(value[end]) {
+		end--
+	}
+	return value[:end]
 }
 
 func utf8Suffix(value string, maxBytes int) string {
 	if maxBytes <= 0 {
 		return ""
 	}
-	runes := []rune(value)
-	used := 0
-	start := len(runes)
-	for start > 0 {
-		size := len(string(runes[start-1]))
-		if used+size > maxBytes {
-			break
-		}
-		start--
-		used += size
+	if len(value) <= maxBytes {
+		return value
 	}
-	return string(runes[start:])
+	start := len(value) - maxBytes
+	for start < len(value) && !utf8.RuneStart(value[start]) {
+		start++
+	}
+	return value[start:]
 }
 
 func (a *AgentRuntime) imageTaskTimeout(ctx context.Context, fallbackSeconds int) time.Duration {

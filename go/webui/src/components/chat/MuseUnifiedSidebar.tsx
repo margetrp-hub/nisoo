@@ -22,12 +22,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { apiRequest, fetchAuthenticatedAudioUrl, type Persona } from '../../lib/api';
+import { memo, useEffect, useMemo, useState } from 'react';
+import { type Persona } from '../../lib/api';
 import type { WorkspaceProject } from '../MaterialsHubView';
 import { NisooBrandMark } from '../NisooBrandMark';
 import type { MuseWorkspaceTab } from './MuseIconRail';
 import type { CompanionSession } from './types';
+import { useVoiceAudition } from './useVoiceAudition';
 
 function formatCompactAge(raw?: string): string {
   if (!raw) return '';
@@ -122,23 +123,13 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
   const [editingId, setEditingId] = useState('');
   const [editingTitle, setEditingTitle] = useState('');
-  const [auditioningId, setAuditioningId] = useState('');
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const { auditioningId, toggleAudition } = useVoiceAudition();
 
   useEffect(() => {
     if (!confirmDeleteId) return;
     const timer = window.setTimeout(() => setConfirmDeleteId(''), 3200);
     return () => window.clearTimeout(timer);
   }, [confirmDeleteId]);
-
-  useEffect(() => {
-    return () => {
-      if (audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current = null;
-      }
-    };
-  }, []);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) || projects[0],
@@ -164,43 +155,14 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
   };
 
   const handleAuditionVoice = async (p: Persona) => {
-    const pid = p.id;
-    if (auditioningId === pid) {
-      audioRef.current?.pause();
-      setAuditioningId('');
-      return;
-    }
-    audioRef.current?.pause();
-    setAuditioningId(pid);
-    try {
-      const res = await apiRequest<{ ok?: boolean; audioUrl?: string }>('/api/v1/voice/tts', {
-        method: 'POST',
-        body: JSON.stringify({
-          personaId: pid,
-          engine: 'edge',
-          voice: 'zh-CN-XiaoxiaoNeural',
-          text: `你好呀，我是${p.name || '阿栖'}，随时准备开始今天的协作。`,
-        }),
-      });
-      if (!res?.ok || !res.audioUrl) {
-        setAuditioningId('');
-        return;
-      }
-      const handle = await fetchAuthenticatedAudioUrl(res.audioUrl);
-      const audio = new Audio(handle.url);
-      audioRef.current = audio;
-      audio.onended = () => {
-        handle.revoke();
-        setAuditioningId('');
-      };
-      audio.onerror = () => {
-        handle.revoke();
-        setAuditioningId('');
-      };
-      await audio.play();
-    } catch {
-      setAuditioningId('');
-    }
+    await toggleAudition(p.id, {
+      body: {
+        personaId: p.id,
+        engine: 'edge',
+        voice: 'zh-CN-XiaoxiaoNeural',
+        text: `你好呀，我是${p.name || '阿栖'}，随时准备开始今天的协作。`,
+      },
+    });
   };
 
   return (

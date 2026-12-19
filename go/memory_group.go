@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -19,10 +20,23 @@ const (
 	maxGroupEventQueryLimit = 20000
 )
 
+type memoryVectorCacheEntry struct {
+	contentDigest [sha256.Size]byte
+	vector        []float32
+}
+
+type memoryVectorCache struct {
+	mu      sync.RWMutex
+	entries map[string]memoryVectorCacheEntry
+}
+
+const maxMemoryVectorCacheEntries = 2048
+
 type MemoryGroupStore struct {
 	runtime     *AgentRuntime
 	identityKey []byte
 	now         func() time.Time
+	vecCache    *memoryVectorCache
 }
 
 type RecalledMemory struct {
@@ -159,6 +173,7 @@ func NewMemoryGroupStore(runtime *AgentRuntime, identityKey []byte) (*MemoryGrou
 		runtime:     runtime,
 		identityKey: key,
 		now:         time.Now,
+		vecCache:    &memoryVectorCache{entries: make(map[string]memoryVectorCacheEntry, 64)},
 	}, nil
 }
 
@@ -357,12 +372,28 @@ func (s *MemoryGroupStore) InitSchema(ctx context.Context) error {
 			ON agent_memories(persona_id, scope_kind, updated_at DESC);
 		CREATE INDEX IF NOT EXISTS idx_relationship_state_recent
 			ON member_relationship_state(conversation_digest, last_interaction_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_relationship_state_persona_recent
+			ON member_relationship_state(persona_id, last_interaction_at DESC, relationship_id DESC);
+		CREATE INDEX IF NOT EXISTS idx_relationship_events_lookup
+			ON relationship_events(conversation_digest, sender_digest, occurred_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_relationship_events_occurred
+			ON relationship_events(occurred_at);
 		CREATE INDEX IF NOT EXISTS idx_relationship_reply_events_lookup
 			ON relationship_reply_events(conversation_digest, sender_digest, occurred_at DESC);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_relationship_state_id
 			ON member_relationship_state(relationship_id) WHERE relationship_id <> '';
 		CREATE INDEX IF NOT EXISTS idx_conversation_episodes_recent
 			ON conversation_episodes(conversation_digest, persona_id, ended_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_memory_revocations_scope_fact
+			ON memory_revocations(scope, fact) WHERE fact IS NOT NULL;
+		CREATE INDEX IF NOT EXISTS idx_memory_revocations_scope_event
+			ON memory_revocations(scope, event) WHERE event IS NOT NULL;
+		CREATE INDEX IF NOT EXISTS idx_memory_capture_queue_queued
+			ON memory_capture_queue(queued);
+		CREATE INDEX IF NOT EXISTS idx_conversation_events_recent_v2
+			ON conversation_events(conversation_digest, occurred_at DESC, id DESC);
+		CREATE INDEX IF NOT EXISTS idx_conversation_events_occurred
+			ON conversation_events(occurred_at DESC);
 	`)
 	if err == nil {
 		_, err = s.runtime.db.ExecContext(ctx, `
@@ -379,30 +410,22 @@ func (s *MemoryGroupStore) InitSchema(ctx context.Context) error {
 
 func (s *MemoryGroupStore) backfillRelationshipIdentities(ctx context.Context) error {
 	rows, err := s.runtime.db.QueryContext(ctx, `
-		SELECT state.rowid,
-			(SELECT events.persona_id_cipher
-			 FROM relationship_events relations
-			 JOIN conversation_events events ON events.id = relations.event_id
-			 WHERE relations.conversation_digest = state.conversation_digest
-			   AND relations.sender_digest = state.sender_digest
-			   AND events.persona_id_cipher IS NOT NULL
-			 ORDER BY relations.occurred_at DESC LIMIT 1),
-			(SELECT events.sender_ref_cipher
-			 FROM relationship_events relations
-			 JOIN conversation_events events ON events.id = relations.event_id
-			 WHERE relations.conversation_digest = state.conversation_digest
-			   AND relations.sender_digest = state.sender_digest
-			   AND events.persona_id_cipher IS NOT NULL
-			 ORDER BY relations.occurred_at DESC LIMIT 1),
-			(SELECT events.sender_display_cipher
-			 FROM relationship_events relations
-			 JOIN conversation_events events ON events.id = relations.event_id
-			 WHERE relations.conversation_digest = state.conversation_digest
-			   AND relations.sender_digest = state.sender_digest
-			   AND events.persona_id_cipher IS NOT NULL
-			 ORDER BY relations.occurred_at DESC LIMIT 1)
-		FROM member_relationship_state state
-		WHERE state.persona_id = ''
+		WITH latest AS (
+			SELECT state.rowid AS state_rowid,
+				(SELECT relations.event_id
+				 FROM relationship_events relations
+				 JOIN conversation_events events ON events.id = relations.event_id
+				 WHERE relations.conversation_digest = state.conversation_digest
+				   AND relations.sender_digest = state.sender_digest
+				   AND events.persona_id_cipher IS NOT NULL
+				 ORDER BY relations.occurred_at DESC LIMIT 1) AS event_id
+			FROM member_relationship_state state
+			WHERE state.persona_id = ''
+		)
+		SELECT latest.state_rowid, events.persona_id_cipher, events.sender_ref_cipher, events.sender_display_cipher
+		FROM latest
+		LEFT JOIN conversation_events events ON events.id = latest.event_id
+		WHERE latest.event_id IS NOT NULL
 	`)
 	if err != nil {
 		return err
@@ -785,12 +808,13 @@ func (s *MemoryGroupStore) ListRelationships(ctx context.Context, personaID stri
 	if offset < 0 {
 		offset = 0
 	}
+	rdb := s.runtime.readOrPrimaryDB()
 	var total int
-	if err := s.runtime.db.QueryRowContext(ctx,
+	if err := rdb.QueryRowContext(ctx,
 		"SELECT count(*) FROM member_relationship_state WHERE persona_id = ?", personaID).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.runtime.db.QueryContext(ctx, `
+	rows, err := rdb.QueryContext(ctx, `
 		SELECT relationship_id, persona_id, conversation_ref_cipher, sender_ref_cipher, sender_display_cipher,
 			interaction_count, addressed_count, reply_count, last_interaction_at, last_reply_at,
 			manual_intimacy, intimacy_locked, conversation_digest, sender_digest
@@ -871,11 +895,31 @@ func (s *MemoryGroupStore) ListRelationships(ctx context.Context, personaID stri
 		return nil, 0, err
 	}
 	policy := s.runtime.memoryPolicy(ctx)
+	eventsByConv := map[string][]RecalledGroupEvent{}
+	eventsLoaded := map[string]bool{}
 	for index := range items {
 		input := pulseInputs[index]
-		if input.senderRef != "" {
-			items[index].State.Pulse = s.relationshipPulse(ctx, items[index].PersonaID, input.senderRef, input.conversationDigest, input.senderDigest, items[index].State, policy, items[index].ConversationRef)
+		if input.senderRef == "" {
+			continue
 		}
+		var prefetched []RecalledGroupEvent
+		hasPrefetched := false
+		if policy.RelationshipPulseEnabled && policy.OutputFeedbackEnabled && items[index].ConversationRef != "" {
+			cacheKey := items[index].ConversationRef + "\x00" + items[index].PersonaID
+			if !eventsLoaded[cacheKey] {
+				eventsLoaded[cacheKey] = true
+				if evs, evErr := s.RecentPersonaGroupEvents(ctx, items[index].ConversationRef, items[index].PersonaID, policy.RhythmWindowEvents); evErr == nil {
+					eventsByConv[cacheKey] = evs
+				}
+			}
+			prefetched = eventsByConv[cacheKey]
+			hasPrefetched = true
+		}
+		items[index].State.Pulse = s.relationshipPulseWithEvents(
+			ctx, items[index].PersonaID, input.senderRef,
+			input.conversationDigest, input.senderDigest,
+			items[index].State, policy, prefetched, hasPrefetched, items[index].ConversationRef,
+		)
 	}
 	return items, total, nil
 }

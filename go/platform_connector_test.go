@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-telegram/bot/models"
 	"github.com/tencent-connect/botgo/dto"
 	"github.com/tencent-connect/botgo/event"
 	"github.com/tencent-connect/botgo/openapi/options"
@@ -746,5 +747,59 @@ func TestQQProactiveGroupDeliveryOmitsMessageID(t *testing.T) {
 	message, ok := fakeAPI.groupMessages[0].(*dto.MessageToCreate)
 	if !ok || message.MsgID != "" || message.MsgSeq != 1 || message.Content != "proactive hello" {
 		t.Fatalf("proactive message = %#v", fakeAPI.groupMessages[0])
+	}
+}
+
+func TestTelegramUnicodeIotaMentionAndWebchatAttachmentSSRF(t *testing.T) {
+	// Unicode 'İ' (\u0130) expands from 2 bytes to 3 bytes under strings.ToLower;
+	// mention stripping must never panic with slice bounds out of range.
+	got := replaceCaseInsensitive("İİİ@ErDai_Bot 你好", "@erdai_bot", "")
+	if got != "İİİ 你好" {
+		t.Fatalf("replaceCaseInsensitive unicode = %q, want %q", got, "İİİ 你好")
+	}
+	update := &models.Update{
+		ID: 999,
+		Message: &models.Message{
+			ID:   88,
+			Date: 1730000100,
+			From: &models.User{ID: 42, Username: "alice", FirstName: "Alice"},
+			Chat: models.Chat{ID: -100999, Type: models.ChatTypeSupergroup},
+			Text: "İİİ@ErDai_Bot 看看这段",
+		},
+	}
+	norm, ok := normalizeTelegramUpdate(update, "erdai_bot", true)
+	if !ok || !norm.IsMentionBot || norm.Text != "İİİ 看看这段" {
+		t.Fatalf("normalizeTelegramUpdate unicode = ok=%v norm=%+v", ok, norm)
+	}
+
+	// webchatAttachmentValid must reject loopback, private, metadata, and reserved hosts.
+	for _, badURL := range []string{
+		"http://localhost:6280/secret",
+		"http://localhost./secret",
+		"http://127.0.0.1:8080/a.png",
+		"http://[::1]/a.png",
+		"http://[::ffff:127.0.0.1]/a.png",
+		"http://169.254.169.254/latest/meta-data",
+		"http://10.0.0.1/internal.png",
+		"http://192.168.1.5/lan.png",
+		"http://100.64.0.1/tailscale.png",
+		"http://service.local/a.png",
+		"http://metadata.google.internal/a.png",
+		"file:///etc/passwd",
+	} {
+		if webchatAttachmentValid(transportAttachment{Kind: "image", SourceURL: badURL}) {
+			t.Fatalf("expected webchatAttachmentValid to reject SSRF URL %q", badURL)
+		}
+	}
+	if !webchatAttachmentValid(transportAttachment{Kind: "image", SourceURL: "https://img.example.com/ok.png"}) {
+		t.Fatal("expected webchatAttachmentValid to accept public https URL")
+	}
+
+	// splitLongPlatformText must skip empty whitespace chunks and trim the final chunk.
+	chunks := splitLongPlatformText("hello\n"+strings.Repeat(" ", 20)+"\nworld   ", 10)
+	for i, c := range chunks {
+		if c == "" || strings.TrimSpace(c) != c {
+			t.Fatalf("splitLongPlatformText emitted untrimmed/empty chunk[%d]=%q", i, c)
+		}
 	}
 }

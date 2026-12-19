@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -92,7 +93,11 @@ const mgmtMCPSelect = `
 		config_json, created_at, updated_at FROM mcp_servers`
 
 func (s *coreConfigStore) mgmtMCPServer(id string) (mgmtMCPServer, bool, error) {
-	value, err := scanMgmtMCP(s.db.QueryRow(mgmtMCPSelect+" WHERE id = ?", id))
+	return s.mgmtMCPServerContext(context.Background(), id)
+}
+
+func (s *coreConfigStore) mgmtMCPServerContext(ctx context.Context, id string) (mgmtMCPServer, bool, error) {
+	value, err := scanMgmtMCP(s.readOrPrimaryDB().QueryRowContext(ctx, mgmtMCPSelect+" WHERE id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return value, false, nil
 	}
@@ -100,7 +105,11 @@ func (s *coreConfigStore) mgmtMCPServer(id string) (mgmtMCPServer, bool, error) 
 }
 
 func (s *coreConfigStore) mgmtMCPServers() ([]mgmtMCPServer, error) {
-	rows, err := s.db.Query(mgmtMCPSelect + " ORDER BY name, id")
+	return s.mgmtMCPServersContext(context.Background())
+}
+
+func (s *coreConfigStore) mgmtMCPServersContext(ctx context.Context) ([]mgmtMCPServer, error) {
+	rows, err := s.readOrPrimaryDB().QueryContext(ctx, mgmtMCPSelect+" ORDER BY name, id")
 	if err != nil {
 		return nil, err
 	}
@@ -390,53 +399,91 @@ func mgmtMCPClientAPIError(err error) error {
 	return &coreAPIError{status: status, code: code, message: message}
 }
 
+type mgmtMCPDiscoveryResult struct {
+	discovery mgmtMCPDiscovery
+	found     bool
+}
+
+var mgmtMCPDiscoverFlight mgmtSingleflight[mgmtMCPDiscoveryResult]
+
 func (a *AgentRuntime) mgmtDiscoverMCP(ctx context.Context, id string) (mgmtMCPDiscovery, bool, error) {
-	view, found, err := a.configStore.mgmtMCPServer(id)
-	if err != nil || !found {
-		return mgmtMCPDiscovery{}, found, err
+	flightKey := fmt.Sprintf("%p\x00%s", a, id)
+	res, err := mgmtMCPDiscoverFlight.Do(ctx, flightKey, func(flightCtx context.Context) (mgmtMCPDiscoveryResult, error) {
+		server, err := a.configStore.nativeMCPServer(id)
+		if err != nil {
+			if nativeMCPErrorCode(err) == "server_not_found" {
+				return mgmtMCPDiscoveryResult{found: false}, nil
+			}
+			return mgmtMCPDiscoveryResult{found: true}, mgmtMCPClientAPIError(err)
+		}
+		if !server.Enabled {
+			return mgmtMCPDiscoveryResult{found: true}, mgmtMCPClientAPIError(nativeMCPFailure("disabled", nil))
+		}
+		timeout := effectiveNativeMCPTimeout(server, runtimeMCPServer{})
+		operationContext, cancel := context.WithTimeout(flightCtx, timeout)
+		defer cancel()
+		client, err := newNativeMCPTransportClient(operationContext, a.client, server, timeout, net.DefaultResolver)
+		if client != nil {
+			defer client.Close()
+		}
+		if err == nil {
+			err = client.connect(operationContext)
+		}
+		var tools []nativeMCPTool
+		if err == nil {
+			tools, err = client.listTools(operationContext)
+		}
+		if err != nil {
+			return mgmtMCPDiscoveryResult{found: true}, mgmtMCPClientAPIError(err)
+		}
+		discovered := make([]mgmtMCPDiscoveredTool, 0, len(tools))
+		for _, tool := range tools {
+			discovered = append(discovered, mgmtMCPDiscoveredTool{
+				Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema,
+				Allowed: mgmtContains(server.AllowedTools, tool.Name),
+			})
+		}
+		if err = a.configStore.mgmtAudit("discover", "mcp_server", id, []string{"toolCount"}); err != nil {
+			return mgmtMCPDiscoveryResult{found: true}, err
+		}
+		protocolVersion, serverInfo := client.protocolDetails()
+		if serverInfo == nil {
+			serverInfo = map[string]any{}
+		}
+		return mgmtMCPDiscoveryResult{
+			found: true,
+			discovery: mgmtMCPDiscovery{
+				ServerID: id, ProtocolVersion: protocolVersion,
+				ServerInfo: serverInfo, Tools: discovered,
+			},
+		}, nil
+	})
+	return res.discovery, res.found, err
+}
+
+func mgmtMCPAuthError(server nativeMCPServerConfig, err error) error {
+	switch nativeMCPErrorCode(err) {
+	case "server_unavailable":
+		if !server.Enabled {
+			return mgmtMCPClientAPIError(nativeMCPFailure("disabled", nil))
+		}
+		return mgmtMCPClientAPIError(err)
+	case "authority_mismatch":
+		if server.ApprovalMode == "admin_only" || server.ApprovalMode == "admin_private_only" {
+			return coreInvalid("this MCP server is restricted to administrators")
+		}
+		return coreInvalid("authority cannot use this MCP server")
+	case "private_conversation_required":
+		return coreInvalid("this MCP server is restricted to private administrator conversations")
+	case "approval_required":
+		return coreInvalid("this MCP call requires explicit confirmation")
+	case "tool_not_allowed":
+		return coreInvalid("tool is not in the MCP allow-list")
+	case "invalid_approval_mode":
+		return coreInvalid("approvalMode is not supported")
+	default:
+		return mgmtMCPClientAPIError(err)
 	}
-	server, err := a.configStore.nativeMCPServer(id)
-	if err != nil {
-		return mgmtMCPDiscovery{}, true, mgmtMCPClientAPIError(err)
-	}
-	if !server.Enabled {
-		return mgmtMCPDiscovery{}, true, mgmtMCPClientAPIError(nativeMCPFailure("disabled", nil))
-	}
-	timeout := effectiveNativeMCPTimeout(server, runtimeMCPServer{TimeoutSeconds: view.TimeoutSeconds})
-	operationContext, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	client, err := newNativeMCPTransportClient(operationContext, a.client, server, timeout, net.DefaultResolver)
-	if client != nil {
-		defer client.Close()
-	}
-	if err == nil {
-		err = client.connect(operationContext)
-	}
-	var tools []nativeMCPTool
-	if err == nil {
-		tools, err = client.listTools(operationContext)
-	}
-	if err != nil {
-		return mgmtMCPDiscovery{}, true, mgmtMCPClientAPIError(err)
-	}
-	discovered := make([]mgmtMCPDiscoveredTool, 0, len(tools))
-	for _, tool := range tools {
-		discovered = append(discovered, mgmtMCPDiscoveredTool{
-			Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema,
-			Allowed: mgmtContains(view.AllowedTools, tool.Name),
-		})
-	}
-	if err = a.configStore.mgmtAudit("discover", "mcp_server", id, []string{"toolCount"}); err != nil {
-		return mgmtMCPDiscovery{}, true, err
-	}
-	protocolVersion, serverInfo := client.protocolDetails()
-	if serverInfo == nil {
-		serverInfo = map[string]any{}
-	}
-	return mgmtMCPDiscovery{
-		ServerID: id, ProtocolVersion: protocolVersion,
-		ServerInfo: serverInfo, Tools: discovered,
-	}, true, nil
 }
 
 type mgmtMCPCallPayload struct {
@@ -489,31 +536,18 @@ func (a *AgentRuntime) mgmtCallMCP(ctx context.Context, r *http.Request, id stri
 	if len(mgmtJSON(arguments)) > 50000 {
 		return mgmtMCPCallResult{}, true, coreInvalid("arguments is too large")
 	}
-	view, found, err := a.configStore.mgmtMCPServer(id)
-	if err != nil || !found {
-		return mgmtMCPCallResult{}, found, err
-	}
-	if !mgmtContains(view.AllowedAuthorities, authority) {
-		return mgmtMCPCallResult{}, true, coreInvalid("authority cannot use this MCP server")
-	}
-	if view.ApprovalMode == "admin_only" && authority != "admin" {
-		return mgmtMCPCallResult{}, true, coreInvalid("this MCP server is restricted to administrators")
-	}
-	approved := input.Approved != nil && *input.Approved
-	if view.ApprovalMode == "confirm" && !approved {
-		return mgmtMCPCallResult{}, true, coreInvalid("this MCP call requires explicit confirmation")
-	}
-	if !mgmtContains(view.AllowedTools, toolName) {
-		return mgmtMCPCallResult{}, true, coreInvalid("tool is not in the MCP allow-list")
-	}
 	server, err := a.configStore.nativeMCPServer(id)
 	if err != nil {
+		if nativeMCPErrorCode(err) == "server_not_found" {
+			return mgmtMCPCallResult{}, false, nil
+		}
 		return mgmtMCPCallResult{}, true, mgmtMCPClientAPIError(err)
 	}
-	if !server.Enabled {
-		return mgmtMCPCallResult{}, true, mgmtMCPClientAPIError(nativeMCPFailure("disabled", nil))
+	approved := input.Approved != nil && *input.Approved
+	if authErr := authorizeNativeMCP(server, authority, approved, toolName); authErr != nil {
+		return mgmtMCPCallResult{}, true, mgmtMCPAuthError(server, authErr)
 	}
-	timeout := effectiveNativeMCPTimeout(server, runtimeMCPServer{TimeoutSeconds: view.TimeoutSeconds})
+	timeout := effectiveNativeMCPTimeout(server, runtimeMCPServer{})
 	operationContext, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	client, err := newNativeMCPTransportClient(operationContext, a.client, server, timeout, net.DefaultResolver)
@@ -544,7 +578,7 @@ func (a *AgentRuntime) handleManagementMCP(w http.ResponseWriter, r *http.Reques
 	if path == "/api/v1/mcp/servers" {
 		switch r.Method {
 		case http.MethodGet:
-			values, err := s.mgmtMCPServers()
+			values, err := s.mgmtMCPServersContext(r.Context())
 			if err == nil {
 				mgmtWriteData(w, http.StatusOK, values)
 			}
@@ -648,7 +682,7 @@ func (a *AgentRuntime) handleManagementMCP(w http.ResponseWriter, r *http.Reques
 	}
 	switch r.Method {
 	case http.MethodGet:
-		value, found, err := s.mgmtMCPServer(id)
+		value, found, err := s.mgmtMCPServerContext(r.Context(), id)
 		if err != nil {
 			return err
 		}

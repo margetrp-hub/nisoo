@@ -125,6 +125,11 @@ func checkIdolPersonasPresent(tx coreSchemaTx, idsSQL string) (map[string]bool, 
 	return existing, nil
 }
 
+func isIdolTuningMarkerApplied(tx coreSchemaTx, markerID string) bool {
+	var one int
+	return tx.QueryRow(`SELECT 1 FROM integration_settings WHERE id = ? LIMIT 1`, markerID).Scan(&one) == nil && one == 1
+}
+
 func claimIdolTuningMarker(tx coreSchemaTx, markerID string, version int, nowValue string) (bool, error) {
 	cfg := fmt.Sprintf(`{"version":%d}`, version)
 	marker, err := tx.Exec(`INSERT OR IGNORE INTO integration_settings (id, config_json, updated_at)
@@ -3066,9 +3071,15 @@ func seedIdolPersonaTuningV11(tx coreSchemaTx, nowValue string) error {
 // (replacing wrong "G" letter badge / four-point star mentions) and upgrades
 // existing English Edge Neural defaults on Chinese personas to native Chinese voices.
 func seedIdolPersonaTuningV12(tx coreSchemaTx, nowValue string) error {
+	if isIdolTuningMarkerApplied(tx, idolPersonaTuningV12MarkerID) {
+		return nil
+	}
 	allSeven, err := checkIdolPersonasPresent(tx, `'doubao','xiaoman','dafeiyu','hajimi','cmei','gmei','luna-lab'`)
 	if err != nil {
 		return err
+	}
+	if len(allSeven) == 0 {
+		return nil
 	}
 	claimed, err := claimIdolTuningMarker(tx, idolPersonaTuningV12MarkerID, 12, nowValue)
 	if err != nil || !claimed {
@@ -3130,13 +3141,18 @@ func seedIdolPersonaTuningV12(tx coreSchemaTx, nowValue string) error {
 // runtime profiles, appearance libraries and appearance_library_references.prompt_notes
 // to explicit bilingual OpenAI 6-loop hexagonal blossom geometry without ambiguous knot wording.
 func seedIdolPersonaTuningV13(tx coreSchemaTx, nowValue string) error {
-	claimed, err := claimIdolTuningMarker(tx, idolPersonaTuningV13MarkerID, 13, nowValue)
-	if err != nil || !claimed {
-		return err
+	if isIdolTuningMarkerApplied(tx, idolPersonaTuningV13MarkerID) {
+		return nil
 	}
-
 	present, err := checkIdolPersonasPresent(tx, `'gmei'`)
 	if err != nil {
+		return err
+	}
+	if !present["gmei"] {
+		return nil
+	}
+	claimed, err := claimIdolTuningMarker(tx, idolPersonaTuningV13MarkerID, 13, nowValue)
+	if err != nil || !claimed {
 		return err
 	}
 	if present["gmei"] {
@@ -3180,6 +3196,14 @@ func seedIdolPersonaTuningV13(tx coreSchemaTx, nowValue string) error {
 // to distinct Gemini 3.8 female voices and updated character style hints when their
 // existing row still points to built-in legacy edge/fish defaults.
 func seedIdolPersonaTuningV14(tx coreSchemaTx, nowValue string) error {
+	if isIdolTuningMarkerApplied(tx, idolPersonaTuningV14MarkerID) {
+		return nil
+	}
+	order := []string{"doubao", "xiaoman", "dafeiyu", "hajimi", "cmei", "gmei", "luna-lab", "kmei", "aqi"}
+	present, err := checkIdolPersonasPresent(tx, `'doubao','xiaoman','dafeiyu','hajimi','cmei','gmei','luna-lab','kmei','aqi'`)
+	if err != nil || len(present) == 0 {
+		return err
+	}
 	claimed, err := claimIdolTuningMarker(tx, idolPersonaTuningV14MarkerID, 14, nowValue)
 	if err != nil || !claimed {
 		return err
@@ -3187,11 +3211,6 @@ func seedIdolPersonaTuningV14(tx coreSchemaTx, nowValue string) error {
 	var hasVoicesTable int
 	if qErr := tx.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'companion_persona_voices'`).Scan(&hasVoicesTable); qErr != nil || hasVoicesTable == 0 {
 		return nil
-	}
-	order := []string{"doubao", "xiaoman", "dafeiyu", "hajimi", "cmei", "gmei", "luna-lab", "kmei", "aqi"}
-	present, err := checkIdolPersonasPresent(tx, `'doubao','xiaoman','dafeiyu','hajimi','cmei','gmei','luna-lab','kmei','aqi'`)
-	if err != nil {
-		return err
 	}
 	for _, pid := range order {
 		if !present[pid] {
@@ -3231,6 +3250,13 @@ const idolPersonaTuningV15MarkerID = "persona_idol_tuning_v15"
 // anchors in appearance_libraries, and removes legacy 12-scene overrides on agent
 // instances that would otherwise shadow the independent visual_scenes catalog.
 func seedIdolPersonaTuningV15(tx coreSchemaTx, nowValue string) error {
+	if isIdolTuningMarkerApplied(tx, idolPersonaTuningV15MarkerID) {
+		return nil
+	}
+	present, err := checkIdolPersonasPresent(tx, `'doubao','xiaoman','dafeiyu','hajimi','cmei','gmei','luna-lab','kmei','aqi'`)
+	if err != nil || len(present) == 0 {
+		return err
+	}
 	claimed, err := claimIdolTuningMarker(tx, idolPersonaTuningV15MarkerID, 15, nowValue)
 	if err != nil || !claimed {
 		return err
@@ -3346,6 +3372,9 @@ const idolPersonaTuningV16MarkerID = "persona_idol_tuning_v16"
 // deflection, and non-robotic soft boundary samples for all canonical personas
 // while strictly preserving responsiveness to serious requests and normal follow-ups.
 func seedIdolPersonaTuningV16(tx coreSchemaTx, nowValue string) error {
+	if isIdolTuningMarkerApplied(tx, idolPersonaTuningV16MarkerID) {
+		return nil
+	}
 	idolPresent, err := checkIdolPersonasPresent(tx, `'doubao-ai','dafeiyu','hajimi','cmei','gmei','kmei','luna-lab'`)
 	if err != nil || len(idolPresent) == 0 {
 		return err

@@ -256,7 +256,7 @@ func (s *coreConfigStore) hotUpdatePersonaFromWorkshopBlueprint(personaID string
 		return nativePersona{}, workshopCompileResult{}, coreInvalid("personaId 不能为空")
 	}
 	ns := "default"
-	_, found, err := s.persona(ns, pid)
+	currentPersona, found, err := s.persona(ns, pid)
 	if err != nil {
 		return nativePersona{}, workshopCompileResult{}, err
 	}
@@ -272,7 +272,7 @@ func (s *coreConfigStore) hotUpdatePersonaFromWorkshopBlueprint(personaID string
 	tags := append([]string(nil), comp.Tags...)
 	msgExample := fmt.Sprintf("<START>\n{{user}}: %s，在忙吗\n{{char}}: %s\n{{user}}: 今天有点累了\n{{char}}: 过来歇会儿吧，有事慢慢讲，我一直在。", comp.Name, comp.FirstMessage)
 
-	updated, foundAfter, err := s.updatePersona(ns, pid, corePersonaPayload{
+	nextPersona, err := personaPayloadValues(corePersonaPayload{
 		Name:                    &comp.Name,
 		Description:             &comp.Description,
 		Personality:             &comp.Personality,
@@ -283,71 +283,52 @@ func (s *coreConfigStore) hotUpdatePersonaFromWorkshopBlueprint(personaID string
 		MessageExample:          &msgExample,
 		Tags:                    &tags,
 		VisualDescription:       &comp.VisualDescription,
-	})
+	}, currentPersona)
 	if err != nil {
 		return nativePersona{}, workshopCompileResult{}, err
 	}
-	if !foundAfter {
-		return nativePersona{}, workshopCompileResult{}, &coreAPIError{status: http.StatusNotFound, code: "not_found", message: "角色不存在：" + pid}
-	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	altJSON, _ := json.Marshal(nonNilStrings(nextPersona.AlternateGreetings))
+	tagsJSON, _ := json.Marshal(nonNilStrings(nextPersona.Tags))
 
-	// Replace only workshop-managed traits so manual user traits remain untouched.
-	_, _ = s.db.Exec(`DELETE FROM persona_traits WHERE persona_id = ? AND source LIKE ?`, pid, personaWorkshopVersion+":%")
-	for _, tr := range compiledRes.Traits {
-		name := tr.Label
-		desc := tr.Description + " " + tr.PromptFragment
-		triggers := append([]string(nil), tr.Triggers...)
-		supports := append([]string(nil), tr.Supports...)
-		conflicts := append([]string(nil), tr.Conflicts...)
-		src := personaWorkshopVersion + ":" + tr.ID
-		weight := tr.Weight
-		enabled := true
-		if _, tErr := s.createPersonaTrait(ns, pid, corePersonaTraitPayload{
-			Name:        &name,
-			Description: &desc,
-			Triggers:    &triggers,
-			Supports:    &supports,
-			Conflicts:   &conflicts,
-			Source:      &src,
-			Weight:      &weight,
-			Enabled:     &enabled,
-		}); tErr != nil {
-			return nativePersona{}, workshopCompileResult{}, fmt.Errorf("hot-update workshop trait %s: %w", tr.ID, tErr)
-		}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nativePersona{}, workshopCompileResult{}, err
 	}
-	if compiledRes.Blueprint.CustomTraitsNote != "" {
-		name := "专属定制特质"
-		desc := compiledRes.Blueprint.CustomTraitsNote
-		src := personaWorkshopVersion + ":custom"
-		weight := 90.0
-		enabled := true
-		empty := []string{}
-		if _, tErr := s.createPersonaTrait(ns, pid, corePersonaTraitPayload{
-			Name:        &name,
-			Description: &desc,
-			Triggers:    &empty,
-			Supports:    &empty,
-			Conflicts:   &empty,
-			Source:      &src,
-			Weight:      &weight,
-			Enabled:     &enabled,
-		}); tErr != nil {
-			return nativePersona{}, workshopCompileResult{}, fmt.Errorf("hot-update workshop custom trait: %w", tErr)
-		}
-	}
+	defer func() { _ = tx.Rollback() }()
 
-	// Replace only workshop-seeded samples & worldbooks, preserving user memories/conversations.
-	_, _ = s.db.Exec(`DELETE FROM persona_samples WHERE persona_id = ? AND id LIKE ?`, pid, pid+"-arch-ws-%")
-	_, _ = s.db.Exec(`DELETE FROM worldbook_entries WHERE persona_id = ? AND id LIKE ?`, pid, pid+"-wb-ws-%")
-	if err := s.seedArchetypeSamplesAndWorldbooks(ns, pid, "erdai-workshop | "+pid, compiledRes.Samples, compiledRes.Worldbook); err != nil {
+	if _, err := tx.Exec(`
+		UPDATE personas SET name = ?, description = ?, personality = ?, scenario = ?, first_message = ?,
+			system_prompt = ?, post_history_instructions = ?, message_example = ?,
+			alternate_greetings_json = ?, tags_json = ?, creator = ?, character_version = ?,
+			source_format = ?, source_version = ?, avatar_data_uri = ?, visual_description = ?, updated_at = ?
+		WHERE namespace = ? AND id = ?
+	`, nextPersona.Name, nextPersona.Description, nextPersona.Personality, nextPersona.Scenario, nextPersona.FirstMessage,
+		nextPersona.SystemPrompt, nextPersona.PostHistoryInstructions, nextPersona.MessageExample,
+		string(altJSON), string(tagsJSON), nextPersona.Creator, nextPersona.CharacterVersion,
+		nextPersona.SourceFormat, nextPersona.SourceVersion, nextPersona.AvatarDataURI, nextPersona.VisualDescription,
+		now, ns, pid); err != nil {
 		return nativePersona{}, workshopCompileResult{}, err
 	}
 
-	// Force-refresh runtime profile fields + persisted workshopBlueprint.
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	// Replace only workshop-managed traits, samples & worldbooks atomically inside tx, preserving user memories/conversations.
+	if _, err := tx.Exec(`DELETE FROM persona_traits WHERE persona_id = ? AND source LIKE ?`, pid, personaWorkshopVersion+":%"); err != nil {
+		return nativePersona{}, workshopCompileResult{}, err
+	}
+	if _, err := tx.Exec(`DELETE FROM persona_samples WHERE persona_id = ? AND id LIKE ?`, pid, pid+"-arch-ws-%"); err != nil {
+		return nativePersona{}, workshopCompileResult{}, err
+	}
+	if _, err := tx.Exec(`DELETE FROM worldbook_entries WHERE persona_id = ? AND id LIKE ?`, pid, pid+"-wb-ws-%"); err != nil {
+		return nativePersona{}, workshopCompileResult{}, err
+	}
+	if err := insertWorkshopTraitsSamplesWorldbooksTx(tx, pid, "erdai-workshop | "+pid, compiledRes, now); err != nil {
+		return nativePersona{}, workshopCompileResult{}, err
+	}
+
+	// Force-refresh runtime profile fields + persisted workshopBlueprint inside the same transaction.
 	profileObj := map[string]any{"personaId": pid}
 	var existingRaw string
-	if qErr := s.db.QueryRow(`SELECT profile_json FROM persona_runtime_profiles WHERE persona_id = ?`, pid).Scan(&existingRaw); qErr == nil && strings.TrimSpace(existingRaw) != "" {
+	if qErr := tx.QueryRow(`SELECT profile_json FROM persona_runtime_profiles WHERE persona_id = ?`, pid).Scan(&existingRaw); qErr == nil && strings.TrimSpace(existingRaw) != "" {
 		_ = json.Unmarshal([]byte(existingRaw), &profileObj)
 	}
 	profileObj["personaId"] = pid
@@ -359,12 +340,15 @@ func (s *coreConfigStore) hotUpdatePersonaFromWorkshopBlueprint(personaID string
 	profileObj["workshopBlueprint"] = compiledRes.Blueprint
 	profileObj["updatedAt"] = now
 	if encodedProfile, mErr := json.Marshal(profileObj); mErr == nil {
-		if _, execErr := s.db.Exec(
+		if _, execErr := tx.Exec(
 			`INSERT OR REPLACE INTO persona_runtime_profiles (persona_id, profile_json, updated_at) VALUES (?, ?, ?)`,
 			pid, string(encodedProfile), now,
 		); execErr != nil {
 			return nativePersona{}, workshopCompileResult{}, fmt.Errorf("hot-update runtime profile %s: %w", pid, execErr)
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nativePersona{}, workshopCompileResult{}, err
 	}
 
 	// Refresh voice binding in both memory & SQLite (Override ensures built-in archetypes can also hot-swap voice).
@@ -380,7 +364,7 @@ func (s *coreConfigStore) hotUpdatePersonaFromWorkshopBlueprint(personaID string
 	}
 	ensurePersonaWorkshopLinkSync(s, ns, pid, compiledRes.Blueprint.SharedWorldbookIDs)
 
-	updated, _, _ = s.persona(ns, pid)
+	updated, _, _ := s.persona(ns, pid)
 	return updated, compiledRes, nil
 }
 
@@ -465,6 +449,8 @@ func (a *AgentRuntime) handlePersonaWorkshopExport(w http.ResponseWriter, r *htt
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-blueprint.json"`, safeName))
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(rawBP)
 		return nil
@@ -490,6 +476,8 @@ func (a *AgentRuntime) handlePersonaWorkshopExport(w http.ResponseWriter, r *htt
 	case "ccv3_json", "json":
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-ccv3.json"`, safeName))
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(ccv3JSON)
 		return nil
@@ -507,6 +495,8 @@ func (a *AgentRuntime) handlePersonaWorkshopExport(w http.ResponseWriter, r *htt
 		}
 		w.Header().Set("Content-Type", "image/png")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-ccv3.png"`, safeName))
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Export-Timestamp", time.Now().UTC().Format(time.RFC3339))
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(pngBytes)

@@ -10,7 +10,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { CompanionSession } from './types';
 import type { MuseWorkspaceTab } from './MuseIconRail';
 
@@ -80,7 +80,7 @@ function useModalDialogSync(
   }, [dialogRef]);
 }
 
-export function MuseNavDrawerDialog({
+export const MuseNavDrawerDialog = memo(function MuseNavDrawerDialog({
   open,
   onOpenChange,
   sessions,
@@ -115,7 +115,8 @@ export function MuseNavDrawerDialog({
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
-  useModalDialogSync(dialogRef, open, () => onOpenChange(false));
+  const handleClose = useCallback(() => onOpenChange(false), [onOpenChange]);
+  useModalDialogSync(dialogRef, open, handleClose);
 
   useEffect(() => {
     if (!confirmDeleteId) return;
@@ -130,6 +131,7 @@ export function MuseNavDrawerDialog({
       id="muse-mobile-nav-dialog"
       aria-label="对话与功能导航"
     >
+      {open ? (
       <div className="muse-modal-drawer-sheet">
         <div className="muse-drawer-head">
           <strong>会话与导航</strong>
@@ -279,11 +281,12 @@ export function MuseNavDrawerDialog({
           </button>
         </div>
       </div>
+      ) : null}
     </dialog>
   );
-}
+});
 
-export function MuseBottomSheetDialog({
+export const MuseBottomSheetDialog = memo(function MuseBottomSheetDialog({
   open,
   onOpenChange,
   ariaLabel = '角色形象卡与任务详情',
@@ -295,35 +298,52 @@ export function MuseBottomSheetDialog({
   children: ReactNode;
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
   const touchStartYRef = useRef<number | null>(null);
-  const [dragOffset, setDragOffset] = useState(0);
-  useModalDialogSync(dialogRef, open, () => {
-    setDragOffset(0);
+  const dragOffsetRef = useRef(0);
+
+  const resetDragSurface = useCallback(() => {
+    dragOffsetRef.current = 0;
+    const surface = surfaceRef.current;
+    if (surface) {
+      surface.style.transform = '';
+      surface.style.transition = '';
+    }
+  }, []);
+
+  const handleClose = useCallback(() => {
+    resetDragSurface();
     onOpenChange(false);
-  });
+  }, [onOpenChange, resetDragSurface]);
+
+  useModalDialogSync(dialogRef, open, handleClose);
 
   const handleTouchStart = (ev: React.TouchEvent<HTMLDivElement>) => {
     touchStartYRef.current = ev.touches[0]?.clientY ?? null;
-    setDragOffset(0);
+    resetDragSurface();
   };
 
   const handleTouchMove = (ev: React.TouchEvent<HTMLDivElement>) => {
     if (touchStartYRef.current === null) return;
     const delta = (ev.touches[0]?.clientY ?? touchStartYRef.current) - touchStartYRef.current;
     if (delta > 0) {
-      setDragOffset(Math.min(delta, 240));
+      const clamped = Math.min(delta, 240);
+      dragOffsetRef.current = clamped;
+      const surface = surfaceRef.current;
+      if (surface) {
+        surface.style.transition = 'none';
+        surface.style.transform = `translateY(${clamped}px)`;
+      }
     }
   };
 
   const handleTouchEnd = () => {
-    if (dragOffset > 72) {
-      setDragOffset(0);
-      touchStartYRef.current = null;
-      onOpenChange(false);
-      return;
-    }
-    setDragOffset(0);
+    const offset = dragOffsetRef.current;
     touchStartYRef.current = null;
+    resetDragSurface();
+    if (offset > 72) {
+      onOpenChange(false);
+    }
   };
 
   return (
@@ -333,8 +353,8 @@ export function MuseBottomSheetDialog({
       aria-label={ariaLabel}
     >
       <div
+        ref={surfaceRef}
         className="muse-bottom-sheet-surface"
-        style={dragOffset > 0 ? { transform: `translateY(${dragOffset}px)`, transition: 'none' } : undefined}
       >
         <div
           className="muse-sheet-grabber-bar"
@@ -346,9 +366,9 @@ export function MuseBottomSheetDialog({
           <span className="muse-sheet-grabber" />
         </div>
         <div className="muse-bottom-sheet-scroll">
-          {children}
+          {open ? children : null}
         </div>
       </div>
     </dialog>
   );
-}
+});

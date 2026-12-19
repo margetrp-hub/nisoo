@@ -1,4 +1,5 @@
-import { memo, useEffect, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useId, useState, type CSSProperties } from 'react';
+import { useSpeakingLevel } from '../chat/speakingLevelStore';
 
 type RigPalette = {
   hair: string;
@@ -107,16 +108,22 @@ export const InteractiveBuiltinStageRig = memo(function InteractiveBuiltinStageR
   personaName: string;
   stateLabel: string;
   accent: string;
-  speakingLevel: number;
+  speakingLevel?: number;
   isSpeaking: boolean;
   petReact: boolean;
   compact?: boolean;
   paused?: boolean;
 }) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const liveSpeakingLevel = useSpeakingLevel(isSpeaking && !paused && speakingLevel === undefined);
+  const resolvedSpeakingLevel = speakingLevel ?? liveSpeakingLevel;
   const [blinking, setBlinking] = useState(false);
 
   useEffect(() => {
-    if (paused) return undefined;
+    if (paused) {
+      setBlinking(false);
+      return undefined;
+    }
     let alive = true;
     let outerTimer = 0;
     let innerTimer = 0;
@@ -141,10 +148,11 @@ export const InteractiveBuiltinStageRig = memo(function InteractiveBuiltinStageR
   }, [paused]);
 
   const palette = pickPalette(personaId);
-  const mouthOpen = isSpeaking ? Math.min(1, Math.max(0.28, speakingLevel * 1.4)) : petReact ? 0.45 : 0;
+  const mouthOpen = isSpeaking ? Math.min(1, Math.max(0.28, resolvedSpeakingLevel * 1.4)) : petReact ? 0.45 : 0;
   const mouthRy = 1.6 + mouthOpen * 5.2;
   const eyeScaleY = blinking ? 0.14 : 1;
   const displayName = (personaName || '阿栖').trim();
+  const auraId = `nisoo-rig-aura-${uid}`;
 
   return (
     <div
@@ -155,14 +163,14 @@ export const InteractiveBuiltinStageRig = memo(function InteractiveBuiltinStageR
     >
       <svg viewBox="0 0 220 240" className="nisoo-stage-rig-svg" aria-hidden="true">
         <defs>
-          <radialGradient id={`nisoo-rig-aura-${personaId}`} cx="50%" cy="44%" r="48%">
+          <radialGradient id={auraId} cx="50%" cy="44%" r="48%">
             <stop offset="0%" stopColor={palette.aura} stopOpacity="0.34" />
             <stop offset="100%" stopColor={palette.aura} stopOpacity="0" />
           </radialGradient>
         </defs>
 
         {/* 柔光暖灯底晕 */}
-        <circle cx="110" cy="116" r="88" fill={`url(#nisoo-rig-aura-${personaId})`} />
+        <circle cx="110" cy="116" r="88" fill={`url(#${auraId})`} />
 
         {/* 后层披发 */}
         <path

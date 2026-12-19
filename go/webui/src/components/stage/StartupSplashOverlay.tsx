@@ -1,9 +1,9 @@
 import { MessageCircle, Volume2, VolumeX, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { isVideoMediaURL } from './avatarPackApi';
+import { isVideoMediaURL, markStartupPlayedInSession } from './avatarPackApi';
 import { useStageVisibilityPaused } from './ChibiStateStageMedia';
 
-const STARTUP_PLAYED_SESSION_KEY = 'erdai:startup-played:v1';
+export { hasStartupPlayedInSession, markStartupPlayedInSession } from './avatarPackApi';
 
 function resolveTimeGreeting(): string {
   const hour = new Date().getHours();
@@ -12,24 +12,6 @@ function resolveTimeGreeting(): string {
   if (hour < 14) return '午安，记得留一点休息时间';
   if (hour < 18) return '下午好，随时可以跟我聊聊';
   return '晚上好，欢迎回到属于你的桌面角落';
-}
-
-export function hasStartupPlayedInSession(): boolean {
-  try {
-    return typeof window !== 'undefined' && window.sessionStorage.getItem(STARTUP_PLAYED_SESSION_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-export function markStartupPlayedInSession(): void {
-  try {
-    if (typeof window !== 'undefined') {
-      window.sessionStorage.setItem(STARTUP_PLAYED_SESSION_KEY, '1');
-    }
-  } catch {
-    // Ignore storage errors.
-  }
 }
 
 export function StartupSplashOverlay({
@@ -54,23 +36,45 @@ export function StartupSplashOverlay({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const remainingMsRef = useRef(0);
-  const isPaused = useStageVisibilityPaused(rootRef, !open);
+  const finishingRef = useRef(false);
+  const finishTimerRef = useRef<number | null>(null);
+  const isPaused = useStageVisibilityPaused(rootRef, !open, open);
 
   useEffect(() => {
     setLocalMuted(muted);
   }, [muted, open]);
 
+  useEffect(() => {
+    return () => {
+      if (finishTimerRef.current !== null) {
+        window.clearTimeout(finishTimerRef.current);
+        finishTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const finish = useCallback(() => {
+    if (finishingRef.current) return;
+    finishingRef.current = true;
     setClosing(true);
     markStartupPlayedInSession();
-    window.setTimeout(() => {
+    if (finishTimerRef.current !== null) {
+      window.clearTimeout(finishTimerRef.current);
+    }
+    finishTimerRef.current = window.setTimeout(() => {
+      finishTimerRef.current = null;
+      finishingRef.current = false;
       setClosing(false);
       onDone();
     }, 240);
   }, [onDone]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      finishingRef.current = false;
+      return;
+    }
+    finishingRef.current = false;
     setClosing(false);
     const hasCustomMedia = Boolean(startupUrl);
     remainingMsRef.current = hasCustomMedia ? Math.max(2000, Math.min(15000, (maxSec || 5) * 1000)) : 1900;
@@ -90,6 +94,9 @@ export function StartupSplashOverlay({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (typeof document !== 'undefined' && document.querySelector('dialog[open]')) {
+        return;
+      }
       if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
         finish();

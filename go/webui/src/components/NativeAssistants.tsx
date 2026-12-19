@@ -97,9 +97,15 @@ export function NativeAssistants() {
   const [customArgs, setCustomArgs] = useState('--acp');
   const [customResume, setCustomResume] = useState(true);
   useEffect(() => {
-    void apiRequest<{ items?: AdapterManifestItem[] }>('/api/v1/adapters/manifests')
-      .then((res) => setManifests(Array.isArray(res.items) ? res.items : []))
+    const controller = new AbortController();
+    void apiRequest<{ items?: AdapterManifestItem[] }>('/api/v1/adapters/manifests', { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setManifests(Array.isArray(res.items) ? res.items : []);
+        }
+      })
       .catch(() => {});
+    return () => controller.abort();
   }, [attempt]);
   const [dshPort, setDshPort] = useState('');
   useEffect(() => setDshPort(manifest?.localDsh ? new URL(manifest.localDsh.base).port : ''), [manifest?.dshRevision]);

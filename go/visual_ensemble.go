@@ -15,6 +15,8 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -23,6 +25,7 @@ const (
 	ensembleSheetGap         = 36
 	ensembleSheetJPEGQuality = 92
 	ensembleSummaryMaxRunes  = 160
+	maxEnsembleSheetCache    = 32
 )
 
 type ensembleVisualMember struct {
@@ -30,7 +33,23 @@ type ensembleVisualMember struct {
 	Name             string
 	Summary          string
 	ReferenceDataURI string
+	ReferenceDigest  string
+	StorageName      string
+	MimeType         string
 }
+
+type ensembleSheetCacheEntry struct {
+	dataURI      string
+	digestHex    string
+	orderedNames []string
+	lastUsed     int64
+}
+
+var (
+	ensembleSheetCacheMu  sync.Mutex
+	ensembleSheetCacheMap = map[[32]byte]ensembleSheetCacheEntry{}
+	ensembleSheetCacheSeq int64
+)
 
 type cropRectImage struct {
 	img  image.Image
@@ -362,12 +381,15 @@ func resolveEnsembleMembers(ctx context.Context, tx *sql.Tx, store *coreConfigSt
 		}
 		name = firstNonEmpty(strings.TrimSpace(name), target.fallback)
 		summary := trimEnsembleAppearanceSummary(desc)
-		var refURI string
+		var refURI, refDigest, refStorage, refMime string
 		if store != nil && strings.TrimSpace(libraryID) != "" {
 			storageName, mimeType, _, _, refErr := queryVisualReferenceForLibrary(ctx, tx, libraryID, preferStylized)
 			if refErr == nil && strings.TrimSpace(storageName) != "" {
-				if loadedURI, readErr := store.readReferenceDataURI(storageName, mimeType); readErr == nil {
+				if loadedURI, loadedDigest, readErr := store.readReferenceDataURIWithDigest(storageName, mimeType); readErr == nil {
 					refURI = loadedURI
+					refDigest = loadedDigest
+					refStorage = storageName
+					refMime = mimeType
 				}
 			}
 		}
@@ -379,6 +401,9 @@ func resolveEnsembleMembers(ctx context.Context, tx *sql.Tx, store *coreConfigSt
 			Name:             name,
 			Summary:          summary,
 			ReferenceDataURI: refURI,
+			ReferenceDigest:  refDigest,
+			StorageName:      refStorage,
+			MimeType:         refMime,
 		})
 	}
 	return members
@@ -418,7 +443,7 @@ func decodeDataURIImage(dataURI string) (image.Image, bool) {
 	if err != nil || len(raw) == 0 {
 		return nil, false
 	}
-	img, _, err := image.Decode(bytes.NewReader(raw))
+	img, _, err := decodeImageBounded(raw, maxBoundedImagePixels)
 	if err != nil {
 		return nil, false
 	}
@@ -449,6 +474,43 @@ func cropCoverPortrait(src image.Image, dstW, dstH int) *image.NRGBA {
 }
 
 func composeEnsembleReferenceSheet(members []ensembleVisualMember) (dataURI, digestHex string, orderedNames []string) {
+	keyHasher := sha256.New()
+	eligible := 0
+	for _, member := range members {
+		if eligible >= 6 {
+			break
+		}
+		uri := strings.TrimSpace(member.ReferenceDataURI)
+		if uri == "" {
+			continue
+		}
+		eligible++
+		keyHasher.Write([]byte(firstNonEmpty(strings.TrimSpace(member.Name), member.PersonaID)))
+		keyHasher.Write([]byte{0})
+		if member.ReferenceDigest != "" {
+			keyHasher.Write([]byte(member.ReferenceDigest))
+		} else {
+			sum := sha256.Sum256([]byte(uri))
+			keyHasher.Write(sum[:])
+		}
+		keyHasher.Write([]byte{'\n'})
+	}
+	if eligible < 2 {
+		return "", "", nil
+	}
+	var cacheKey [32]byte
+	copy(cacheKey[:], keyHasher.Sum(nil))
+	ensembleSheetCacheMu.Lock()
+	if cached, ok := ensembleSheetCacheMap[cacheKey]; ok {
+		ensembleSheetCacheSeq++
+		cached.lastUsed = ensembleSheetCacheSeq
+		ensembleSheetCacheMap[cacheKey] = cached
+		namesCopy := append([]string(nil), cached.orderedNames...)
+		ensembleSheetCacheMu.Unlock()
+		return cached.dataURI, cached.digestHex, namesCopy
+	}
+	ensembleSheetCacheMu.Unlock()
+
 	type decodedSlot struct {
 		name string
 		tile *image.NRGBA
@@ -515,7 +577,48 @@ func composeEnsembleReferenceSheet(members []ensembleVisualMember) (dataURI, dig
 	}
 	encodedBytes := buf.Bytes()
 	sum := sha256.Sum256(encodedBytes)
-	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(encodedBytes), hex.EncodeToString(sum[:]), orderedNames
+	uri := encodeBase64DataURI("image/jpeg", encodedBytes)
+	dig := hex.EncodeToString(sum[:])
+
+	ensembleSheetCacheMu.Lock()
+	if len(ensembleSheetCacheMap) >= maxEnsembleSheetCache {
+		var oldestKey [32]byte
+		var oldestSeq int64
+		first := true
+		for k, v := range ensembleSheetCacheMap {
+			if first || v.lastUsed < oldestSeq {
+				oldestKey = k
+				oldestSeq = v.lastUsed
+				first = false
+			}
+		}
+		delete(ensembleSheetCacheMap, oldestKey)
+	}
+	ensembleSheetCacheSeq++
+	ensembleSheetCacheMap[cacheKey] = ensembleSheetCacheEntry{
+		dataURI:      uri,
+		digestHex:    dig,
+		orderedNames: append([]string(nil), orderedNames...),
+		lastUsed:     ensembleSheetCacheSeq,
+	}
+	ensembleSheetCacheMu.Unlock()
+	return uri, dig, orderedNames
+}
+
+func personaAppearanceAnchorsResolved(store *coreConfigStore, personaID string) (facial, motif, motion string) {
+	if store != nil {
+		facial, motif, motion = store.personaAppearanceAnchors(personaID)
+	}
+	if facial == "" {
+		facial = ensembleMemberFacialAnchor(personaID)
+	}
+	if motif == "" {
+		motif = personaDailyCosMotifAnchor(personaID)
+	}
+	if motion == "" {
+		motion = personaVideoMotionAnchor(personaID)
+	}
+	return facial, motif, motion
 }
 
 func ensembleMemberFacialAnchorWithStore(store *coreConfigStore, personaID string) string {
@@ -761,6 +864,8 @@ func pickEnsembleChoice(seed *uint64, pool []string, history []visualGenerationP
 	return visualChoice(seed, candidates)
 }
 
+var ensembleShotColdStartSeq atomic.Uint64
+
 func pickEnsembleShotArchetype(seed *uint64, prompt string, history []visualGenerationPlan) ensembleShotArchetype {
 	lower := strings.ToLower(strings.TrimSpace(prompt))
 	// Prefer explicit matching archetype if user specifically requested mirror/selfie/table/walk/back view.
@@ -809,6 +914,9 @@ func pickEnsembleShotArchetype(seed *uint64, prompt string, history []visualGene
 	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
 	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
 	z ^= z >> 31
+	if len(history) == 0 {
+		return candidates[int((ensembleShotColdStartSeq.Add(1)-1)%uint64(len(candidates)))]
+	}
 	return candidates[int(z%uint64(len(candidates)))]
 }
 

@@ -1,6 +1,7 @@
 import { Ban, Check, ChevronDown, ChevronRight, Clock3, Pause, Play, RefreshCw, Send, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiCollection, apiRequest, type JsonMap } from '../lib/api';
+import { useVisibleInterval } from '../lib/useVisibleInterval';
 import { Button, Panel, PanelHeading, StatusDot } from '../components/ui';
 import './task-inbox.css';
 
@@ -60,22 +61,25 @@ function normalizeTask(value: JsonMap): DurableTask {
   };
 }
 
-async function loadTasks(): Promise<TaskCollection> {
+async function loadTasks(signal?: AbortSignal): Promise<TaskCollection> {
   try {
-    const result = await apiCollection<JsonMap>('/api/v1/jobs');
+    const result = await apiCollection<JsonMap>('/api/v1/jobs', signal);
     return { items: result.items.map(normalizeTask).filter((item) => item.id), total: result.total, durable: true };
   } catch (cause) {
+    if (cause instanceof Error && cause.name === 'AbortError') throw cause;
     if (!(cause instanceof Error) || !('status' in cause) || (cause as { status?: number }).status !== 404) throw cause;
-    const result = await apiCollection<JsonMap>('/api/v1/tasks');
+    const result = await apiCollection<JsonMap>('/api/v1/tasks', signal);
     return { items: result.items.map(normalizeTask).filter((item) => item.id), total: result.total, durable: false };
   }
 }
+
+const zhTaskDateTime = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Shanghai' });
 
 function stateOf(task: DurableTask) { return task.status || task.state || 'unknown'; }
 function labelOf(state: string) { return stateLabels[state] || state; }
 function formatTime(value?: string) {
   if (!value || !Number.isFinite(Date.parse(value))) return '时间未记录';
-  return new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Shanghai' }).format(new Date(value));
+  return zhTaskDateTime.format(new Date(value));
 }
 function toneOf(state: string): 'ok' | 'warn' | 'bad' | 'idle' {
   if (state === 'succeeded') return 'ok';
@@ -112,22 +116,26 @@ export function TaskInboxPage() {
   const [eventLoading, setEventLoading] = useState<Record<string, boolean>>({});
   const [eventErrors, setEventErrors] = useState<Record<string, string>>({});
 
-  const reload = useCallback(async (quiet = false) => {
+  const reload = useCallback(async (quiet = false, signal?: AbortSignal) => {
     if (!quiet) setLoading(true);
     try {
-      const result = await loadTasks();
+      const result = await loadTasks(signal);
+      if (signal?.aborted) return;
       setTasks(result.items); setDurable(result.durable); setError('');
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '任务读取失败'); }
-    finally { if (!quiet) setLoading(false); }
+    } catch (cause) {
+      if (signal?.aborted || (cause instanceof Error && cause.name === 'AbortError')) return;
+      setError(cause instanceof Error ? cause.message : '任务读取失败');
+    }
+    finally { if (!quiet && !signal?.aborted) setLoading(false); }
   }, []);
 
-  useEffect(() => { void reload(); }, [reload]);
-  const hasActive = useMemo(() => tasks.some((task) => activeStates.has(stateOf(task))), [tasks]);
   useEffect(() => {
-    if (!hasActive) return undefined;
-    const timer = window.setInterval(() => { void reload(true); }, 5000);
-    return () => window.clearInterval(timer);
-  }, [hasActive, reload]);
+    const ctrl = new AbortController();
+    void reload(false, ctrl.signal);
+    return () => ctrl.abort();
+  }, [reload]);
+  const hasActive = useMemo(() => tasks.some((task) => activeStates.has(stateOf(task))), [tasks]);
+  useVisibleInterval((signal) => reload(true, signal), 5000, hasActive);
 
   const create = async () => {
     const value = instruction.trim();

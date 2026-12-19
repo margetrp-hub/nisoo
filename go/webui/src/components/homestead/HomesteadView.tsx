@@ -1,4 +1,4 @@
-import { lazy, memo, useCallback, useEffect, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest, type Persona } from '../../lib/api';
 import '../../styles/homestead.css';
 const HomesteadGameView = lazy(() => import('./HomesteadGameView').then((module) => ({ default: module.HomesteadGameView })));
@@ -113,6 +113,12 @@ export const HomesteadView = memo(function HomesteadView({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const loadSeqRef = useRef(0);
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
   }, []);
@@ -124,26 +130,40 @@ export const HomesteadView = memo(function HomesteadView({
   }, [notice]);
 
   const loadHomestead = useCallback(async (pid: string) => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
       const res = await apiRequest<Omit<HomesteadPayload, 'slotMode' | 'placements'> & { placements?: HomesteadPlacement[] }>(
         `/api/v1/companion/homestead?personaId=${encodeURIComponent(pid)}`,
+        { signal: controller.signal },
       );
+      if (controller.signal.aborted || loadSeqRef.current !== seq) return;
       setData({ ...res, slotMode: !Array.isArray(res.placements), placements: res.placements ?? slotPlacements(res.room, res.catalog) });
       onBondChanged?.(res.bond);
     } catch (err) {
-      showNotice(err instanceof Error ? err.message : '加载家园数据失败');
+      if (err instanceof Error && err.name === 'AbortError') return;
+      if (loadSeqRef.current === seq) {
+        showNotice(err instanceof Error ? err.message : '加载家园数据失败');
+      }
     } finally {
-      setLoading(false);
+      if (loadSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, [onBondChanged, showNotice]);
 
   useEffect(() => {
     void loadHomestead(personaId);
+    return () => {
+      loadAbortRef.current?.abort();
+    };
   }, [personaId, loadHomestead]);
 
-  const handleCheckin = async () => {
-    if (!data || busy) return;
+  const handleCheckin = useCallback(async () => {
+    if (!dataRef.current || busyRef.current) return;
     setBusy(true);
     try {
       const res = await apiRequest<{
@@ -174,10 +194,10 @@ export const HomesteadView = memo(function HomesteadView({
     } finally {
       setBusy(false);
     }
-  };
+  }, [currentPersona?.name, onBondChanged, personaId, showNotice]);
 
-  const handleInteract = async (action: 'pet' | 'gift' | 'tidy') => {
-    if (!data || busy) return;
+  const handleInteract = useCallback(async (action: 'pet' | 'gift' | 'tidy') => {
+    if (!dataRef.current || busyRef.current) return;
     setBusy(true);
     try {
       const res = await apiRequest<{
@@ -202,10 +222,10 @@ export const HomesteadView = memo(function HomesteadView({
     } finally {
       setBusy(false);
     }
-  };
+  }, [onBondChanged, personaId, showNotice]);
 
-  const handleEquipItem = async (item: HomesteadMaterialItem) => {
-    if (!data || busy) return;
+  const handleEquipItem = useCallback(async (item: HomesteadMaterialItem) => {
+    if (!dataRef.current || busyRef.current) return;
     if (!item.unlocked) {
       showNotice(`「${item.name}」需亲密 Lv.${item.requiredLevel} 解锁，也可点击「工坊直领」直接获得！`);
       return;
@@ -227,10 +247,10 @@ export const HomesteadView = memo(function HomesteadView({
     } finally {
       setBusy(false);
     }
-  };
+  }, [currentPersona?.name, onPlace, personaId, showNotice]);
 
-  const handleClaimWorkshop = async (item: HomesteadMaterialItem, equipNow: boolean): Promise<boolean> => {
-    if (!data || busy) return false;
+  const handleClaimWorkshop = useCallback(async (item: HomesteadMaterialItem, equipNow: boolean): Promise<boolean> => {
+    if (!dataRef.current || busyRef.current) return false;
     setBusy(true);
     try {
       const res = await apiRequest<{
@@ -269,9 +289,9 @@ export const HomesteadView = memo(function HomesteadView({
     } finally {
       setBusy(false);
     }
-  };
+  }, [currentPersona?.name, onPlace, personaId, showNotice]);
 
-  const handleSavePlacements = async (placements: HomesteadPlacement[]) => {
+  const handleSavePlacements = useCallback(async (placements: HomesteadPlacement[]) => {
     try {
       const res = await apiRequest<{ placements: HomesteadPlacement[] }>('/api/v1/companion/homestead/placements', {
         method: 'PUT',
@@ -283,28 +303,39 @@ export const HomesteadView = memo(function HomesteadView({
       showNotice(err instanceof Error ? err.message : '保存房间布置失败');
       throw err;
     }
-  };
+  }, [personaId, showNotice]);
+
+  const handleInteractCb = useCallback((action: 'pet' | 'gift' | 'tidy') => {
+    void handleInteract(action);
+  }, [handleInteract]);
+
+  const handleClaimCb = useCallback((item: HomesteadMaterialItem) => {
+    const slotMode = Boolean(dataRef.current?.slotMode);
+    return handleClaimWorkshop(item, slotMode || (item.slot !== 'decor' && item.slot !== 'furniture'));
+  }, [handleClaimWorkshop]);
 
   if (!data) return <section className="homestead-root" role="status">
     <span>{loading ? '正在打开家园…' : notice || '家园暂时无法连接'}</span>
     {!loading && <button onClick={() => void loadHomestead(personaId)}>重新连接</button>}
     <button onClick={onBackToChat}>返回对话</button>
   </section>;
-  return <HomesteadGameView
-    onPlace={onPlace} onOpenWorkshop={onOpenWorkshop} initialItem={initialPlacement}
-    personaId={personaId}
-    personas={personas}
-    currentPersona={currentPersona}
-    fallbackImageUrl={fallbackImageUrl} videoUrl={videoUrl} live2d={live2d}
-    data={data}
-    busy={busy}
-    notice={notice}
-    onSelectPersona={onSelectPersona}
-    onBackToChat={onBackToChat}
-    onCheckin={handleCheckin}
-    onInteract={(action) => void handleInteract(action)}
-    onEquip={handleEquipItem}
-    onClaim={(item) => handleClaimWorkshop(item, data.slotMode || item.slot !== 'decor' && item.slot !== 'furniture')}
-    onSave={handleSavePlacements}
-  />;
+  return <Suspense fallback={<section className="homestead-root" role="status"><span>正在打开家园…</span></section>}>
+    <HomesteadGameView
+      onPlace={onPlace} onOpenWorkshop={onOpenWorkshop} initialItem={initialPlacement}
+      personaId={personaId}
+      personas={personas}
+      currentPersona={currentPersona}
+      fallbackImageUrl={fallbackImageUrl} videoUrl={videoUrl} live2d={live2d}
+      data={data}
+      busy={busy}
+      notice={notice}
+      onSelectPersona={onSelectPersona}
+      onBackToChat={onBackToChat}
+      onCheckin={handleCheckin}
+      onInteract={handleInteractCb}
+      onEquip={handleEquipItem}
+      onClaim={handleClaimCb}
+      onSave={handleSavePlacements}
+    />
+  </Suspense>;
 });

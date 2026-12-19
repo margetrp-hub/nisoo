@@ -1,6 +1,7 @@
 import { ArrowUpRight, ChevronDown, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { workAPI, WorkPlan, type Work } from './WorkRecords';
+import { memo, useEffect, useRef, useState } from 'react';
+import { workAPI, WorkPlan, type Work } from './workShared';
+import { readGlobalPageHidden } from '../stage/ChibiStateStageMedia';
 import { ApiError, apiRequest } from '../../lib/api';
 
 type Progress = {revision:number;goal:string;state:string;events:{id:number;at:string;kind:string}[]};
@@ -27,7 +28,7 @@ const stateText: Record<string,string> = {
 
 type Props = {id:string; expanded:boolean; onOpen:()=>void; onDismiss:()=>void};
 
-export function WorkProgress({id, expanded, onOpen, onDismiss}: Props) {
+export const WorkProgress = memo(function WorkProgress({id, expanded, onOpen, onDismiss}: Props) {
   const [value, setValue] = useState<Progress>();
   const [offline, setOffline] = useState(false);
   const [open, setOpen] = useState(expanded);
@@ -40,27 +41,36 @@ export function WorkProgress({id, expanded, onOpen, onDismiss}: Props) {
 
   useEffect(() => {
     let running = false;
+    let timer = 0;
     const controller = new AbortController();
-    async function read() {
-      if (running || document.hidden) return;
+    async function read(fromInterval = false) {
+      if (running || document.hidden || (fromInterval && readGlobalPageHidden())) return;
       running = true;
       try {
         const data = await apiRequest<Progress>(`${workAPI}?view=progress&id=${encoded}`, {signal:controller.signal});
         if (controller.signal.aborted) return;
         setValue(old => old?.revision === data.revision && old.state === data.state ? old : data);
         setOffline(false);
+        // Verifier V10: stop 10s interval ONLY on terminal 'succeeded' (keep active for 'verified', handoff, and recovery).
+        if (data.state === 'succeeded' && timer) {
+          window.clearInterval(timer);
+          timer = 0;
+        }
       } catch {
         if (!controller.signal.aborted) {setValue(undefined); setOffline(true);}
       } finally {running = false;}
     }
-    void read();
-    const timer = window.setInterval(read,10000);
-    document.addEventListener('visibilitychange',read);
-    window.addEventListener('online',read);
+    const onInterval = () => { void read(true); };
+    const onWake = () => { void read(false); };
+    void read(false);
+    timer = window.setInterval(onInterval, 10000);
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('online', onWake);
     return () => {
-      controller.abort(); clearInterval(timer);
-      document.removeEventListener('visibilitychange',read);
-      window.removeEventListener('online',read);
+      controller.abort();
+      if (timer) window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('online', onWake);
     };
   },[encoded,refresh]);
 
@@ -69,7 +79,9 @@ export function WorkProgress({id, expanded, onOpen, onDismiss}: Props) {
     if (preview.revision !== value?.revision || value.state !== 'proposed') {
       dialog.current?.close();
       setNotice('计划已变化或无法核实，请重新查看。');
-    } else dialog.current?.showModal();
+    } else if (dialog.current && !dialog.current.open) {
+      dialog.current.showModal();
+    }
   },[preview,value]);
 
   async function review() {
@@ -129,4 +141,4 @@ export function WorkProgress({id, expanded, onOpen, onDismiss}: Props) {
       </fieldset></div>}
     </dialog>
   </section>;
-}
+});

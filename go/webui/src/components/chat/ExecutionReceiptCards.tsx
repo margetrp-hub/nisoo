@@ -1,5 +1,5 @@
 import { Check, ChevronDown, ChevronRight, FileDiff, ShieldAlert, Terminal, X } from 'lucide-react';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { ApiError, apiRequest } from '../../lib/api';
 
 export type ExecutionReceiptItem = {
@@ -51,7 +51,7 @@ function stateToneClass(state: string): string {
   }
 }
 
-export function ExecutionReceiptCards({
+export const ExecutionReceiptCards = memo(function ExecutionReceiptCards({
   items,
   onUpdated,
 }: {
@@ -122,7 +122,7 @@ export function ExecutionReceiptCards({
                   <button
                     type="button"
                     className="muse-goal-btn-ghost"
-                    disabled={busyId === item.id}
+                    disabled={Boolean(busyId)}
                     onClick={() => void decide(item, 'reject')}
                   >
                     <X size={13} /> 拒绝
@@ -130,7 +130,7 @@ export function ExecutionReceiptCards({
                   <button
                     type="button"
                     className="muse-goal-btn-primary"
-                    disabled={busyId === item.id}
+                    disabled={Boolean(busyId)}
                     onClick={() => void decide(item, 'approve')}
                   >
                     <Check size={13} /> 批准执行
@@ -200,4 +200,4 @@ export function ExecutionReceiptCards({
       })}
     </section>
   );
-}
+});

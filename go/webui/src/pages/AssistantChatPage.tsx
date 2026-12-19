@@ -21,11 +21,9 @@ import {
   BookHeart,
   BookmarkPlus,
   Check,
-  CheckSquare,
   ChevronDown,
   FolderOpen,
   Home,
-  Layers,
   Menu,
   MessageCircle,
   Moon,
@@ -35,7 +33,6 @@ import {
   PhoneOff,
   Plus,
   Search,
-  Smile,
   Sparkles,
   Sun,
   Upload,
@@ -43,52 +40,69 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
-  AgentAiComposer,
-  type ComposerMentionOption,
-  type QueuedPromptPreview,
-  type ReplyToneMode,
+  Suspense,
+  lazy,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ComponentProps,
+  type SetStateAction,
+} from 'react';
+import type {
+  ComposerMentionOption,
+  QueuedPromptPreview,
+  ReplyToneMode,
 } from '../components/chat/AgentAiComposer';
-import { AvatarShareModal } from '../components/chat/AvatarShareModal';
 import {
-  PersonaGalleryModal,
-  type PersonaGalleryActivatedPayload,
-} from '../components/chat/PersonaGalleryModal';
-import { SideChatDrawer, type SideChatAnchor } from '../components/chat/SideChatDrawer';
+  ChatComposerHost,
+  type ChatComposerHostHandle,
+  type ComposerSubmitPayload,
+} from '../components/chat/ChatComposerHost';
+import type { PersonaGalleryActivatedPayload } from '../components/chat/PersonaGalleryModal';
+import type { SideChatAnchor } from '../components/chat/SideChatDrawer';
 import { BUILTIN_PARTY_OPTIONS } from '../components/chat/types';
-import { WorkProgress } from '../components/chat/WorkProgress';
 import { ChatMessageList } from '../components/chat/ChatMessageList';
 import { ChatSidebar } from '../components/chat/ChatSidebar';
-import { MuseGoalsView } from '../components/chat/MuseGoalsView';
 import { MuseIconRail, type MuseWorkspaceTab } from '../components/chat/MuseIconRail';
 import { MuseUnifiedSidebar } from '../components/chat/MuseUnifiedSidebar';
 import { MuseBottomSheetDialog, MuseNavDrawerDialog } from '../components/chat/MuseMobileDialogs';
-import { PersonaInspectorPanel, type InspectorTabId } from '../components/chat/PersonaInspectorPanel';
+import type { InspectorTabId } from '../components/chat/PersonaInspectorPanel';
 import { type ExecutionReceiptItem } from '../components/chat/ExecutionReceiptCards';
-import { MaterialsHubView, type WorkspaceProject } from '../components/MaterialsHubView';
-import { MemoryDetailDialog, type MemoryDetailTarget } from '../components/MemoryDetailDialog';
+import type { WorkspaceProject } from '../components/MaterialsHubView';
+import type { MemoryDetailTarget } from '../components/MemoryDetailDialog';
 import type { UsedMemoryRef } from '../components/chat/types';
+import { useSpeakingLevel } from '../components/chat/speakingLevelStore';
+import { createStreamDeltaCoalescer } from '../components/chat/streamCoalescer';
 import { usePersonaVisualCard } from '../components/chat/usePersonaVisualCard';
 import { useCompanionEvents } from '../components/chat/useCompanionEvents';
 import { useCompanionSessions } from '../components/chat/useCompanionSessions';
 import { useVoiceCall } from '../components/chat/useVoiceCall';
 import { DesktopWindowControls } from '../components/DesktopWindowControls';
 import type { SettingsSectionId } from '../components/MuseSettingsModal';
-import { PresenceCharacterStage } from '../components/stage/PresenceCharacterStage';
-import { StartupSplashOverlay, hasStartupPlayedInSession } from '../components/stage/StartupSplashOverlay';
+import {
+  usePrefersReducedMotion,
+  useStageVisibilityPaused,
+} from '../components/stage/ChibiStateStageMedia';
 import {
   AVATAR_PACK_UPDATED_EVENT,
+  DEFAULT_AVATAR_PERSONA_ID,
   emitAvatarPackUpdated,
   applyAvatarMedia,
   fetchAvatarPack,
+  hasStartupPlayedInSession,
   isVideoMediaURL,
   resolvePresenceState,
   resolveStateMediaURL,
   type AvatarPackInfo,
 } from '../components/stage/avatarPackApi';
 
-const DEFAULT_COMPANION_PERSONA_ID = 'aqi';
+const DEFAULT_COMPANION_PERSONA_ID = DEFAULT_AVATAR_PERSONA_ID;
 const DEFAULT_COMPANION_NAME = '阿栖';
 const DEFAULT_COMPANION_VIDEO_URL = '/avatars/default-idle.mp4';
 const DEFAULT_COMPANION_POSTER_URL = '/avatars/default-poster.jpg';
@@ -111,14 +125,38 @@ const RemindersDialog = lazy(() =>
 const ArtifactStageDrawer = lazy(() =>
   import('../components/ArtifactStageDrawer').then((m) => ({ default: m.ArtifactStageDrawer })),
 );
-const PersonalSpaceDrawer = lazy(() =>
-  import('../components/PersonalSpaceDrawer').then((m) => ({ default: m.PersonalSpaceDrawer })),
-);
 const HomesteadView = lazy(() =>
   import('../components/homestead/HomesteadView').then((m) => ({ default: m.HomesteadView })),
 );
 const PetModeOverlay = lazy(() =>
   import('../components/PetModeOverlay').then((m) => ({ default: m.PetModeOverlay })),
+);
+const AvatarShareModal = lazy(() =>
+  import('../components/chat/AvatarShareModal').then((m) => ({ default: m.AvatarShareModal })),
+);
+const PersonaGalleryModal = lazy(() =>
+  import('../components/chat/PersonaGalleryModal').then((m) => ({ default: m.PersonaGalleryModal })),
+);
+const SideChatDrawer = lazy(() =>
+  import('../components/chat/SideChatDrawer').then((m) => ({ default: m.SideChatDrawer })),
+);
+const MuseGoalsView = lazy(() =>
+  import('../components/chat/MuseGoalsView').then((m) => ({ default: m.MuseGoalsView })),
+);
+const PersonaInspectorPanel = lazy(() =>
+  import('../components/chat/PersonaInspectorPanel').then((m) => ({ default: m.PersonaInspectorPanel })),
+);
+const MaterialsHubView = lazy(() =>
+  import('../components/MaterialsHubView').then((m) => ({ default: m.MaterialsHubView })),
+);
+const MemoryDetailDialog = lazy(() =>
+  import('../components/MemoryDetailDialog').then((m) => ({ default: m.MemoryDetailDialog })),
+);
+const PresenceCharacterStage = lazy(() =>
+  import('../components/stage/PresenceCharacterStage').then((m) => ({ default: m.PresenceCharacterStage })),
+);
+const StartupSplashOverlay = lazy(() =>
+  import('../components/stage/StartupSplashOverlay').then((m) => ({ default: m.StartupSplashOverlay })),
 );
 import type {
   ArtifactPreviewItem,
@@ -179,16 +217,80 @@ function ToastBridge({ apiRef }: { apiRef: React.MutableRefObject<ToastApi | nul
 
 type WorkspaceTab = MuseWorkspaceTab;
 
-function moodBadgeTone(mood: string): string {
-  if (mood.includes('开心') || mood.includes('不错')) return 'cheerful';
-  if (mood.includes('不服') || mood.includes('傲娇')) return 'teased';
-  if (mood.includes('蔫')) return 'deflated';
-  return 'calm';
-}
-
 function stripMoodTag(text: string): string {
   return text.replace(/\s*\[mood:(happy|shy|pout|surprised|sleepy|calm)\]\s*/gi, ' ').trim();
 }
+
+function updateTailMessage(
+  prev: ChatMessage[],
+  id: string,
+  updater: (msg: ChatMessage) => ChatMessage,
+): ChatMessage[] {
+  if (prev.length > 0 && prev[prev.length - 1].id === id) {
+    const next = prev.slice();
+    next[next.length - 1] = updater(next[next.length - 1]);
+    return next;
+  }
+  return prev.map((m) => (m.id === id ? updater(m) : m));
+}
+
+function copyTextFallback(text: string): boolean {
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', 'true');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+const PausedLoopVideo = memo(function PausedLoopVideo({
+  src,
+  disabled = false,
+  className,
+}: {
+  src: string;
+  disabled?: boolean;
+  className?: string;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const paused = useStageVisibilityPaused(videoRef, disabled);
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (paused) el.pause();
+    else void el.play().catch(() => {});
+  }, [paused, src]);
+  return (
+    <video
+      ref={videoRef}
+      src={src}
+      className={className}
+      autoPlay={!paused}
+      loop
+      muted
+      playsInline
+    />
+  );
+});
+
+type PetModeOverlayHostProps = Omit<ComponentProps<typeof PetModeOverlay>, 'speakingLevel'>;
+
+const PetModeOverlayHost = memo(function PetModeOverlayHost(props: PetModeOverlayHostProps) {
+  const speakingLevel = useSpeakingLevel(props.isSpeaking);
+  return (
+    <Suspense fallback={null}>
+      <PetModeOverlay {...props} speakingLevel={speakingLevel} />
+    </Suspense>
+  );
+});
 
 export function AssistantChatPage({
   data,
@@ -242,8 +344,7 @@ export function AssistantChatPage({
     bubbleAccents,
     setBubbleAccent,
   } = useUiTheme();
-  const prefersReducedMotion =
-    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  const prefersReducedMotion = usePrefersReducedMotion();
 
   const [personaId, setPersonaId] = useState(defaultPersonaId);
   const prevDefaultPersonaIdRef = useRef(defaultPersonaId);
@@ -258,16 +359,6 @@ export function AssistantChatPage({
   const [desktopSidebarExpanded, setDesktopSidebarExpanded] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1080 : true,
   );
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    const onResize = () => {
-      if (window.innerWidth < 1040) {
-        setDesktopSidebarExpanded(false);
-      }
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
   const [inspectorOpen, setInspectorOpen] = useState(() =>
     false,
   );
@@ -282,13 +373,9 @@ export function AssistantChatPage({
   );
 
   const [privateMessages, setPrivateMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState('');
   const [openWorkId,setOpenWorkId]=useState('');
   const [tracked,setTracked]=useState<{scope:string;id:string}>();
   const [workSeed, setWorkSeed] = useState<{ text: string; source: string }>();
-  const inputRef = useRef(input);
-  inputRef.current = input;
-  const [pendingImages, setPendingImages] = useState<string[]>([]);
   const [queuedMessages, setQueuedMessages] = useState<Array<{ id: string; scope:string; text: string; images: string[] }>>([]);
   const [replyToneMode, setReplyToneMode] = useState<ReplyToneMode>('natural');
   const [projects, setProjects] = useState<WorkspaceProject[]>([]);
@@ -301,7 +388,6 @@ export function AssistantChatPage({
   const [sideChatAnchor, setSideChatAnchor] = useState<SideChatAnchor | null>(null);
   const [chatDragOver, setChatDragOver] = useState(false);
   const chatDragCounterRef = useRef(0);
-  const [quotedSnippet, setQuotedSnippet] = useState('');
   const [personaMenuOpen, setPersonaMenuOpen] = useState(false);
   const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
   const [sending, setSending] = useState(false);
@@ -351,10 +437,30 @@ export function AssistantChatPage({
     const others = (data.personas.items || []).filter((p) => p.id !== defaultPersonaId).slice(0, 2).map((p) => p.id);
     return others.length > 0 ? [defaultPersonaId, ...others] : [defaultPersonaId, 'party_rational'];
   });
-  const [spaceNotesCount, setSpaceNotesCount] = useState(0);
   const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
   const [approvingQuick, setApprovingQuick] = useState(false);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactPreviewItem | null>(null);
+
+  const hasOpenModalOverlay = Boolean(
+    workshop ||
+    prefsOpen ||
+    shareModalOpen ||
+    shortcutsOpen ||
+    commandOpen ||
+    memoryDrawerOpen ||
+    remindersOpen ||
+    quickSetupOpen ||
+    activeMemoryDetail ||
+    activeArtifact,
+  );
+  const hasOpenModalOverlayRef = useRef(hasOpenModalOverlay);
+  hasOpenModalOverlayRef.current = hasOpenModalOverlay;
+
+  useEffect(() => {
+    if (hasOpenModalOverlay) {
+      setStartupOpen(false);
+    }
+  }, [hasOpenModalOverlay]);
 
   const [desktopMode, setDesktopMode] = useState(isDesktopQueryOrRuntime);
   const [miniMode, setMiniMode] = useState(false);
@@ -389,6 +495,11 @@ export function AssistantChatPage({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerHostRef = useRef<ChatComposerHostHandle | null>(null);
+  const pendingImageBufferRef = useRef<string[]>([]);
+  const draftStorageKeyRef = useRef('');
+  const copiedMsgTimerRef = useRef<number | null>(null);
+  const autoScrollRafRef = useRef(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const personaMenuWrapRef = useRef<HTMLDivElement | null>(null);
   const personaMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -398,19 +509,68 @@ export function AssistantChatPage({
   const listBottomRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const sendingRef = useRef(false);
-  const sendMessageRef = useRef<(overrideText?: string) => Promise<void> | void>(() => {});
+  const sendMessageRef = useRef<(overrideText?: string, overrideImages?: string[]) => Promise<void> | void>(() => {});
   const visualCardRefreshRef = useRef<() => void>(() => {});
 
+  const setComposerDraft = useCallback((next: SetStateAction<string>) => {
+    if (composerHostRef.current) {
+      composerHostRef.current.setDraft(next);
+      return;
+    }
+    const key = draftStorageKeyRef.current;
+    if (typeof window === 'undefined' || !key) return;
+    try {
+      const prev = window.sessionStorage.getItem(key) || '';
+      const resolved = typeof next === 'function' ? next(prev) : next;
+      if (resolved.trim()) window.sessionStorage.setItem(key, resolved);
+      else window.sessionStorage.removeItem(key);
+    } catch {
+      // storage unavailable
+    }
+  }, []);
+
+  const addComposerImages = useCallback((uris: string[]) => {
+    if (!uris.length) return;
+    if (composerHostRef.current) {
+      composerHostRef.current.addPendingImages(uris);
+      return;
+    }
+    pendingImageBufferRef.current = [...pendingImageBufferRef.current, ...uris].slice(0, 4);
+  }, []);
+
   useEffect(() => {
-    let alive = true;
-    void fetchAvatarPack(personaId)
+    if ((workspaceTab === 'chat' || workspaceTab === 'presence') && pendingImageBufferRef.current.length > 0) {
+      const queued = pendingImageBufferRef.current;
+      pendingImageBufferRef.current = [];
+      composerHostRef.current?.addPendingImages(queued);
+    }
+  }, [workspaceTab]);
+
+  useEffect(
+    () => () => {
+      if (copiedMsgTimerRef.current !== null) {
+        window.clearTimeout(copiedMsgTimerRef.current);
+        copiedMsgTimerRef.current = null;
+      }
+      if (autoScrollRafRef.current) {
+        window.cancelAnimationFrame(autoScrollRafRef.current);
+        autoScrollRafRef.current = 0;
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchAvatarPack(personaId, controller.signal)
       .then((res) => {
-        if (!alive) return;
+        if (controller.signal.aborted) return;
         setAvatarPack(res);
         if (!startupAutoCheckedRef.current) {
           startupAutoCheckedRef.current = true;
           const enabled = res.skin?.startupEnabled ?? true;
-          if (enabled && !hasStartupPlayedInSession() && !petMode && !miniMode) {
+          const hasOpenDialog = typeof document !== 'undefined' && Boolean(document.querySelector('dialog[open]'));
+          if (enabled && !hasStartupPlayedInSession() && !petMode && !miniMode && !hasOpenModalOverlayRef.current && !hasOpenDialog) {
             setStartupOpen(true);
           }
         }
@@ -418,13 +578,13 @@ export function AssistantChatPage({
       .catch(() => {});
     const onUpdated = (ev: Event) => {
       const detail = (ev as CustomEvent<AvatarPackInfo>).detail;
-      if (detail && detail.personaId === (personaId || 'erdai')) {
+      if (detail && detail.personaId === (personaId || DEFAULT_AVATAR_PERSONA_ID)) {
         setAvatarPack(detail);
       }
     };
     window.addEventListener(AVATAR_PACK_UPDATED_EVENT, onUpdated);
     return () => {
-      alive = false;
+      controller.abort();
       window.removeEventListener(AVATAR_PACK_UPDATED_EVENT, onUpdated);
     };
   }, [personaId, petMode, miniMode]);
@@ -463,7 +623,7 @@ export function AssistantChatPage({
         ev.preventDefault();
         setWorkspaceTab('chat');
         window.setTimeout(() => composerInputRef.current?.focus(), 60);
-        setQuotedSnippet('');
+        composerHostRef.current?.clearQuote();
         setSearchOpen(false);
         setMsgQuery('');
         window.dispatchEvent(new CustomEvent('erdai:new-session-shortcut'));
@@ -565,16 +725,22 @@ export function AssistantChatPage({
     }
     const mqMobile = window.matchMedia('(max-width: 767px)');
     const mqCompact = window.matchMedia('(max-width: 1079px)');
+    const mqSidebarCollapse = window.matchMedia('(max-width: 1039px)');
     const syncViewport = () => {
       setIsMobileViewport(mqMobile.matches);
       setIsCompactInspectorViewport(mqCompact.matches);
+      if (mqSidebarCollapse.matches) {
+        setDesktopSidebarExpanded(false);
+      }
     };
     syncViewport();
     mqMobile.addEventListener('change', syncViewport);
     mqCompact.addEventListener('change', syncViewport);
+    mqSidebarCollapse.addEventListener('change', syncViewport);
     return () => {
       mqMobile.removeEventListener('change', syncViewport);
       mqCompact.removeEventListener('change', syncViewport);
+      mqSidebarCollapse.removeEventListener('change', syncViewport);
     };
   }, []);
 
@@ -604,7 +770,7 @@ export function AssistantChatPage({
       setMiniMode(true);
       setAlwaysOnTop(true);
       setSidebarOpen(false);
-      setPendingImages((prev) => (prev.length >= 4 ? prev : [...prev, imgUri]));
+      addComposerImages([imgUri]);
       window.setTimeout(() => composerInputRef.current?.focus(), 80);
     });
     const offPet = subscribeDesktopPetMode((nextPet, nextDisplay) => {
@@ -648,7 +814,7 @@ export function AssistantChatPage({
     }
   }, []);
 
-  const refreshVoices = useCallback(async (pid: string) => {
+  const refreshVoices = useCallback(async (pid: string, signal?: AbortSignal) => {
     try {
       const res = await apiRequest<{
         voices?: Array<{ id: string; name: string }>;
@@ -659,7 +825,10 @@ export function AssistantChatPage({
         geminiVoices?: Array<{ id: string; name: string }>;
         geminiConfigured?: boolean;
         active?: { voiceId?: string; engine?: string };
-      }>(`/api/v1/voice/voices?personaId=${encodeURIComponent(pid || 'erdai')}`);
+      }>(`/api/v1/voice/voices?personaId=${encodeURIComponent(pid || DEFAULT_AVATAR_PERSONA_ID)}`, {
+        signal,
+      });
+      if (signal?.aborted) return;
       if (Array.isArray(res.voices)) setVoiceOptions(res.voices);
       if (Array.isArray(res.fishVoices)) setFishVoiceOptions(res.fishVoices);
       setFishTtsConfigured(Boolean(res.fishConfigured));
@@ -674,12 +843,15 @@ export function AssistantChatPage({
     }
   }, []);
 
-  const refreshState = useCallback(async (pid: string, sid: string) => {
+  const refreshState = useCallback(async (pid: string, sid: string, signal?: AbortSignal) => {
     try {
       const qs = new URLSearchParams();
       if (pid) qs.set('personaId', pid);
       if (sid) qs.set('sessionId', sid);
-      const st = await apiRequest<CompanionStateInfo>(`/api/v1/companion/state?${qs.toString()}`);
+      const st = await apiRequest<CompanionStateInfo>(`/api/v1/companion/state?${qs.toString()}`, {
+        signal,
+      });
+      if (signal?.aborted) return;
       setCompanionState({
         mood: st.mood || '',
         moodLabel: st.moodLabel || '平静在线',
@@ -724,9 +896,20 @@ export function AssistantChatPage({
   }, []);
 
   useEffect(() => {
-    void refreshState(personaId, activeSessionId);
-    void refreshVoices(personaId);
-  }, [personaId, activeSessionId, refreshState, refreshVoices]);
+    const controller = new AbortController();
+    void refreshState(personaId, activeSessionId, controller.signal);
+    return () => {
+      controller.abort();
+    };
+  }, [personaId, activeSessionId, refreshState]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void refreshVoices(personaId, controller.signal);
+    return () => {
+      controller.abort();
+    };
+  }, [personaId, refreshVoices]);
 
   useEffect(() => {
     const onNewSess = () => {
@@ -741,6 +924,8 @@ export function AssistantChatPage({
   const trackingScope = JSON.stringify([activeSessionId, personaId, partyKey]);
   const [room, setRoom] = useState<{ scope: string; messages: ChatMessage[] }>({ scope: '', messages: [] });
   const messages = partyMode ? (room.scope === trackingScope ? room.messages : []) : privateMessages;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
   const setMessages = useCallback<typeof setPrivateMessages>((update) => {
     if (!partyMode) { setPrivateMessages(update); return; }
     setRoom(prev => prev.scope !== trackingScope ? prev : {
@@ -753,52 +938,54 @@ export function AssistantChatPage({
   useLayoutEffect(() => {
     setRoom({ scope: trackingScope, messages: [] });
     if (!roomPath) return;
-    let active = true;
+    const controller = new AbortController();
     type Stored = Pick<ChatMessage, 'id' | 'role' | 'images' | 'partyReplies'> & { content: string; createdAt: string };
-    void apiRequest<{ messages: Stored[] }>(roomPath).then(({ messages: rows }) => {
-      if (!active) return;
+    void apiRequest<{ messages: Stored[] }>(roomPath, { signal: controller.signal }).then(({ messages: rows }) => {
+      if (controller.signal.aborted) return;
       const history = rows.map(({ content, createdAt, ...rest }) => ({ ...rest, text: content, createdAt: Date.parse(createdAt) }));
       setRoom(prev => prev.scope === trackingScope ? { scope: trackingScope, messages: [...history, ...prev.messages] } : prev);
-    }).catch(() => { if (active) setError('加载圆桌记录失败，请重新打开圆桌。'); });
-    return () => { active = false; };
+    }).catch(() => { if (!controller.signal.aborted) setError('加载圆桌记录失败，请重新打开圆桌。'); });
+    return () => { controller.abort(); };
   }, [roomPath, trackingScope]);
   useEffect(()=>{setTracked(current=>current?.scope===trackingScope?current:undefined);setOpenWorkId('');},[trackingScope]);
-  const trackWork=(id:string)=>{
-    setTracked({scope:trackingScope,id});setOpenWorkId('');setWorkspaceTab('chat');
-  };
+  const trackWork = useCallback((id: string) => {
+    setTracked({ scope: trackingScope, id });
+    setOpenWorkId('');
+    setWorkspaceTab('chat');
+  }, [trackingScope]);
   const privateDraftKey = `erdai:chat-draft:v1:${activeSessionId || personaId || 'new'}`;
   const draftStorageKey = partyMode ? `nisoo:party-draft:${trackingScope}` : privateDraftKey;
-  const [loadedDraftKey, setLoadedDraftKey] = useState('');
+  draftStorageKeyRef.current = draftStorageKey;
   const currentScope = useRef(trackingScope);
   useLayoutEffect(() => {
     currentScope.current = trackingScope;
-    let saved = '';
-    try { saved = window.sessionStorage.getItem(draftStorageKey) || ''; } catch { /* storage unavailable */ }
-    setInput(saved);
-    setLoadedDraftKey(draftStorageKey);
-    setQuotedSnippet('');
-    setPendingImages([]);
-  }, [draftStorageKey, trackingScope]);
-
-  useEffect(() => {
-    if (loadedDraftKey !== draftStorageKey) return;
-    try {
-      if (input.trim()) window.sessionStorage.setItem(draftStorageKey, input);
-      else window.sessionStorage.removeItem(draftStorageKey);
-    } catch { /* storage unavailable */ }
-  }, [draftStorageKey, loadedDraftKey, input]);
+  }, [trackingScope]);
 
   useEffect(() => {
     const grew = messages.length > prevMsgCountRef.current;
     prevMsgCountRef.current = messages.length;
     if (nearBottom) {
-      listBottomRef.current?.scrollIntoView({ behavior: sending || prefersReducedMotion ? 'auto' : 'smooth', block: 'end' });
+      if (!autoScrollRafRef.current) {
+        autoScrollRafRef.current = window.requestAnimationFrame(() => {
+          autoScrollRafRef.current = 0;
+          listBottomRef.current?.scrollIntoView({
+            behavior: sending || prefersReducedMotion ? 'auto' : 'smooth',
+            block: 'end',
+          });
+        });
+      }
       setShowJumpToLatest(false);
       setHasUnreadBelow(false);
     } else if (messages.length > 0) {
       setShowJumpToLatest(true);
       if (grew) setHasUnreadBelow(true);
     }
+    return () => {
+      if (autoScrollRafRef.current) {
+        window.cancelAnimationFrame(autoScrollRafRef.current);
+        autoScrollRafRef.current = 0;
+      }
+    };
   }, [messages, nearBottom, prefersReducedMotion, sending]);
 
   useEffect(() => {
@@ -850,19 +1037,10 @@ export function AssistantChatPage({
     onVoiceModeChanged: handleVoiceModeChanged,
   });
 
-  useEffect(() => {
-    void apiRequest<{ totalNotes?: number }>('/api/v1/workbench/overview')
-      .then((ov) => {
-        if (typeof ov.totalNotes === 'number') setSpaceNotesCount(ov.totalNotes);
-      })
-      .catch(() => {});
-  }, [personaId]);
-
   const {
     listening,
     recordingAudio,
     speakingMsgId,
-    speakingLevel,
     callMode,
     callModeRef,
     vadHint,
@@ -880,7 +1058,7 @@ export function AssistantChatPage({
     selectedVoiceId,
     selectedVoiceEngine,
     sendingRef,
-    setInput,
+    setInput: setComposerDraft,
     setError,
     setAutoTts,
     onSendTranscript: (txt) => sendMessageRef.current(txt),
@@ -916,7 +1094,7 @@ export function AssistantChatPage({
         const reader = new FileReader();
         reader.onload = () => {
           if (typeof reader.result === 'string') {
-            setPendingImages((prev) => (prev.length >= 4 ? prev : [...prev, reader.result as string]));
+            addComposerImages([reader.result]);
           }
         };
         reader.readAsDataURL(file);
@@ -929,14 +1107,14 @@ export function AssistantChatPage({
           if (typeof reader.result === 'string') {
             const snippet = reader.result.trim().slice(0, 6000);
             if (snippet) {
-              setInput((prev) => `${prev ? `${prev}\n\n` : ''}[文件 ${file.name}]\n\`\`\`\n${snippet}\n\`\`\``);
+              setComposerDraft((prev) => `${prev ? `${prev}\n\n` : ''}[文件 ${file.name}]\n\`\`\`\n${snippet}\n\`\`\``);
             }
           }
         };
         reader.readAsText(file);
       }
     });
-  }, []);
+  }, [addComposerImages, setComposerDraft]);
 
   const handleVoiceChange = useCallback(async (nextValue: string) => {
     let engine = 'edge';
@@ -979,7 +1157,7 @@ export function AssistantChatPage({
     stopAudioPlayback();
     setSending(false);
     setMessages((prev) => prev.map((m) => (m.statusText ? { ...m, statusText: undefined } : m)));
-  }, [stopAudioPlayback]);
+  }, [setMessages, stopAudioPlayback]);
 
   const streamRound = useCallback(async (
     nextHistory: ChatMessage[],
@@ -1008,6 +1186,15 @@ export function AssistantChatPage({
     let accumulatedText = '';
     let spokenOffset = 0;
     let receivedTerminalEvent = false;
+    const coalescer = createStreamDeltaCoalescer((pending) => {
+      setMessages((prev) =>
+        updateTailMessage(prev, assistantMsgId, (m) => ({
+          ...m,
+          statusText: undefined,
+          text: m.text + pending,
+        })),
+      );
+    });
 
     const flushTtsSentences = (flushTail: boolean) => {
       if (!autoTts && !callModeRef.current) return;
@@ -1086,17 +1273,16 @@ export function AssistantChatPage({
             : typeof parsed.status === 'string'
               ? parsed.status
               : '思考中…';
-          setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, statusText: msg } : m)));
+          setMessages((prev) => updateTailMessage(prev, assistantMsgId, (m) => ({ ...m, statusText: msg })));
         } else if (eventName === 'delta') {
           const delta = typeof parsed.delta === 'string' ? parsed.delta : '';
           if (delta) {
             accumulatedText += delta;
             flushTtsSentences(false);
-            setMessages((prev) =>
-              prev.map((m) => (m.id === assistantMsgId ? { ...m, statusText: undefined, text: m.text + delta } : m)),
-            );
+            coalescer.push(delta);
           }
         } else if (eventName === 'done') {
+          coalescer.flush();
           receivedTerminalEvent = true;
           const finalText = typeof parsed.reply === 'string' ? parsed.reply : '';
           const finalInnerThought = typeof parsed.innerThought === 'string' ? parsed.innerThought.trim() : '';
@@ -1138,23 +1324,21 @@ export function AssistantChatPage({
             createdAt: Date.now(),
           };
           completedAssistantMsg = nextAssistant;
-          setMessages((prev) => prev.map((m) => (
-            m.id === assistantMsgId
-              ? {
-                  ...m,
-                  text: finalText || m.text || nextAssistant.text,
-                  mood: nextAssistant.mood,
-                  innerThought: finalInnerThought || m.innerThought,
-                  segments: finalSegments,
-                  attachments: finalAttachments,
-                  autoCaptured,
-                  partyReplies: partyReplies || m.partyReplies,
-                  webRead,
-                  usedMemories: Array.isArray(parsed.usedMemories) ? (parsed.usedMemories as UsedMemoryRef[]) : m.usedMemories,
-                  statusText: undefined,
-                }
-              : m
-          )));
+          setMessages((prev) =>
+            updateTailMessage(prev, assistantMsgId, (m) => ({
+              ...m,
+              text: finalText || m.text || nextAssistant.text,
+              mood: nextAssistant.mood,
+              innerThought: finalInnerThought || m.innerThought,
+              segments: finalSegments,
+              attachments: finalAttachments,
+              autoCaptured,
+              partyReplies: partyReplies || m.partyReplies,
+              webRead,
+              usedMemories: Array.isArray(parsed.usedMemories) ? (parsed.usedMemories as UsedMemoryRef[]) : m.usedMemories,
+              statusText: undefined,
+            })),
+          );
           if (moodLabel) {
             setCompanionState((prev) => ({ ...prev, moodLabel }));
           }
@@ -1175,6 +1359,7 @@ export function AssistantChatPage({
             setInspectorRefreshKey((k) => k + 1);
           }
         } else if (eventName === 'error') {
+          coalescer.flush();
           receivedTerminalEvent = true;
           const msg = typeof parsed.message === 'string' ? parsed.message : '生成异常';
           throw new Error(msg);
@@ -1198,20 +1383,18 @@ export function AssistantChatPage({
         }
       }
 
+      coalescer.flush();
+
       if (!receivedTerminalEvent && !controller.signal.aborted) {
         const partial = accumulatedText.trim();
         setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantMsgId
-              ? {
-                  ...m,
-                  statusText: undefined,
-                  text: partial
-                    ? `${partial}\n\n> 连接提前中断，你可以点击下方「重说」继续。`
-                    : '连接意外中断，未能收到完整回复，请重试。',
-                }
-              : m,
-          ),
+          updateTailMessage(prev, assistantMsgId, (m) => ({
+            ...m,
+            statusText: undefined,
+            text: partial
+              ? `${partial}\n\n> 连接提前中断，你可以点击下方「重说」继续。`
+              : '连接意外中断，未能收到完整回复，请重试。',
+          })),
         );
         setError('流式传输在完成前断开，请重试或继续。');
       }
@@ -1220,43 +1403,40 @@ export function AssistantChatPage({
         void notifyDesktop(currentPersona?.name || '阿栖回复了你', (completedAssistantMsg as ChatMessage).text.slice(0, 72));
       }
     } catch (cause) {
+      coalescer.cancel();
       if ((cause as { name?: string })?.name === 'AbortError') {
-        setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, statusText: undefined } : m)));
+        setMessages((prev) => updateTailMessage(prev, assistantMsgId, (m) => ({ ...m, statusText: undefined })));
       } else {
         setError(cause instanceof Error ? cause.message : '对话请求失败，请检查模型配置后重试。');
         if (draftBackup && currentScope.current === JSON.stringify([ensuredSessionId, personaId, partyMode ? [...partyPersonaIds].sort() : null])) {
-          if (draftBackup.text) setInput((cur) => (cur.trim() ? cur : draftBackup.text));
-          if (draftBackup.images.length) setPendingImages((cur) => (cur.length ? cur : draftBackup.images));
+          composerHostRef.current?.restoreDraftIfEmpty(draftBackup);
         }
         setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId || Boolean(m.text)));
       }
     } finally {
+      coalescer.cancel();
       abortRef.current = null;
       setSending(false);
       resumeCallAfterRound();
     }
   }, [activeStyleId, autoTts, bubbleMode, callModeRef, currentPersona?.name, enqueueTtsText, loadSessionsList, partyMode, partyPersonaIds, setMessages, personaId, refreshState, replyToneMode, resumeCallAfterRound, sessionQuery, stopAudioPlayback]);
 
-  const sendMessage = useCallback(async (overrideText?: string, overrideImages?: string[]) => {
-    const rawTrimmed = (overrideText ?? inputRef.current).trim();
-    const activeQuote = overrideText ? '' : quotedSnippet.trim();
-    const trimmed = activeQuote && rawTrimmed
-      ? `> 引用：${activeQuote}\n\n${rawTrimmed}`
-      : rawTrimmed;
-    const imagesToSend = overrideImages ?? (overrideText ? [] : pendingImages);
+  const sendMessage = useCallback(async (
+    overrideText?: string,
+    overrideImages?: string[],
+    opts?: { rawText?: string; restoreOnError?: boolean },
+  ) => {
+    const trimmed = (overrideText ?? '').trim();
+    const rawTrimmed = (opts?.rawText ?? trimmed).trim();
+    const imagesToSend = overrideImages ?? [];
     if (!trimmed && !imagesToSend.length) return;
 
     // Meta Muse 非阻塞连续对话：正在回复时直接压入待发队列，不锁死思维流
-    if (sending) {
+    if (sendingRef.current) {
       setQueuedMessages((prev) => [
         ...prev,
-        { scope:trackingScope, id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text: trimmed, images: imagesToSend },
+        { scope: trackingScope, id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text: trimmed, images: imagesToSend },
       ]);
-      if (!overrideText) {
-        setInput('');
-        setPendingImages([]);
-        setQuotedSnippet('');
-      }
       toastRef.current?.notify({ title: '已加入待发队列，上轮回复后自动发出', tone: 'info', duration: 1800 });
       return;
     }
@@ -1274,21 +1454,14 @@ export function AssistantChatPage({
       images: imagesToSend.length ? imagesToSend : undefined,
       createdAt: Date.now(),
     };
-    const nextHistory = [...messages, userMsg];
-    if (!overrideText) {
-      setInput('');
-      setPendingImages([]);
-      setQuotedSnippet('');
-      try {
-        window.sessionStorage.removeItem(draftStorageKey);
-      } catch {
-        // Ignore.
-      }
-    }
+    const nextHistory = [...messagesRef.current, userMsg];
     if (nativeAssistant !== 'default') {
+      const controller = new AbortController();
+      abortRef.current = controller;
       setSending(true);
       setError('');
       setMessages(nextHistory);
+      let nativeCoalescer: ReturnType<typeof createStreamDeltaCoalescer> | null = null;
       try {
         const prevThread = nativeThreads[nativeAssistant] || '';
         const otherAgent = nativeAssistant === 'codex' ? 'dsh' : 'codex';
@@ -1296,6 +1469,7 @@ export function AssistantChatPage({
         const assistantMsgId = `native_${Date.now()}`;
         const resp = await fetch(resolveApiUrl('/api/v1/chat/native-turn'), {
           method: 'POST',
+          signal: controller.signal,
           credentials: 'same-origin',
           headers: buildClientAuthHeaders({
             'Content-Type': 'application/json',
@@ -1336,6 +1510,11 @@ export function AssistantChatPage({
             ...prev,
             { id: assistantMsgId, role: 'assistant', text: '', createdAt: Date.now() },
           ]);
+          nativeCoalescer = createStreamDeltaCoalescer((pending) => {
+            streamedText += pending;
+            const latest = streamedText;
+            setMessages((prev) => updateTailMessage(prev, assistantMsgId, (m) => ({ ...m, text: latest })));
+          });
           const reader = resp.body.getReader();
           const decoder = new TextDecoder();
           let buf = '';
@@ -1351,15 +1530,16 @@ export function AssistantChatPage({
             if (evName === 'delta') {
               const chunk = String(parsed.text || '');
               if (chunk) {
-                streamedText += chunk;
-                setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, text: streamedText } : m)));
+                nativeCoalescer?.push(chunk);
               }
             } else if (evName === 'receipt' && parsed.id) {
               const item = parsed as unknown as ExecutionReceiptItem;
               setSessionReceipts((prev) => [item, ...prev.filter((x) => x.id !== item.id)]);
             } else if (evName === 'done') {
+              nativeCoalescer?.flush();
               doneRes = parsed as unknown as typeof doneRes;
             } else if (evName === 'error') {
+              nativeCoalescer?.flush();
               throw new Error(String(parsed.message || '原生助手调用失败，已保留原草稿'));
             }
           };
@@ -1376,6 +1556,7 @@ export function AssistantChatPage({
             }
           }
           if (buf.trim()) processFrame(buf.trim());
+          nativeCoalescer.flush();
           const finalRes = doneRes as { thread?: string; reply?: string; state?: string; receipt?: ExecutionReceiptItem } | null;
           if (finalRes?.thread) {
             setNativeThreads((prev) => ({ ...prev, [nativeAssistant]: finalRes.thread! }));
@@ -1384,7 +1565,7 @@ export function AssistantChatPage({
             setSessionReceipts((prev) => [finalRes.receipt!, ...prev.filter((x) => x.id !== finalRes.receipt!.id)]);
           }
           const finalText = finalRes?.reply || streamedText || `[${nativeAssistant.toUpperCase()} 状态：${finalRes?.state || 'completed'}]`;
-          setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, text: finalText } : m)));
+          setMessages((prev) => updateTailMessage(prev, assistantMsgId, (m) => ({ ...m, text: finalText })));
         } else {
           const envelope = await resp.json() as {
             data?: {
@@ -1414,17 +1595,36 @@ export function AssistantChatPage({
           ]);
         }
       } catch (err) {
-        if (!overrideText) {
-          setInput((prev) => prev || rawTrimmed);
+        nativeCoalescer?.cancel();
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          if (opts?.restoreOnError) {
+            composerHostRef.current?.restoreDraftIfEmpty({ text: rawTrimmed, images: imagesToSend });
+          }
+          setError(err instanceof Error ? err.message : '原生助手调用失败，已保留原草稿');
         }
-        setError(err instanceof Error ? err.message : '原生助手调用失败，已保留原草稿');
       } finally {
+        nativeCoalescer?.cancel();
+        abortRef.current = null;
         setSending(false);
       }
       return;
     }
-    await streamRound(nextHistory, imagesToSend, sid, overrideText ? undefined : { text: rawTrimmed, images: imagesToSend });
-  }, [activeProjectId, activeSessionId, createNewSession, draftStorageKey, includeProjectRules, nativeAssistant, nativeThreads, trackingScope, partyMode, messages, pendingImages, personaId, quotedSnippet, sending, setMessages, streamRound]);
+    await streamRound(
+      nextHistory,
+      imagesToSend,
+      sid,
+      opts?.restoreOnError ? { text: rawTrimmed, images: imagesToSend } : undefined,
+    );
+  }, [activeProjectId, activeSessionId, createNewSession, includeProjectRules, nativeAssistant, nativeThreads, trackingScope, partyMode, personaId, setMessages, streamRound]);
+
+  const handleSubmitComposerDraft = useCallback(
+    (payload: ComposerSubmitPayload) =>
+      sendMessage(payload.text, payload.images, {
+        rawText: payload.rawText,
+        restoreOnError: true,
+      }),
+    [sendMessage],
+  );
 
   useEffect(() => {
     if (sending || queuedMessages.length === 0) return;
@@ -1448,15 +1648,15 @@ export function AssistantChatPage({
     setQueuedMessages((prev) => {
       const target = prev.find((item) => item.id === id);
       if (target) {
-        setInput((cur) => (cur.trim() ? `${cur}\n${target.text}` : target.text));
+        setComposerDraft((cur) => (cur.trim() ? `${cur}\n${target.text}` : target.text));
         if (target.images.length) {
-          setPendingImages((cur) => [...cur, ...target.images].slice(0, 4));
+          addComposerImages(target.images);
         }
-        window.setTimeout(() => composerInputRef.current?.focus(), 40);
+        composerHostRef.current?.focus();
       }
       return prev.filter((item) => item.id !== id);
     });
-  }, []);
+  }, [addComposerImages, setComposerDraft]);
 
   const handleOpenSideChat = useCallback((msg: ChatMessage) => {
     const clean = stripMoodTag(msg.text || '');
@@ -1464,59 +1664,46 @@ export function AssistantChatPage({
     setSideChatAnchor({ id: msg.id, role: msg.role, text: clean });
   }, []);
 
+  const handleCloseSideChat = useCallback(() => {
+    setSideChatAnchor(null);
+  }, []);
+
   const handleBringSideChatToMain = useCallback((summary: string) => {
-    setQuotedSnippet(summary);
-    window.setTimeout(() => composerInputRef.current?.focus(), 60);
+    composerHostRef.current?.setQuote(summary);
+    composerHostRef.current?.focus();
   }, []);
 
   const regenerateLast = useCallback(async () => {
-    if (sending || !messages.length) return;
-    let trimIdx = messages.length - 1;
-    while (trimIdx >= 0 && messages[trimIdx].role === 'assistant') {
+    const list = messagesRef.current;
+    if (sendingRef.current || !list.length) return;
+    let trimIdx = list.length - 1;
+    while (trimIdx >= 0 && list[trimIdx].role === 'assistant') {
       trimIdx -= 1;
     }
     if (trimIdx < 0) return;
-    const baseHistory = messages.slice(0, trimIdx + 1);
+    const baseHistory = list.slice(0, trimIdx + 1);
     const lastUserImages = baseHistory[baseHistory.length - 1]?.images || [];
     await streamRound(baseHistory, lastUserImages, activeSessionId);
-  }, [activeSessionId, messages, sending, streamRound]);
+  }, [activeSessionId, streamRound]);
 
   const copyMessage = useCallback((msg: ChatMessage) => {
     const finish = () => {
       setCopiedMsgId(msg.id);
-      window.setTimeout(() => setCopiedMsgId(''), 1500);
+      if (copiedMsgTimerRef.current !== null) {
+        window.clearTimeout(copiedMsgTimerRef.current);
+      }
+      copiedMsgTimerRef.current = window.setTimeout(() => {
+        copiedMsgTimerRef.current = null;
+        setCopiedMsgId('');
+      }, 1500);
     };
     if (navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(msg.text).then(finish).catch(() => {
-        try {
-          const area = document.createElement('textarea');
-          area.value = msg.text;
-          area.setAttribute('readonly', 'true');
-          area.style.position = 'fixed';
-          area.style.opacity = '0';
-          document.body.appendChild(area);
-          area.select();
-          if (document.execCommand('copy')) finish();
-          area.remove();
-        } catch {
-          // Ignore.
-        }
+        if (copyTextFallback(msg.text)) finish();
       });
       return;
     }
-    try {
-      const area = document.createElement('textarea');
-      area.value = msg.text;
-      area.setAttribute('readonly', 'true');
-      area.style.position = 'fixed';
-      area.style.opacity = '0';
-      document.body.appendChild(area);
-      area.select();
-      if (document.execCommand('copy')) finish();
-      area.remove();
-    } catch {
-      // Ignore.
-    }
+    if (copyTextFallback(msg.text)) finish();
   }, []);
 
   const saveMessageToMemory = useCallback(async (msg: ChatMessage): Promise<boolean> => {
@@ -1558,9 +1745,9 @@ export function AssistantChatPage({
   }, []);
 
   const insertPartyMention = useCallback((name: string) => {
-    setInput((prev) => `${prev ? `${prev} ` : ''}@${name} `);
-    window.setTimeout(() => composerInputRef.current?.focus(), 40);
-  }, []);
+    setComposerDraft((prev) => `${prev ? `${prev} ` : ''}@${name} `);
+    composerHostRef.current?.focus();
+  }, [setComposerDraft]);
 
   const saveWebToKnowledge = useCallback(async (url: string): Promise<string | null> => {
     try {
@@ -1590,7 +1777,6 @@ export function AssistantChatPage({
           tags: ['对话沉淀', currentPersona?.name || personaId],
         }),
       });
-      setSpaceNotesCount((n) => n + 1);
       toastRef.current?.notify({ title: '已存入个人空间笔记', description: title || '对话灵感记录', tone: 'success', duration: 2800 });
       return true;
     } catch (cause) {
@@ -1630,26 +1816,26 @@ export function AssistantChatPage({
   const handlePasteClipboard = useCallback(async () => {
     const imgUri = await readDesktopClipboardImage();
     if (imgUri) {
-      setPendingImages((prev) => (prev.length >= 4 ? prev : [...prev, imgUri]));
+      addComposerImages([imgUri]);
       return;
     }
     const text = await readDesktopClipboardText();
     if (text.trim()) {
-      setInput((prev) => (prev ? `${prev}\n${text.trim()}` : text.trim()));
+      setComposerDraft((prev) => (prev ? `${prev}\n${text.trim()}` : text.trim()));
     } else {
       setError('剪贴板里还没有截图或文字内容');
     }
-  }, []);
+  }, [addComposerImages, setComposerDraft]);
 
   const handleCaptureScreen = useCallback(async () => {
     const imgUri = await captureDesktopScreen();
     if (imgUri) {
-      setPendingImages((prev) => (prev.length >= 4 ? prev : [...prev, imgUri]));
-      window.setTimeout(() => composerInputRef.current?.focus(), 60);
+      addComposerImages([imgUri]);
+      composerHostRef.current?.focus();
     } else {
       setError('未能截取桌面画面，可在桌面端使用截屏直问');
     }
-  }, []);
+  }, [addComposerImages]);
 
   useEffect(() => {
     sendMessageRef.current = sendMessage;
@@ -1657,7 +1843,7 @@ export function AssistantChatPage({
 
   const handleQuickFillPrompt = useCallback((prefix: string, selectPrefix = true) => {
     setWorkspaceTab('chat');
-    setInput(prefix);
+    setComposerDraft(prefix);
     window.setTimeout(() => {
       const el = composerInputRef.current;
       if (!el) return;
@@ -1668,12 +1854,20 @@ export function AssistantChatPage({
         el.setSelectionRange(prefix.length, prefix.length);
       }
     }, 50);
-  }, []);
+  }, [setComposerDraft]);
 
   useEffect(() => {
-    void apiRequest<{ items: WorkspaceProject[] }>('/api/v1/projects')
-      .then((res) => setProjects(res.items || []))
+    const controller = new AbortController();
+    void apiRequest<{ items: WorkspaceProject[] }>('/api/v1/projects', {
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!controller.signal.aborted) setProjects(res.items || []);
+      })
       .catch(() => {});
+    return () => {
+      controller.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -1681,11 +1875,18 @@ export function AssistantChatPage({
       setSessionReceipts([]);
       return;
     }
+    const controller = new AbortController();
     void apiRequest<{ items: ExecutionReceiptItem[] }>(
       `/api/v1/execution-receipts?sessionId=${encodeURIComponent(activeSessionId)}`,
+      { signal: controller.signal },
     )
-      .then((res) => setSessionReceipts(res.items || []))
+      .then((res) => {
+        if (!controller.signal.aborted) setSessionReceipts(res.items || []);
+      })
       .catch(() => {});
+    return () => {
+      controller.abort();
+    };
   }, [activeSessionId]);
 
   const handleQuickSwitchPersona = useCallback(async (nextPersonaId: string, stayHome = false) => {
@@ -1720,29 +1921,25 @@ export function AssistantChatPage({
   const handleQuoteMessage = useCallback((msg: ChatMessage) => {
     const clean = stripMoodTag(msg.text).replace(/\s+/g, ' ').trim();
     if (!clean) return;
-    setQuotedSnippet(clean.length > 110 ? `${clean.slice(0, 110)}…` : clean);
-    window.setTimeout(() => composerInputRef.current?.focus(), 40);
+    composerHostRef.current?.setQuote(clean.length > 110 ? `${clean.slice(0, 110)}…` : clean);
+    composerHostRef.current?.focus();
   }, []);
 
   const handleEditUserMessage = useCallback((msg: ChatMessage) => {
     if (!msg.text) return;
-    setInput(msg.text);
-    window.setTimeout(() => {
-      const el = composerInputRef.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(msg.text.length, msg.text.length);
-    }, 40);
-  }, []);
+    setComposerDraft(msg.text);
+    composerHostRef.current?.focus({ start: msg.text.length, end: msg.text.length });
+  }, [setComposerDraft]);
 
   const handleRecallLastUserMessage = useCallback((): string | null => {
-    for (let i = messages.length - 1; i >= 0; i -= 1) {
-      if (messages[i].role === 'user' && messages[i].text.trim()) {
-        return messages[i].text;
+    const list = messagesRef.current;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      if (list[i].role === 'user' && list[i].text.trim()) {
+        return list[i].text;
       }
     }
     return null;
-  }, [messages]);
+  }, []);
 
   const slashCommands = useMemo<SlashCommandItem[]>(
     () => [
@@ -1929,7 +2126,8 @@ export function AssistantChatPage({
   );
 
   const handleExportMarkdown = useCallback(() => {
-    if (!messages.length) {
+    const list = messagesRef.current;
+    if (!list.length) {
       setError('当前对话还没有消息可以导出');
       return;
     }
@@ -1938,10 +2136,10 @@ export function AssistantChatPage({
     const lines = [
       `# ${title}`,
       '',
-      `> 导出时间：${new Date().toLocaleString('zh-CN')} · 共 ${messages.length} 条消息`,
+      `> 导出时间：${new Date().toLocaleString('zh-CN')} · 共 ${list.length} 条消息`,
       '',
     ];
-    for (const msg of messages) {
+    for (const msg of list) {
       const who = msg.role === 'user' ? '我' : partyMode ? '圆桌' : (currentPersona?.name || '助手');
       const when = new Date(msg.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
       lines.push(`### ${who} · ${when}`, '', msg.text || '（图片/附件消息）', '');
@@ -1954,9 +2152,9 @@ export function AssistantChatPage({
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
     toastRef.current?.notify({ title: '已导出 Markdown 记录', description: `${title}.md`, tone: 'success', duration: 2600 });
-  }, [activeSessionId, currentPersona?.name, messages, partyMode, sessions]);
+  }, [activeSessionId, currentPersona?.name, partyMode, sessions]);
 
   useEffect(() => {
     const onExport = () => handleExportMarkdown();
@@ -1998,7 +2196,6 @@ export function AssistantChatPage({
     return messages.filter((m) => (m.text || '').toLowerCase().includes(q));
   }, [messages, msgQuery]);
 
-  const avatarTone = moodBadgeTone(companionState.moodLabel);
   const lastAssistant = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].role === 'assistant') return messages[i];
@@ -2082,20 +2279,7 @@ export function AssistantChatPage({
             ? '陪伴舞台'
             : '对话';
 
-  const openInspectorTab = useCallback(
-    (tab: InspectorTabId) => {
-      setInspectorTab(tab);
-      if (isCompactInspectorViewport) {
-        setMobileSheetOpen(true);
-      } else {
-        setInspectorOpen(true);
-      }
-    },
-    [isCompactInspectorViewport],
-  );
-
-  const handleOverviewSynced = useCallback((count: number, approvals: number) => {
-    setSpaceNotesCount(count);
+  const handleOverviewSynced = useCallback((_count: number, approvals: number) => {
     setPendingApprovalCount(approvals);
   }, []);
 
@@ -2144,6 +2328,94 @@ export function AssistantChatPage({
     setPrefsOpen(true);
   }, []);
 
+  const handleOpenGeneralSettings = useCallback(() => {
+    handleOpenSettingsTab('general');
+  }, [handleOpenSettingsTab]);
+
+  const handleOpenToolsSettings = useCallback(() => {
+    handleOpenSettingsTab('connectors');
+  }, [handleOpenSettingsTab]);
+
+  const handleCollapseDesktopSidebar = useCallback(() => {
+    setDesktopSidebarExpanded(false);
+  }, []);
+
+  const handleExpandDesktopSidebar = useCallback(() => {
+    setSidebarOpen(false);
+    setDesktopSidebarExpanded(true);
+  }, []);
+
+  const handleToggleHistorySidebar = useCallback(() => {
+    setWorkspaceTab('chat');
+    setSidebarOpen((open) => !open);
+  }, []);
+
+  const handleCloseSidebar = useCallback(() => {
+    setSidebarOpen(false);
+  }, []);
+
+  const handleFocusProjectPrompt = useCallback(() => {
+    setWorkspaceTab('chat');
+    window.setTimeout(() => {
+      composerInputRef.current?.focus();
+    }, 40);
+  }, []);
+
+  const handleOpenHomeWorkshop = useCallback(() => {
+    setWorkshop('home');
+  }, []);
+
+  const handleSelectHomesteadPersona = useCallback(
+    (pid: string) => {
+      void handleQuickSwitchPersona(pid, true);
+    },
+    [handleQuickSwitchPersona],
+  );
+
+  const handleOpenTrackedWork = useCallback(() => {
+    if (!tracked?.id) return;
+    setOpenWorkId(tracked.id);
+    setWorkSeed(undefined);
+    setWorkspaceTab('goals');
+  }, [tracked?.id]);
+
+  const handleDismissTrackedWork = useCallback(() => {
+    setTracked(undefined);
+  }, []);
+
+  const handleReceiptUpdated = useCallback((updated: ExecutionReceiptItem) => {
+    setSessionReceipts((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+  }, []);
+
+  const handleConsumeWorkSeed = useCallback(() => {
+    setWorkSeed(undefined);
+  }, []);
+
+  const handleReferenceWork = useCallback(
+    (text: string, id: string) => {
+      if (partyMode || currentScope.current !== trackingScope) return;
+      trackWork(id);
+      setComposerDraft((current) => (current ? `${current}\n${text}` : text));
+    },
+    [partyMode, setComposerDraft, trackWork, trackingScope],
+  );
+
+  const composerSetupHint = useMemo(
+    () =>
+      needsSetupBanner
+        ? {
+            onOpenSetup: () => setQuickSetupOpen(true),
+            onDismiss: () => setSetupBannerDismissed(true),
+          }
+        : null,
+    [needsSetupBanner],
+  );
+
+  const activeProjectName = useMemo(
+    () => projects.find((p) => p.id === activeProjectId)?.name,
+    [activeProjectId, projects],
+  );
+
   const handleOpenShortcuts = useCallback(() => setShortcutsOpen(true), []);
 
   const handleScrollNearBottomChange = useCallback((nb: boolean) => {
@@ -2164,10 +2436,10 @@ export function AssistantChatPage({
   const handleSendPrompt = useCallback((prompt: string) => sendMessage(prompt), [sendMessage]);
   const handleGoalsDiscussInChat = useCallback((promptText: string) => handleQuickFillPrompt(promptText, false), [handleQuickFillPrompt]);
   const handleSpaceDiscussInChat = useCallback((promptText: string) => {
-    setInput(promptText);
+    setComposerDraft(promptText);
     setWorkspaceTab('chat');
     window.setTimeout(() => composerInputRef.current?.focus(), 60);
-  }, []);
+  }, [setComposerDraft]);
 
   const handleCloseInspector = useCallback(() => setInspectorOpen(false), []);
   const handleOpenWardrobe = useCallback(() => setWorkshop('wardrobe'), []);
@@ -2217,7 +2489,7 @@ export function AssistantChatPage({
         setError(cause instanceof Error ? cause.message : '换上新形象失败');
       }
     },
-    [personaId],
+    [personaId, setMessages],
   );
   const handleOpenReminders = useCallback(() => setRemindersOpen(true), []);
   const handleOpenMemories = useCallback(() => setMemoryDrawerOpen(true), []);
@@ -2246,7 +2518,6 @@ export function AssistantChatPage({
   const handlePersonaUpdated = useCallback(() => {
     void onRefresh?.();
   }, [onRefresh]);
-  const handleOpenPersonaGallery = useCallback(() => setPersonaGalleryOpen(true), []);
   const handlePersonaActivated = useCallback(
     async ({ personaId: nextPersonaId, persona, isNew }: PersonaGalleryActivatedPayload) => {
       if (!nextPersonaId) return;
@@ -2281,10 +2552,6 @@ export function AssistantChatPage({
   );
 
   const handleSheetClose = useCallback(() => setMobileSheetOpen(false), []);
-  const handleSheetOpenPersonaGallery = useCallback(() => {
-    setMobileSheetOpen(false);
-    setPersonaGalleryOpen(true);
-  }, []);
   const handleSheetOpenWardrobe = useCallback(() => {
     setMobileSheetOpen(false);
     setWorkshop('wardrobe');
@@ -2310,10 +2577,6 @@ export function AssistantChatPage({
   const handleSheetOpenSpace = useCallback(() => {
     setMobileSheetOpen(false);
     setWorkspaceTab('space');
-  }, []);
-  const handleSheetOpenQuickSetup = useCallback(() => {
-    setMobileSheetOpen(false);
-    setQuickSetupOpen(true);
   }, []);
   const handleSheetOpenConnectors = useCallback(() => {
     setMobileSheetOpen(false);
@@ -2373,37 +2636,34 @@ export function AssistantChatPage({
   if (petMode) {
     return (
       <UiTheme theme={designTheme}>
-        <Suspense fallback={null}>
-          <PetModeOverlay
-            personaId={personaId}
-            personaName={currentPersona?.name || '阿栖'}
-            moodLabel={companionState.moodLabel}
-            moodCode={companionState.mood}
-            displayMode={petDisplayMode}
-            speakingLevel={speakingLevel}
-            isSpeaking={Boolean(speakingMsgId)}
-            isListening={listening || recordingAudio}
-            statusText={lastAssistant?.statusText}
-            fallbackVideoUrl={visualCard.liveMediaIsVideo ? visualCard.liveMediaUrl : ''}
-            fallbackImageUrl={resolvedAvatarImageUrl}
-            foregroundSenseEnabled={foregroundSenseEnabled}
-            latestBubble={latestBubble}
-            pendingApproval={pendingApproval}
-            sending={sending}
-            onDisplayModeChange={(nextMode) => setPetDisplayMode(nextMode)}
-            onDismissBubble={dismissLatestBubble}
-            onApproveDismiss={dismissPendingApproval}
-            onSendQuickMessage={(txt) => sendMessage(txt)}
-            onDropFiles={(files) => {
-              handleFileChange(files);
-              setWorkspaceTab('presence');
-            }}
-            onExpandWorkspace={() => {
-              setPetMode(false);
-              setPetDisplayMode('medallion');
-            }}
-          />
-        </Suspense>
+        <PetModeOverlayHost
+          personaId={personaId}
+          personaName={currentPersona?.name || '阿栖'}
+          moodLabel={companionState.moodLabel}
+          moodCode={companionState.mood}
+          displayMode={petDisplayMode}
+          isSpeaking={Boolean(speakingMsgId)}
+          isListening={listening || recordingAudio}
+          statusText={lastAssistant?.statusText}
+          fallbackVideoUrl={visualCard.liveMediaIsVideo ? visualCard.liveMediaUrl : ''}
+          fallbackImageUrl={resolvedAvatarImageUrl}
+          foregroundSenseEnabled={foregroundSenseEnabled}
+          latestBubble={latestBubble}
+          pendingApproval={pendingApproval}
+          sending={sending}
+          onDisplayModeChange={(nextMode) => setPetDisplayMode(nextMode)}
+          onDismissBubble={dismissLatestBubble}
+          onApproveDismiss={dismissPendingApproval}
+          onSendQuickMessage={(txt) => sendMessage(txt)}
+          onDropFiles={(files) => {
+            handleFileChange(files);
+            setWorkspaceTab('presence');
+          }}
+          onExpandWorkspace={() => {
+            setPetMode(false);
+            setPetDisplayMode('medallion');
+          }}
+        />
       </UiTheme>
     );
   }
@@ -2469,7 +2729,7 @@ export function AssistantChatPage({
           style={{ opacity: wallpaperOpacity, filter: wallpaperBlur > 0 ? `blur(${wallpaperBlur}px)` : undefined }}
         >
           {isVideoMediaURL(customWallpaperUrl) ? (
-            <video src={customWallpaperUrl} autoPlay loop muted playsInline />
+            <PausedLoopVideo src={customWallpaperUrl} disabled={prefersReducedMotion} />
           ) : (
             <img src={customWallpaperUrl} alt="" />
           )}
@@ -2515,7 +2775,7 @@ export function AssistantChatPage({
               activePersonaAvatarUrl={resolvedAvatarImageUrl}
               nativeAssistant={nativeAssistant}
               includeProjectRules={includeProjectRules}
-              onCollapse={() => setDesktopSidebarExpanded(false)}
+              onCollapse={handleCollapseDesktopSidebar}
               onSelectChat={handleRailSelectChat}
               onSelectGoals={handleSelectGoalsTab}
               onSelectSpace={handleSelectSpaceTab}
@@ -2527,33 +2787,22 @@ export function AssistantChatPage({
               onRenameSession={renameSessionItem}
               onDeleteSession={deleteSessionItem}
               onSelectProject={setActiveProjectId}
-              onFocusProjectPrompt={() => {
-                setWorkspaceTab('chat');
-                window.setTimeout(() => {
-                  document.querySelector<HTMLTextAreaElement>('.muse-composer-wrap textarea')?.focus();
-                }, 40);
-              }}
+              onFocusProjectPrompt={handleFocusProjectPrompt}
               onSwitchPersona={handleQuickSwitchPersona}
               onOpenRoleGallery={handleOpenRoleLibrary}
               onChangeNativeAssistant={setNativeAssistant}
               onToggleIncludeProjectRules={setIncludeProjectRules}
-              onOpenToolsSettings={() => handleOpenSettingsTab('connectors')}
+              onOpenToolsSettings={handleOpenToolsSettings}
               onTogglePetMode={desktopMode ? handleTogglePetSafe : undefined}
-              onOpenSettings={() => handleOpenSettingsTab()}
+              onOpenSettings={handleOpenGeneralSettings}
             />
           ) : (
             <MuseIconRail
               workspaceTab={workspaceTab}
               sessionsDrawerOpen={sidebarOpen}
               searchOpen={searchOpen}
-              onExpandSidebar={() => {
-                setSidebarOpen(false);
-                setDesktopSidebarExpanded(true);
-              }}
-              onHistory={() => {
-                setWorkspaceTab('chat');
-                setSidebarOpen((open) => !open);
-              }}
+              onExpandSidebar={handleExpandDesktopSidebar}
+              onHistory={handleToggleHistorySidebar}
               onPersonas={handleOpenRoleLibrary}
               pendingApprovalCount={pendingApproval ? pendingApprovalCount + 1 : pendingApprovalCount}
               desktopMode={desktopMode}
@@ -2564,7 +2813,7 @@ export function AssistantChatPage({
               onSelectGoals={handleSelectGoalsTab}
               onCreateNewSession={handleCreateNewSessionAndChat}
               onTogglePetMode={desktopMode ? handleTogglePetSafe : undefined}
-              onOpenSettings={() => handleOpenSettingsTab()}
+              onOpenSettings={handleOpenGeneralSettings}
             />
           )
         ) : null}
@@ -2578,7 +2827,7 @@ export function AssistantChatPage({
               sessionQuery={sessionQuery}
               sending={sending}
               desktopMode={desktopMode}
-              onCollapse={() => setSidebarOpen(false)}
+              onCollapse={handleCloseSidebar}
               onQueryChange={setSessionQuery}
               onCreateNewSession={createNewSession}
               onOpenSession={openSession}
@@ -2655,7 +2904,7 @@ export function AssistantChatPage({
                         ) : resolvedAvatarImageUrl ? (
                           <img src={resolvedAvatarImageUrl} alt="" />
                         ) : resolvedAvatarVideoUrl ? (
-                          <video src={resolvedAvatarVideoUrl} autoPlay={!prefersReducedMotion} loop muted playsInline />
+                          <PausedLoopVideo src={resolvedAvatarVideoUrl} disabled={prefersReducedMotion} />
                         ) : (
                           <img src={DEFAULT_COMPANION_POSTER_URL} alt="" />
                         )}
@@ -2971,16 +3220,16 @@ export function AssistantChatPage({
               <section key="homestead" className="erdai-homestead-view erdai-view-enter" aria-label="角色家园与创意工坊" style={{ height: '100%', minHeight: 0 }}>
                 <Suspense fallback={<div className="erdai-stage-loading-skeleton"><UiSkeleton lines={4} /><UiSkeleton lines={3} /></div>}>
                   <HomesteadView
-                    key={`${personaId}:${homeRevision}`}
+                    key={homeRevision}
                     initialItem={placement?.persona === personaId ? placement.item : ''}
-                    onOpenWorkshop={() => setWorkshop('home')}
+                    onOpenWorkshop={handleOpenHomeWorkshop}
                     personaId={personaId}
                     personas={personas}
                     currentPersona={currentPersona}
                     fallbackImageUrl={resolvedAvatarImageUrl}
                     videoUrl={avatarPack?.personaId===personaId && avatarPack.mode==='states' && /\.(mp4|webm|mov)(\?|$)/i.test(avatarPack.states.idle) ? avatarPack.states.idle : undefined}
                     live2d={avatarPack?.personaId===personaId && avatarPack.mode==='live2d' && avatarPack.live2d?.hasCubismCore ? avatarPack.live2d : undefined}
-                    onSelectPersona={(pid) => void handleQuickSwitchPersona(pid, true)}
+                    onSelectPersona={handleSelectHomesteadPersona}
                     onBackToChat={handleSelectChatTab}
                   />
                 </Suspense>
@@ -2990,25 +3239,26 @@ export function AssistantChatPage({
             {workspaceTab === 'presence' ? (
               <section key="presence" className="erdai-presence-view erdai-view-enter" aria-label="阿栖在场陪伴舞台">
                 <div className="erdai-presence-stage-area">
-                  <PresenceCharacterStage
-                    personaId={personaId}
-                    personaName={currentPersona?.name || '阿栖'}
-                    moodLabel={companionState.moodLabel}
-                    moodCode={companionState.mood}
-                    speakingLevel={speakingLevel}
-                    isSpeaking={Boolean(speakingMsgId)}
-                    isListening={listening || recordingAudio}
-                    statusText={lastAssistant?.statusText}
-                    sending={sending}
-                    hasPendingApproval={Boolean(pendingApproval)}
-                    fallbackVideoUrl={visualCard.liveMediaIsVideo ? visualCard.liveMediaUrl : ''}
-                    fallbackImageUrl={resolvedAvatarImageUrl}
-                    draggableResizable
-                    roamEnabled
-                    defaultSize={276}
-                    persistKey="erdai:avatar-stage-box:v1"
-                    onDropFiles={handleFileChange}
-                  />
+                  <Suspense fallback={<div className="erdai-stage-loading-skeleton"><UiSkeleton lines={4} /></div>}>
+                    <PresenceCharacterStage
+                      personaId={personaId}
+                      personaName={currentPersona?.name || '阿栖'}
+                      moodLabel={companionState.moodLabel}
+                      moodCode={companionState.mood}
+                      isSpeaking={Boolean(speakingMsgId)}
+                      isListening={listening || recordingAudio}
+                      statusText={lastAssistant?.statusText}
+                      sending={sending}
+                      hasPendingApproval={Boolean(pendingApproval)}
+                      fallbackVideoUrl={visualCard.liveMediaIsVideo ? visualCard.liveMediaUrl : ''}
+                      fallbackImageUrl={resolvedAvatarImageUrl}
+                      draggableResizable
+                      roamEnabled
+                      defaultSize={276}
+                      persistKey="erdai:avatar-stage-box:v1"
+                      onDropFiles={handleFileChange}
+                    />
+                  </Suspense>
 
                   <div className="erdai-presence-hud">
                     {pendingApproval ? (
@@ -3072,14 +3322,13 @@ export function AssistantChatPage({
                 </div>
 
                 <div className="erdai-presence-composer-dock">
-                  <AgentAiComposer
+                  <ChatComposerHost
+                    ref={composerHostRef}
+                    draftStorageKey={draftStorageKey}
+                    trackingScope={trackingScope}
                     minimal
                     error={error}
-                    pendingImages={pendingImages}
-                    setPendingImages={setPendingImages}
                     sending={sending}
-                    input={input}
-                    setInput={setInput}
                     desktopMode={desktopMode}
                     speechSupported={speechSupported}
                     listening={listening}
@@ -3088,8 +3337,6 @@ export function AssistantChatPage({
                     callMode={callMode}
                     vadHint={vadHint}
                     contextLabel={partyMode ? `圆桌同台 · ${partyPersonaIds.length} 位角色` : undefined}
-                    quotedSnippet={quotedSnippet}
-                    onClearQuote={() => setQuotedSnippet('')}
                     onRecallLastUserMessage={handleRecallLastUserMessage}
                     slashCommands={slashCommands}
                     onSlashCommand={handleSlashCommand}
@@ -3101,7 +3348,7 @@ export function AssistantChatPage({
                     onToggleVoiceInput={toggleVoiceInput}
                     onToggleAudioRecording={toggleAudioRecording}
                     onToggleCallMode={toggleCallMode}
-                    onSendMessage={sendMessage}
+                    onSubmitDraft={handleSubmitComposerDraft}
                     onStopGeneration={stopGeneration}
                   />
                 </div>
@@ -3149,11 +3396,13 @@ export function AssistantChatPage({
                 ) : null}
                 <div className="erdai-chat-column">
                   <ChatMessageList
-                    workProgress={tracked && tracked.scope === trackingScope && !partyMode && !miniMode && !callMode ? (
-                      <WorkProgress key={tracked.id} id={tracked.id} expanded={!messages.length}
-                        onOpen={() => {setOpenWorkId(tracked.id); setWorkSeed(undefined); setWorkspaceTab('goals');}}
-                        onDismiss={() => setTracked(undefined)} />
-                    ) : null}
+                    trackedWorkId={
+                      tracked && tracked.scope === trackingScope && !partyMode && !miniMode && !callMode
+                        ? tracked.id
+                        : undefined
+                    }
+                    onOpenTrackedWork={handleOpenTrackedWork}
+                    onDismissTrackedWork={handleDismissTrackedWork}
                     messages={filteredMessages}
                     bubbleMode={bubbleMode}
                     sending={sending}
@@ -3170,7 +3419,6 @@ export function AssistantChatPage({
                     personaFirstMessage={currentPersona?.firstMessage}
                     moodLabel={companionState.moodLabel}
                     callMode={callMode}
-                    speakingLevel={speakingLevel}
                     vadHint={vadHint}
                     onToggleCallMode={toggleCallMode}
                     onOpenWardrobe={handleOpenWardrobe}
@@ -3201,21 +3449,18 @@ export function AssistantChatPage({
                     onShareAvatar={handleOpenShareModal}
                     onStartVoiceCall={handleStartVoiceCall}
                     receipts={sessionReceipts}
-                    onReceiptUpdated={(updated) =>
-                      setSessionReceipts((prev) => prev.map((r) => (r.id === updated.id ? updated : r)))
-                    }
-                    onOpenMemoryDetail={(mem) => setActiveMemoryDetail(mem)}
+                    onReceiptUpdated={handleReceiptUpdated}
+                    onOpenMemoryDetail={setActiveMemoryDetail}
                   />
 
                   <div className="erdai-chat-composer-dock muse-composer-dock is-meta-floating">
-                    <AgentAiComposer
+                    <ChatComposerHost
+                      ref={composerHostRef}
+                      draftStorageKey={draftStorageKey}
+                      trackingScope={trackingScope}
                       minimal
                       error={error}
-                      pendingImages={pendingImages}
-                      setPendingImages={setPendingImages}
                       sending={sending}
-                      input={input}
-                      setInput={setInput}
                       desktopMode={desktopMode}
                       speechSupported={speechSupported}
                       listening={listening}
@@ -3223,10 +3468,7 @@ export function AssistantChatPage({
                       recordingAudio={recordingAudio}
                       callMode={callMode}
                       vadHint={vadHint}
-                      speakingLevel={speakingLevel}
                       contextLabel={partyMode ? `圆桌同台 · ${partyPersonaIds.length} 位角色` : undefined}
-                      quotedSnippet={quotedSnippet}
-                      onClearQuote={() => setQuotedSnippet('')}
                       onRecallLastUserMessage={handleRecallLastUserMessage}
                       queuedPrompts={queuedPromptPreviews}
                       onRemoveQueued={handleRemoveQueued}
@@ -3235,17 +3477,10 @@ export function AssistantChatPage({
                       onChangeReplyToneMode={setReplyToneMode}
                       nativeAssistant={nativeAssistant}
                       onChangeNativeAssistant={setNativeAssistant}
-                      activeProjectName={projects.find((p) => p.id === activeProjectId)?.name}
+                      activeProjectName={activeProjectName}
                       includeProjectRules={includeProjectRules}
                       onToggleProjectRules={setIncludeProjectRules}
-                      setupHint={
-                        needsSetupBanner
-                          ? {
-                              onOpenSetup: () => setQuickSetupOpen(true),
-                              onDismiss: () => setSetupBannerDismissed(true),
-                            }
-                          : null
-                      }
+                      setupHint={composerSetupHint}
                       slashCommands={slashCommands}
                       onSlashCommand={handleSlashCommand}
                       mentionOptions={composerMentionOptions}
@@ -3257,67 +3492,73 @@ export function AssistantChatPage({
                       onToggleVoiceInput={toggleVoiceInput}
                       onToggleAudioRecording={toggleAudioRecording}
                       onToggleCallMode={toggleCallMode}
-                      onSendMessage={sendMessage}
+                      onSubmitDraft={handleSubmitComposerDraft}
                       onStopGeneration={stopGeneration}
                     />
                   </div>
                 </div>
 
                 {sideChatAnchor ? (
-                  <SideChatDrawer
-                    anchor={sideChatAnchor}
-                    personaId={personaId}
-                    personaName={currentPersona?.name || DEFAULT_COMPANION_NAME}
-                    personaAvatarUrl={resolvedAvatarImageUrl}
-                    styleId={activeStyleId}
-                    onClose={() => setSideChatAnchor(null)}
-                    onBringToMain={handleBringSideChatToMain}
-                  />
+                  <Suspense fallback={null}>
+                    <SideChatDrawer
+                      anchor={sideChatAnchor}
+                      personaId={personaId}
+                      personaName={currentPersona?.name || DEFAULT_COMPANION_NAME}
+                      personaAvatarUrl={resolvedAvatarImageUrl}
+                      styleId={activeStyleId}
+                      onClose={handleCloseSideChat}
+                      onBringToMain={handleBringSideChatToMain}
+                    />
+                  </Suspense>
                 ) : null}
               </section>
             ) : null}
 
             {workspaceTab === 'goals' ? (
               <section key="goals" className="erdai-goals-view erdai-view-enter" aria-label="目标与追踪">
-                <MuseGoalsView
-                  workSeed={workSeed}
-                  onConsumeSeed={() => setWorkSeed(undefined)}
-                  openWorkId={openWorkId}
-                  onTrack={partyMode ? undefined : trackWork}
-                  onReference={(text,id) => {
-                    if (partyMode || currentScope.current !== trackingScope) return;
-                    trackWork(id);
-                    setInput(current => current ? `${current}\n${text}` : text);
-                  }}
-                  personaId={personaId}
-                  personaName={currentPersona?.name || '阿栖'}
-                  onDiscussInChat={handleGoalsDiscussInChat}
-                  onOpenReminders={handleOpenReminders}
-                  onOpenSpaceGoals={handleSelectSpaceTab}
-                />
+                <Suspense fallback={<div className="erdai-stage-loading-skeleton"><UiSkeleton lines={4} /><UiSkeleton lines={3} /></div>}>
+                  <MuseGoalsView
+                    workSeed={workSeed}
+                    onConsumeSeed={handleConsumeWorkSeed}
+                    openWorkId={openWorkId}
+                    onTrack={partyMode ? undefined : trackWork}
+                    onReference={handleReferenceWork}
+                    personaId={personaId}
+                    personaName={currentPersona?.name || '阿栖'}
+                    onDiscussInChat={handleGoalsDiscussInChat}
+                    onOpenReminders={handleOpenReminders}
+                    onOpenSpaceGoals={handleSelectSpaceTab}
+                  />
+                </Suspense>
               </section>
             ) : null}
 
             {workspaceTab === 'space' ? (
               <section key="space" className="erdai-space-view erdai-view-enter" aria-label="资料中心">
-                <MaterialsHubView
-                  activeProjectId={activeProjectId}
-                  personaId={personaId}
-                  onSelectProject={setActiveProjectId}
-                  onCloseToChat={handleSelectChatTab}
-                  onDiscussInChat={handleSpaceDiscussInChat}
-                  onOpenQuickSetup={handleOpenQuickSetup}
-                  onOverviewSynced={handleOverviewSynced}
-                />
+                <Suspense fallback={<div className="erdai-stage-loading-skeleton"><UiSkeleton lines={4} /><UiSkeleton lines={3} /></div>}>
+                  <MaterialsHubView
+                    activeProjectId={activeProjectId}
+                    personaId={personaId}
+                    onSelectProject={setActiveProjectId}
+                    onCloseToChat={handleSelectChatTab}
+                    onDiscussInChat={handleSpaceDiscussInChat}
+                    onOpenQuickSetup={handleOpenQuickSetup}
+                    onOverviewSynced={handleOverviewSynced}
+                  />
+                </Suspense>
               </section>
             ) : null}
           </div>
 
-          <MemoryDetailDialog
-            target={activeMemoryDetail}
-            onClose={() => setActiveMemoryDetail(null)}
-            onMutated={() => void refreshState(personaId, activeSessionId)}
-          />
+          {activeMemoryDetail ? (
+            <Suspense fallback={null}>
+              <MemoryDetailDialog
+                target={activeMemoryDetail}
+                onClose={() => setActiveMemoryDetail(null)}
+                onMutated={() => void refreshState(personaId, activeSessionId)}
+              />
+            </Suspense>
+          ) : null}
 
           {isMobileViewport && !miniMode && workspaceTab !== 'homestead' ? (
             <nav className="muse-mobile-tabbar" aria-label="移动端伴侣导航">
@@ -3361,44 +3602,36 @@ export function AssistantChatPage({
 
         {/* 4. 桌面端右侧角色形象卡与任务面板 */}
         {!isCompactInspectorViewport && !miniMode && inspectorOpen ? (
-          <PersonaInspectorPanel
-            variant="sidebar"
-            personaId={personaId}
-            personas={personas}
-            currentPersona={currentPersona}
-            visualCard={visualCard}
-            presence={livePresence}
-            moodLabel={companionState.moodLabel}
-            sending={sending}
-            connected={!error}
-            speakingLevel={speakingLevel}
-            isSpeaking={Boolean(speakingMsgId)}
-            isListening={listening || recordingAudio}
-            memoryCount={companionState.memoryCount}
-            messageCount={messages.length}
-            partyMode={partyMode}
-            activeStyleName={activeStyleName}
-            voiceName={voiceName}
-            refreshKey={inspectorRefreshKey}
-            activeTab={inspectorTab}
-            onTabChange={setInspectorTab}
-            onPersonaChange={setPersonaId}
-            onClose={handleCloseInspector}
-            onOpenWardrobe={handleOpenWardrobe}
-            onOpenReminders={handleOpenReminders}
-            onOpenMemories={handleOpenMemories}
-            onOpenStyleStudio={handleOpenStyleStudio}
-            onOpenSpace={handleSelectSpaceTab}
-            onTogglePartyMode={handleTogglePartyMode}
-            onOpenQuickSetup={handleOpenQuickSetup}
-            onOpenPreferences={handleOpenConnectorsSettings}
-            onOpenShareModal={handleOpenShareModalPlain}
-            onOpenPersonaGallery={handleOpenPersonaGallery}
-            onExportMarkdown={handleExportMarkdown}
-            onOpenAdmin={onOpenAdmin}
-            onPersonaUpdated={handlePersonaUpdated}
-            onQuickFillPrompt={handleQuickFillPrompt}
-          />
+          <Suspense fallback={null}>
+            <PersonaInspectorPanel
+              variant="sidebar"
+              personaId={personaId}
+              currentPersona={currentPersona}
+              visualCard={visualCard}
+              presence={livePresence}
+              sending={sending}
+              connected={!error}
+              isSpeaking={Boolean(speakingMsgId)}
+              isListening={listening || recordingAudio}
+              memoryCount={companionState.memoryCount}
+              messageCount={messages.length}
+              activeStyleName={activeStyleName}
+              voiceName={voiceName}
+              refreshKey={inspectorRefreshKey}
+              activeTab={inspectorTab}
+              onTabChange={setInspectorTab}
+              onClose={handleCloseInspector}
+              onOpenWardrobe={handleOpenWardrobe}
+              onOpenReminders={handleOpenReminders}
+              onOpenMemories={handleOpenMemories}
+              onOpenStyleStudio={handleOpenStyleStudio}
+              onOpenSpace={handleSelectSpaceTab}
+              onOpenPreferences={handleOpenConnectorsSettings}
+              onOpenShareModal={handleOpenShareModalPlain}
+              onPersonaUpdated={handlePersonaUpdated}
+              onQuickFillPrompt={handleQuickFillPrompt}
+            />
+          </Suspense>
         ) : null}
       </div>
 
@@ -3419,7 +3652,7 @@ export function AssistantChatPage({
           onDeleteSession={deleteSessionItem}
           onSelectWorkspaceTab={setWorkspaceTab}
           onPersonas={handleOpenRoleLibrary}
-          onOpenPreferences={() => handleOpenSettingsTab()}
+          onOpenPreferences={handleOpenGeneralSettings}
         />
       ) : null}
 
@@ -3430,44 +3663,38 @@ export function AssistantChatPage({
           onOpenChange={setMobileSheetOpen}
           ariaLabel={`${currentPersona?.name || DEFAULT_COMPANION_NAME} 角色形象卡`}
         >
-          <PersonaInspectorPanel
-            variant="sheet"
-            personaId={personaId}
-            personas={personas}
-            currentPersona={currentPersona}
-            visualCard={visualCard}
-            presence={livePresence}
-            moodLabel={companionState.moodLabel}
-            sending={sending}
-            connected={!error}
-            speakingLevel={speakingLevel}
-            isSpeaking={Boolean(speakingMsgId)}
-            isListening={listening || recordingAudio}
-            memoryCount={companionState.memoryCount}
-            messageCount={messages.length}
-            partyMode={partyMode}
-            activeStyleName={activeStyleName}
-            voiceName={voiceName}
-            refreshKey={inspectorRefreshKey}
-            activeTab={inspectorTab}
-            onTabChange={setInspectorTab}
-            onPersonaChange={setPersonaId}
-            onClose={handleSheetClose}
-            onOpenWardrobe={handleSheetOpenWardrobe}
-            onOpenReminders={handleSheetOpenReminders}
-            onOpenMemories={handleSheetOpenMemories}
-            onOpenStyleStudio={handleSheetOpenStyleStudio}
-            onOpenSpace={handleSheetOpenSpace}
-            onTogglePartyMode={handleTogglePartyMode}
-            onOpenQuickSetup={handleSheetOpenQuickSetup}
-            onOpenPreferences={handleSheetOpenConnectors}
-            onOpenShareModal={handleSheetOpenShareModal}
-            onOpenPersonaGallery={handleSheetOpenPersonaGallery}
-            onExportMarkdown={handleExportMarkdown}
-            onOpenAdmin={onOpenAdmin}
-            onPersonaUpdated={handleSheetPersonaUpdated}
-            onQuickFillPrompt={handleSheetQuickFillPrompt}
-          />
+          {mobileSheetOpen ? (
+            <Suspense fallback={null}>
+              <PersonaInspectorPanel
+                variant="sheet"
+                personaId={personaId}
+                currentPersona={currentPersona}
+                visualCard={visualCard}
+                presence={livePresence}
+                sending={sending}
+                connected={!error}
+                isSpeaking={Boolean(speakingMsgId)}
+                isListening={listening || recordingAudio}
+                memoryCount={companionState.memoryCount}
+                messageCount={messages.length}
+                activeStyleName={activeStyleName}
+                voiceName={voiceName}
+                refreshKey={inspectorRefreshKey}
+                activeTab={inspectorTab}
+                onTabChange={setInspectorTab}
+                onClose={handleSheetClose}
+                onOpenWardrobe={handleSheetOpenWardrobe}
+                onOpenReminders={handleSheetOpenReminders}
+                onOpenMemories={handleSheetOpenMemories}
+                onOpenStyleStudio={handleSheetOpenStyleStudio}
+                onOpenSpace={handleSheetOpenSpace}
+                onOpenPreferences={handleSheetOpenConnectors}
+                onOpenShareModal={handleSheetOpenShareModal}
+                onPersonaUpdated={handleSheetPersonaUpdated}
+                onQuickFillPrompt={handleSheetQuickFillPrompt}
+              />
+            </Suspense>
+          ) : null}
         </MuseBottomSheetDialog>
       ) : null}
 
@@ -3480,62 +3707,74 @@ export function AssistantChatPage({
         </Suspense>
       ) : null}
 
-      <AvatarShareModal
-        open={shareModalOpen}
-        onOpenChange={setShareModalOpen}
-        personaId={personaId}
-        personaName={currentPersona?.name || '阿栖'}
-        personaDescription={currentPersona?.description}
-        activeStyleName={activeStyleName}
-        voiceName={voiceName}
-        visualCard={visualCard}
-        focusMediaUrl={shareFocusMediaUrl}
-        onStartCall={handleStartVoiceCall}
-        onOpenWardrobe={handleOpenWardrobe}
-        onAvatarApplied={() => {
-          visualCardRefreshRef.current();
-          setInspectorRefreshKey((k) => k + 1);
-        }}
-      />
+      {shareModalOpen ? (
+        <Suspense fallback={null}>
+          <AvatarShareModal
+            open={shareModalOpen}
+            onOpenChange={setShareModalOpen}
+            personaId={personaId}
+            personaName={currentPersona?.name || '阿栖'}
+            personaDescription={currentPersona?.description}
+            activeStyleName={activeStyleName}
+            voiceName={voiceName}
+            visualCard={visualCard}
+            focusMediaUrl={shareFocusMediaUrl}
+            onStartCall={handleStartVoiceCall}
+            onOpenWardrobe={handleOpenWardrobe}
+            onAvatarApplied={() => {
+              visualCardRefreshRef.current();
+              setInspectorRefreshKey((k) => k + 1);
+            }}
+          />
+        </Suspense>
+      ) : null}
 
-      <PersonaGalleryModal
-        open={!!workshop}
-        initialSection={workshop === 'live2d' ? 'wardrobe' : workshop || 'archetypes'}
-        onOpenChange={setPersonaGalleryOpen}
-        activePersonaId={personaId}
-        localPersonas={personas}
-        onPersonaActivated={handlePersonaActivated}
-        onAssetsChanged={pid => {
-          if (pid === personaId) void fetchAvatarPack(pid).then(emitAvatarPackUpdated).catch(() => visualCard.refresh());
-          setInspectorRefreshKey(k => k + 1);
-          void onRefresh?.();
-        }}
-        wardrobe={<Suspense fallback={<UiSkeleton lines={4}/>}>
-          <AvatarWardrobeDrawer open initialTab={workshop==='live2d'?'engines':'skin'} onOpenChange={setPersonaGalleryOpen} personaId={personaId}
-            personaName={currentPersona?.name || '阿栖'} onPreviewStartup={() => setStartupOpen(true)}/>
-        </Suspense>}
-        home={<Suspense fallback={<UiSkeleton lines={4}/>}>
-          <HomesteadView key={personaId} personaId={personaId} personas={personas} currentPersona={currentPersona}
-            onSelectPersona={(pid) => void handleQuickSwitchPersona(pid, true)}
-            onBackToChat={() => setWorkshop(null)}
-            onPlace={item => {
-              setPlacement({persona: personaId, item});
-              setHomeRevision(v => v + 1);
-              setWorkshop(null);
-              handleSelectHomesteadTab();
-            }}/>
-        </Suspense>}
-      />
+      {workshop ? (
+        <Suspense fallback={null}>
+          <PersonaGalleryModal
+            open
+            initialSection={workshop === 'live2d' ? 'wardrobe' : workshop}
+            onOpenChange={setPersonaGalleryOpen}
+            activePersonaId={personaId}
+            localPersonas={personas}
+            onPersonaActivated={handlePersonaActivated}
+            onAssetsChanged={pid => {
+              if (pid === personaId) void fetchAvatarPack(pid).then(emitAvatarPackUpdated).catch(() => visualCard.refresh());
+              setInspectorRefreshKey(k => k + 1);
+              void onRefresh?.();
+            }}
+            wardrobe={<Suspense fallback={<UiSkeleton lines={4}/>}>
+              <AvatarWardrobeDrawer open initialTab={workshop==='live2d'?'engines':'skin'} onOpenChange={setPersonaGalleryOpen} personaId={personaId}
+                personaName={currentPersona?.name || '阿栖'} onPreviewStartup={() => setStartupOpen(true)}/>
+            </Suspense>}
+            home={<Suspense fallback={<UiSkeleton lines={4}/>}>
+              <HomesteadView personaId={personaId} personas={personas} currentPersona={currentPersona}
+                onSelectPersona={handleSelectHomesteadPersona}
+                onBackToChat={() => setWorkshop(null)}
+                onPlace={item => {
+                  setPlacement({persona: personaId, item});
+                  setHomeRevision(v => v + 1);
+                  setWorkshop(null);
+                  handleSelectHomesteadTab();
+                }}/>
+            </Suspense>}
+          />
+        </Suspense>
+      ) : null}
 
-      <StartupSplashOverlay
-        open={startupOpen}
-        personaName={currentPersona?.name || '阿栖'}
-        startupUrl={avatarPack?.states?.startup}
-        muted={avatarPack?.skin?.startupMuted ?? true}
-        maxSec={avatarPack?.skin?.startupMaxSec || 5}
-        accentColor={customAccentColor || undefined}
-        onDone={() => setStartupOpen(false)}
-      />
+      {startupOpen ? (
+        <Suspense fallback={null}>
+          <StartupSplashOverlay
+            open={startupOpen}
+            personaName={currentPersona?.name || '阿栖'}
+            startupUrl={avatarPack?.states?.startup}
+            muted={avatarPack?.skin?.startupMuted ?? true}
+            maxSec={avatarPack?.skin?.startupMaxSec || 5}
+            accentColor={customAccentColor || undefined}
+            onDone={() => setStartupOpen(false)}
+          />
+        </Suspense>
+      ) : null}
 
       {prefsOpen ? (
         <Suspense fallback={null}>

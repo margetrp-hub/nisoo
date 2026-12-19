@@ -4,18 +4,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
-	"testing"
 	"time"
 )
 
@@ -49,28 +48,81 @@ type visualGenerationPlan struct {
 	CreatedAt          string               `json:"createdAt"`
 }
 
-type visualAppearanceSnapshot struct {
-	UserPrompt       string               `json:"userPrompt"`
-	PersonaID        string               `json:"personaId,omitempty"`
-	AppearanceID     string               `json:"appearanceId"`
-	Revision         string               `json:"revision"`
-	BindingRevision  string               `json:"bindingRevision"`
-	ReferenceDigest  string               `json:"referenceDigest"`
-	Reference        string               `json:"reference"`
-	EnsembleRefs     []string             `json:"-"`
-	Identity         string               `json:"identity"`
-	OutfitLength     string               `json:"outfitLength"`
-	StylePrompt      string               `json:"stylePrompt,omitempty"`
-	Style            *visualStyleDefaults `json:"style,omitempty"`
-	EnsembleMembers  []string             `json:"ensembleMembers,omitempty"`
-	SubjectPersonaID string               `json:"subjectPersonaId,omitempty"`
-	SubjectName      string               `json:"subjectName,omitempty"`
-	PhotographerName string               `json:"photographerName,omitempty"`
+type visualEnsembleRefKey struct {
+	StorageName string `json:"storageName"`
+	MimeType    string `json:"mimeType"`
 }
 
-// Serialize only plan allocation, never provider execution. Concurrent requests
-// for one library must see each other's newly allocated variation.
-var visualPlanMu sync.Mutex
+type visualAppearanceSnapshot struct {
+	UserPrompt       string                 `json:"userPrompt"`
+	PersonaID        string                 `json:"personaId,omitempty"`
+	AppearanceID     string                 `json:"appearanceId"`
+	Revision         string                 `json:"revision"`
+	BindingRevision  string                 `json:"bindingRevision"`
+	ReferenceDigest  string                 `json:"referenceDigest"`
+	Reference        string                 `json:"reference"`
+	EnsembleRefKeys  []visualEnsembleRefKey `json:"ensembleRefKeys,omitempty"`
+	EnsembleRefs     []string               `json:"-"`
+	Identity         string                 `json:"identity"`
+	OutfitLength     string                 `json:"outfitLength"`
+	StylePrompt      string                 `json:"stylePrompt,omitempty"`
+	Style            *visualStyleDefaults   `json:"style,omitempty"`
+	EnsembleMembers  []string               `json:"ensembleMembers,omitempty"`
+	SubjectPersonaID string                 `json:"subjectPersonaId,omitempty"`
+	SubjectName      string                 `json:"subjectName,omitempty"`
+	PhotographerName string                 `json:"photographerName,omitempty"`
+}
+
+// Serialize only plan allocation per appearance library, never provider execution
+// or slow LLM storyboard drafting. Concurrent requests for one library still see
+// each other's newly allocated variation.
+var (
+	visualPlanStripes [32]sync.Mutex
+	visualCosWordRe   = regexp.MustCompile(`(?i)\bcos\b`)
+
+	visualClothingReplacer   = strings.NewReplacer("裙子", "", "鞋子", "", "穿搭", "")
+	visualContinuityReplacer = strings.NewReplacer("同一件衣服", "", "同一套衣服", "", "同一套", "", "衣服不换", "", "不换衣服", "")
+	visualStylizedReplacer   = strings.NewReplacer(
+		"超高颜值成年中国真人美少女实拍摄影，绝无3D建模感或动漫感。", "",
+		"绝无3D建模感或动漫感。", "",
+		"绝无3D建模感或动漫感", "",
+		"现实手机摄影、真实肤质和细小发丝。", "",
+		"真实手机摄影、自然肤质和合理物理比例。", "",
+		"真实手机摄影、自然环境光、真实皮肤纹理和合理物理比例。", "",
+		"实时自拍完全自由变换日常真实生活场景。", "",
+		"日常随情境自由切换真实生活场景。", "",
+		"中国真人美少女", "美少女",
+		"真人化造型", "标志造型",
+		"真人摄影", "角色造型",
+		"实拍摄影", "",
+		"真实皮肤纹理", "",
+		"自然肤质", "",
+	)
+)
+
+func visualPlanStripeMutex(key string) *sync.Mutex {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(key))
+	return &visualPlanStripes[h.Sum32()%uint32(len(visualPlanStripes))]
+}
+
+func (a *AgentRuntime) hydrateSnapshotEnsembleRefs(snapshot *visualAppearanceSnapshot) {
+	if snapshot == nil || len(snapshot.EnsembleRefs) > 0 || len(snapshot.EnsembleRefKeys) == 0 || a == nil || a.configStore == nil {
+		return
+	}
+	refs := make([]string, 0, len(snapshot.EnsembleRefKeys))
+	for _, key := range snapshot.EnsembleRefKeys {
+		if strings.TrimSpace(key.StorageName) == "" {
+			continue
+		}
+		if uri, _, err := a.configStore.readReferenceDataURIWithDigest(key.StorageName, key.MimeType); err == nil && uri != "" {
+			refs = append(refs, uri)
+		}
+	}
+	if len(refs) > 0 {
+		snapshot.EnsembleRefs = refs
+	}
+}
 
 func visualOperationID(run runRecord, kind, prompt string) string {
 	signature := run.ID + "\x00" + kind
@@ -200,26 +252,16 @@ func (a *AgentRuntime) resolveVisualAppearance(ctx context.Context, run runRecor
 	if err != nil {
 		return snapshot, err
 	}
-	snapshot.Reference, err = a.configStore.readReferenceDataURI(storageName, mimeType)
+	snapshot.Reference, snapshot.ReferenceDigest, err = a.configStore.readReferenceDataURIWithDigest(storageName, mimeType)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			log.Printf("visual_plan: appearance reference missing on disk (persona=%s library=%s storage=%s)", resolvedID, snapshot.AppearanceID, storageName)
 		}
 		return snapshot, fmt.Errorf("selected appearance reference could not be read: %w", err)
 	}
-	if snapshot.Reference == "" {
+	if snapshot.Reference == "" || snapshot.ReferenceDigest == "" {
 		return snapshot, errors.New("selected appearance reference is invalid")
 	}
-	_, encodedReference, ok := strings.Cut(snapshot.Reference, ",")
-	if !ok {
-		return snapshot, errors.New("selected appearance reference is invalid")
-	}
-	referenceBytes, err := base64.StdEncoding.DecodeString(encodedReference)
-	if err != nil {
-		return snapshot, errors.New("selected appearance reference is invalid")
-	}
-	digest := sha256.Sum256(referenceBytes)
-	snapshot.ReferenceDigest = hex.EncodeToString(digest[:])
 	snapshot.Identity = normalizeBuiltinVisualIdentity(snapshot.Identity)
 	if category == "identity" && strings.TrimSpace(notes) != "" {
 		snapshot.Identity += "\n身份参考备注：" + strings.TrimSpace(notes)
@@ -261,6 +303,9 @@ func (a *AgentRuntime) resolveVisualAppearance(ctx context.Context, run runRecor
 				Name:             selfName,
 				Summary:          trimEnsembleAppearanceSummary(snapshot.Identity),
 				ReferenceDataURI: snapshot.Reference,
+				ReferenceDigest:  snapshot.ReferenceDigest,
+				StorageName:      storageName,
+				MimeType:         mimeType,
 			})
 			allMembers = append(allMembers, peers...)
 			if sheetURI, sheetDigest, orderedNames := composeEnsembleReferenceSheet(allMembers); sheetURI != "" && len(orderedNames) >= 2 {
@@ -268,12 +313,20 @@ func (a *AgentRuntime) resolveVisualAppearance(ctx context.Context, run runRecor
 				snapshot.ReferenceDigest = sheetDigest
 				snapshot.EnsembleMembers = orderedNames
 				refs := make([]string, 0, len(allMembers))
+				refKeys := make([]visualEnsembleRefKey, 0, len(allMembers))
 				for _, m := range allMembers {
 					if uri := strings.TrimSpace(m.ReferenceDataURI); uri != "" {
 						refs = append(refs, uri)
+						if strings.TrimSpace(m.StorageName) != "" {
+							refKeys = append(refKeys, visualEnsembleRefKey{
+								StorageName: m.StorageName,
+								MimeType:    m.MimeType,
+							})
+						}
 					}
 				}
 				snapshot.EnsembleRefs = refs
+				snapshot.EnsembleRefKeys = refKeys
 			}
 			if notes := formatEnsemblePeerNotesWithStore(a.configStore, allMembers, snapshot.EnsembleMembers); notes != "" {
 				if len(snapshot.EnsembleMembers) >= 2 {
@@ -303,8 +356,7 @@ func formatEnsemblePeerNotesWithStore(store *coreConfigStore, members []ensemble
 	var lines []string
 	compactMode := len(members) >= 4
 	for idx, member := range members {
-		anchor := ensembleMemberFacialAnchorWithStore(store, member.PersonaID)
-		cosAnchor := personaDailyCosMotifAnchorWithStore(store, member.PersonaID)
+		anchor, cosAnchor, _ := personaAppearanceAnchorsResolved(store, member.PersonaID)
 		summary := strings.TrimSpace(member.Summary)
 		if compactMode && anchor != "" && cosAnchor != "" {
 			summary = truncateRunes(summary, 52)
@@ -361,8 +413,6 @@ func trimEnsembleAppearanceSummary(desc string) string {
 }
 
 func (a *AgentRuntime) prepareVisualGeneration(ctx context.Context, run runRecord, prompt, kind string, attempt int) (visualGenerationPlan, error) {
-	visualPlanMu.Lock()
-	defer visualPlanMu.Unlock()
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" || attempt < 0 || attempt > 1 {
 		return visualGenerationPlan{}, errors.New("invalid visual generation request")
@@ -383,6 +433,9 @@ func (a *AgentRuntime) prepareVisualGeneration(ctx context.Context, run runRecor
 		}
 		if found && snapshot.AppearanceID != "" && snapshot.Reference == "" {
 			return visualGenerationPlan{}, errors.New("visual task metadata expired; start a new request instead of replaying the old generation")
+		}
+		if found {
+			a.hydrateSnapshotEnsembleRefs(&snapshot)
 		}
 	}
 	if !found {
@@ -408,13 +461,23 @@ func (a *AgentRuntime) prepareVisualGeneration(ctx context.Context, run runRecor
 	input := map[string]any{"operationId": opID, "attempt": attempt}
 	encoded, _ = json.Marshal(input)
 	id := taskStepID(run.ID, "tool", attempt, name, string(encoded))
+
+	stripeKey := snapshot.AppearanceID
+	if stripeKey == "" {
+		stripeKey = opID
+	}
+	stripeMu := visualPlanStripeMutex(stripeKey)
+	stripeMu.Lock()
+
 	var plan visualGenerationPlan
 	if persistent {
 		found, err = a.readVisualRecord(ctx, id, &plan)
 		if err != nil {
+			stripeMu.Unlock()
 			return plan, err
 		}
-					if found {
+		if found {
+			stripeMu.Unlock()
 			plan.Reference = snapshot.Reference
 			plan.EnsembleReferences = append([]string(nil), snapshot.EnsembleRefs...)
 			return plan, a.validateVisualGeneration(ctx, run, plan)
@@ -436,17 +499,18 @@ func (a *AgentRuntime) prepareVisualGeneration(ctx context.Context, run runRecor
 		NSFWLevel: nsfwLevel, CreatedAt: now.Format(time.RFC3339Nano)}
 	if a != nil && a.configStore != nil && snapshot.AppearanceID != "" {
 		targetCosID := firstNonEmpty(strings.TrimSpace(snapshot.SubjectPersonaID), strings.TrimSpace(snapshot.PersonaID))
-		plan.DailyMotifAnchor = personaDailyCosMotifAnchorWithStore(a.configStore, targetCosID)
-		plan.VideoMotionAnchor = personaVideoMotionAnchorWithStore(a.configStore, targetCosID)
+		_, plan.DailyMotifAnchor, plan.VideoMotionAnchor = personaAppearanceAnchorsResolved(a.configStore, targetCosID)
 	}
 	history := []visualGenerationPlan{}
 	if persistent && snapshot.AppearanceID != "" {
 		history, err = a.recentVisualPlans(ctx, name, 8, run)
 		if err != nil {
+			stripeMu.Unlock()
 			return plan, err
 		}
 	}
 	plan.Variables = map[string]string{}
+	needStoryboard := false
 	if snapshot.AppearanceID != "" {
 		isEnsemble := len(snapshot.EnsembleMembers) >= 2
 		if isEnsemble {
@@ -475,18 +539,14 @@ func (a *AgentRuntime) prepareVisualGeneration(ctx context.Context, run runRecor
 				}
 			}
 		}
-		if isEnsemble && plan.MediaType == "image" && a != nil && !testing.Testing() {
-			if sb := a.draftEnsembleShotStoryboard(
-				ctx, run, prompt, snapshot.EnsembleMembers,
-				plan.Variables["scene"], plan.Variables["shotType"], plan.Variables["action"], history,
-			); sb != "" {
-				plan.Variables["storyboard"] = sb
-			}
+		if isEnsemble && plan.MediaType == "image" && a != nil && !isTestRun {
+			needStoryboard = true
 		}
 	}
 	if persistent && len(plan.Variables) > 0 && visualLifestyleEnabled(prompt) {
 		previous, continuityErr := a.continuingVisualPlan(ctx, run, plan, now)
 		if continuityErr != nil {
+			stripeMu.Unlock()
 			return plan, continuityErr
 		}
 		applyVisualContinuity(&plan, previous)
@@ -509,16 +569,42 @@ func (a *AgentRuntime) prepareVisualGeneration(ctx context.Context, run runRecor
 			applyRecentPhotoFollowUpAnchor(&plan, prompt, anchor)
 		}
 	}
+	if needStoryboard {
+		// Release the stripe mutex before the remote storyboard LLM call (up to 4s).
+		stripeMu.Unlock()
+		if sb := a.draftEnsembleShotStoryboard(
+			ctx, run, prompt, snapshot.EnsembleMembers,
+			plan.Variables["scene"], plan.Variables["shotType"], plan.Variables["action"], history,
+		); sb != "" {
+			plan.Variables["storyboard"] = sb
+		}
+		plan.Prompt, err = compileVisualGenerationPrompt(plan, "")
+		if err != nil {
+			return plan, err
+		}
+		if err = a.validateVisualGeneration(ctx, run, plan); err != nil {
+			return plan, err
+		}
+		if persistent {
+			stripeMu.Lock()
+			err = a.writeVisualRecord(run, name, attempt, input, plan)
+			stripeMu.Unlock()
+		}
+		return plan, err
+	}
 	plan.Prompt, err = compileVisualGenerationPrompt(plan, "")
 	if err != nil {
+		stripeMu.Unlock()
 		return plan, err
 	}
 	if err = a.validateVisualGeneration(ctx, run, plan); err != nil {
+		stripeMu.Unlock()
 		return plan, err
 	}
 	if persistent {
 		err = a.writeVisualRecord(run, name, attempt, input, plan)
 	}
+	stripeMu.Unlock()
 	return plan, err
 }
 
@@ -691,6 +777,7 @@ func (a *AgentRuntime) pruneVisualGenerationMetadata(ctx context.Context, cutoff
 			}
 			snapshot.Reference, snapshot.Identity, snapshot.UserPrompt = "", "", ""
 			snapshot.StylePrompt, snapshot.Style = "", nil
+			snapshot.EnsembleRefKeys = nil
 			plain, err = json.Marshal(snapshot)
 		} else {
 			var plan visualGenerationPlan
@@ -723,12 +810,25 @@ func (a *AgentRuntime) pruneVisualGenerationMetadata(ctx context.Context, cutoff
 	if err = rows.Close(); err != nil {
 		return err
 	}
+	if len(updates) == 0 {
+		return nil
+	}
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.PrepareContext(ctx, "UPDATE agent_task_steps SET input_cipher=NULL,output_cipher=? WHERE id=?")
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
 	for _, item := range updates {
-		if _, err = a.db.ExecContext(ctx, "UPDATE agent_task_steps SET input_cipher=NULL,output_cipher=? WHERE id=?", item.output, item.id); err != nil {
+		if _, err = stmt.ExecContext(ctx, item.output, item.id); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 func visualChoice(seed *uint64, values []string) string {
@@ -802,7 +902,7 @@ func visualCameraChoice(prompt string, seed *uint64, configured []string, histor
 			continue
 		}
 		// Clothing can suggest framing only when no actual camera request exists.
-		withoutClothing := strings.NewReplacer("裙子", "", "鞋子", "", "穿搭", "").Replace(clause)
+		withoutClothing := visualClothingReplacer.Replace(clause)
 		if explicitSelfieType(withoutClothing) == "" {
 			if visualClauseNegated(clause) && strings.Contains(clause, "穿搭") {
 				forbidden["全身生活照"], forbidden["全身穿搭照"], forbidden["镜面穿搭自拍"] = true, true, true
@@ -1045,7 +1145,7 @@ func userExplicitlyRequestsCosLook(prompt string) bool {
 		return false
 	}
 	return videoHasAny(lower, "cosplay", "cos照", "原皮", "皮肤照", "招牌造型", "角色扮演") ||
-		regexp.MustCompile(`(?i)\bcos\b`).MatchString(lower)
+		visualCosWordRe.MatchString(lower)
 }
 
 func isLegacyBuiltinStyleScenePool(scenes []string) bool {
@@ -1422,23 +1522,7 @@ func sanitizePhotorealIdentityForStylized(identity string) string {
 	if strings.TrimSpace(identity) == "" {
 		return ""
 	}
-	replacer := strings.NewReplacer(
-		"超高颜值成年中国真人美少女实拍摄影，绝无3D建模感或动漫感。", "",
-		"绝无3D建模感或动漫感。", "",
-		"绝无3D建模感或动漫感", "",
-		"现实手机摄影、真实肤质和细小发丝。", "",
-		"真实手机摄影、自然肤质和合理物理比例。", "",
-		"真实手机摄影、自然环境光、真实皮肤纹理和合理物理比例。", "",
-		"实时自拍完全自由变换日常真实生活场景。", "",
-		"日常随情境自由切换真实生活场景。", "",
-		"中国真人美少女", "美少女",
-		"真人化造型", "标志造型",
-		"真人摄影", "角色造型",
-		"实拍摄影", "",
-		"真实皮肤纹理", "",
-		"自然肤质", "",
-	)
-	return strings.TrimSpace(replacer.Replace(identity))
+	return strings.TrimSpace(visualStylizedReplacer.Replace(identity))
 }
 
 func visualLifestyleEnabled(prompt string) bool {
@@ -1717,7 +1801,7 @@ func applyVisualContinuity(current *visualGenerationPlan, previous *visualGenera
 			keys = append(keys, "activity", "action")
 		}
 	}
-	outfitRequest := strings.NewReplacer("同一件衣服", "", "同一套衣服", "", "同一套", "", "衣服不换", "", "不换衣服", "").Replace(prompt)
+	outfitRequest := visualContinuityReplacer.Replace(prompt)
 	if !visualPlanOutfitSpecified(outfitRequest) && !visualOutfitLengthSpecified(outfitRequest) && current.OutfitLength == previous.OutfitLength {
 		keys = append(keys, "outfit")
 		color, forbidden := explicitVisualColor(prompt)

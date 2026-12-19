@@ -588,6 +588,10 @@ func (a *AgentRuntime) installMCPPreset(ctx context.Context, req mcpPresetInstal
 		allowlistHint = "已按草稿态预制该 stdio MCP：宿主机需将命令的绝对路径写入 ERDAI_MCP_STDIO_ALLOWLIST 后才可启用。"
 	}
 
+	approvalMode := "admin_only"
+	if strings.TrimSpace(preset.ApprovalMode) == "admin_private_only" {
+		approvalMode = "admin_private_only"
+	}
 	payload := mgmtMCPPayload{
 		ID:                 &id,
 		Name:               &name,
@@ -597,7 +601,7 @@ func (a *AgentRuntime) installMCPPreset(ctx context.Context, req mcpPresetInstal
 		SecretRef:          &secretRef,
 		AllowedTools:       &allowedTools,
 		AllowedAuthorities: &[]string{"admin"},
-		ApprovalMode:       strPtr("admin_only"),
+		ApprovalMode:       strPtr(approvalMode),
 		TimeoutSeconds:     &timeoutSeconds,
 	}
 	if transport == "stdio" {

@@ -83,3 +83,27 @@ func TestCompressQualityImageFallsBackSafelyOnInvalidOrTinyInput(t *testing.T) {
 		t.Fatalf("expected original URI fallback, got %q", got)
 	}
 }
+
+func BenchmarkResizeBilinearNRGBA(b *testing.B) {
+	const srcW, srcH = 2048, 2048
+	src := image.NewNRGBA(image.Rect(0, 0, srcW, srcH))
+	for y := range srcH {
+		row := src.Pix[y*src.Stride : y*src.Stride+srcW*4]
+		for x := range srcW {
+			i := x * 4
+			row[i] = uint8(x & 0xff)
+			row[i+1] = uint8(y & 0xff)
+			row[i+2] = uint8((x + y) & 0xff)
+			row[i+3] = 255
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	var dst *image.NRGBA
+	for b.Loop() {
+		dst = resizeBilinearNRGBA(src, 1024, 1024)
+	}
+	if dst == nil || dst.Bounds().Dx() != 1024 || dst.Bounds().Dy() != 1024 {
+		b.Fatalf("unexpected resized bounds: %v", dst)
+	}
+}

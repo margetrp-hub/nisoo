@@ -12,18 +12,22 @@ export function VisualHistory({ libraryId }: { libraryId: string }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const sequence = useRef(0);
+  const controllerRef = useRef<AbortController | null>(null);
   async function reload() {
     if (!libraryId) return;
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
     const current = ++sequence.current;
     setLoading(true); setError('');
     try {
-      const result = await apiRequest<{ items: HistoryEntry[] }>(`/api/v1/observability/visual-history?libraryId=${encodeURIComponent(libraryId)}`);
-      if (current === sequence.current) setItems(result.items);
+      const result = await apiRequest<{ items: HistoryEntry[] }>(`/api/v1/observability/visual-history?libraryId=${encodeURIComponent(libraryId)}`, { signal: controller.signal });
+      if (current === sequence.current && !controller.signal.aborted) setItems(result.items);
     } catch (cause) {
-      if (current === sequence.current) setError(cause instanceof Error ? cause.message : '历史读取失败');
-    } finally { if (current === sequence.current) setLoading(false); }
+      if (current === sequence.current && !controller.signal.aborted) setError(cause instanceof Error ? cause.message : '历史读取失败');
+    } finally { if (current === sequence.current && !controller.signal.aborted) setLoading(false); }
   }
-  useEffect(() => { setItems([]); void reload(); return () => { sequence.current++; }; }, [libraryId]);
+  useEffect(() => { setItems([]); void reload(); return () => { sequence.current++; controllerRef.current?.abort(); }; }, [libraryId]);
   if (!libraryId) return null;
   return <section className="visual-history">
     <div className="task-detail-subheading"><h3>最近八次视觉记录</h3><Button variant="ghost" aria-label="刷新视觉记录" title="刷新视觉记录" icon={<RefreshCw size={15} className={loading ? 'spin' : ''} />} disabled={loading} onClick={() => void reload()} /></div>

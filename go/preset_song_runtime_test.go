@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -248,5 +249,69 @@ func TestPresetSongLifecycleDouyinRotationSoloIsolationAndSilkPreserve(t *testin
 	}
 	if _, statErr := os.Stat(filepath.Join(mediaDir, globalSong.StorageName)); !os.IsNotExist(statErr) {
 		t.Fatalf("expected deleted psong file removed from mediaDir, statErr=%v", statErr)
+	}
+}
+
+func TestPresetSongSilkCacheHit(t *testing.T) {
+	rt := newIdleRuntime(t)
+	defer rt.Close()
+
+	mediaDir := filepath.Join(t.TempDir(), "media")
+	if err := os.MkdirAll(mediaDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	rt.mediaDir = mediaDir
+	rt.configStore.mediaDir = mediaDir
+
+	var encodeHits atomic.Int32
+	mediaCheckSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/encode-silk" {
+			encodeHits.Add(1)
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write([]byte("\x02#!SILK_V3_CACHED_SONG"))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer mediaCheckSrv.Close()
+	t.Setenv("ERDAI_MEDIA_CHECK_URL", mediaCheckSrv.URL)
+
+	// Upload a preset song directly via multipart API (skipping trim by keeping <=20s / 404 trim).
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	_ = mw.WriteField("personaId", "doubao")
+	_ = mw.WriteField("title", "测试缓存小调")
+	_ = mw.WriteField("triggers", "测试缓存小调")
+	fw, err := mw.CreateFormFile("file", "cache_song.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write(bytes.Repeat([]byte("ID3MP3"), 64))
+	_ = mw.Close()
+
+	upReq := httptest.NewRequest(http.MethodPost, "/api/v1/preset-songs", &buf)
+	upReq.Header.Set("Content-Type", mw.FormDataContentType())
+	upRec := httptest.NewRecorder()
+	if err := rt.handlePresetSongsAPI(upRec, upReq, "/api/v1/preset-songs"); err != nil {
+		t.Fatalf("upload preset song: %v", err)
+	}
+
+	qqRun := runRecord{
+		ID:               "run-song-silk-cache",
+		PersonaID:        "doubao",
+		Transport:        qqOfficialTransport,
+		ConversationRef:  "qq:owner",
+		ConversationKind: "private",
+	}
+	r1, ok1 := rt.tryServePresetSong(context.Background(), qqRun, "唱一首测试缓存小调")
+	r2, ok2 := rt.tryServePresetSong(context.Background(), qqRun, "唱一首测试缓存小调")
+	if !ok1 || !ok2 || len(r1.Attachments) != 1 || len(r2.Attachments) != 1 {
+		t.Fatalf("expected both QQ song serves to succeed: ok1=%v ok2=%v", ok1, ok2)
+	}
+	if r1.Attachments[0].Name != r2.Attachments[0].Name {
+		t.Fatalf("expected deterministic SILK cache filename reuse: %q vs %q", r1.Attachments[0].Name, r2.Attachments[0].Name)
+	}
+	if encodeHits.Load() != 1 {
+		t.Fatalf("expected /encode-silk called exactly once across two serves, got %d", encodeHits.Load())
 	}
 }

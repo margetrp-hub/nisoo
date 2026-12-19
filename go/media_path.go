@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -53,10 +54,11 @@ func readConfinedNativeMedia(directory, localPath string, limit int64) ([]byte, 
 	if limit <= 0 || info.Size() <= 0 || info.Size() > limit {
 		return nil, "", errNativeMediaSize
 	}
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil {
+	buf := bytes.NewBuffer(make([]byte, 0, info.Size()+1))
+	if _, err := io.Copy(buf, io.LimitReader(file, limit+1)); err != nil {
 		return nil, "", err
 	}
+	data := buf.Bytes()
 	if len(data) == 0 || int64(len(data)) > limit {
 		return nil, "", errNativeMediaSize
 	}

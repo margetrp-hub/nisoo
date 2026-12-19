@@ -510,13 +510,25 @@ func (a *AgentRuntime) proSyncStatus() (map[string]any, error) {
 		_ = rdb.QueryRow(query).Scan(&n)
 		return n
 	}
+	var personasCnt, worldbookCnt, connCnt, epCnt, mcpCnt, skillsCnt int
+	if rdb != nil {
+		_ = rdb.QueryRow(`SELECT
+			(SELECT COUNT(*) FROM personas),
+			(SELECT COUNT(*) FROM worldbook_entries),
+			(SELECT COUNT(*) FROM provider_connections),
+			(SELECT COUNT(*) FROM model_endpoints),
+			(SELECT COUNT(*) FROM mcp_servers),
+			(SELECT COUNT(*) FROM skills)`).Scan(
+			&personasCnt, &worldbookCnt, &connCnt, &epCnt, &mcpCnt, &skillsCnt,
+		)
+	}
 	summary := map[string]int{
-		"personas":             tableCount("SELECT COUNT(*) FROM personas"),
-		"worldbookEntries":     tableCount("SELECT COUNT(*) FROM worldbook_entries"),
-		"providerConnections":  tableCount("SELECT COUNT(*) FROM provider_connections"),
-		"modelEndpoints":       tableCount("SELECT COUNT(*) FROM model_endpoints"),
-		"mcpServers":           tableCount("SELECT COUNT(*) FROM mcp_servers"),
-		"skills":               tableCount("SELECT COUNT(*) FROM skills"),
+		"personas":             personasCnt,
+		"worldbookEntries":     worldbookCnt,
+		"providerConnections":  connCnt,
+		"modelEndpoints":       epCnt,
+		"mcpServers":           mcpCnt,
+		"skills":               skillsCnt,
 		"companionSessions":    tableCount("SELECT COUNT(*) FROM companion_sessions"),
 		"relationshipMemories": tableCount("SELECT COUNT(*) FROM relationship_memories"),
 		"customReplyStyles":    tableCount("SELECT COUNT(*) FROM custom_reply_styles"),

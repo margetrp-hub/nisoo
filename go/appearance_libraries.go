@@ -1,22 +1,49 @@
 package main
 
 import (
+	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
 	maxPersonaReferenceImageBytes = 12 * 1024 * 1024
 	maxPersonaReferenceVideoBytes = 64 * 1024 * 1024
+	maxRefDataURICacheEntries     = 64
+	maxRefDataURICacheBytes       = 64 << 20
+)
+
+type refDataURICacheKey struct {
+	dir      string
+	name     string
+	mimeType string
+	size     int64
+	modTime  int64
+}
+
+type refDataURICacheEntry struct {
+	dataURI  string
+	digest   string
+	lastUsed int64
+}
+
+var (
+	refDataURICacheMu    sync.Mutex
+	refDataURICacheMap   = map[refDataURICacheKey]refDataURICacheEntry{}
+	refDataURICacheBytes int
+	refDataURICacheSeq   int64
 )
 
 var personaVisualReferenceCategories = map[string]struct{}{
@@ -129,16 +156,16 @@ func personaVisualReferenceMediaType(headerMime, detected, extension string, pee
 }
 
 func mimeTypeForReference(headerMime, detected, mediaType string) string {
+	_ = headerMime
 	if mediaType == "image" {
-		if strings.Contains(headerMime, "png") || detected == "image/png" {
-			return "image/png"
+		switch detected {
+		case "image/png", "image/webp", "image/jpeg":
+			return detected
+		default:
+			return "image/jpeg"
 		}
-		if strings.Contains(headerMime, "webp") || detected == "image/webp" {
-			return "image/webp"
-		}
-		return "image/jpeg"
 	}
-	if strings.Contains(headerMime, "webm") || detected == "video/webm" {
+	if detected == "video/webm" {
 		return "video/webm"
 	}
 	return "video/mp4"
@@ -351,12 +378,23 @@ func coreNotFound(message string) error {
 	return &coreAPIError{status: http.StatusNotFound, code: "not_found", message: message}
 }
 
+func appearanceReferenceContentURL(namespace, libraryID, referenceID string) string {
+	ns := strings.TrimSpace(namespace)
+	if ns == "" {
+		ns = "default"
+	}
+	return "/api/v1/appearance-libraries/" + libraryID + "/references/" + referenceID + "/content?namespace=" + url.QueryEscape(ns)
+}
+
 func (s *coreConfigStore) listAppearanceLibraries(namespace string) ([]appearanceLibrary, error) {
-	rows, err := s.db.Query(`SELECT l.id, l.namespace, l.name, l.description, l.visual_description,
+	rows, err := s.readOrPrimaryDB().Query(`SELECT l.id, l.namespace, l.name, l.description, l.visual_description,
 		COALESCE(l.facial_anchor, ''), COALESCE(l.daily_motif_anchor, ''), COALESCE(l.video_motion_anchor, ''),
 		COALESCE(l.source_persona_id, ''), l.enabled, l.created_at, l.updated_at, l.outfit_length,
 		(SELECT count(*) FROM appearance_library_references r WHERE r.library_id = l.id),
-		(SELECT count(*) FROM persona_appearance_libraries p WHERE p.library_id = l.id)
+		(SELECT count(*) FROM persona_appearance_libraries p WHERE p.library_id = l.id),
+		COALESCE((SELECT r2.id FROM appearance_library_references r2
+			WHERE r2.library_id = l.id AND r2.enabled = 1 AND r2.media_type = 'image' AND r2.category = 'identity'
+			ORDER BY r2.is_primary DESC, r2.sort_order, r2.created_at LIMIT 1), '')
 		FROM appearance_libraries l WHERE l.namespace = ? ORDER BY l.updated_at DESC, l.id`, namespace)
 	if err != nil {
 		return nil, err
@@ -366,22 +404,20 @@ func (s *coreConfigStore) listAppearanceLibraries(namespace string) ([]appearanc
 	for rows.Next() {
 		var item appearanceLibrary
 		var enabled int
+		var previewRefID string
 		if err := rows.Scan(&item.ID, &item.Namespace, &item.Name, &item.Description, &item.VisualDescription,
 			&item.FacialAnchor, &item.DailyMotifAnchor, &item.VideoMotionAnchor,
-			&item.SourcePersonaID, &enabled, &item.CreatedAt, &item.UpdatedAt, &item.OutfitLength, &item.ReferenceCount, &item.PersonaCount); err != nil {
+			&item.SourcePersonaID, &enabled, &item.CreatedAt, &item.UpdatedAt, &item.OutfitLength, &item.ReferenceCount, &item.PersonaCount, &previewRefID); err != nil {
 			return nil, err
 		}
 		item.Enabled = enabled != 0
+		if strings.TrimSpace(previewRefID) != "" {
+			item.PreviewURL = appearanceReferenceContentURL(item.Namespace, item.ID, previewRefID)
+		}
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	for index := range items {
-		items[index].PreviewURL = s.appearanceLibraryPreviewURL(items[index].ID, items[index].SourcePersonaID)
 	}
 	return items, nil
 }
@@ -389,20 +425,26 @@ func (s *coreConfigStore) listAppearanceLibraries(namespace string) ([]appearanc
 func (s *coreConfigStore) appearanceLibrary(namespace, id string) (appearanceLibrary, bool, error) {
 	var item appearanceLibrary
 	var enabled int
-	err := s.db.QueryRow(`SELECT l.id, l.namespace, l.name, l.description, l.visual_description,
+	var previewRefID string
+	err := s.readOrPrimaryDB().QueryRow(`SELECT l.id, l.namespace, l.name, l.description, l.visual_description,
 		COALESCE(l.facial_anchor, ''), COALESCE(l.daily_motif_anchor, ''), COALESCE(l.video_motion_anchor, ''),
 		COALESCE(l.source_persona_id, ''), l.enabled, l.created_at, l.updated_at, l.outfit_length,
 		(SELECT count(*) FROM appearance_library_references r WHERE r.library_id = l.id),
-		(SELECT count(*) FROM persona_appearance_libraries p WHERE p.library_id = l.id)
+		(SELECT count(*) FROM persona_appearance_libraries p WHERE p.library_id = l.id),
+		COALESCE((SELECT r2.id FROM appearance_library_references r2
+			WHERE r2.library_id = l.id AND r2.enabled = 1 AND r2.media_type = 'image' AND r2.category = 'identity'
+			ORDER BY r2.is_primary DESC, r2.sort_order, r2.created_at LIMIT 1), '')
 		FROM appearance_libraries l WHERE l.namespace = ? AND l.id = ?`, namespace, id).Scan(
 		&item.ID, &item.Namespace, &item.Name, &item.Description, &item.VisualDescription,
 		&item.FacialAnchor, &item.DailyMotifAnchor, &item.VideoMotionAnchor,
-		&item.SourcePersonaID, &enabled, &item.CreatedAt, &item.UpdatedAt, &item.OutfitLength, &item.ReferenceCount, &item.PersonaCount)
+		&item.SourcePersonaID, &enabled, &item.CreatedAt, &item.UpdatedAt, &item.OutfitLength, &item.ReferenceCount, &item.PersonaCount, &previewRefID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return appearanceLibrary{}, false, nil
 	}
 	item.Enabled = enabled != 0
-	item.PreviewURL = s.appearanceLibraryPreviewURL(item.ID, item.SourcePersonaID)
+	if strings.TrimSpace(previewRefID) != "" {
+		item.PreviewURL = appearanceReferenceContentURL(item.Namespace, item.ID, previewRefID)
+	}
 	return item, err == nil, err
 }
 
@@ -420,15 +462,15 @@ func (s *coreConfigStore) personaAppearanceAnchors(personaID string) (facial, da
 	return strings.TrimSpace(facial), strings.TrimSpace(dailyMotif), strings.TrimSpace(videoMotion)
 }
 
-func (s *coreConfigStore) appearanceLibraryPreviewURL(libraryID, _ string) string {
+func (s *coreConfigStore) appearanceLibraryPreviewURL(libraryID, namespace string) string {
 	var referenceID string
-	err := s.db.QueryRow(`SELECT id FROM appearance_library_references
+	err := s.readOrPrimaryDB().QueryRow(`SELECT id FROM appearance_library_references
 		WHERE library_id = ? AND enabled = 1 AND media_type = 'image' AND category = 'identity'
 		ORDER BY is_primary DESC, sort_order, created_at LIMIT 1`, libraryID).Scan(&referenceID)
 	if err != nil || strings.TrimSpace(referenceID) == "" {
 		return ""
 	}
-	return "/api/v1/appearance-libraries/" + libraryID + "/references/" + referenceID + "/content?namespace=default"
+	return appearanceReferenceContentURL(namespace, libraryID, referenceID)
 }
 
 func (s *coreConfigStore) createAppearanceLibrary(namespace string, payload appearanceLibraryPayload) (appearanceLibrary, error) {
@@ -614,11 +656,15 @@ func (s *coreConfigStore) listAppearanceLibraryReferences(namespace, libraryID s
 		}
 		return nil, coreNotFound("appearance library not found")
 	}
-	return s.listOwnedAppearanceLibraryReferences(libraryID)
+	return s.listOwnedAppearanceLibraryReferencesInNamespace(namespace, libraryID)
 }
 
 func (s *coreConfigStore) listOwnedAppearanceLibraryReferences(libraryID string) ([]appearanceLibraryReference, error) {
-	rows, err := s.db.Query(`SELECT id, media_type, mime_type, original_name, byte_size,
+	return s.listOwnedAppearanceLibraryReferencesInNamespace("default", libraryID)
+}
+
+func (s *coreConfigStore) listOwnedAppearanceLibraryReferencesInNamespace(namespace, libraryID string) ([]appearanceLibraryReference, error) {
+	rows, err := s.readOrPrimaryDB().Query(`SELECT id, media_type, mime_type, original_name, byte_size,
 		category, label, prompt_notes, is_primary, enabled, sort_order, created_at, updated_at
 		FROM appearance_library_references WHERE library_id = ?
 		ORDER BY is_primary DESC, sort_order, created_at`, libraryID)
@@ -628,7 +674,7 @@ func (s *coreConfigStore) listOwnedAppearanceLibraryReferences(libraryID string)
 	defer rows.Close()
 	items := make([]appearanceLibraryReference, 0)
 	for rows.Next() {
-		item, err := scanAppearanceLibraryReference(rows, libraryID, "", true)
+		item, err := scanAppearanceLibraryReference(rows, namespace, libraryID, "", true)
 		if err != nil {
 			return nil, err
 		}
@@ -637,7 +683,7 @@ func (s *coreConfigStore) listOwnedAppearanceLibraryReferences(libraryID string)
 	return items, rows.Err()
 }
 
-func scanAppearanceLibraryReference(scanner interface{ Scan(...any) error }, libraryID, sourcePersonaID string, owned bool) (appearanceLibraryReference, error) {
+func scanAppearanceLibraryReference(scanner interface{ Scan(...any) error }, namespace, libraryID, sourcePersonaID string, owned bool) (appearanceLibraryReference, error) {
 	var item appearanceLibraryReference
 	var primary, enabled int
 	err := scanner.Scan(&item.ID, &item.MediaType, &item.MimeType, &item.OriginalName, &item.ByteSize,
@@ -647,14 +693,18 @@ func scanAppearanceLibraryReference(scanner interface{ Scan(...any) error }, lib
 	item.owned = owned
 	item.IsPrimary = primary != 0
 	item.Enabled = enabled != 0
-	item.ContentURL = "/api/v1/appearance-libraries/" + libraryID + "/references/" + item.ID + "/content?namespace=default"
+	ns := strings.TrimSpace(namespace)
+	if ns == "" {
+		ns = "default"
+	}
+	item.ContentURL = "/api/v1/appearance-libraries/" + libraryID + "/references/" + item.ID + "/content?namespace=" + ns
 	return item, err
 }
 
 func (s *coreConfigStore) appearanceLibraryReference(namespace, libraryID, referenceID string) (appearanceLibraryReference, bool, error) {
 	if _, found, err := s.appearanceLibrary(namespace, libraryID); err != nil || !found {
 		return appearanceLibraryReference{}, found, err
-	} else if owned, err := s.listOwnedAppearanceLibraryReferences(libraryID); err != nil {
+	} else if owned, err := s.listOwnedAppearanceLibraryReferencesInNamespace(namespace, libraryID); err != nil {
 		return appearanceLibraryReference{}, false, err
 	} else {
 		for _, item := range owned {
@@ -702,13 +752,17 @@ func (s *coreConfigStore) updateAppearanceLibraryReference(namespace, libraryID,
 		return item, false, err
 	}
 	current.UpdatedAt = now
-	return appearanceLibraryReferenceFromPersona(current, libraryID, ""), true, nil
+	return appearanceLibraryReferenceFromPersona(current, namespace, libraryID, ""), true, nil
 }
 
-func appearanceLibraryReferenceFromPersona(item personaVisualReference, libraryID, sourcePersonaID string) appearanceLibraryReference {
+func appearanceLibraryReferenceFromPersona(item personaVisualReference, namespace, libraryID, sourcePersonaID string) appearanceLibraryReference {
+	ns := strings.TrimSpace(namespace)
+	if ns == "" {
+		ns = "default"
+	}
 	return appearanceLibraryReference{ID: item.ID, LibraryID: libraryID, MediaType: item.MediaType, MimeType: item.MimeType,
 		OriginalName: item.OriginalName, ByteSize: item.ByteSize, Category: item.Category, Label: item.Label, PromptNotes: item.PromptNotes,
-		IsPrimary: item.IsPrimary, Enabled: item.Enabled, SortOrder: item.SortOrder, ContentURL: "/api/v1/appearance-libraries/" + libraryID + "/references/" + item.ID + "/content?namespace=default",
+		IsPrimary: item.IsPrimary, Enabled: item.Enabled, SortOrder: item.SortOrder, ContentURL: "/api/v1/appearance-libraries/" + libraryID + "/references/" + item.ID + "/content?namespace=" + ns,
 		CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt, sourcePersonaID: sourcePersonaID, owned: sourcePersonaID == ""}
 }
 
@@ -744,6 +798,9 @@ func (s *coreConfigStore) uploadAppearanceLibraryReference(w http.ResponseWriter
 	r.Body = http.MaxBytesReader(w, r.Body, maxPersonaReferenceVideoBytes+1024)
 	if err := r.ParseMultipartForm(2 * 1024 * 1024); err != nil {
 		return appearanceLibraryReference{}, coreInvalid("multipart form is invalid or too large")
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
 	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
@@ -882,16 +939,13 @@ func (s *coreConfigStore) serveAppearanceLibraryReference(w http.ResponseWriter,
 	if strings.TrimSpace(s.mediaDir) == "" {
 		return coreNotFound("appearance reference content unavailable")
 	}
-	item, found, err := s.appearanceLibraryReference(namespace, libraryID, referenceID)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return coreNotFound("appearance reference not found")
-	}
 	var storageName, mimeType string
-	err = s.db.QueryRow("SELECT storage_name, mime_type FROM appearance_library_references WHERE library_id = ? AND id = ?", libraryID, referenceID).Scan(&storageName, &mimeType)
-	_ = item
+	err := s.readOrPrimaryDB().QueryRow(`
+		SELECT r.storage_name, r.mime_type
+		FROM appearance_library_references r
+		JOIN appearance_libraries l ON l.id = r.library_id
+		WHERE l.namespace = ? AND r.library_id = ? AND r.id = ?
+	`, namespace, libraryID, referenceID).Scan(&storageName, &mimeType)
 	if errors.Is(err, sql.ErrNoRows) {
 		return coreNotFound("appearance reference not found")
 	}
@@ -902,7 +956,12 @@ func (s *coreConfigStore) serveAppearanceLibraryReference(w http.ResponseWriter,
 	if name == "." || name == "" || name != storageName {
 		return coreNotFound("appearance reference content unavailable")
 	}
-	file, err := os.Open(filepath.Join(s.mediaDir, name))
+	root, err := os.OpenRoot(s.mediaDir)
+	if err != nil {
+		return coreNotFound("appearance reference content unavailable")
+	}
+	defer root.Close()
+	file, err := root.Open(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return coreNotFound("appearance reference content missing")
 	}
@@ -911,10 +970,11 @@ func (s *coreConfigStore) serveAppearanceLibraryReference(w http.ResponseWriter,
 	}
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil {
-		return err
+	if err != nil || !info.Mode().IsRegular() {
+		return coreNotFound("appearance reference content unavailable")
 	}
 	w.Header().Set("Content-Type", mimeType)
+	w.Header().Set("ETag", fmt.Sprintf("\"%x-%x\"", info.Size(), info.ModTime().UnixNano()))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	http.ServeContent(w, r, name, info.ModTime(), file)
@@ -1039,26 +1099,108 @@ func (s *coreConfigStore) primaryAppearanceLibraryDataURI(libraryID string) (str
 }
 
 func (s *coreConfigStore) readReferenceDataURI(storageName, mimeType string) (string, error) {
+	uri, _, err := s.readReferenceDataURIWithDigest(storageName, mimeType)
+	return uri, err
+}
+
+func (s *coreConfigStore) readReferenceDataURIWithDigest(storageName, mimeType string) (string, string, error) {
 	name := filepath.Base(storageName)
 	if name == "." || name == "" || name != storageName {
-		return "", nil
+		return "", "", nil
 	}
-	data, err := os.ReadFile(filepath.Join(s.mediaDir, name))
+	cleanDir := filepath.Clean(s.mediaDir)
+	fullPath := filepath.Join(cleanDir, name)
+	info, err := os.Stat(fullPath)
 	if err != nil {
-		return "", err
+		return "", "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", "", coreInvalid("primary image reference is not a regular file")
+	}
+	if info.Size() > maxPersonaReferenceImageBytes {
+		return "", "", coreInvalid("primary image reference exceeds 12 MiB")
+	}
+	cacheKey := refDataURICacheKey{
+		dir:      cleanDir,
+		name:     name,
+		mimeType: mimeType,
+		size:     info.Size(),
+		modTime:  info.ModTime().UnixNano(),
+	}
+	refDataURICacheMu.Lock()
+	if cached, ok := refDataURICacheMap[cacheKey]; ok {
+		refDataURICacheSeq++
+		cached.lastUsed = refDataURICacheSeq
+		refDataURICacheMap[cacheKey] = cached
+		refDataURICacheMu.Unlock()
+		return cached.dataURI, cached.digest, nil
+	}
+	refDataURICacheMu.Unlock()
+
+	data, err := os.ReadFile(fullPath)
+	if err != nil {
+		return "", "", err
 	}
 	if len(data) > maxPersonaReferenceImageBytes {
-		return "", coreInvalid("primary image reference exceeds 12 MiB")
+		return "", "", coreInvalid("primary image reference exceeds 12 MiB")
 	}
-	return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+	sum := sha256.Sum256(data)
+	digest := hex.EncodeToString(sum[:])
+	uri := encodeBase64DataURI(mimeType, data)
+
+	if len(uri) <= maxRefDataURICacheBytes/2 {
+		refDataURICacheMu.Lock()
+		for len(refDataURICacheMap) >= maxRefDataURICacheEntries || (refDataURICacheBytes+len(uri) > maxRefDataURICacheBytes && len(refDataURICacheMap) > 0) {
+			var oldestKey refDataURICacheKey
+			var oldestSeq int64
+			first := true
+			for k, v := range refDataURICacheMap {
+				if first || v.lastUsed < oldestSeq {
+					oldestKey = k
+					oldestSeq = v.lastUsed
+					first = false
+				}
+			}
+			refDataURICacheBytes -= len(refDataURICacheMap[oldestKey].dataURI)
+			delete(refDataURICacheMap, oldestKey)
+		}
+		refDataURICacheSeq++
+		refDataURICacheMap[cacheKey] = refDataURICacheEntry{
+			dataURI:  uri,
+			digest:   digest,
+			lastUsed: refDataURICacheSeq,
+		}
+		refDataURICacheBytes += len(uri)
+		refDataURICacheMu.Unlock()
+	}
+	return uri, digest, nil
+}
+
+type appearanceLibrarySummary struct {
+	libraryID         string
+	visualDescription string
+	outfitLength      string
+}
+
+func (s *coreConfigStore) resolveAppearanceSummary(personaID string) (appearanceLibrarySummary, bool) {
+	var out appearanceLibrarySummary
+	if s == nil || s.db == nil || strings.TrimSpace(personaID) == "" {
+		return out, false
+	}
+	err := s.readOrPrimaryDB().QueryRow(`SELECT l.id, COALESCE(l.visual_description, ''), COALESCE(l.outfit_length, '')
+		FROM persona_appearance_libraries pal
+		JOIN appearance_libraries l ON l.id = pal.library_id
+		WHERE pal.persona_id = ? AND l.enabled = 1
+		LIMIT 1`, personaID).Scan(&out.libraryID, &out.visualDescription, &out.outfitLength)
+	if err != nil {
+		return out, false
+	}
+	return out, true
 }
 
 func (s *coreConfigStore) appearanceLibraryPrompt(personaID string) string {
-	var libraryID string
-	if err := s.db.QueryRow(`SELECT pal.library_id FROM persona_appearance_libraries pal
-		JOIN appearance_libraries l ON l.id = pal.library_id
-		WHERE pal.persona_id = ? AND l.enabled = 1`, personaID).Scan(&libraryID); err == nil {
-		if rows, err := s.listAppearanceLibraryReferencesForPrompt(libraryID); err == nil {
+	if summary, ok := s.resolveAppearanceSummary(personaID); ok && summary.libraryID != "" {
+		if rows, err := s.listAppearanceLibraryReferencesForPrompt(summary.libraryID); err == nil {
 			return joinAppearancePrompt(rows)
 		}
 	}
@@ -1066,20 +1208,15 @@ func (s *coreConfigStore) appearanceLibraryPrompt(personaID string) string {
 }
 
 func (s *coreConfigStore) appearanceLibraryVisualDescription(personaID, fallback string) string {
-	var value string
-	if err := s.db.QueryRow(`SELECT l.visual_description FROM appearance_libraries l
-		JOIN persona_appearance_libraries pal ON pal.library_id = l.id
-		WHERE pal.persona_id = ? AND l.enabled = 1`, personaID).Scan(&value); err == nil {
-		return strings.TrimSpace(value)
+	if summary, ok := s.resolveAppearanceSummary(personaID); ok {
+		return strings.TrimSpace(summary.visualDescription)
 	}
 	return strings.TrimSpace(fallback)
 }
 
 func (s *coreConfigStore) personaHasAppearanceLibrary(personaID string) bool {
-	var count int
-	return s.db.QueryRow(`SELECT count(*) FROM persona_appearance_libraries pal
-		JOIN appearance_libraries l ON l.id = pal.library_id
-		WHERE pal.persona_id = ? AND l.enabled = 1`, personaID).Scan(&count) == nil && count > 0
+	_, ok := s.resolveAppearanceSummary(personaID)
+	return ok
 }
 
 func normalizeOutfitLength(value *string) (string, error) {
@@ -1095,11 +1232,10 @@ func normalizeOutfitLength(value *string) (string, error) {
 }
 
 func (s *coreConfigStore) appearanceLibraryOutfitLength(personaID string) string {
-	var value string
-	_ = s.db.QueryRow(`SELECT l.outfit_length FROM appearance_libraries l
-		JOIN persona_appearance_libraries pal ON pal.library_id = l.id
-		WHERE pal.persona_id = ? AND l.enabled = 1`, personaID).Scan(&value)
-	return value
+	if summary, ok := s.resolveAppearanceSummary(personaID); ok {
+		return summary.outfitLength
+	}
+	return ""
 }
 
 func (s *coreConfigStore) listAppearanceLibraryReferencesForPrompt(libraryID string) ([]appearanceLibraryReference, error) {

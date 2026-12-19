@@ -54,7 +54,17 @@ func storePatchRouteMicroCache(key string, res patchSidecarClassification) {
 			}
 		}
 		if len(patchRouteMicroCache) >= 128 {
-			patchRouteMicroCache = map[string]patchRouteCacheEntry{}
+			var oldestKey string
+			var oldestExp time.Time
+			for k, v := range patchRouteMicroCache {
+				if oldestKey == "" || v.expiresAt.Before(oldestExp) {
+					oldestKey = k
+					oldestExp = v.expiresAt
+				}
+			}
+			if oldestKey != "" {
+				delete(patchRouteMicroCache, oldestKey)
+			}
 		}
 	}
 	patchRouteMicroCache[key] = patchRouteCacheEntry{result: res, expiresAt: now.Add(patchRouteMicroCacheTTL)}
@@ -108,8 +118,15 @@ func resetEndpointCooldownsForTest() {
 var patchSidecarHTTPClient = &http.Client{
 	Timeout: 500 * time.Millisecond,
 	Transport: &http.Transport{
-		DisableKeepAlives: true,
+		MaxIdleConns:        32,
+		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     90 * time.Second,
 	},
+}
+
+type patchSidecarRequest struct {
+	Text    string `json:"text"`
+	Context string `json:"context,omitempty"`
 }
 
 type patchSidecarClassification struct {
@@ -157,11 +174,7 @@ func (a *AgentRuntime) callPatchSidecarClassifyWithContext(ctx context.Context, 
 	reqCtx, cancel := context.WithTimeout(ctx, patchSidecarRequestTimeout)
 	defer cancel()
 
-	reqBody := map[string]string{"text": text}
-	if prev != "" {
-		reqBody["context"] = prev
-	}
-	body, err := json.Marshal(reqBody)
+	body, err := json.Marshal(patchSidecarRequest{Text: text, Context: prev})
 	if err != nil {
 		return patchSidecarClassification{}, false
 	}
@@ -177,6 +190,7 @@ func (a *AgentRuntime) callPatchSidecarClassifyWithContext(ctx context.Context, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return patchSidecarClassification{}, false
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -509,7 +523,17 @@ func cacheRunPatchRoute(runID string, route patchSidecarClassification) {
 			}
 		}
 		if len(runRouteCache) >= 256 {
-			runRouteCache = map[string]cachedRunRouteEntry{}
+			var oldestKey string
+			var oldestExp time.Time
+			for k, v := range runRouteCache {
+				if oldestKey == "" || v.expiresAt.Before(oldestExp) {
+					oldestKey = k
+					oldestExp = v.expiresAt
+				}
+			}
+			if oldestKey != "" {
+				delete(runRouteCache, oldestKey)
+			}
 		}
 	}
 	runRouteCache[id] = cachedRunRouteEntry{

@@ -46,6 +46,11 @@ func main() {
 	)
 	flag.Parse()
 
+	explicitFlags := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) {
+		explicitFlags[f.Name] = true
+	})
+
 	cfg := BridgeFileConfig{
 		Listen:        *listenAddr,
 		Token:         *authToken,
@@ -76,45 +81,8 @@ func main() {
 		if err := json.Unmarshal(raw, &fileCfg); err != nil {
 			log.Fatalf("解析配置文件失败: %v", err)
 		}
-		if len(cfg.Repos) == 0 {
-			cfg.Repos = fileCfg.Repos
-		}
-		if cfg.Token == "" {
-			cfg.Token = fileCfg.Token
-		}
-		if cfg.WorktreeRoot == "" {
-			cfg.WorktreeRoot = fileCfg.WorktreeRoot
-		}
-		if cfg.DefaultRunner == "" {
-			cfg.DefaultRunner = fileCfg.DefaultRunner
-		}
-		if cfg.CallbackURL == "" {
-			cfg.CallbackURL = fileCfg.CallbackURL
-		}
-		if cfg.CallbackToken == "" {
-			cfg.CallbackToken = fileCfg.CallbackToken
-		}
-		if cfg.IDECmd == "" {
-			cfg.IDECmd = fileCfg.IDECmd
-		}
-		if cfg.Runners.AgyBin == "" {
-			cfg.Runners.AgyBin = fileCfg.Runners.AgyBin
-		}
-		if cfg.Runners.CodexBin == "" {
-			cfg.Runners.CodexBin = fileCfg.Runners.CodexBin
-		}
-		if cfg.Runners.ClaudeBin == "" {
-			cfg.Runners.ClaudeBin = fileCfg.Runners.ClaudeBin
-		}
-		if cfg.Runners.OpenCodeBin == "" {
-			cfg.Runners.OpenCodeBin = fileCfg.Runners.OpenCodeBin
-		}
-		if cfg.Runners.GeminiBin == "" {
-			cfg.Runners.GeminiBin = fileCfg.Runners.GeminiBin
-		}
-		if !cfg.Runners.EnableMock {
-			cfg.Runners.EnableMock = fileCfg.Runners.EnableMock
-		}
+		listenExplicit := explicitFlags["listen"] || strings.TrimSpace(os.Getenv("BRIDGE_LISTEN")) != ""
+		cfg = mergeBridgeFileConfig(cfg, fileCfg, listenExplicit)
 	}
 
 	whitelist, err := NewRepoWhitelist(cfg.Repos)
@@ -175,6 +143,53 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(ctx)
+	manager.Shutdown()
+}
+
+func mergeBridgeFileConfig(cfg BridgeFileConfig, fileCfg BridgeFileConfig, listenExplicit bool) BridgeFileConfig {
+	if !listenExplicit && strings.TrimSpace(fileCfg.Listen) != "" {
+		cfg.Listen = strings.TrimSpace(fileCfg.Listen)
+	}
+	if len(cfg.Repos) == 0 {
+		cfg.Repos = fileCfg.Repos
+	}
+	if cfg.Token == "" {
+		cfg.Token = fileCfg.Token
+	}
+	if cfg.WorktreeRoot == "" {
+		cfg.WorktreeRoot = fileCfg.WorktreeRoot
+	}
+	if cfg.DefaultRunner == "" {
+		cfg.DefaultRunner = fileCfg.DefaultRunner
+	}
+	if cfg.CallbackURL == "" {
+		cfg.CallbackURL = fileCfg.CallbackURL
+	}
+	if cfg.CallbackToken == "" {
+		cfg.CallbackToken = fileCfg.CallbackToken
+	}
+	if cfg.IDECmd == "" {
+		cfg.IDECmd = fileCfg.IDECmd
+	}
+	if cfg.Runners.AgyBin == "" {
+		cfg.Runners.AgyBin = fileCfg.Runners.AgyBin
+	}
+	if cfg.Runners.CodexBin == "" {
+		cfg.Runners.CodexBin = fileCfg.Runners.CodexBin
+	}
+	if cfg.Runners.ClaudeBin == "" {
+		cfg.Runners.ClaudeBin = fileCfg.Runners.ClaudeBin
+	}
+	if cfg.Runners.OpenCodeBin == "" {
+		cfg.Runners.OpenCodeBin = fileCfg.Runners.OpenCodeBin
+	}
+	if cfg.Runners.GeminiBin == "" {
+		cfg.Runners.GeminiBin = fileCfg.Runners.GeminiBin
+	}
+	if !cfg.Runners.EnableMock {
+		cfg.Runners.EnableMock = fileCfg.Runners.EnableMock
+	}
+	return cfg
 }
 
 func envOrDefault(key, fallback string) string {

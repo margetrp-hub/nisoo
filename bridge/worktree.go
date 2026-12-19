@@ -4,11 +4,47 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
 type RepoWhitelist struct {
 	roots []string
+}
+
+func pathFoldKey(p string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(p)
+	}
+	return p
+}
+
+func pathsEqualOS(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+func canonicalizePath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	clean := filepath.Clean(abs)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved), nil
+	}
+	return clean, nil
+}
+
+func hasParentTraversal(req string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(req), "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 func NewRepoWhitelist(paths []string) (*RepoWhitelist, error) {
@@ -19,12 +55,11 @@ func NewRepoWhitelist(paths []string) (*RepoWhitelist, error) {
 		if p == "" {
 			continue
 		}
-		abs, err := filepath.Abs(p)
+		norm, err := canonicalizePath(p)
 		if err != nil {
 			return nil, fmt.Errorf("invalid repo path %q: %w", p, err)
 		}
-		norm := filepath.Clean(abs)
-		key := strings.ToLower(norm)
+		key := pathFoldKey(norm)
 		if _, dup := seen[key]; dup {
 			continue
 		}
@@ -52,20 +87,18 @@ func (w *RepoWhitelist) Resolve(requested string) (string, error) {
 		}
 		return "", fmt.Errorf("repo is required; allowed: %v", w.roots)
 	}
-	if strings.Contains(req, "..") {
+	if hasParentTraversal(req) {
 		return "", errors.New("path traversal is not allowed in repo")
 	}
-	// Match by exact path or basename of a whitelisted root
+	// Match by basename of a whitelisted root
 	for _, root := range w.roots {
-		if strings.EqualFold(filepath.Base(root), req) {
+		if pathsEqualOS(filepath.Base(root), req) {
 			return root, nil
 		}
 	}
-	absReq, err := filepath.Abs(req)
-	if err == nil {
-		cleanReq := filepath.Clean(absReq)
+	if normReq, err := canonicalizePath(req); err == nil {
 		for _, root := range w.roots {
-			if strings.EqualFold(cleanReq, root) {
+			if pathsEqualOS(normReq, root) {
 				return root, nil
 			}
 		}

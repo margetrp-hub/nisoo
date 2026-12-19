@@ -11,10 +11,17 @@ import (
 func configureKernelCmd(_ *exec.Cmd) {}
 
 func openFolderNative(path string) error {
+	var cmd *exec.Cmd
 	if runtime.GOOS == "darwin" {
-		return exec.Command("open", path).Start()
+		cmd = exec.Command("open", path)
+	} else {
+		cmd = exec.Command("xdg-open", path)
 	}
-	return exec.Command("xdg-open", path).Start()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 func trimDesktopWorkingSet(_ int) {

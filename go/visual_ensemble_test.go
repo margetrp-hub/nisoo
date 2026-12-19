@@ -565,3 +565,55 @@ func TestVisualEnsembleTaskIntentRecoveryAndDailyCosMotifs(t *testing.T) {
 		t.Fatalf("expected no COS accessory guidance when user asked to remove accessories: %s", noAccessoryPlan.Prompt)
 	}
 }
+
+func TestVisualPlanRetainsEnsembleRefsOnAttempt1Retry(t *testing.T) {
+	rt := newIdleRuntime(t)
+	defer rt.Close()
+
+	mediaDir := filepath.Join(t.TempDir(), "media")
+	if err := os.MkdirAll(mediaDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	rt.mediaDir = mediaDir
+	rt.configStore.mediaDir = mediaDir
+	seedEnsembleTestRoster(t, rt, mediaDir)
+
+	run := runRecord{
+		ID:               "run-ensemble-retry-refs",
+		ConversationRef:  "conv-ensemble-retry-refs",
+		ConversationKind: "group",
+		SenderRef:        "user-retry",
+		PersonaID:        "doubao",
+		AgentInstanceID:  "inst-1",
+		Transport:        "qq_official",
+		MemoryNamespace:  "ns",
+		IsMentionBot:     true,
+		CreatedAt:        time.Now().UTC().Format(time.RFC3339Nano),
+	}
+
+	plan0, err := rt.prepareVisualGeneration(context.Background(), run, "拍一张女团五人合影", "image", 0)
+	if err != nil {
+		t.Fatalf("attempt 0 prepareVisualGeneration failed: %v", err)
+	}
+	if len(plan0.EnsembleReferences) != 5 || len(plan0.EnsembleMembers) != 5 || plan0.Reference == "" {
+		t.Fatalf("attempt 0 expected 5 ensemble refs + collage URI, got refs=%d members=%d hasURI=%v",
+			len(plan0.EnsembleReferences), len(plan0.EnsembleMembers), plan0.Reference != "")
+	}
+
+	// Attempt 1 reloads the persisted visual_plan stage from DB and MUST re-hydrate all 5 individual EnsembleReferences.
+	plan1, err := rt.prepareVisualGeneration(context.Background(), run, "拍一张女团五人合影", "image", 1)
+	if err != nil {
+		t.Fatalf("attempt 1 prepareVisualGeneration failed: %v", err)
+	}
+	if len(plan1.EnsembleReferences) != 5 {
+		t.Fatalf("attempt 1 lost EnsembleReferences on reload: got %d, want 5", len(plan1.EnsembleReferences))
+	}
+	if len(plan1.EnsembleMembers) != 5 || plan1.Reference == "" {
+		t.Fatalf("attempt 1 lost ensemble metadata: members=%d hasURI=%v", len(plan1.EnsembleMembers), plan1.Reference != "")
+	}
+	for i, ref := range plan1.EnsembleReferences {
+		if !strings.HasPrefix(ref, "data:image/") {
+			t.Fatalf("attempt 1 EnsembleReferences[%d] not hydrated data URI: %q", i, ref[:min(32, len(ref))])
+		}
+	}
+}

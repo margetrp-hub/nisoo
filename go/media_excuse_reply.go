@@ -30,6 +30,53 @@ func isMediaExcuseScene(scene string) bool {
 	}
 }
 
+var mediaExcuseBannedMarkers = []string{
+	"生图",
+	"图片通道",
+	"视频通道",
+	"通道",
+	"接口",
+	"线路",
+	"链路",
+	"后端",
+	"渲染",
+	"额度",
+	"上限",
+	"配额",
+	"限流",
+	"超时",
+	"作废",
+	"接不上",
+	"连不上",
+	"grok",
+	"openai",
+	"api",
+	"模型",
+	"上游",
+	"下游",
+	"服务端",
+	"画室",
+	"停电",
+	"掉线",
+	"报错",
+	"异常",
+	"不可用",
+	"离线",
+	"机位",
+	"马赛克",
+	"出图",
+	"吐图",
+	"成片",
+	"出片",
+	"重派",
+	"掉链子",
+	"撂挑子",
+	"电源线",
+	"通道歇着了",
+	"排不上",
+	"摄影棚",
+}
+
 func mediaExcuseLooksRobotic(reply string) bool {
 	trimmed := strings.TrimSpace(reply)
 	if trimmed == "" || runeCount(trimmed) > 110 {
@@ -39,53 +86,7 @@ func mediaExcuseLooksRobotic(reply string) bool {
 		return true
 	}
 	lower := strings.ToLower(trimmed)
-	banned := []string{
-		"生图",
-		"图片通道",
-		"视频通道",
-		"通道",
-		"接口",
-		"线路",
-		"链路",
-		"后端",
-		"渲染",
-		"额度",
-		"上限",
-		"配额",
-		"限流",
-		"超时",
-		"作废",
-		"接不上",
-		"连不上",
-		"grok",
-		"openai",
-		"api",
-		"模型",
-		"上游",
-		"下游",
-		"服务端",
-		"画室",
-		"停电",
-		"掉线",
-		"报错",
-		"异常",
-		"不可用",
-		"离线",
-		"机位",
-		"马赛克",
-		"出图",
-		"吐图",
-		"成片",
-		"出片",
-		"重派",
-		"掉链子",
-		"撂挑子",
-		"电源线",
-		"通道歇着了",
-		"排不上",
-		"摄影棚",
-	}
-	for _, marker := range banned {
+	for _, marker := range mediaExcuseBannedMarkers {
 		if strings.Contains(lower, marker) {
 			return true
 		}
@@ -356,13 +357,7 @@ func (a *AgentRuntime) generateContextualMediaExcuse(ctx context.Context, run ru
 	return reply
 }
 
-func naturalLifeMediaExcuseFallback(personaID, kind string, recent []string) string {
-	pid := strings.ToLower(strings.TrimSpace(personaID))
-	if pid == "doubao-ai" {
-		pid = "doubao"
-	}
-
-	table := map[string]map[string][]string{
+var mediaExcusePersonaTable = map[string]map[string][]string{
 		"dafeiyu": {
 			"group_photo": {
 				"姐妹们这会儿各自去忙别的事儿啦，一时凑不到一块，过会儿逮着她们再补拍给你~",
@@ -529,7 +524,7 @@ func naturalLifeMediaExcuseFallback(personaID, kind string, recent []string) str
 		},
 	}
 
-	generic := map[string][]string{
+var mediaExcuseGenericTable = map[string][]string{
 		"group_photo": {
 			"大家这会儿没凑在一起呢，一时拍不成合照，等晚点聚齐了再一起拍给你看！",
 			"姐妹们各自回屋歇着了，这会儿聚不到一块，先聊两句回头补上合照~",
@@ -551,15 +546,21 @@ func naturalLifeMediaExcuseFallback(personaID, kind string, recent []string) str
 			"刚才那张没拍好让我随手删掉啦，先歇口气聊点别的，晚点再说~",
 			"这会儿手头不太顺畅没弄成，不急嘛，先跟我唠会儿再说！",
 		},
+}
+
+func naturalLifeMediaExcuseFallback(personaID, kind string, recent []string) string {
+	pid := strings.ToLower(strings.TrimSpace(personaID))
+	if pid == "doubao-ai" {
+		pid = "doubao"
 	}
 
 	var candidates []string
-	if perPersona, ok := table[pid]; ok {
+	if perPersona, ok := mediaExcusePersonaTable[pid]; ok {
 		candidates = append(candidates, perPersona[kind]...)
 	}
-	candidates = append(candidates, generic[kind]...)
+	candidates = append(candidates, mediaExcuseGenericTable[kind]...)
 	if len(candidates) == 0 {
-		candidates = generic["image"]
+		candidates = mediaExcuseGenericTable["image"]
 	}
 	if chosen := novelRandomMessage(candidates, recent); chosen != "" {
 		return chosen

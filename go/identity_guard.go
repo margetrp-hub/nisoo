@@ -107,6 +107,28 @@ var personaSelfIdentityAliases = map[string][]string{
 	"lu-yao":       {"陆遥"},
 }
 
+var personaSelfIdentityLeakPatterns map[string][]string
+
+func init() {
+	personaSelfIdentityLeakPatterns = make(map[string][]string, len(personaSelfIdentityAliases))
+	for id, aliases := range personaSelfIdentityAliases {
+		patterns := make([]string, 0, len(aliases)*4)
+		for _, alias := range aliases {
+			lowerAlias := strings.ToLower(strings.TrimSpace(alias))
+			if lowerAlias == "" {
+				continue
+			}
+			patterns = append(patterns,
+				"叫我"+lowerAlias,
+				"我是"+lowerAlias,
+				"我就是"+lowerAlias,
+				"本"+lowerAlias,
+			)
+		}
+		personaSelfIdentityLeakPatterns[id] = patterns
+	}
+}
+
 func replyLeaksWrongPersonaIdentity(personaID, reply string) bool {
 	pid := canonicalPersonaIdentityGroup(personaID)
 	if pid == "" {
@@ -117,15 +139,12 @@ func replyLeaksWrongPersonaIdentity(personaID, reply string) bool {
 		return false
 	}
 	lower := strings.ToLower(trimmed)
-	for otherID, aliases := range personaSelfIdentityAliases {
+	for otherID, patterns := range personaSelfIdentityLeakPatterns {
 		if otherID == pid {
 			continue
 		}
-		for _, alias := range aliases {
-			if strings.Contains(lower, "叫我"+alias) ||
-				strings.Contains(lower, "我是"+alias) ||
-				strings.Contains(lower, "我就是"+alias) ||
-				strings.Contains(lower, "本"+alias) {
+		for _, pat := range patterns {
+			if strings.Contains(lower, pat) {
 				return true
 			}
 		}

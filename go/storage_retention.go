@@ -173,9 +173,11 @@ func (a *AgentRuntime) pruneHistoricalRuntimeTables(ctx context.Context, now tim
 		}
 		if a.db != nil {
 			_, _ = a.db.ExecContext(ctx, pragma)
+			_, _ = a.db.ExecContext(ctx, "PRAGMA optimize")
 		}
 		if a.configStore != nil && a.configStore.db != nil && (a.db == nil || a.configStore.db != a.db) {
 			_, _ = a.configStore.db.ExecContext(ctx, pragma)
+			_, _ = a.configStore.db.ExecContext(ctx, "PRAGMA optimize")
 		}
 		logRuntimeEvent("info", "storage_retention_pruned", "totalDeleted", totalDeleted, "tables", deleted)
 	}

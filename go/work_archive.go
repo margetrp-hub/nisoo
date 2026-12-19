@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"mime"
 	"net/http"
 	"strings"
 	"time"
@@ -33,7 +34,14 @@ func (a *AgentRuntime) handleWorkArchive(w http.ResponseWriter, r *http.Request)
 		return mgmtNotFound("work")
 	}
 	v := items[0]
-	receipts, _ := a.listExecutionReceipts(r.Context(), "", v.ID, 100)
+	receipts, err := a.listExecutionReceipts(r.Context(), "", v.ID, 101)
+	if err != nil {
+		return err
+	}
+	eventsTruncated := len(receipts) > 100
+	if eventsTruncated {
+		receipts = receipts[:100]
+	}
 
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -92,12 +100,13 @@ func (a *AgentRuntime) handleWorkArchive(w http.ResponseWriter, r *http.Request)
 	}
 
 	manifestPayload := map[string]any{
-		"format":      "nisoo-task-archive-v1",
-		"workId":      v.ID,
-		"revision":    v.Revision,
-		"exportedAt":  time.Now().UTC().Format(time.RFC3339),
-		"sha256":      digests,
-		"secretsFree": true,
+		"format":          "nisoo-task-archive-v1",
+		"workId":          v.ID,
+		"revision":        v.Revision,
+		"exportedAt":      time.Now().UTC().Format(time.RFC3339),
+		"sha256":          digests,
+		"secretsFree":     true,
+		"eventsTruncated": eventsTruncated,
 	}
 	manifestJSON, _ := json.MarshalIndent(manifestPayload, "", "  ")
 	if err := addEntry("manifest.json", manifestJSON); err != nil {
@@ -108,9 +117,21 @@ func (a *AgentRuntime) handleWorkArchive(w http.ResponseWriter, r *http.Request)
 		return err
 	}
 
+	safeID := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
+			return r
+		}
+		return '_'
+	}, v.ID)
+	filename := fmt.Sprintf("nisoo-task-%s-v%d.zip", safeID, v.Revision)
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": filename})
+	if disposition == "" {
+		disposition = "attachment"
+	}
+
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="nisoo-task-%s-v%d.zip"`, v.ID, v.Revision))
+	w.Header().Set("Content-Disposition", disposition)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(buf.Bytes())
 	return nil

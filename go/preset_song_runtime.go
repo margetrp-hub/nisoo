@@ -5,7 +5,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,8 +20,46 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+type inFlightCall[T any] struct {
+	wg  sync.WaitGroup
+	val T
+	err error
+}
+
+type inFlightGroup[T any] struct {
+	mu sync.Mutex
+	m  map[string]*inFlightCall[T]
+}
+
+func (g *inFlightGroup[T]) Do(key string, fn func() (T, error)) (T, error) {
+	g.mu.Lock()
+	if g.m == nil {
+		g.m = make(map[string]*inFlightCall[T])
+	}
+	if c, ok := g.m[key]; ok {
+		g.mu.Unlock()
+		c.wg.Wait()
+		return c.val, c.err
+	}
+	c := &inFlightCall[T]{}
+	c.wg.Add(1)
+	g.m[key] = c
+	g.mu.Unlock()
+
+	c.val, c.err = fn()
+	c.wg.Done()
+
+	g.mu.Lock()
+	delete(g.m, key)
+	g.mu.Unlock()
+	return c.val, c.err
+}
+
+var presetSongSilkFlight inFlightGroup[string]
 
 const (
 	maxPresetSongBytes          = 20 * 1024 * 1024
@@ -147,19 +187,14 @@ func extractRequestedSongName(message string) string {
 	return ""
 }
 
-func (a *AgentRuntime) verifyPresetSongFile(storageName string) (string, string, bool) {
-	if a == nil || strings.TrimSpace(a.mediaDir) == "" {
+func verifyPresetSongFileInRoot(root *os.Root, storageName string) (string, string, bool) {
+	if root == nil {
 		return "", "", false
 	}
 	cleanName, err := validatePresetSongStorageName(storageName)
 	if err != nil {
 		return "", "", false
 	}
-	root, err := os.OpenRoot(a.mediaDir)
-	if err != nil {
-		return "", "", false
-	}
-	defer root.Close()
 	info, err := root.Stat(cleanName)
 	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxPresetSongBytes {
 		return "", "", false
@@ -167,7 +202,27 @@ func (a *AgentRuntime) verifyPresetSongFile(storageName string) (string, string,
 	return cleanName, presetSongMimeFromExt(filepath.Ext(cleanName)), true
 }
 
+func (a *AgentRuntime) verifyPresetSongFile(storageName string) (string, string, bool) {
+	if a == nil || strings.TrimSpace(a.mediaDir) == "" {
+		return "", "", false
+	}
+	root, err := os.OpenRoot(a.mediaDir)
+	if err != nil {
+		return "", "", false
+	}
+	defer root.Close()
+	return verifyPresetSongFileInRoot(root, storageName)
+}
+
 func (s *coreConfigStore) listPersonaPresetSongs(personaID string) ([]personaPresetSongRecord, error) {
+	return s.listPersonaPresetSongsFilter(personaID, false)
+}
+
+func (s *coreConfigStore) listEnabledPersonaPresetSongs(personaID string) ([]personaPresetSongRecord, error) {
+	return s.listPersonaPresetSongsFilter(personaID, true)
+}
+
+func (s *coreConfigStore) listPersonaPresetSongsFilter(personaID string, enabledOnly bool) ([]personaPresetSongRecord, error) {
 	if s == nil || s.db == nil {
 		return []personaPresetSongRecord{}, nil
 	}
@@ -177,12 +232,15 @@ func (s *coreConfigStore) listPersonaPresetSongs(personaID string) ([]personaPre
 	query := `SELECT id, persona_id, title, artist, style, triggers_json, tags_json, storage_name, mime_type, caption, source, usage_count, enabled, created_at
 		FROM persona_preset_songs WHERE 1=1`
 	var args []any
+	if enabledOnly {
+		query += ` AND enabled = 1`
+	}
 	if pid := strings.TrimSpace(personaID); pid != "" {
 		query += ` AND (persona_id = ? OR persona_id = '*')`
 		args = append(args, pid)
 	}
 	query += ` ORDER BY usage_count ASC, created_at DESC LIMIT 200`
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.readOrPrimaryDB().Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -437,25 +495,61 @@ func (a *AgentRuntime) trimAudioViaMediaCheck(ctx context.Context, srcName strin
 	return data, nil
 }
 
+func presetSongSilkCacheName(cleanName string, info os.FileInfo) string {
+	key := fmt.Sprintf("%s|%d|%d", cleanName, info.Size(), info.ModTime().UnixNano())
+	sum := sha256.Sum256([]byte(key))
+	return "psong_silk_" + hex.EncodeToString(sum[:8]) + ".silk"
+}
+
+func (a *AgentRuntime) getOrEncodePresetSongSilk(ctx context.Context, cleanName string) (string, error) {
+	root, err := os.OpenRoot(a.mediaDir)
+	if err != nil {
+		return "", err
+	}
+	info, statErr := root.Stat(cleanName)
+	if statErr != nil {
+		_ = root.Close()
+		return "", statErr
+	}
+	cacheName := presetSongSilkCacheName(cleanName, info)
+	if cachedInfo, cErr := root.Stat(cacheName); cErr == nil && cachedInfo.Mode().IsRegular() && cachedInfo.Size() > 0 {
+		_ = root.Close()
+		return cacheName, nil
+	}
+	_ = root.Close()
+
+	flightKey := filepath.Clean(a.mediaDir) + "\x00" + cacheName
+	return presetSongSilkFlight.Do(flightKey, func() (string, error) {
+		if r2, rErr := os.OpenRoot(a.mediaDir); rErr == nil {
+			if ci, sErr := r2.Stat(cacheName); sErr == nil && ci.Mode().IsRegular() && ci.Size() > 0 {
+				_ = r2.Close()
+				return cacheName, nil
+			}
+			_ = r2.Close()
+		}
+		silkBytes, silkErr := a.encodeSilkViaMediaCheck(ctx, cleanName)
+		if silkErr != nil {
+			return "", silkErr
+		}
+		if _, err := a.writeAtomicMediaFile(cacheName, silkBytes); err != nil {
+			return "", err
+		}
+		return cacheName, nil
+	})
+}
+
 // finalizePresetSongAttachment converts the song to SILK for QQ/OneBot without
-// deleting the underlying preset song file from the media library.
+// deleting the underlying preset song file from the media library, caching the
+// deterministic SILK output keyed by (storageName, size, mtime).
 func (a *AgentRuntime) finalizePresetSongAttachment(
 	ctx context.Context,
 	run runRecord,
 	cleanName, mimeType string,
 ) (agentAttachment, error) {
 	if isQQOfficialTransport(run.Transport) {
-		silkBytes, silkErr := a.encodeSilkViaMediaCheck(ctx, cleanName)
+		silkName, silkErr := a.getOrEncodePresetSongSilk(ctx, cleanName)
 		if silkErr != nil {
 			return agentAttachment{}, silkErr
-		}
-		id, err := randomID("song")
-		if err != nil {
-			return agentAttachment{}, err
-		}
-		silkName := id + ".silk"
-		if _, err := a.writeAtomicMediaFile(silkName, silkBytes); err != nil {
-			return agentAttachment{}, err
 		}
 		return agentAttachment{
 			Kind:      "audio",
@@ -465,16 +559,8 @@ func (a *AgentRuntime) finalizePresetSongAttachment(
 		}, nil
 	}
 	if isOneBotTransport(run.Transport) && strings.TrimSpace(a.effectiveMediaCheckURL()) != "" {
-		silkBytes, silkErr := a.encodeSilkViaMediaCheck(ctx, cleanName)
+		silkName, silkErr := a.getOrEncodePresetSongSilk(ctx, cleanName)
 		if silkErr == nil {
-			id, err := randomID("song")
-			if err != nil {
-				return agentAttachment{}, err
-			}
-			silkName := id + ".silk"
-			if _, err := a.writeAtomicMediaFile(silkName, silkBytes); err != nil {
-				return agentAttachment{}, err
-			}
 			return agentAttachment{
 				Kind:      "audio",
 				LocalPath: mediaMountRoot + "/" + silkName,
@@ -512,7 +598,7 @@ func (a *AgentRuntime) tryServePresetSong(
 		}
 	}
 
-	items, err := a.configStore.listPersonaPresetSongs(targetPersona)
+	items, err := a.configStore.listEnabledPersonaPresetSongs(targetPersona)
 	if err != nil || len(items) == 0 {
 		return agentReply{}, false
 	}
@@ -545,6 +631,12 @@ func (a *AgentRuntime) tryServePresetSong(
 		score         int
 		explicitTitle bool
 	}
+	mediaRoot, rootErr := os.OpenRoot(a.mediaDir)
+	if rootErr != nil {
+		return agentReply{}, false
+	}
+	defer mediaRoot.Close()
+
 	var best *candidateMatch
 	for _, item := range items {
 		if !item.Enabled {
@@ -553,7 +645,7 @@ func (a *AgentRuntime) tryServePresetSong(
 		if isIsolatedSoloPersonaID(targetPersona) && item.PersonaID == "*" {
 			continue
 		}
-		cleanName, mimeType, ok := a.verifyPresetSongFile(item.StorageName)
+		cleanName, mimeType, ok := verifyPresetSongFileInRoot(mediaRoot, item.StorageName)
 		if !ok {
 			continue
 		}
@@ -671,6 +763,9 @@ func (a *AgentRuntime) handlePresetSongsAPI(w http.ResponseWriter, r *http.Reque
 				if err := r.ParseMultipartForm(8 * 1024 * 1024); err != nil {
 					return coreInvalid("failed to parse preset song upload: " + err.Error())
 				}
+				if r.MultipartForm != nil {
+					defer r.MultipartForm.RemoveAll()
+				}
 				file, header, err := r.FormFile("file")
 				if err != nil {
 					return coreInvalid("file field is required")
@@ -735,7 +830,7 @@ func (a *AgentRuntime) handlePresetSongsAPI(w http.ResponseWriter, r *http.Reque
 				triggers := splitCommaOrLineTokens(r.FormValue("triggers"))
 				tags := splitCommaOrLineTokens(r.FormValue("tags"))
 				rec, err := a.configStore.upsertPersonaPresetSong(personaPresetSongRecord{
-					ID:          rawID,
+					ID:          baseID,
 					PersonaID:   r.FormValue("personaId"),
 					Title:       firstNonEmpty(strings.TrimSpace(r.FormValue("title")), strings.TrimSuffix(filepath.Base(header.Filename), ext)),
 					Artist:      r.FormValue("artist"),
@@ -886,9 +981,15 @@ func (a *AgentRuntime) handlePresetSongsAPI(w http.ResponseWriter, r *http.Reque
 		}
 		cleanName := strings.TrimSpace(storageName)
 		if (strings.HasPrefix(cleanName, "psong_") || strings.HasPrefix(cleanName, "psong-")) && presetSongFilePattern.MatchString(cleanName) && strings.TrimSpace(a.mediaDir) != "" {
-			if root, rootErr := os.OpenRoot(a.mediaDir); rootErr == nil {
-				_ = root.Remove(cleanName)
-				_ = root.Close()
+			var refs int
+			if a.configStore.db.QueryRow(`SELECT COUNT(*) FROM persona_preset_songs WHERE storage_name = ?`, cleanName).Scan(&refs) == nil && refs == 0 {
+				if root, rootErr := os.OpenRoot(a.mediaDir); rootErr == nil {
+					if info, statErr := root.Stat(cleanName); statErr == nil {
+						_ = root.Remove(presetSongSilkCacheName(cleanName, info))
+					}
+					_ = root.Remove(cleanName)
+					_ = root.Close()
+				}
 			}
 		}
 		mgmtWriteData(w, http.StatusOK, map[string]any{"deleted": true, "id": id})

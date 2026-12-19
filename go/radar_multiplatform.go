@@ -19,15 +19,16 @@ import (
 )
 
 const (
-	defaultLiveBenchBaseURL       = "https://livebench.ai"
-	defaultLiveBenchFallbackRel   = "20261106"
-	defaultGeminiRadarURL         = "https://geminiradar.com/model-iq-data.json"
-	defaultCodexRadarSpeed24hURL  = "https://speed-api.codexradar.com/api/agent-speed/public/models?window=24h&source=all"
-	radarMemoryCacheTTL           = 5 * time.Minute
-	radarStaleFallbackTTL         = 24 * time.Hour
-	opsMemoryCacheTTL             = 15 * time.Second
-	opsStaleFallbackTTL           = 5 * time.Minute
-	liveBenchReleaseCacheTTL      = 6 * time.Hour
+	defaultLiveBenchBaseURL      = "https://livebench.ai"
+	defaultLiveBenchFallbackRel  = "20261106"
+	defaultGeminiRadarURL        = "https://geminiradar.com/model-iq-data.json"
+	defaultCodexRadarSpeed24hURL = "https://speed-api.codexradar.com/api/agent-speed/public/models?window=24h&source=all"
+	radarMemoryCacheTTL          = 5 * time.Minute
+	radarStaleFallbackTTL        = 24 * time.Hour
+	opsMemoryCacheTTL            = 15 * time.Second
+	opsStaleFallbackTTL          = 5 * time.Minute
+	liveBenchReleaseCacheTTL     = 6 * time.Hour
+	liveBenchFallbackCacheTTL    = 3 * time.Minute
 )
 
 type opsGroupsCacheEntry struct {
@@ -42,7 +43,9 @@ type radarCacheEntry struct {
 }
 
 type liveBenchReleaseCache struct {
+	baseURL   string
 	release   string
+	fallback  bool
 	fetchedAt time.Time
 }
 
@@ -363,18 +366,23 @@ func lookupModelSpeed(speeds map[string]speedRadarItem, modelID string) *float64
 }
 
 func (a *AgentRuntime) resolveLiveBenchRelease(ctx context.Context, baseURL string) string {
+	normBase := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if a != nil {
 		a.radarCacheMu.Lock()
 		cached := a.liveBenchRel
 		a.radarCacheMu.Unlock()
-		if cached.release != "" && time.Since(cached.fetchedAt) <= liveBenchReleaseCacheTTL {
+		ttl := liveBenchReleaseCacheTTL
+		if cached.fallback {
+			ttl = liveBenchFallbackCacheTTL
+		}
+		if cached.baseURL == normBase && cached.release != "" && time.Since(cached.fetchedAt) <= ttl {
 			return cached.release
 		}
 	}
 	discover := func() string {
 		reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, strings.TrimRight(baseURL, "/")+"/", nil)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, normBase+"/", nil)
 		if err != nil {
 			return ""
 		}
@@ -385,6 +393,7 @@ func (a *AgentRuntime) resolveLiveBenchRelease(ctx context.Context, baseURL stri
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 			return ""
 		}
 		htmlBytes, err := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
@@ -395,7 +404,7 @@ func (a *AgentRuntime) resolveLiveBenchRelease(ctx context.Context, baseURL stri
 		if jsMatch == "" {
 			return ""
 		}
-		jsURL := strings.TrimRight(baseURL, "/") + "/" + strings.TrimPrefix(strings.TrimPrefix(jsMatch, "./"), "/")
+		jsURL := normBase + "/" + strings.TrimPrefix(strings.TrimPrefix(jsMatch, "./"), "/")
 		jsReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, jsURL, nil)
 		if err != nil {
 			return ""
@@ -407,6 +416,7 @@ func (a *AgentRuntime) resolveLiveBenchRelease(ctx context.Context, baseURL stri
 		}
 		defer jsResp.Body.Close()
 		if jsResp.StatusCode < 200 || jsResp.StatusCode >= 300 {
+			_, _ = io.Copy(io.Discard, io.LimitReader(jsResp.Body, 4096))
 			return ""
 		}
 		jsBytes, err := io.ReadAll(io.LimitReader(jsResp.Body, 2*1024*1024))
@@ -425,12 +435,19 @@ func (a *AgentRuntime) resolveLiveBenchRelease(ctx context.Context, baseURL stri
 	}
 
 	rel := discover()
+	isFallback := false
 	if rel == "" {
 		rel = defaultLiveBenchFallbackRel
+		isFallback = true
 	}
 	if a != nil {
 		a.radarCacheMu.Lock()
-		a.liveBenchRel = liveBenchReleaseCache{release: rel, fetchedAt: time.Now()}
+		a.liveBenchRel = liveBenchReleaseCache{
+			baseURL:   normBase,
+			release:   rel,
+			fallback:  isFallback,
+			fetchedAt: time.Now(),
+		}
 		a.radarCacheMu.Unlock()
 	}
 	return rel
@@ -1238,7 +1255,7 @@ func (a *AgentRuntime) queryFourTaskCombinedRadar(ctx context.Context, policy op
 	if codexErr == nil {
 		codexEligible := eligibleRadarModels(codexPayload, policy)
 		allEligible = append(allEligible, codexEligible...)
-		bestMap := bestRadarModels(codexPayload, policy)
+		bestMap := bestRadarModelsFromEligible(codexEligible)
 		for _, m := range bestMap {
 			combinedBest = append(combinedBest, m)
 		}
@@ -1254,17 +1271,7 @@ func (a *AgentRuntime) queryFourTaskCombinedRadar(ctx context.Context, policy op
 		return "", errors.New("model radar has no eligible samples")
 	}
 	sort.SliceStable(combinedBest, func(i, j int) bool {
-		if radarModelBetter(combinedBest[i], combinedBest[j]) {
-			return true
-		}
-		if radarModelBetter(combinedBest[j], combinedBest[i]) {
-			return false
-		}
-		// Tie-breaker when one model lacks cost (e.g. GeminiRadar) and both score 150: faster speed wins.
-		if combinedBest[i].OutputTokS != nil && combinedBest[j].OutputTokS != nil && *combinedBest[i].OutputTokS != *combinedBest[j].OutputTokS {
-			return *combinedBest[i].OutputTokS > *combinedBest[j].OutputTokS
-		}
-		return combinedBest[i].Label < combinedBest[j].Label
+		return radarModelBetter(combinedBest[i], combinedBest[j])
 	})
 
 	medals := []string{"🥇", "🥈", "🥉"}

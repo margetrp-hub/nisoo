@@ -84,7 +84,7 @@ jobs:
           docker run --rm --network none --read-only \
             --memory 128m --memory-swap 192m --cpus 0.75 --pids-limit 32 \
             --cap-drop ALL --security-opt no-new-privileges:true \
-            --tmpfs /tmp:size=16m,noexec,nosuid \
+            --tmpfs /tmp:size=64m,noexec,nosuid \
             --mount "type=bind,source=$PWD/media-check/test_server.py,target=/app/test_server.py,readonly" \
             erdai-media-check:verify python -m unittest -v test_server
       - name: Vet and test desktop module
@@ -107,8 +107,10 @@ jobs:
             npx --yes playwright install chromium
           fi
           e2e_token="ci-e2e-admin-token-0123456789abcdef"
-          docker run -d --rm --name erdai-ci-e2e -p 127.0.0.1:16282:6282 \
+          docker run -d --rm --name erdai-ci-e2e --network host \
             --tmpfs /tmp:size=32m \
+            -e ERDAI_CORE_LISTEN=127.0.0.1:16280 \
+            -e ERDAI_ADMIN_LISTEN=127.0.0.1:16282 \
             -e ERDAI_ADMIN_TOKEN="$e2e_token" \
             erdai-agent:verify --lite
           trap 'docker rm -f erdai-ci-e2e >/dev/null 2>&1 || true' EXIT

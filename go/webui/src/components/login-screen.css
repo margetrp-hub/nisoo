@@ -1,0 +1,317 @@
+/* Lazy LoginScreen styles */
+
+.erdai-auth-split-host {
+  padding: 24px;
+}
+
+.erdai-auth-split {
+  width: min(880px, 100%);
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.14);
+}
+
+.erdai-auth-visual-panel {
+  height: 100%;
+  min-height: 360px;
+  padding: 28px 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+  background: radial-gradient(circle at 22% 18%, color-mix(in srgb, var(--ui-accent, #38bdf8) 16%, transparent), transparent 60%),
+    var(--muse-surface-muted, var(--panel-raised));
+}
+
+.erdai-auth-visual-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.erdai-auth-visual-head h2 {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 650;
+  color: var(--muse-text, var(--text));
+}
+
+.erdai-auth-characters-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 190px;
+}
+
+.erdai-auth-highlights {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.erdai-auth-highlights span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.erdai-auth-form-card {
+  width: 100%;
+  max-width: none;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 8px 4px;
+}
+
+@media (max-width: 760px) {
+  .erdai-auth-split-host {
+    padding: 12px !important;
+    align-items: center;
+  }
+  .erdai-auth-split .ui-auth-layout-grid {
+    min-height: 0 !important;
+  }
+  .erdai-auth-split .ui-auth-form {
+    padding: 16px 16px 14px !important;
+    gap: 12px !important;
+  }
+  .erdai-auth-visual-head h2 {
+    font-size: 15.5px;
+  }
+  .admin-auth-shell .auth-panel,
+  .erdai-auth-form-card {
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 4px 0 !important;
+  }
+}
+.erdai-auth-split.native-connect {
+  width: min(440px, 100%);
+}
+.native-connect .ui-auth-layout-grid {
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+}
+.native-connect .ui-auth-visual {
+  display: none;
+}
+.native-connect .auth-panel h1 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 24px;
+  margin: 0;
+}
+.native-connect .auth-panel > p {
+  margin: 12px 0 20px;
+  color: var(--muted);
+}
+.native-connect .auth-panel .input-wrap {
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-radius: 10px;
+}
+.native-connect .auth-panel .input-wrap:focus-within {
+  border-color: currentColor;
+}
+.native-connect .erdai-secret-eye-btn {
+  width: 44px;
+  height: 44px;
+  margin-right: -8px;
+}
+.native-connect .auth-footnote {
+  margin-top: 4px;
+}
+
+.friendly-auth .auth-panel { width: min(470px, 100%); border-radius: 16px; }
+.friendly-auth .auth-mark { margin-bottom: 24px; }
+.friendly-auth .hero-kicker { color: var(--muted); font-size: 13px; }
+.friendly-auth .auth-panel h1 { color: var(--text); font-size: 30px; }
+.friendly-auth .auth-panel > p { font-size: 14px; }
+.login-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 24px; border: 1px solid var(--line-soft); border-radius: 9px; background: var(--shell-soft); }
+.login-modes button { min-height: 42px; padding: 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-size: 14px; cursor: pointer; }
+.login-modes button[aria-pressed="true"] { color: var(--text); background: var(--panel); border-color: var(--line); font-weight: 600; box-shadow: 0 2px 6px rgb(0 0 0 / .06); }
+.friendly-auth .input-field { font-size: 14px; }
+.friendly-auth .input-wrap { min-height: 48px; height: auto; border-radius: 8px; }
+.friendly-auth .input-wrap input { min-width: 0; min-height: 46px; font-size: 16px; }
+.friendly-auth .login-help { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.friendly-auth .ui-button { min-height: 46px; font-size: 15px; border-radius: 8px; }
+.friendly-auth .auth-footnote { display: flex; align-items: center; justify-content: center; gap: 6px; font-family: inherit; font-size: 12px; color: var(--muted); }
+@media (max-width: 780px) {
+  .friendly-auth .auth-panel { padding: 28px 24px; } }
+
+.auth-mark {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  color: var(--theme-mark-text, #092026);
+  background: var(--theme-mark-background, var(--cyan));
+  font-family: "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-weight: 700;
+}
+
+.auth-layout {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 24px;
+}
+
+.auth-layout {
+  position: relative;
+  overflow: hidden;
+}
+
+.auth-grid {
+  display: none;
+}
+
+.auth-panel {
+  position: relative;
+  width: min(420px, 100%);
+  padding: 34px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+}
+
+.auth-mark {
+  width: 46px;
+  height: 46px;
+  margin-bottom: 28px;
+  border-radius: 10px;
+  font-size: 27px;
+}
+
+.auth-panel h1 {
+  margin: 13px 0 0;
+  color: #f4fbfb;
+  font-size: 32px;
+}
+
+.auth-panel > p {
+  margin: 10px 0 26px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.auth-panel form {
+  display: grid;
+  gap: 16px;
+}
+
+.auth-footnote {
+  display: block;
+  margin-top: 22px;
+  color: var(--dim);
+  font: 9px/1.5 ui-monospace, "Cascadia Code", monospace;
+}
+
+@media (max-width: 520px) {
+
+  .auth-panel {
+    padding: 28px 22px;
+  }
+}
+
+html[data-erdai-theme="standard"] :is(
+  .topbar-inner,
+  .sidebar,
+  .ui-panel,
+  .dialog-content,
+  .auth-panel,
+  .module-editor,
+  .module-record,
+  .visual-reference-card
+) {
+  border-color: var(--line);
+  color: var(--text);
+  background-color: var(--panel);
+}
+
+html[data-erdai-theme="standard"] :is(.brand-mark, .auth-mark) {
+  border-color: color-mix(in srgb, var(--theme-mark-background) 50%, var(--line));
+  color: var(--theme-mark-text);
+  background: var(--theme-mark-background);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--theme-mark-background) 10%, transparent);
+}
+
+html[data-erdai-theme="standard"] :is(
+  .workspace-context strong,
+  .metric-cell strong,
+  .panel-heading h2,
+  .fact-row strong,
+  .flow-node strong,
+  .inventory-copy strong,
+  .governance-stat strong,
+  .dialog-contract strong,
+  .auth-panel h1,
+  .module-record strong,
+  .module-metric strong
+) {
+  color: var(--text);
+}
+
+html[data-erdai-theme="standard"] .auth-panel {
+  z-index: 3;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  box-shadow: 0 32px 90px color-mix(in srgb, var(--text) 24%, transparent);
+}
+
+html[data-erdai-theme="standard"] .auth-grid {
+  z-index: 1;
+  background:
+    linear-gradient(color-mix(in srgb, var(--text) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--text) 5%, transparent) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.admin-auth-shell {
+  --shell: var(--ui-bg, var(--shell));
+  --shell-soft: var(--ui-soft, var(--shell-soft));
+  --panel: var(--ui-surface, var(--panel));
+  --panel-raised: var(--ui-soft, var(--panel-raised));
+  --panel-hover: color-mix(in srgb, var(--ui-accent, var(--cyan)) 7%, var(--ui-surface, var(--panel)));
+  --line: var(--ui-border, var(--line));
+  --line-soft: color-mix(in srgb, var(--ui-border, var(--line)) 58%, transparent);
+  --text: var(--ui-text, var(--text));
+  --muted: var(--ui-muted, var(--muted));
+  --dim: color-mix(in srgb, var(--ui-muted, var(--muted)) 68%, transparent);
+  --cyan: var(--ui-accent, var(--cyan));
+  --accent: var(--ui-accent, var(--cyan));
+  --theme-button-text: var(--ui-on-accent, #ffffff);
+}
+
+.admin-auth-shell :is(button, a, input, select, textarea):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ui-bg, var(--shell)), 0 0 0 4px var(--ui-accent, var(--cyan));
+}
+
+.admin-auth-shell {
+  min-height: 100dvh;
+  padding-top: 48px;
+  background: var(--ui-bg, var(--shell));
+}
+
+.admin-auth-shell .auth-panel {
+  border-radius: 18px;
+  border: 1px solid var(--line-soft);
+  background: var(--ui-surface, var(--panel));
+  box-shadow: var(--surface-highlight), 0 24px 60px rgba(0, 0, 0, 0.14);
+}
+
+@media (max-width: 640px) {
+  .admin-auth-shell :is(input, select, textarea) {
+    font-size: 16px;
+  }
+  .erdai-auth-visual-panel .erdai-auth-characters-wrap,
+  .erdai-auth-visual-panel .erdai-auth-highlights {
+    display: none;
+  }
+}

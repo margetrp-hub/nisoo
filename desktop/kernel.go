@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -82,10 +85,93 @@ func resolveDesktopDataDir() string {
 	return "./data"
 }
 
-var errKernelNotFound = errors.New("未找到本地运行时。请重新安装 Nisoo 桌面端。")
+var (
+	errKernelNotFound      = errors.New("未找到本地运行时。请重新安装 Nisoo 桌面端。")
+	embeddedKernelProvider = embeddedKernelBinary
+
+	embeddedKernelHashMu  sync.Mutex
+	embeddedKernelHashPtr *byte
+	embeddedKernelHashLen int
+	embeddedKernelHashHex string
+)
+
+func embeddedKernelSHA256Hex(payload []byte) string {
+	if len(payload) == 0 {
+		return ""
+	}
+	ptr := &payload[0]
+	n := len(payload)
+	embeddedKernelHashMu.Lock()
+	if embeddedKernelHashPtr == ptr && embeddedKernelHashLen == n && embeddedKernelHashHex != "" {
+		h := embeddedKernelHashHex
+		embeddedKernelHashMu.Unlock()
+		return h
+	}
+	embeddedKernelHashMu.Unlock()
+
+	sum := sha256.Sum256(payload)
+	hexSum := hex.EncodeToString(sum[:])
+
+	embeddedKernelHashMu.Lock()
+	embeddedKernelHashPtr = ptr
+	embeddedKernelHashLen = n
+	embeddedKernelHashHex = hexSum
+	embeddedKernelHashMu.Unlock()
+	return hexSum
+}
+
+func formatKernelMeta(buf []byte, size int64, modTimeUnixNano int64, hashHex string) []byte {
+	buf = strconv.AppendInt(buf[:0], size, 10)
+	buf = append(buf, ':')
+	buf = strconv.AppendInt(buf, modTimeUnixNano, 10)
+	buf = append(buf, ':')
+	buf = append(buf, hashHex...)
+	return buf
+}
+
+func fileSHA256Hex(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	var buf [32 * 1024]byte
+	if _, err := io.CopyBuffer(h, f, buf[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func renameFileWithRetry(src, dst string) error {
+	var err error
+	backoff := 25 * time.Millisecond
+	for attempt := 0; attempt < 8; attempt++ {
+		err = os.Rename(src, dst)
+		if err == nil || runtime.GOOS != "windows" {
+			return err
+		}
+		time.Sleep(backoff)
+		if backoff < 200*time.Millisecond {
+			backoff *= 2
+		}
+	}
+	return err
+}
+
+func writeKernelMeta(metaPath string, info os.FileInfo, hashHex string) {
+	var buf [128]byte
+	meta := formatKernelMeta(buf[:0], info.Size(), info.ModTime().UnixNano(), hashHex)
+	tmpMeta := metaPath + ".tmp"
+	if err := os.WriteFile(tmpMeta, meta, 0o600); err == nil {
+		if err := renameFileWithRetry(tmpMeta, metaPath); err != nil {
+			_ = os.Remove(tmpMeta)
+		}
+	}
+}
 
 func materializeEmbeddedKernel(dataDir string) (string, error) {
-	payload := embeddedKernelBinary()
+	payload := embeddedKernelProvider()
 	if len(payload) == 0 {
 		return "", errKernelNotFound
 	}
@@ -93,20 +179,45 @@ func materializeEmbeddedKernel(dataDir string) (string, error) {
 		return "", errors.New("本地运行时目录为空")
 	}
 	runtimeDir := filepath.Join(dataDir, "runtime")
+	binName := "nisoo-runtime"
+	if runtime.GOOS == "windows" {
+		binName = "nisoo-runtime.exe"
+	}
+	target := filepath.Join(runtimeDir, binName)
+	metaPath := target + ".meta"
+	expectedHash := embeddedKernelSHA256Hex(payload)
+
+	if info, err := os.Stat(target); err == nil && !info.IsDir() && info.Size() == int64(len(payload)) {
+		var wantBuf [128]byte
+		wantMeta := formatKernelMeta(wantBuf[:0], info.Size(), info.ModTime().UnixNano(), expectedHash)
+		if mf, mErr := os.Open(metaPath); mErr == nil {
+			var gotBuf [128]byte
+			n, _ := mf.Read(gotBuf[:])
+			_ = mf.Close()
+			if n == len(wantMeta) && bytes.Equal(gotBuf[:n], wantMeta) {
+				return target, nil
+			}
+		}
+		// Fallback for upgrades where target exists without matching .meta: stream-hash without loading 32MB into RAM.
+		if gotHash, hErr := fileSHA256Hex(target); hErr == nil && gotHash == expectedHash {
+			writeKernelMeta(metaPath, info, expectedHash)
+			return target, nil
+		}
+	}
+
 	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
 		return "", fmt.Errorf("create runtime directory: %w", err)
-	}
-	target := filepath.Join(runtimeDir, "nisoo-runtime.exe")
-	if existing, err := os.ReadFile(target); err == nil && bytes.Equal(existing, payload) {
-		return target, nil
 	}
 	tmp := target + ".tmp"
 	if err := os.WriteFile(tmp, payload, 0o700); err != nil {
 		return "", fmt.Errorf("write embedded runtime: %w", err)
 	}
-	if err := os.Rename(tmp, target); err != nil {
+	if err := renameFileWithRetry(tmp, target); err != nil {
 		_ = os.Remove(tmp)
 		return "", fmt.Errorf("activate embedded runtime: %w", err)
+	}
+	if info, err := os.Stat(target); err == nil {
+		writeKernelMeta(metaPath, info, expectedHash)
 	}
 	return target, nil
 }
@@ -123,7 +234,7 @@ func resolveKernelBinary(dataDir string) (string, error) {
 		}
 	}
 	// Windows releases must never discover an old service in the working directory or PATH.
-	if len(embeddedKernelBinary()) > 0 || (runtime.GOOS == "windows" && embeddedUI != nil) {
+	if len(embeddedKernelProvider()) > 0 || (runtime.GOOS == "windows" && embeddedUI != nil) {
 		return materializeEmbeddedKernel(dataDir)
 	}
 	exeNames := []string{"nisoo-runtime", "nisoo-agent", "erdai-agent"}
@@ -223,7 +334,11 @@ func normalizeHTTPBaseURL(raw string) (string, error) {
 	return strings.TrimRight(trimmed, "/"), nil
 }
 
+var desktopModeConfigMu sync.Mutex
+
 func loadDesktopModeConfig(dataDir string) desktopModeConfig {
+	desktopModeConfigMu.Lock()
+	defer desktopModeConfigMu.Unlock()
 	cfg := desktopModeConfig{
 		Mode:           "local",
 		DeploymentMode: deploymentDesktopStandalone,
@@ -280,6 +395,8 @@ func loadDesktopModeConfig(dataDir string) desktopModeConfig {
 }
 
 func saveDesktopModeConfig(dataDir string, cfg desktopModeConfig) error {
+	desktopModeConfigMu.Lock()
+	defer desktopModeConfigMu.Unlock()
 	if strings.TrimSpace(dataDir) == "" {
 		return errors.New("data directory is empty")
 	}
@@ -303,7 +420,16 @@ func saveDesktopModeConfig(dataDir string, cfg desktopModeConfig) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dataDir, "desktop-mode.json"), raw, 0o600)
+	target := filepath.Join(dataDir, "desktop-mode.json")
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	if err := renameFileWithRetry(tmp, target); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func resolveDesktopRemoteURL(dataDir string) string {
@@ -700,6 +826,7 @@ type kernelManager struct {
 	switchMu           sync.Mutex
 	mu                 sync.RWMutex
 	cmd                *exec.Cmd
+	cmdDone            chan struct{}
 	ready              *kernelReadyInfo
 	proxy              http.Handler
 	proxyTransport     *http.Transport
@@ -801,7 +928,7 @@ func (k *kernelManager) statusSnapshotLocked() remoteStatusSnapshot {
 	if !k.remoteLastChecked.IsZero() {
 		checked = k.remoteLastChecked.Format(time.RFC3339)
 	}
-	hasToken := k.hasRemoteToken || hasDesktopRemoteToken(k.dataDir)
+	hasToken := k.hasRemoteToken
 	return remoteStatusSnapshot{
 		Mode:               mode,
 		DeploymentMode:     deploymentModeForMode(mode),
@@ -906,9 +1033,6 @@ func (k *kernelManager) start(timeout time.Duration) error {
 			oldTr.CloseIdleConnections()
 		}
 		k.wakeHealthLoop()
-		go func() {
-			_, _ = k.probeAndUpdateRemote(remote)
-		}()
 		return nil
 	}
 	return k.startLocal(timeout)
@@ -989,14 +1113,18 @@ func (k *kernelManager) startLocal(timeout time.Duration) error {
 		return err
 	}
 
+	cmdDone := make(chan struct{})
 	k.mu.Lock()
 	k.cmd = cmd
+	k.cmdDone = cmdDone
 	k.mu.Unlock()
 
 	readyCh := make(chan kernelReadyInfo, 1)
 	errCh := make(chan error, 2)
+	stdoutDone := make(chan struct{})
 
 	go func() {
+		defer close(stdoutDone)
 		scanner := bufio.NewScanner(stdout)
 		scanner.Buffer(make([]byte, 0, 16*1024), 512*1024)
 		sent := false
@@ -1009,11 +1137,14 @@ func (k *kernelManager) startLocal(timeout time.Duration) error {
 				}
 			}
 		}
+		_, _ = io.Copy(io.Discard, stdout)
 	}()
 
 	go func() {
+		defer close(cmdDone)
 		var tail []string
 		scanner := bufio.NewScanner(stderr)
+		scanner.Buffer(make([]byte, 0, 16*1024), 512*1024)
 		for scanner.Scan() {
 			line := scanner.Text()
 			tail = append(tail, line)
@@ -1021,10 +1152,17 @@ func (k *kernelManager) startLocal(timeout time.Duration) error {
 				tail = tail[1:]
 			}
 		}
+		_, _ = io.Copy(io.Discard, stderr)
+		<-stdoutDone
+		var exitErr error
 		if waitErr := cmd.Wait(); waitErr != nil {
-			errCh <- fmt.Errorf("kernel exited (%v): %s", waitErr, strings.Join(tail, " | "))
+			exitErr = fmt.Errorf("kernel exited (%v): %s", waitErr, strings.Join(tail, " | "))
 		} else {
-			errCh <- errors.New("kernel process exited unexpectedly")
+			exitErr = errors.New("kernel process exited unexpectedly")
+		}
+		select {
+		case errCh <- exitErr:
+		default:
 		}
 	}()
 
@@ -1390,7 +1528,7 @@ func (k *kernelManager) applyConnectionMode(mode, remoteURL, remoteToken string,
 	var oldTr *http.Transport
 	if candidate != nil {
 		oldTr = k.proxyTransport
-		k.cmd, k.ready = candidate.cmd, candidate.ready
+		k.cmd, k.cmdDone, k.ready = candidate.cmd, candidate.cmdDone, candidate.ready
 		k.proxy, k.proxyTransport = candidate.proxy, candidate.proxyTransport
 	}
 	k.mode = "local"
@@ -1419,7 +1557,9 @@ func (k *kernelManager) stop() {
 func (k *kernelManager) stopActive() {
 	k.mu.Lock()
 	cmd := k.cmd
+	done := k.cmdDone
 	k.cmd = nil
+	k.cmdDone = nil
 	oldTr := k.proxyTransport
 	k.proxyTransport = nil
 	k.mu.Unlock()
@@ -1427,22 +1567,26 @@ func (k *kernelManager) stopActive() {
 		oldTr.CloseIdleConnections()
 	}
 	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Signal(os.Interrupt)
-		done := make(chan struct{})
-		go func() {
-			_, _ = cmd.Process.Wait()
-			close(done)
-		}()
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
+		if err := cmd.Process.Signal(os.Interrupt); err != nil {
 			_ = cmd.Process.Kill()
+		}
+		if done != nil {
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				_ = cmd.Process.Kill()
+				select {
+				case <-done:
+				case <-time.After(1 * time.Second):
+				}
+			}
 		}
 	}
 }
 
 type desktopSessionHolder struct {
 	mu             sync.Mutex
+	fetchMu        sync.Mutex
 	bootURL        string
 	remoteLoginURL string
 	remoteOrigin   string
@@ -1465,6 +1609,17 @@ func (h *desktopSessionHolder) clear() {
 }
 
 func (h *desktopSessionHolder) getOrFetch() string {
+	h.mu.Lock()
+	if h.session != "" {
+		sess := h.session
+		h.mu.Unlock()
+		return sess
+	}
+	h.mu.Unlock()
+
+	h.fetchMu.Lock()
+	defer h.fetchMu.Unlock()
+
 	h.mu.Lock()
 	if h.session != "" {
 		sess := h.session

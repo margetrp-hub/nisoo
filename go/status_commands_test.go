@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -609,5 +610,79 @@ func TestQueryRadarSupportsFourTaskBenchmarkAndLiveSpeed(t *testing.T) {
 	}
 	if !strings.Contains(out.Result, "🥇 GPT-6.2 Sol xhigh  IQ 150 · $1.05 · 23.7分钟") || strings.Contains(out.Result, "含实时吐字速度") {
 		t.Fatalf("unexpected degraded radar output:\n%s", out.Result)
+	}
+}
+
+func TestRadarModelBetterStrictTotalOrderNoCycle(t *testing.T) {
+	models := []radarModel{
+		{Label: "A", Average: floatPointer(150), AveragePriceUSD: floatPointer(1.05), OutputTokS: floatPointer(40), Count: 4},
+		{Label: "B", Average: floatPointer(150), AveragePriceUSD: floatPointer(7.48), OutputTokS: floatPointer(50), Count: 4},
+		{Label: "C", Average: floatPointer(150), AveragePriceUSD: nil, OutputTokS: floatPointer(45), Count: 4},
+		{Label: "D", Average: floatPointer(150), AveragePriceUSD: nil, AverageMinutes: floatPointer(10), OutputTokS: nil, Count: 4},
+		{Label: "E", Average: floatPointer(150), AveragePriceUSD: floatPointer(1.05), AverageMinutes: floatPointer(5), OutputTokS: floatPointer(30), Count: 4},
+		{Label: "F", Average: nil, Count: 4},
+	}
+	for i := range models {
+		if radarModelBetter(models[i], models[i]) {
+			t.Fatalf("irreflexivity violated for %s", models[i].Label)
+		}
+		for j := range models {
+			ij := radarModelBetter(models[i], models[j])
+			ji := radarModelBetter(models[j], models[i])
+			if ij && ji {
+				t.Fatalf("asymmetry violated for %s vs %s", models[i].Label, models[j].Label)
+			}
+			for k := range models {
+				jk := radarModelBetter(models[j], models[k])
+				ik := radarModelBetter(models[i], models[k])
+				if ij && jk && !ik {
+					t.Fatalf("transitivity violated: %s < %s < %s but !(%s < %s)",
+						models[i].Label, models[j].Label, models[k].Label, models[i].Label, models[k].Label)
+				}
+			}
+		}
+	}
+}
+
+func TestAddressedChatDoesNotTriggerLiveOPSFetch(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"items":[{"group_name":"ChatGPT 稳定","status":"operational","status_source":"usage_window"}]}}`))
+	}))
+	defer srv.Close()
+
+	rt := newDormantRuntime(t)
+	defer rt.Close()
+	rt.client = srv.Client()
+	rt.opsToken = "ops-secret-token"
+	setTestIntegration(t, rt.configStore.db, "ops_policy", opsPolicy{
+		Enabled:               true,
+		StatusURL:             srv.URL + "/api/ohlao/group-status",
+		RequestTimeoutSeconds: 5,
+	})
+
+	// Ordinary addressed chat text must NEVER fire a live HTTP request when cache is cold.
+	if _, ok := rt.resolveAddressedCoreDirectCommand(context.Background(), "帮我看一下这段代码"); ok {
+		t.Fatal("ordinary addressed chat matched direct command")
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("ordinary addressed chat triggered %d live OPS HTTP fetches, want 0", hits.Load())
+	}
+
+	// Explicit slash command for a real group name still fetches and matches.
+	cmd, ok := rt.resolveCoreDirectCommand(context.Background(), "/ChatGPT 稳定")
+	if !ok || cmd.Kind != directCommandOPSGroup || cmd.Group != "ChatGPT 稳定" {
+		t.Fatalf("explicit slash group command failed: cmd=%+v ok=%v", cmd, ok)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("expected 1 live OPS fetch for explicit slash command, got %d", hits.Load())
+	}
+
+	// Once cached, addressed bare group name matches from cache with 0 additional HTTP requests.
+	cmd2, ok2 := rt.resolveAddressedCoreDirectCommand(context.Background(), "ChatGPT 稳定")
+	if !ok2 || cmd2.Kind != directCommandOPSGroup || hits.Load() != 1 {
+		t.Fatalf("cached addressed group match = (%+v, %v) hits=%d", cmd2, ok2, hits.Load())
 	}
 }

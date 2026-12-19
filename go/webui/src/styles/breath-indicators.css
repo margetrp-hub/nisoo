@@ -132,13 +132,6 @@ html[data-page-hidden="true"] .erdai-shimmer::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .erdai-card-breath::before,
-  .erdai-breath-dot::after,
-  .erdai-shimmer::after {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-  }
   .erdai-card-breath::before {
     opacity: 0.72;
     transform: none;
@@ -226,92 +219,7 @@ html[data-ui-density="compact"] .muse-task-row {
   box-shadow: none;
 }
 
-.personal-space-tabs {
-  position: relative;
-}
-
-.personal-space-tabs[data-indicator-ready="true"]::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  inset-inline-start: 0;
-  height: 2px;
-  width: var(--ui-tab-indicator-w, 0px);
-  transform: translate3d(var(--ui-tab-indicator-x, 0px), 0, 0);
-  opacity: var(--ui-tab-indicator-opacity, 0);
-  border-radius: 999px;
-  background: var(--ui-accent, var(--cyan, #18181b));
-  pointer-events: none;
-}
-
 /* 5. 登录页四角色双栏舞台补充适配 */
-.erdai-auth-split-host {
-  padding: 24px;
-}
-
-.erdai-auth-split {
-  width: min(880px, 100%);
-  border-radius: 22px;
-  overflow: hidden;
-  border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface, var(--panel));
-  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.14);
-}
-
-.erdai-auth-visual-panel {
-  height: 100%;
-  min-height: 360px;
-  padding: 28px 24px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 18px;
-  background: radial-gradient(circle at 22% 18%, color-mix(in srgb, var(--ui-accent, #38bdf8) 16%, transparent), transparent 60%),
-    var(--muse-surface-muted, var(--panel-raised));
-}
-
-.erdai-auth-visual-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.erdai-auth-visual-head h2 {
-  margin: 2px 0 0;
-  font-size: 18px;
-  font-weight: 650;
-  color: var(--muse-text, var(--text));
-}
-
-.erdai-auth-characters-wrap {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 190px;
-}
-
-.erdai-auth-highlights {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muse-text-secondary, var(--muted));
-}
-
-.erdai-auth-highlights span {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.erdai-auth-form-card {
-  width: 100%;
-  max-width: none;
-  border: 0;
-  box-shadow: none;
-  background: transparent;
-  padding: 8px 4px;
-}
 
 .erdai-secret-eye-btn {
   display: grid;
@@ -331,84 +239,4 @@ html[data-ui-density="compact"] .muse-task-row {
   background: var(--muse-surface-muted, rgba(0, 0, 0, 0.05));
 }
 
-@media (max-width: 760px) {
-  .erdai-auth-split-host {
-    padding: 12px !important;
-    align-items: center;
-  }
-  .erdai-auth-split {
-    border-radius: 18px;
-  }
-  .erdai-auth-split .ui-auth-layout-grid {
-    min-height: 0 !important;
-  }
-  .erdai-auth-split .ui-auth-visual {
-    min-height: 0 !important;
-    padding: 0 !important;
-    gap: 0 !important;
-  }
-  .erdai-auth-split .ui-auth-form {
-    padding: 16px 16px 14px !important;
-    gap: 12px !important;
-  }
-  .erdai-auth-visual-panel {
-    min-height: 0;
-    padding: 14px 16px;
-    gap: 0;
-  }
-  .erdai-auth-visual-head h2 {
-    font-size: 15.5px;
-  }
-  .erdai-auth-characters-wrap,
-  .erdai-auth-highlights {
-    display: none;
-  }
-  .admin-auth-shell .auth-panel,
-  .erdai-auth-form-card {
-    border: 0 !important;
-    box-shadow: none !important;
-    padding: 4px 0 !important;
-  }
-  .erdai-auth-form-card h1 {
-    font-size: 20px;
-    margin-bottom: 4px;
-  }
-}
-
 /* The native shell has just one connection form, including on tablets. */
-.erdai-auth-split.native-connect {
-  width: min(440px, 100%);
-}
-.native-connect .ui-auth-layout-grid {
-  grid-template-columns: minmax(0, 1fr);
-  min-height: 0;
-}
-.native-connect .ui-auth-visual {
-  display: none;
-}
-.native-connect .auth-panel h1 {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 24px;
-  margin: 0;
-}
-.native-connect .auth-panel > p {
-  margin: 12px 0 20px;
-  color: var(--muted);
-}
-.native-connect .auth-panel .input-wrap {
-  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
-  border-radius: 10px;
-}
-.native-connect .auth-panel .input-wrap:focus-within {
-  border-color: currentColor;
-}
-.native-connect .erdai-secret-eye-btn {
-  width: 44px;
-  height: 44px;
-  margin-right: -8px;
-}
-.native-connect .auth-footnote {
-  margin-top: 4px;
-}

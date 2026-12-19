@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io/fs"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -328,5 +330,115 @@ func TestPipelineExplicitRunnerAndRecipes(t *testing.T) {
 	defer mu.Unlock()
 	if len(events) == 0 || events[len(events)-1]["type"] != "job_completed" {
 		t.Fatalf("expected structured job_completed callback event, got %+v", events)
+	}
+}
+
+func TestBridgeCancelCleansWorktreeAndShutdown(t *testing.T) {
+	repoDir := initTempGitRepo(t)
+	wtRoot, err := os.MkdirTemp("", "erdai-cancel-wt-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(wtRoot, func(path string, d fs.DirEntry, err error) error {
+			if err == nil {
+				_ = os.Chmod(path, 0o777)
+			}
+			return nil
+		})
+		_ = os.RemoveAll(wtRoot)
+	})
+
+	whitelist, err := NewRepoWhitelist([]string{repoDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewBridgeManager(whitelist, wtRoot, "", RunnerConfig{EnableMock: true}, nil, "")
+	defer mgr.Shutdown()
+
+	job, err := mgr.SubmitTask(context.Background(), "mock", filepath.Base(repoDir), "测试取消清理工作树", "edit")
+	if err != nil {
+		t.Fatalf("SubmitTask failed: %v", err)
+	}
+	wtDir := job.WorkDir
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, gErr := mgr.GetTask(job.ID)
+		if gErr == nil && cur.Status == JobAwaitingApproval {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	cancelled, err := mgr.CancelTask(job.ID)
+	if err != nil || cancelled.Status != JobCancelled {
+		t.Fatalf("expected cancelled job, got %+v err=%v", cancelled, err)
+	}
+
+	// Wait for background worktree cleanup goroutine to finish.
+	mgr.Shutdown()
+	if _, statErr := os.Stat(wtDir); !os.IsNotExist(statErr) {
+		t.Fatalf("expected worktree %q removed after CancelTask, statErr=%v", wtDir, statErr)
+	}
+	after, _ := mgr.GetTask(job.ID)
+	if after.Status != JobCancelled {
+		t.Fatalf("cancelled job must stay cancelled, got %s", after.Status)
+	}
+}
+
+func TestEventCallbackRetriesOn503AndDrainsBody(t *testing.T) {
+	t.Parallel()
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := attempts.Add(1)
+		if n < 3 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("temporary overload"))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	cb := NewEventCallback(srv.URL, "tok")
+	cb.BaseBackoff = 10 * time.Millisecond
+	cb.Notify(context.Background(), "test_event", "title", "msg")
+	cb.Close()
+
+	if got := attempts.Load(); got != 3 {
+		t.Fatalf("expected 3 attempts (2 retries on 503), got %d", got)
+	}
+}
+
+func TestMergeBridgeFileConfigListenAndRepoTraversal(t *testing.T) {
+	t.Parallel()
+	base := BridgeFileConfig{Listen: "127.0.0.1:6390"}
+	file := BridgeFileConfig{Listen: "127.0.0.1:7777", Token: "secret"}
+
+	mergedDefault := mergeBridgeFileConfig(base, file, false)
+	if mergedDefault.Listen != "127.0.0.1:7777" || mergedDefault.Token != "secret" {
+		t.Fatalf("expected fileCfg.Listen applied when flag not explicit, got %+v", mergedDefault)
+	}
+	mergedExplicit := mergeBridgeFileConfig(BridgeFileConfig{Listen: "127.0.0.1:9999"}, file, true)
+	if mergedExplicit.Listen != "127.0.0.1:9999" {
+		t.Fatalf("expected explicit listen preserved, got %+v", mergedExplicit)
+	}
+
+	tmp := t.TempDir()
+	dottedRepo := filepath.Join(tmp, "repo..v2")
+	if err := os.MkdirAll(dottedRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wl, err := NewRepoWhitelist([]string{dottedRepo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wl.Resolve("repo..v2"); err != nil {
+		t.Fatalf("expected benign repo..v2 allowed, got %v", err)
+	}
+	if _, err := wl.Resolve("../repo..v2"); err == nil {
+		t.Fatalf("expected parent traversal rejected")
 	}
 }

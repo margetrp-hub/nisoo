@@ -95,7 +95,7 @@ services:
     pids_limit: 32
     read_only: true
     tmpfs:
-      - /tmp:size=16m,noexec,nosuid
+      - /tmp:size=64m,noexec,nosuid
     cap_drop:
       - ALL
     security_opt:
@@ -173,7 +173,7 @@ services:
         max-file: "2"
 
   erdai-patch-sidecar:
-    profiles: ["sidecars"]
+    profiles: ["patch-sidecar"]
     image: ${ERDAI_PATCH_SIDECAR_IMAGE:-erdai-patch-sidecar:v3.5}
     platform: ${ERDAI_PLATFORM:-linux/amd64}
     container_name: erdai-patch-sidecar
@@ -187,10 +187,11 @@ services:
       - ${ERDAI_MODEL_DIR:-./models}/patches:/models:ro
     environment:
       TZ: Asia/Shanghai
-      ERDAI_LOCAL_SEMANTIC_KEY: ${ERDAI_LOCAL_SEMANTIC_KEY:-}
+      ERDAI_LOCAL_SEMANTIC_KEY: ${ERDAI_LOCAL_SEMANTIC_KEY:?ERDAI_LOCAL_SEMANTIC_KEY is required}
       ERDAI_PATCH_MODELS_DIR: /models
       ERDAI_PATCH_LISTEN_PORT: "8092"
-      ERDAI_PATCH_ORT_THREADS: ${ERDAI_PATCH_ORT_THREADS:-3}
+      ERDAI_PATCH_ORT_THREADS: ${ERDAI_PATCH_ORT_THREADS:-2}
+      OMP_NUM_THREADS: ${ERDAI_PATCH_ORT_THREADS:-2}
     cpus: 2.5
     mem_limit: ${ERDAI_PATCH_SIDECAR_MEMORY_LIMIT:-2048m}
     memswap_limit: ${ERDAI_PATCH_SIDECAR_MEMORY_SWAP_LIMIT:-3072m}

@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -89,7 +91,7 @@ func coreDirectCommandToolIDs(command coreDirectCommand) []string {
 
 func (a *AgentRuntime) coreDirectCommandAllowed(personaID, instanceID string, command coreDirectCommand) (bool, error) {
 	if command.Kind == directCommandAccountBind {
-		return a.centralPoints != nil, nil
+		return a.currentCentralPoints() != nil, nil
 	}
 	toolIDs := coreDirectCommandToolIDs(command)
 	if len(toolIDs) == 0 {
@@ -330,7 +332,69 @@ func canonicalStatusName(value string) string {
 	return strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(value)), " "))
 }
 
+type opsFlightCall struct {
+	wg     sync.WaitGroup
+	groups []opsGroup
+	err    error
+}
+
+type opsFlightGroup struct {
+	mu    sync.Mutex
+	calls map[string]*opsFlightCall
+}
+
+func (g *opsFlightGroup) Do(key string, fn func() ([]opsGroup, error)) ([]opsGroup, error) {
+	g.mu.Lock()
+	if g.calls == nil {
+		g.calls = map[string]*opsFlightCall{}
+	}
+	if call, ok := g.calls[key]; ok {
+		g.mu.Unlock()
+		call.wg.Wait()
+		return append([]opsGroup(nil), call.groups...), call.err
+	}
+	call := &opsFlightCall{}
+	call.wg.Add(1)
+	g.calls[key] = call
+	g.mu.Unlock()
+
+	defer func() {
+		g.mu.Lock()
+		delete(g.calls, key)
+		g.mu.Unlock()
+		call.wg.Done()
+	}()
+	call.groups, call.err = fn()
+	return append([]opsGroup(nil), call.groups...), call.err
+}
+
+var opsFetchFlight opsFlightGroup
+
+func (a *AgentRuntime) cachedOPSGroups(cacheKey string) ([]opsGroup, bool) {
+	if a == nil || cacheKey == "" {
+		return nil, false
+	}
+	a.opsCacheMu.Lock()
+	cached := a.opsCache
+	a.opsCacheMu.Unlock()
+	if cached.key != cacheKey || len(cached.groups) == 0 {
+		return nil, false
+	}
+	age := time.Since(cached.fetchedAt)
+	if age <= opsMemoryCacheTTL {
+		return append([]opsGroup(nil), cached.groups...), true
+	}
+	if age <= opsStaleFallbackTTL {
+		return append([]opsGroup(nil), cached.groups...), false
+	}
+	return nil, false
+}
+
 func (a *AgentRuntime) resolveCoreDirectCommand(ctx context.Context, message string) (coreDirectCommand, bool) {
+	return a.resolveCoreDirectCommandInternal(ctx, message, true)
+}
+
+func (a *AgentRuntime) resolveCoreDirectCommandInternal(ctx context.Context, message string, explicitSlash bool) (coreDirectCommand, bool) {
 	parts := strings.Fields(message)
 	if len(parts) > 0 && parts[0] == "/绑定账号" {
 		code := ""
@@ -396,15 +460,30 @@ func (a *AgentRuntime) resolveCoreDirectCommand(ctx context.Context, message str
 	if requested == "" {
 		return coreDirectCommand{}, false
 	}
-	groups, err := a.fetchOPSGroups(ctx, policy)
-	if err != nil {
-		return coreDirectCommand{}, false
-	}
+	cacheKey := strings.TrimSpace(policy.StatusURL)
+	groups, fresh := a.cachedOPSGroups(cacheKey)
 	for _, group := range groups {
 		if canonicalStatusName(group.Name) == requested {
 			return coreDirectCommand{
 				Kind: directCommandOPSGroup, Group: group.Name,
 				Groups: groups, Policy: policy,
+			}, true
+		}
+	}
+	// Never fire a blocking live OPS HTTP fetch on ordinary addressed chat text;
+	// only fetch live for explicit "/..." commands with a short group-like name.
+	if !explicitSlash || fresh || len(strings.Fields(requested)) > 3 || len([]rune(requested)) > 40 {
+		return coreDirectCommand{}, false
+	}
+	liveGroups, err := a.fetchOPSGroups(ctx, policy)
+	if err != nil {
+		return coreDirectCommand{}, false
+	}
+	for _, group := range liveGroups {
+		if canonicalStatusName(group.Name) == requested {
+			return coreDirectCommand{
+				Kind: directCommandOPSGroup, Group: group.Name,
+				Groups: liveGroups, Policy: policy,
 			}, true
 		}
 	}
@@ -420,105 +499,98 @@ func (a *AgentRuntime) resolveAddressedCoreDirectCommand(ctx context.Context, me
 	if message == "" || isSlashCommand(message) || strings.ContainsAny(message, "\r\n") || len([]rune(message)) > 120 {
 		return coreDirectCommand{}, false
 	}
-	return a.resolveCoreDirectCommand(ctx, "/"+message)
+	return a.resolveCoreDirectCommandInternal(ctx, "/"+message, false)
 }
 
 func (a *AgentRuntime) fetchOPSGroups(ctx context.Context, policy opsPolicy) ([]opsGroup, error) {
-	if a.opsToken == "" {
+	opsToken := a.getOpsToken()
+	if opsToken == "" {
 		return nil, errors.New("OPS status is not configured")
 	}
 	statusURL, err := url.Parse(policy.StatusURL)
-	if !validOPSStatusURL(statusURL) {
+	if err != nil || !validOPSStatusURL(statusURL) {
 		return nil, errors.New("OPS status URL is invalid")
 	}
 	cacheKey := strings.TrimSpace(policy.StatusURL)
-	if a != nil {
-		a.opsCacheMu.Lock()
-		cached := a.opsCache
-		a.opsCacheMu.Unlock()
-		if cached.key == cacheKey && len(cached.groups) > 0 && time.Since(cached.fetchedAt) <= opsMemoryCacheTTL {
-			return append([]opsGroup(nil), cached.groups...), nil
+	if cached, fresh := a.cachedOPSGroups(cacheKey); fresh && len(cached) > 0 {
+		return cached, nil
+	}
+	flightKey := fmt.Sprintf("%p|%s", a, cacheKey)
+	return opsFetchFlight.Do(flightKey, func() ([]opsGroup, error) {
+		if cached, fresh := a.cachedOPSGroups(cacheKey); fresh && len(cached) > 0 {
+			return cached, nil
 		}
-	}
-	useHeaderOnly := strings.HasSuffix(strings.TrimRight(strings.ToLower(statusURL.Path), "/"), "/api/ohlao/group-status")
-	if !useHeaderOnly {
-		query := statusURL.Query()
-		query.Set("token", a.opsToken)
-		statusURL.RawQuery = query.Encode()
-	}
-	timeout := policy.RequestTimeoutSeconds
-	if timeout < 1 || timeout > 30 {
-		timeout = 10
-	}
-	requestCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
-	defer cancel()
-	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, statusURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-	request.Header.Set("Accept", "application/json")
-	request.Header.Set("X-Ops-Status-Token", a.opsToken)
-	request.Header.Set("User-Agent", "ErDai-Agent-OPS/"+erdaiRuntimeVersion)
-	response, err := a.client.Do(request)
-	if err != nil {
-		if a != nil {
-			a.opsCacheMu.Lock()
-			cached := a.opsCache
-			a.opsCacheMu.Unlock()
-			if cached.key == cacheKey && len(cached.groups) > 0 && time.Since(cached.fetchedAt) <= opsStaleFallbackTTL {
-				return append([]opsGroup(nil), cached.groups...), nil
+		targetURL := *statusURL
+		useHeaderOnly := strings.HasSuffix(strings.TrimRight(strings.ToLower(targetURL.Path), "/"), "/api/ohlao/group-status")
+		if !useHeaderOnly {
+			query := targetURL.Query()
+			query.Set("token", opsToken)
+			targetURL.RawQuery = query.Encode()
+		}
+		timeout := policy.RequestTimeoutSeconds
+		if timeout < 1 || timeout > 30 {
+			timeout = 10
+		}
+		requestCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+		defer cancel()
+		request, reqErr := http.NewRequestWithContext(requestCtx, http.MethodGet, targetURL.String(), nil)
+		if reqErr != nil {
+			return nil, errors.New(redactConnectorError(reqErr))
+		}
+		request.Header.Set("Accept", "application/json")
+		request.Header.Set("X-Ops-Status-Token", opsToken)
+		request.Header.Set("User-Agent", "ErDai-Agent-OPS/"+erdaiRuntimeVersion)
+		response, doErr := a.client.Do(request)
+		if doErr != nil {
+			if stale, _ := a.cachedOPSGroups(cacheKey); len(stale) > 0 {
+				return stale, nil
+			}
+			return nil, errors.New(redactConnectorError(doErr))
+		}
+		defer response.Body.Close()
+		if response.StatusCode < 200 || response.StatusCode >= 300 {
+			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+			if stale, _ := a.cachedOPSGroups(cacheKey); len(stale) > 0 {
+				return stale, nil
+			}
+			return nil, fmt.Errorf("OPS returned HTTP %d", response.StatusCode)
+		}
+		var payload struct {
+			Data json.RawMessage `json:"data"`
+		}
+		if decodeErr := json.NewDecoder(io.LimitReader(response.Body, maxToolBody)).Decode(&payload); decodeErr != nil {
+			return nil, decodeErr
+		}
+		groups, generatedAt, parseErr := decodeOPSGroupsPayload(payload.Data)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		for index := range groups {
+			group := &groups[index]
+			// The direct v2 OPS endpoint uses group_name/status; the bridge uses
+			// name/current_status. Normalize both contracts before command formatting.
+			if strings.TrimSpace(group.Name) == "" {
+				group.Name = strings.TrimSpace(group.GroupName)
+			}
+			if strings.TrimSpace(group.CurrentStatus) == "" {
+				group.CurrentStatus = strings.TrimSpace(group.Status)
+			}
+			if group.ObservedAt == nil && generatedAt != nil {
+				group.ObservedAt = generatedAt
 			}
 		}
-		return nil, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-		if a != nil {
+		a.recordAndEvaluateOPSGroups(ctx, groups, policy)
+		if a != nil && len(groups) > 0 {
 			a.opsCacheMu.Lock()
-			cached := a.opsCache
-			a.opsCacheMu.Unlock()
-			if cached.key == cacheKey && len(cached.groups) > 0 && time.Since(cached.fetchedAt) <= opsStaleFallbackTTL {
-				return append([]opsGroup(nil), cached.groups...), nil
+			a.opsCache = opsGroupsCacheEntry{
+				key:       cacheKey,
+				groups:    append([]opsGroup(nil), groups...),
+				fetchedAt: time.Now(),
 			}
+			a.opsCacheMu.Unlock()
 		}
-		return nil, fmt.Errorf("OPS returned HTTP %d", response.StatusCode)
-	}
-	var payload struct {
-		Data json.RawMessage `json:"data"`
-	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, maxToolBody)).Decode(&payload); err != nil {
-		return nil, err
-	}
-	groups, generatedAt, err := decodeOPSGroupsPayload(payload.Data)
-	if err != nil {
-		return nil, err
-	}
-	for index := range groups {
-		group := &groups[index]
-		// The direct v2 OPS endpoint uses group_name/status; the bridge uses
-		// name/current_status. Normalize both contracts before command formatting.
-		if strings.TrimSpace(group.Name) == "" {
-			group.Name = strings.TrimSpace(group.GroupName)
-		}
-		if strings.TrimSpace(group.CurrentStatus) == "" {
-			group.CurrentStatus = strings.TrimSpace(group.Status)
-		}
-		if group.ObservedAt == nil && generatedAt != nil {
-			group.ObservedAt = generatedAt
-		}
-	}
-	a.recordAndEvaluateOPSGroups(ctx, groups, policy)
-	if a != nil && len(groups) > 0 {
-		a.opsCacheMu.Lock()
-		a.opsCache = opsGroupsCacheEntry{
-			key:       cacheKey,
-			groups:    append([]opsGroup(nil), groups...),
-			fetchedAt: time.Now(),
-		}
-		a.opsCacheMu.Unlock()
-	}
-	return groups, nil
+		return groups, nil
+	})
 }
 
 func decodeOPSGroupsPayload(raw json.RawMessage) ([]opsGroup, *time.Time, error) {
@@ -566,7 +638,7 @@ func validOPSStatusURL(statusURL *url.URL) bool {
 }
 
 func (a *AgentRuntime) startOPSStatusWorker(ctx context.Context) {
-	if a == nil || strings.TrimSpace(a.opsToken) == "" {
+	if a == nil || a.getOpsToken() == "" {
 		return
 	}
 	a.workers.Add(1)
@@ -575,7 +647,17 @@ func (a *AgentRuntime) startOPSStatusWorker(ctx context.Context) {
 		for {
 			var policy opsPolicy
 			if err := a.integrationConfig(ctx, "ops_policy", &policy); err != nil {
-				return
+				if ctx.Err() != nil {
+					return
+				}
+				retryTimer := time.NewTimer(15 * time.Second)
+				select {
+				case <-ctx.Done():
+					retryTimer.Stop()
+					return
+				case <-retryTimer.C:
+					continue
+				}
 			}
 			interval := policy.EvaluationPollSeconds
 			if interval < 15 || interval > 300 {
@@ -656,6 +738,7 @@ func (a *AgentRuntime) recordAndEvaluateOPSGroups(ctx context.Context, groups []
 		return
 	}
 	now := time.Now().UTC()
+	legacyIndices := make([]int, 0, len(groups))
 	for index := range groups {
 		group := &groups[index]
 		source := strings.ToLower(strings.TrimSpace(group.StatusSource))
@@ -666,26 +749,42 @@ func (a *AgentRuntime) recordAndEvaluateOPSGroups(ctx context.Context, groups []
 			group.EvaluationPoints = len(group.Timeline)
 			continue
 		}
-		for _, point := range group.Timeline {
-			if point.CheckedAt == nil || normalizeOPSStatus(point.Status) == "unknown" {
-				continue
+		legacyIndices = append(legacyIndices, index)
+	}
+	if len(legacyIndices) == 0 {
+		return
+	}
+	if tx, txErr := a.db.BeginTx(ctx, nil); txErr == nil {
+		if stmt, prepErr := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO agent_ops_status_samples
+			(group_name, status, checked_at, source) VALUES (?, ?, ?, ?)`); prepErr == nil {
+			for _, index := range legacyIndices {
+				group := &groups[index]
+				for _, point := range group.Timeline {
+					normStatus := normalizeOPSStatus(point.Status)
+					if point.CheckedAt == nil || normStatus == "unknown" {
+						continue
+					}
+					_, _ = stmt.ExecContext(ctx, group.Name, normStatus, point.CheckedAt.UTC().Format(time.RFC3339Nano), "ops_timeline")
+				}
+				if normCurr := normalizeOPSStatus(group.CurrentStatus); group.UpdatedAt != nil && normCurr != "unknown" {
+					_, _ = stmt.ExecContext(ctx, group.Name, normCurr, group.UpdatedAt.UTC().Format(time.RFC3339Nano), "ops_current")
+				}
 			}
-			_, _ = a.db.ExecContext(ctx, `INSERT OR IGNORE INTO agent_ops_status_samples
-				(group_name, status, checked_at, source) VALUES (?, ?, ?, 'ops_timeline')`,
-				group.Name, normalizeOPSStatus(point.Status), point.CheckedAt.UTC().Format(time.RFC3339Nano))
+			_ = stmt.Close()
 		}
-		if group.UpdatedAt != nil && normalizeOPSStatus(group.CurrentStatus) != "unknown" {
-			_, _ = a.db.ExecContext(ctx, `INSERT OR IGNORE INTO agent_ops_status_samples
-				(group_name, status, checked_at, source) VALUES (?, ?, ?, 'ops_current')`,
-				group.Name, normalizeOPSStatus(group.CurrentStatus), group.UpdatedAt.UTC().Format(time.RFC3339Nano))
-		}
+		_, _ = tx.ExecContext(ctx, "DELETE FROM agent_ops_status_samples WHERE checked_at < ?", now.Add(-24*time.Hour).Format(time.RFC3339Nano))
+		_ = tx.Commit()
+	}
+	readDB := a.readOrPrimaryDB()
+	windowMinutes := policy.EvaluationWindowMinutes
+	if windowMinutes < 1 || windowMinutes > 60 {
+		windowMinutes = 5
+	}
+	for _, index := range legacyIndices {
+		group := &groups[index]
 		reference := groupReferenceTime(*group)
-		windowMinutes := policy.EvaluationWindowMinutes
-		if windowMinutes < 1 || windowMinutes > 60 {
-			windowMinutes = 5
-		}
 		cutoff := reference.Add(-time.Duration(windowMinutes) * time.Minute)
-		rows, err := a.db.QueryContext(ctx, `SELECT status, checked_at FROM agent_ops_status_samples
+		rows, err := readDB.QueryContext(ctx, `SELECT status, checked_at FROM agent_ops_status_samples
 			WHERE group_name = ? AND checked_at > ? AND checked_at <= ? ORDER BY checked_at`,
 			group.Name, cutoff.Format(time.RFC3339Nano), reference.Format(time.RFC3339Nano))
 		if err != nil {
@@ -704,7 +803,7 @@ func (a *AgentRuntime) recordAndEvaluateOPSGroups(ctx context.Context, groups []
 		}
 		rows.Close()
 		var previousStatus string
-		_ = a.db.QueryRowContext(ctx, `SELECT status FROM agent_ops_status_samples
+		_ = readDB.QueryRowContext(ctx, `SELECT status FROM agent_ops_status_samples
 			WHERE group_name = ? AND checked_at <= ? ORDER BY checked_at DESC LIMIT 1`,
 			group.Name, cutoff.Format(time.RFC3339Nano)).Scan(&previousStatus)
 		group.EvaluatedStatus, group.EvaluationPoints = evaluateOPSWindow(samples, previousStatus)
@@ -712,7 +811,6 @@ func (a *AgentRuntime) recordAndEvaluateOPSGroups(ctx context.Context, groups []
 			group.EvaluatedStatus = normalizeOPSStatus(group.CurrentStatus)
 		}
 	}
-	_, _ = a.db.ExecContext(ctx, "DELETE FROM agent_ops_status_samples WHERE checked_at < ?", now.Add(-24*time.Hour).Format(time.RFC3339Nano))
 }
 
 func groupReferenceTime(group opsGroup) time.Time {
@@ -1169,44 +1267,118 @@ func (a *AgentRuntime) querySingleSourceRadar(ctx context.Context, policy opsPol
 	return toolResult{Content: string(encoded)}, nil
 }
 
-func radarModelBetter(candidate, current radarModel) bool {
-	if current.Average == nil {
-		return candidate.Average != nil
+func radarOptionalFloat(ptr *float64) (float64, bool) {
+	if ptr == nil || math.IsNaN(*ptr) || math.IsInf(*ptr, 0) {
+		return 0, false
 	}
-	if candidate.Average == nil {
-		return false
-	}
-	diff := *candidate.Average - *current.Average
-	if diff > 1e-9 {
-		return true
-	}
-	if diff < -1e-9 {
-		return false
-	}
-	if candidate.AveragePriceUSD != nil && current.AveragePriceUSD != nil {
-		priceDiff := *candidate.AveragePriceUSD - *current.AveragePriceUSD
-		if priceDiff < -1e-9 {
-			return true
-		}
-		if priceDiff > 1e-9 {
-			return false
-		}
-	}
-	if candidate.AverageMinutes != nil && current.AverageMinutes != nil {
-		minDiff := *candidate.AverageMinutes - *current.AverageMinutes
-		if minDiff < -1e-9 {
-			return true
-		}
-		if minDiff > 1e-9 {
-			return false
-		}
-	}
-	return candidate.Count > current.Count
+	return *ptr, true
 }
 
-func bestRadarModels(payload radarPayload, policy opsPolicy) map[string]radarModel {
+// radarModelCompare defines a deterministic strict total order over radarModel
+// values (returning -1 when a ranks ahead of b, +1 when b ranks ahead of a, 0
+// when equal). Every optional pointer field maps nil deterministically to worst
+// rank so transitivity is guaranteed across mixed priced/unpriced models.
+func radarModelCompare(a, b radarModel) int {
+	aAvg, aHasAvg := radarOptionalFloat(a.Average)
+	bAvg, bHasAvg := radarOptionalFloat(b.Average)
+	if aHasAvg != bHasAvg {
+		if aHasAvg {
+			return -1
+		}
+		return 1
+	}
+	if aHasAvg && aAvg != bAvg {
+		if aAvg > bAvg {
+			return -1
+		}
+		return 1
+	}
+
+	aPrice, aHasPrice := radarOptionalFloat(a.AveragePriceUSD)
+	bPrice, bHasPrice := radarOptionalFloat(b.AveragePriceUSD)
+	if aHasPrice != bHasPrice {
+		if aHasPrice {
+			return -1
+		}
+		return 1
+	}
+	if aHasPrice && aPrice != bPrice {
+		if aPrice < bPrice {
+			return -1
+		}
+		return 1
+	}
+
+	aMin, aHasMin := radarOptionalFloat(a.AverageMinutes)
+	bMin, bHasMin := radarOptionalFloat(b.AverageMinutes)
+	if aHasMin != bHasMin {
+		if aHasMin {
+			return -1
+		}
+		return 1
+	}
+	if aHasMin && aMin != bMin {
+		if aMin < bMin {
+			return -1
+		}
+		return 1
+	}
+
+	aSpd, aHasSpd := radarOptionalFloat(a.OutputTokS)
+	if aHasSpd && aSpd <= 0 {
+		aHasSpd = false
+	}
+	bSpd, bHasSpd := radarOptionalFloat(b.OutputTokS)
+	if bHasSpd && bSpd <= 0 {
+		bHasSpd = false
+	}
+	if aHasSpd != bHasSpd {
+		if aHasSpd {
+			return -1
+		}
+		return 1
+	}
+	if aHasSpd && aSpd != bSpd {
+		if aSpd > bSpd {
+			return -1
+		}
+		return 1
+	}
+
+	if a.Count != b.Count {
+		if a.Count > b.Count {
+			return -1
+		}
+		return 1
+	}
+	if a.Label != b.Label {
+		if a.Label < b.Label {
+			return -1
+		}
+		return 1
+	}
+	if a.Model != b.Model {
+		if a.Model < b.Model {
+			return -1
+		}
+		return 1
+	}
+	if a.Effort != b.Effort {
+		if a.Effort < b.Effort {
+			return -1
+		}
+		return 1
+	}
+	return 0
+}
+
+func radarModelBetter(candidate, current radarModel) bool {
+	return radarModelCompare(candidate, current) < 0
+}
+
+func bestRadarModelsFromEligible(eligible []radarModel) map[string]radarModel {
 	best := make(map[string]radarModel)
-	for _, model := range eligibleRadarModels(payload, policy) {
+	for _, model := range eligible {
 		family := canonicalStatusName(model.Group)
 		current, exists := best[family]
 		if !exists || radarModelBetter(model, current) {
@@ -1214,6 +1386,10 @@ func bestRadarModels(payload radarPayload, policy opsPolicy) map[string]radarMod
 		}
 	}
 	return best
+}
+
+func bestRadarModels(payload radarPayload, policy opsPolicy) map[string]radarModel {
+	return bestRadarModelsFromEligible(eligibleRadarModels(payload, policy))
 }
 
 func eligibleRadarModels(payload radarPayload, policy opsPolicy) []radarModel {
@@ -1505,7 +1681,8 @@ func radarFailureReply(err error) string {
 }
 
 func formatRadar(payload radarPayload, policy opsPolicy, source string) (string, error) {
-	best := bestRadarModels(payload, policy)
+	eligible := eligibleRadarModels(payload, policy)
+	best := bestRadarModelsFromEligible(eligible)
 	models := make([]radarModel, 0, len(best))
 	seen := make(map[string]bool, len(best))
 	for _, family := range policy.RadarFamilyOrder {
@@ -1583,7 +1760,7 @@ func formatRadar(payload radarPayload, policy opsPolicy, source string) (string,
 			}
 			lines = append(lines, line)
 		}
-		if recommendations := radarMetricRecommendations(eligibleRadarModels(payload, policy)); len(recommendations) > 0 {
+		if recommendations := radarMetricRecommendations(eligible); len(recommendations) > 0 {
 			lines = append(lines, "━━━━━━━━━━━━", "🎯 直接结论")
 			lines = append(lines, recommendations...)
 		}

@@ -107,11 +107,6 @@
   animation: erdaiSlideDownIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.muse-settings-backdrop {
-  animation: erdaiBackdropFade 180ms ease both;
-}
-
-.muse-settings-modal,
 .muse-shortcut-card {
   animation: erdaiModalSpring 240ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
@@ -123,9 +118,15 @@
 }
 
 /* 长对话历史消息与长会话列表跳过视口外布局与绘制 */
-.muse-msg-group:not(:last-child) {
+.muse-msg-group:not(.is-last-msg) {
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
+}
+
+.muse-sidechat-msg,
+.muse-archetype-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
 }
 
 .assistant-session-item {
@@ -211,21 +212,6 @@ html[data-page-hidden="true"] *::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .erdai-agent-studio *,
-  .erdai-pet-shell *,
-  .erdai-startup-splash *,
-  .erdai-card-breath::before,
-  .erdai-breath-dot::after,
-  .erdai-shimmer::after,
-  .muse-mic-btn.is-live::after {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-  }
-  .erdai-card-breath::before {
-    opacity: 0.72;
-    transform: none;
-  }
   .erdai-breath-dot::after,
   .muse-mic-btn.is-live::after {
     display: none;

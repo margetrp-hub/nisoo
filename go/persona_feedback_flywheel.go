@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -40,8 +41,14 @@ func (a *AgentRuntime) ensurePersonaFeedbackTable() error {
 	if a == nil || a.configStore == nil || a.configStore.db == nil {
 		return nil
 	}
-	_, err := a.configStore.db.Exec(personaDialogueFeedbackTableSQL)
-	return err
+	if isSchemaReady(a.configStore.db, "persona_dialogue_feedback") {
+		return nil
+	}
+	if _, err := a.configStore.db.Exec(personaDialogueFeedbackTableSQL); err != nil {
+		return err
+	}
+	markSchemaReady(a.configStore.db, "persona_dialogue_feedback")
+	return nil
 }
 
 func (a *AgentRuntime) recordPersonaDialogueFeedback(
@@ -73,11 +80,11 @@ func (a *AgentRuntime) recordPersonaDialogueFeedback(
 	rec := personaDialogueFeedbackRecord{
 		ID:              id,
 		PersonaID:       pid,
-		ConversationRef: strings.TrimSpace(conversationRef),
-		UserText:        strings.TrimSpace(userText),
-		AssistantText:   asst,
+		ConversationRef: truncateRunes(strings.TrimSpace(conversationRef), 240),
+		UserText:        truncateRunes(strings.TrimSpace(userText), 4000),
+		AssistantText:   truncateRunes(asst, 4000),
 		Polarity:        pol,
-		Note:            strings.TrimSpace(note),
+		Note:            truncateRunes(strings.TrimSpace(note), 500),
 		CreatedAt:       now,
 	}
 	if _, err := a.configStore.db.Exec(`
@@ -118,7 +125,7 @@ func (a *AgentRuntime) listPersonaDialogueFeedback(personaID, polarity string, l
 	}
 	query += " ORDER BY created_at DESC LIMIT ?"
 	args = append(args, limit)
-	rows, err := a.configStore.db.Query(query, args...)
+	rows, err := a.configStore.readOrPrimaryDB().Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -161,12 +168,25 @@ func (a *AgentRuntime) exportPersonaFeedbackDPOJSONL(personaID string) ([]byte, 
 	if err != nil {
 		return nil, 0, err
 	}
-	goodByPersona := map[string][]personaDialogueFeedbackRecord{}
+	type goodPairKey struct {
+		personaID string
+		userText  string
+	}
+	goodByUser := make(map[goodPairKey]string, len(recs))
 	for _, r := range recs {
-		if r.Polarity == "good" {
-			goodByPersona[r.PersonaID] = append(goodByPersona[r.PersonaID], r)
+		if r.Polarity != "good" {
+			continue
+		}
+		ut := strings.TrimSpace(r.UserText)
+		if ut == "" {
+			continue
+		}
+		k := goodPairKey{personaID: r.PersonaID, userText: ut}
+		if _, exists := goodByUser[k]; !exists {
+			goodByUser[k] = r.AssistantText
 		}
 	}
+	fallbackChosenByPersona := make(map[string]string)
 	var buf bytes.Buffer
 	count := 0
 	// Emit explicit chosen+rejected DPO pairs first for bad samples.
@@ -175,17 +195,19 @@ func (a *AgentRuntime) exportPersonaFeedbackDPOJSONL(personaID string) ([]byte, 
 			continue
 		}
 		chosen := ""
-		for _, g := range goodByPersona[r.PersonaID] {
-			if strings.TrimSpace(g.UserText) != "" && strings.TrimSpace(g.UserText) == strings.TrimSpace(r.UserText) {
-				chosen = g.AssistantText
-				break
-			}
+		if ut := strings.TrimSpace(r.UserText); ut != "" {
+			chosen = goodByUser[goodPairKey{personaID: r.PersonaID, userText: ut}]
 		}
 		if chosen == "" {
-			card := a.resolvePersonaCardV4(r.PersonaID, r.ConversationRef, time.Now())
-			if len(card.Soul.LiveFewShots) > 0 {
-				chosen = card.Soul.LiveFewShots[0].Assistant
+			fb, cached := fallbackChosenByPersona[r.PersonaID]
+			if !cached {
+				card := a.resolvePersonaCardV4(r.PersonaID, r.ConversationRef, time.Now())
+				if len(card.Soul.LiveFewShots) > 0 {
+					fb = card.Soul.LiveFewShots[0].Assistant
+				}
+				fallbackChosenByPersona[r.PersonaID] = fb
 			}
+			chosen = fb
 		}
 		if chosen == "" {
 			continue
@@ -315,7 +337,19 @@ func (a *AgentRuntime) handleCompanionPersonaFeedbackExport(w http.ResponseWrite
 		return err
 	}
 	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "jsonl") {
+		safeID := strings.Map(func(ch rune) rune {
+			if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' {
+				return ch
+			}
+			return '_'
+		}, canonicalCardPersonaID(pid))
+		if safeID == "" {
+			safeID = "all"
+		}
 		w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="persona-feedback-%s.jsonl"`, safeID))
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(data)
 		return nil

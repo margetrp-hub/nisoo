@@ -11,9 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"erdai-agent-core/internal/voice"
 	"github.com/gorilla/websocket"
 )
 
@@ -229,7 +231,7 @@ func TestEdgeTTSToQQSilkAndGracefulFallback(t *testing.T) {
 	setTestIntegration(t, runtime.configStore.db, "grok_policy", map[string]any{
 		"ttsEnabled": true, "ttsEngine": "edge",
 		"ttsPersonaIds": []string{"dafeiyu", "doubao"},
-		"ttsMaxChars": 180,
+		"ttsMaxChars":   180,
 	})
 
 	reply := runtime.maybeAttachPersonaSpeech(
@@ -1158,5 +1160,115 @@ func TestCompanionVoicesAndTTSPreferFishOverLegacyGemini(t *testing.T) {
 	}
 	if usedRef != "7708bff4633b4f55a636fa8075160eca" || usedTemp <= 0 || usedRepPen < 1.1 || !strings.Contains(recTTS.Body.String(), `"engine":"fish"`) {
 		t.Fatalf("expected /api/v1/voice/tts to synthesize with tuned fish, ref=%q temp=%.2f repPen=%.2f body=%s", usedRef, usedTemp, usedRepPen, recTTS.Body.String())
+	}
+}
+
+func TestTTSContentHashCacheHitAndFishEntitlementCache(t *testing.T) {
+	// Part A: Content-addressed TTS cache deduplicates identical synthesis requests.
+	var fishHits atomic.Int32
+	fishSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fishHits.Add(1)
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("ID3\x04\x00cached-fish-audio-bytes"))
+	}))
+	defer fishSrv.Close()
+
+	t.Setenv("ERDAI_FISH_API_KEY", "fish-cache-test-key")
+	rt := newCompleteManagementRuntime(t)
+	rt.client = fishSrv.Client()
+	rt.mediaDir = filepath.Join(t.TempDir(), "media")
+	setTestIntegration(t, rt.configStore.db, "voice_policy", map[string]any{
+		"ttsEnabled": true, "ttsEngine": "fish", "ttsModel": "s3-pro-free",
+		"ttsApiBase": fishSrv.URL, "ttsCredentialRef": "ERDAI_FISH_API_KEY",
+	})
+
+	callTTS := func() string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/voice/tts", strings.NewReader(`{"text":"今天晚风好温柔呀。","personaId":"doubao"}`))
+		rec := httptest.NewRecorder()
+		if err := rt.handleCompanionTTS(rec, req); err != nil {
+			t.Fatalf("handleCompanionTTS error: %v", err)
+		}
+		var out struct {
+			Data struct {
+				AudioURL string `json:"audioUrl"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.Data.AudioURL == "" {
+			t.Fatalf("unexpected TTS response: %s (err=%v)", rec.Body.String(), err)
+		}
+		return out.Data.AudioURL
+	}
+
+	url1 := callTTS()
+	url2 := callTTS()
+	if url1 != url2 {
+		t.Fatalf("expected deterministic cached audioUrl match: url1=%q url2=%q", url1, url2)
+	}
+	if fishHits.Load() != 1 {
+		t.Fatalf("expected content-addressed TTS cache hit (1 upstream call), got %d", fishHits.Load())
+	}
+
+	// Verify HEAD + ETag + immutable Cache-Control on handleCompanionAudioMedia.
+	headReq := httptest.NewRequest(http.MethodHead, url1, nil)
+	headRec := httptest.NewRecorder()
+	if err := rt.handleCompanionAudioMedia(headRec, headReq, url1); err != nil {
+		t.Fatalf("HEAD companion audio media error: %v", err)
+	}
+	if headRec.Code != http.StatusOK || headRec.Header().Get("ETag") == "" || !strings.Contains(headRec.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("unexpected HEAD response: code=%d headers=%v", headRec.Code, headRec.Header())
+	}
+
+	// Part B: Fish negative entitlement cache prevents repeated 402 s3-pro round-trips while remaining key-scoped.
+	var proCallsKeyA, freeCallsKeyA, proCallsKeyB atomic.Int32
+	entSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		model := r.Header.Get("model")
+		if auth == "Bearer fish-ent-key-A" {
+			if model == voice.PreferredFishTTSProModel {
+				proCallsKeyA.Add(1)
+				w.WriteHeader(http.StatusPaymentRequired)
+				_, _ = w.Write([]byte(`{"message":"pro tier required"}`))
+				return
+			}
+			freeCallsKeyA.Add(1)
+			w.Header().Set("Content-Type", "audio/mpeg")
+			_, _ = w.Write([]byte("ID3\x04\x00free-fallback-A"))
+			return
+		}
+		if model == voice.PreferredFishTTSProModel {
+			proCallsKeyB.Add(1)
+			w.Header().Set("Content-Type", "audio/mpeg")
+			_, _ = w.Write([]byte("ID3\x04\x00pro-ok-B"))
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer entSrv.Close()
+
+	cfgA := voice.FishTTSConfig{
+		APIBase:                   entSrv.URL,
+		APIKey:                    "fish-ent-key-A",
+		Model:                     voice.PreferredFishTTSProModel,
+		ReferenceID:               "33f931ec7a8749c88cda37f1100a4809",
+		Language:                  "zh",
+		PreferProWithFreeFallback: true,
+	}
+	if _, _, err := voice.SynthesizeFish(context.Background(), entSrv.Client(), cfgA, "第一句测试"); err != nil {
+		t.Fatalf("first fish synthesis failed: %v", err)
+	}
+	if _, _, err := voice.SynthesizeFish(context.Background(), entSrv.Client(), cfgA, "第二句测试"); err != nil {
+		t.Fatalf("second fish synthesis failed: %v", err)
+	}
+	if proCallsKeyA.Load() != 1 || freeCallsKeyA.Load() != 2 {
+		t.Fatalf("expected Fish negative entitlement cache to skip 2nd s3-pro call: proCalls=%d freeCalls=%d",
+			proCallsKeyA.Load(), freeCallsKeyA.Load())
+	}
+
+	// Distinct key B on the same server must NOT be poisoned by key A's cached 402.
+	cfgB := cfgA
+	cfgB.APIKey = "fish-ent-key-B"
+	if audioB, _, err := voice.SynthesizeFish(context.Background(), entSrv.Client(), cfgB, "键B测试"); err != nil || string(audioB) != "ID3\x04\x00pro-ok-B" {
+		t.Fatalf("distinct key B unexpectedly poisoned: err=%v audio=%q proCallsB=%d", err, string(audioB), proCallsKeyB.Load())
 	}
 }

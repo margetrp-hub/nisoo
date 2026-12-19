@@ -55,6 +55,12 @@ func TestManagedMemoriesAreEditableAndIsolatedByPersona(t *testing.T) {
 		t.Fatalf("persona memory list = %d: %s", listed.Code, listed.Body.String())
 	}
 
+	fetchedTrimmed := managedMemoryRequest(t, admin, http.MethodGet,
+		"/api/v1/memories/"+createBody.Data.ID+"?personaId=%20doubao%20&scopeKind=%20user%20&scopeReference=%20member-one%20", nil)
+	if fetchedTrimmed.Code != http.StatusOK || !strings.Contains(fetchedTrimmed.Body.String(), "喜欢茉莉花茶") {
+		t.Fatalf("GET memory with padded query params = %d: %s", fetchedTrimmed.Code, fetchedTrimmed.Body.String())
+	}
+
 	updated := managedMemoryRequest(t, admin, http.MethodPut, "/api/v1/memories/"+createBody.Data.ID, map[string]any{
 		"personaId": "doubao", "scopeKind": "user", "scopeReference": "member-one",
 		"content": "只喝无糖茉莉花茶", "kind": "preference", "confidence": 1, "importance": 0.9,

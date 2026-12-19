@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Button, Panel, PanelHeading, StatusDot } from '../../components/ui';
 import { projectSettings } from '../../lib/settings-contracts';
 import { apiRequest, collectionItems, readSettingsRecord, type JsonMap, type ModuleData } from '../../lib/api';
+import { PolicyPanel } from './PolicyPanel';
 import {
   asRecord,
   CollapsiblePanel,
@@ -15,7 +16,6 @@ import {
   MetricRail,
   ModuleShell,
   number,
-  PolicyPanel,
   RecordRow,
   RecordTable,
   SectionTabs,
@@ -164,34 +164,11 @@ export function CredentialPanel({
           </form>
         );
       })}
-      <UiDialog
-        open={Boolean(pendingClear)}
-        onOpenChange={(open) => { if (!open && !saving) setPendingClear(null); }}
-        title={`确认清除凭据「${pendingClear?.label || ''}」`}
-        description={`将立即删除托管凭据 ${pendingClear?.name || ''} 并在当前进程热生效，可能中断依赖该凭据的模型或渠道调用。`}
-        footer={
-          <div className="module-confirm-footer">
-            <UiButton size="sm" variant="ghost" disabled={Boolean(saving)} onClick={() => setPendingClear(null)}>取消</UiButton>
-            <UiButton
-              size="sm"
-              variant="danger"
-              disabled={Boolean(saving)}
-              onClick={() => {
-                if (!pendingClear) return;
-                const target = pendingClear;
-                setPendingClear(null);
-                void saveCredential(target.name, '', target.isServiceToken);
-              }}
-            >
-              确认清除
-            </UiButton>
-          </div>
-        }
-      />
     </div>
   );
 
   return (
+    <>
     <WorkspaceSplit
       ratio="wide"
       primary={
@@ -265,6 +242,31 @@ export function CredentialPanel({
         </>
       }
     />
+    <UiDialog
+      open={Boolean(pendingClear)}
+      onOpenChange={(open) => { if (!open && !saving) setPendingClear(null); }}
+      title={`确认清除凭据「${pendingClear?.label || ''}」`}
+      description={`将立即删除托管凭据 ${pendingClear?.name || ''} 并在当前进程热生效，可能中断依赖该凭据的模型或渠道调用。`}
+      footer={
+        <div className="module-confirm-footer">
+          <UiButton size="sm" variant="ghost" disabled={Boolean(saving)} onClick={() => setPendingClear(null)}>取消</UiButton>
+          <UiButton
+            size="sm"
+            variant="danger"
+            disabled={Boolean(saving)}
+            onClick={() => {
+              if (!pendingClear) return;
+              const target = pendingClear;
+              setPendingClear(null);
+              void saveCredential(target.name, '', target.isServiceToken);
+            }}
+          >
+            确认清除
+          </UiButton>
+        </div>
+      }
+    />
+    </>
   );
 }
 
@@ -296,8 +298,6 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
       : ctx.tab === 'drivers'
         ? 'search'
         : 'connections';
-  const newConnectionId = crypto.randomUUID();
-  const newModelId = crypto.randomUUID();
   const [quickPreset, setQuickPreset] = useState<string>('deepseek');
   const [quickBase, setQuickBase] = useState<string>(QUICK_MODEL_PRESETS[0].apiBase);
   const [quickModel, setQuickModel] = useState<string>(QUICK_MODEL_PRESETS[0].model);
@@ -453,7 +453,8 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
             <Button
               variant="primary"
               icon={<Plus size={15} />}
-              onClick={() =>
+              onClick={() => {
+                const newModelId = crypto.randomUUID();
                 ctx.openEditor(
                   '新增模型端点',
                   {
@@ -471,8 +472,8 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
                   },
                   endpoint('/api/v1/model-endpoints', newModelId),
                   'PUT',
-                )
-              }
+                );
+              }}
             >
               新增模型端点
             </Button>
@@ -484,7 +485,8 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
             <Button
               variant="primary"
               icon={<Plus size={15} />}
-              onClick={() =>
+              onClick={() => {
+                const newConnectionId = crypto.randomUUID();
                 ctx.openEditor(
                   '新增供应商连接',
                   {
@@ -499,8 +501,8 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
                   },
                   endpoint('/api/v1/provider-connections', newConnectionId),
                   'PUT',
-                )
-              }
+                );
+              }}
             >
               新增供应商连接
             </Button>

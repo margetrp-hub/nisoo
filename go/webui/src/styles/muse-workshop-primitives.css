@@ -1,0 +1,188 @@
+/* Shared Muse dialog / workshop primitives (imported by muse-dialogs.css & persona-workshop.css) */
+
+@keyframes museGallerySpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.muse-spin {
+  animation: museGallerySpin 0.9s linear infinite;
+}
+
+.muse-gallery-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.muse-gallery-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 46px 20px;
+  border-radius: 18px;
+  background: var(--muse-surface-muted, var(--panel-raised));
+  color: var(--muse-text-secondary, var(--muted));
+  font-size: 13px;
+}
+
+.muse-gallery-filter-chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  color: var(--muse-text-secondary, var(--muted));
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
+}
+
+.muse-gallery-filter-chip:hover {
+  color: var(--muse-text, var(--text));
+  background: var(--muse-surface-muted, var(--panel-raised));
+}
+
+.muse-gallery-filter-chip.is-active {
+  background: var(--muse-text, var(--text));
+  border-color: var(--muse-text, var(--text));
+  color: var(--muse-surface, var(--panel));
+}
+
+.muse-primary-pill-sm,
+.muse-soft-pill-sm {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 130ms ease, border-color 130ms ease, opacity 130ms ease;
+}
+
+.muse-primary-pill-sm {
+  border: 0;
+  background: var(--muse-text, var(--text));
+  color: var(--muse-surface, var(--panel));
+}
+
+.muse-primary-pill-sm:disabled,
+.muse-soft-pill-sm:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.muse-soft-pill-sm {
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  color: var(--muse-text, var(--text));
+}
+
+.muse-soft-pill-sm:hover:not(:disabled) {
+  background: var(--muse-surface-muted, var(--panel-raised));
+}
+
+.muse-inline-btn-pair {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.muse-settings-alert {
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 12.5px;
+}
+
+.muse-settings-alert.is-ok {
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+  color: var(--green);
+}
+
+.muse-settings-alert.is-err {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+.muse-custom-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.muse-custom-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.muse-custom-field span {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muse-text, var(--text));
+}
+
+.muse-custom-field em {
+  font-style: normal;
+  color: var(--danger);
+}
+
+.muse-custom-field input,
+.muse-custom-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  color: var(--muse-text, var(--text));
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.muse-custom-field input:focus,
+.muse-custom-field textarea:focus {
+  outline: none;
+  border-color: var(--muse-text, var(--text));
+  background: var(--muse-surface, var(--panel));
+}
+
+.muse-archetype-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  color: var(--muse-surface, var(--panel));
+  font-size: 16px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-soft, 0 6px 14px color-mix(in srgb, var(--text) 14%, transparent));
+}
+
+.muse-archetype-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.muse-archetype-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--muse-surface, var(--panel));
+  border: 1px solid var(--muse-border, var(--line-soft));
+  color: var(--muse-text-secondary, var(--muted));
+  font-size: 11px;
+}

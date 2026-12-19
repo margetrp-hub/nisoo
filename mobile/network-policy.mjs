@@ -21,8 +21,11 @@ writeFileSync(labels, strings)
 
 const release = join(root, 'release')
 mkdirSync(join(release, 'res/xml'), { recursive: true })
-writeFileSync(join(release, 'AndroidManifest.xml'), `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:usesCleartextTraffic="false"
+writeFileSync(join(release, 'AndroidManifest.xml'), `<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application android:allowBackup="false"
+        tools:replace="android:allowBackup"
+        android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/nisoo_network_security" />
 </manifest>
 `)
@@ -31,13 +34,48 @@ writeFileSync(join(release, 'res/xml/nisoo_network_security.xml'), `<network-sec
 </network-security-config>
 `)
 
-// Override Capacitor's generated 1.0/1 defaults using the repository release version.
+// Override Capacitor's generated 1.0/1 defaults using the repository release version
+// and enable R8 code/resource shrinking for release builds.
 const version = readFileSync('../VERSION', 'utf8').trim()
 assert.match(version, /^\d+\.\d{1,2}\.\d{1,2}$/)
 const [major, minor, patch] = version.split('.').map(Number)
 const appBuild = 'android/app/build.gradle'
-const gradle = readFileSync(appBuild, 'utf8')
+let gradle = readFileSync(appBuild, 'utf8')
 assert.match(gradle, /^\s*versionCode \d+\s*$/m)
 assert.match(gradle, /^\s*versionName "[^"]+"\s*$/m)
-writeFileSync(appBuild, gradle.replace(/versionCode \d+/, `versionCode ${major * 10000 + minor * 100 + patch}`)
-  .replace(/versionName "[^"]+"/, `versionName "${version}"`))
+gradle = gradle
+  .replace(/versionCode \d+/, `versionCode ${major * 10000 + minor * 100 + patch}`)
+  .replace(/versionName "[^"]+"/, `versionName "${version}"`)
+  .replace(
+    /release\s*\{[\s\S]*?proguardFiles[^\n]*\n\s*\}/,
+    `release {\n            minifyEnabled true\n            shrinkResources true\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'\n        }`
+  )
+writeFileSync(appBuild, gradle)
+
+// Ensure Capacitor WebView bridge classes and JS interfaces survive R8 minification.
+const proguardPath = 'android/app/proguard-rules.pro'
+const keepMarker = '# Nisoo Capacitor R8 keep rules'
+const existingProguard = readFileSync(proguardPath, 'utf8')
+if (!existingProguard.includes(keepMarker)) {
+  writeFileSync(proguardPath, `${existingProguard.trimEnd()}\n\n${keepMarker}
+-keep class com.getcapacitor.** { *; }
+-keep class com.nisoo.companion.** { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepattributes JavascriptInterface,Annotation,Signature,InnerClasses,EnclosingMethod
+`)
+}
+
+// Enable Gradle parallel execution and build cache for faster Android builds.
+const gradlePropsPath = 'android/gradle.properties'
+let gradleProps = readFileSync(gradlePropsPath, 'utf8')
+if (/^#\s*org\.gradle\.parallel=true/m.test(gradleProps)) {
+  gradleProps = gradleProps.replace(/^#\s*org\.gradle\.parallel=true/m, 'org.gradle.parallel=true')
+} else if (!/^org\.gradle\.parallel=/m.test(gradleProps)) {
+  gradleProps = `${gradleProps.trimEnd()}\norg.gradle.parallel=true\n`
+}
+if (!/^org\.gradle\.caching=/m.test(gradleProps)) {
+  gradleProps = `${gradleProps.trimEnd()}\norg.gradle.caching=true\n`
+}
+writeFileSync(gradlePropsPath, gradleProps)

@@ -16,7 +16,10 @@ import (
 	"time"
 )
 
-const localMCPServerName = "erdai-local-tools"
+const (
+	localMCPServerName  = "erdai-local-tools"
+	maxLocalMCPSessions = 128
+)
 
 type localMCPRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -50,6 +53,16 @@ func (h *localMCPHub) bindRuntime(rt *AgentRuntime) {
 		h.db = rt.configStore.db
 	}
 	h.mu.Unlock()
+}
+
+func (h *localMCPHub) snapshot() (*sql.DB, *AgentRuntime) {
+	if h == nil {
+		return nil, nil
+	}
+	h.mu.Lock()
+	db, rt := h.db, h.runtime
+	h.mu.Unlock()
+	return db, rt
 }
 
 func localMCPTools() []nativeMCPTool {
@@ -199,7 +212,8 @@ func localMCPKnowledgeSearch(db *sql.DB, arguments map[string]any) (any, error) 
 	if raw, ok := arguments["limit"].(float64); ok && raw >= 1 && raw <= 10 {
 		limit = int(raw)
 	}
-	pattern := "%" + strings.ReplaceAll(strings.ReplaceAll(query, "%", "\\%"), "_", "\\_") + "%"
+	likeEscaper := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	pattern := "%" + likeEscaper.Replace(query) + "%"
 	rows, err := db.Query(`SELECT id, title, source_uri, substr(content, 1, 500)
 		FROM knowledge_documents WHERE namespace = ? AND
 		(title LIKE ? ESCAPE '\' OR content LIKE ? ESCAPE '\') ORDER BY updated_at DESC LIMIT ?`,
@@ -354,6 +368,11 @@ func (h *localMCPHub) serveSSE(w http.ResponseWriter, r *http.Request) {
 	}
 	session := &localMCPSession{events: make(chan []byte, 16)}
 	h.mu.Lock()
+	if len(h.sessions) >= maxLocalMCPSessions {
+		h.mu.Unlock()
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "too many active MCP SSE sessions"})
+		return
+	}
 	h.sessions[sessionID] = session
 	h.mu.Unlock()
 	defer func() {
@@ -390,6 +409,7 @@ func (h *localMCPHub) receiveSSEMessage(w http.ResponseWriter, r *http.Request) 
 	sessionID := strings.TrimSpace(r.URL.Query().Get("session"))
 	h.mu.Lock()
 	session := h.sessions[sessionID]
+	db := h.db
 	h.mu.Unlock()
 	if session == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "session not found"})
@@ -401,7 +421,7 @@ func (h *localMCPHub) receiveSSEMessage(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
 		return
 	}
-	response := dispatchLocalMCP(h.db, request)
+	response := dispatchLocalMCP(db, request)
 	if response != nil {
 		encoded, err := json.Marshal(response)
 		if err != nil {

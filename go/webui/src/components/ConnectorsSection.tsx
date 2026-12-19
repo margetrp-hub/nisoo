@@ -67,24 +67,27 @@ export function ConnectorsSection({
   const [skillUrl, setSkillUrl] = useState('');
   const [importingSkill, setImportingSkill] = useState(false);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
       const [pr, sr, sk] = await Promise.all([
-        apiRequest<unknown>('/api/v1/mcp/presets').catch(() => ({ items: [] })),
-        apiRequest<unknown>('/api/v1/mcp/servers').catch(() => ({ items: [] })),
-        apiRequest<unknown>('/api/v1/skills').catch(() => ({ items: [] })),
+        apiRequest<unknown>('/api/v1/mcp/presets', { signal }).catch(() => ({ items: [] })),
+        apiRequest<unknown>('/api/v1/mcp/servers', { signal }).catch(() => ({ items: [] })),
+        apiRequest<unknown>('/api/v1/skills', { signal }).catch(() => ({ items: [] })),
       ]);
+      if (signal?.aborted) return;
       setPresets(collectionItems<PresetItem>(pr));
       setServers(collectionItems<McpServer>(sr));
       setSkills(collectionItems<SkillItem>(sk));
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadAll();
+    const controller = new AbortController();
+    void loadAll(controller.signal);
+    return () => controller.abort();
   }, [loadAll]);
 
   const handleInstallPreset = async (preset: PresetItem) => {

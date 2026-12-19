@@ -1244,6 +1244,22 @@ func seedCoreConfig(tx coreSchemaTx, previousVersion int) error {
 			return err
 		}
 	}
+	if err := seedIdolPersonaTuningAll(tx, nowValue); err != nil {
+		return err
+	}
+	if err := seedDefaultVisualScenes(tx, nowValue); err != nil {
+		return err
+	}
+	if err := seedDefaultSharedWorldbooks(tx, nowValue); err != nil {
+		return err
+	}
+	if err := mergeCoreIntegrationDefaults(tx, "content_boundary_policy", nativeContentBoundaryPolicyDefaults, nil); err != nil {
+		return err
+	}
+	return nil
+}
+
+func seedIdolPersonaTuningAll(tx coreSchemaTx, nowValue string) error {
 	if err := seedIdolPersonaTuningV1(tx, nowValue); err != nil {
 		return err
 	}
@@ -1293,15 +1309,6 @@ func seedCoreConfig(tx coreSchemaTx, previousVersion int) error {
 		return err
 	}
 	if err := seedIdolPersonaTuningV17(tx, nowValue); err != nil {
-		return err
-	}
-	if err := seedDefaultVisualScenes(tx, nowValue); err != nil {
-		return err
-	}
-	if err := seedDefaultSharedWorldbooks(tx, nowValue); err != nil {
-		return err
-	}
-	if err := mergeCoreIntegrationDefaults(tx, "content_boundary_policy", nativeContentBoundaryPolicyDefaults, nil); err != nil {
 		return err
 	}
 	return nil

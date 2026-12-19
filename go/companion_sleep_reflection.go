@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"sort"
@@ -520,17 +521,27 @@ func (s *coreConfigStore) runSleepReflection(
 	}
 	beforeJSON, _ := json.Marshal(beforeBlocks)
 	afterJSON, _ := json.Marshal(afterBlocks)
+	beforeStored, beforeCipher, sealErr := s.sealRelationshipText(string(beforeJSON))
+	if sealErr != nil {
+		return sleepReflectionReport{}, sealErr
+	}
+	afterStored, afterCipher, sealErr := s.sealRelationshipText(string(afterJSON))
+	if sealErr != nil {
+		return sleepReflectionReport{}, sealErr
+	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO companion_reflection_logs (id, persona_id, run_date, summary, before_json, after_json, status, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, 'completed', ?)
+		INSERT INTO companion_reflection_logs (id, persona_id, run_date, summary, before_json, after_json, before_cipher, after_cipher, status, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?)
 		ON CONFLICT(persona_id, run_date) DO UPDATE SET
 			id = excluded.id,
 			summary = excluded.summary,
 			before_json = excluded.before_json,
 			after_json = excluded.after_json,
+			before_cipher = excluded.before_cipher,
+			after_cipher = excluded.after_cipher,
 			status = 'completed',
 			created_at = excluded.created_at
-	`, logID, pid, runDate, summary, string(beforeJSON), string(afterJSON), now); err != nil {
+	`, logID, pid, runDate, summary, beforeStored, afterStored, beforeCipher, afterCipher, now); err != nil {
 		return sleepReflectionReport{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -559,8 +570,8 @@ func (s *coreConfigStore) listSleepReflectionLogs(personaID string, limit int) (
 		limit = 20
 	}
 	pid := strings.TrimSpace(personaID)
-	rows, err := s.db.Query(`
-		SELECT id, persona_id, run_date, summary, before_json, after_json, status, created_at
+	rows, err := s.readOrPrimaryDB().Query(`
+		SELECT id, persona_id, run_date, summary, before_json, after_json, before_cipher, after_cipher, status, created_at
 		FROM companion_reflection_logs
 		WHERE persona_id = ?
 		ORDER BY run_date DESC, created_at DESC
@@ -574,9 +585,12 @@ func (s *coreConfigStore) listSleepReflectionLogs(personaID string, limit int) (
 	for rows.Next() {
 		var entry companionReflectionLog
 		var beforeRaw, afterRaw string
-		if rows.Scan(&entry.ID, &entry.PersonaID, &entry.RunDate, &entry.Summary, &beforeRaw, &afterRaw, &entry.Status, &entry.CreatedAt) == nil {
-			_ = json.Unmarshal([]byte(beforeRaw), &entry.BeforeBlocks)
-			_ = json.Unmarshal([]byte(afterRaw), &entry.AfterBlocks)
+		var beforeCipher, afterCipher []byte
+		if rows.Scan(&entry.ID, &entry.PersonaID, &entry.RunDate, &entry.Summary, &beforeRaw, &afterRaw, &beforeCipher, &afterCipher, &entry.Status, &entry.CreatedAt) == nil {
+			beforePlain := s.openRelationshipText(beforeRaw, beforeCipher)
+			afterPlain := s.openRelationshipText(afterRaw, afterCipher)
+			_ = json.Unmarshal([]byte(beforePlain), &entry.BeforeBlocks)
+			_ = json.Unmarshal([]byte(afterPlain), &entry.AfterBlocks)
 			out = append(out, entry)
 		}
 	}
@@ -592,18 +606,19 @@ func (s *coreConfigStore) rollbackSleepReflection(logID string) (companionReflec
 	}
 	var entry companionReflectionLog
 	var beforeRaw, afterRaw string
-	err := s.db.QueryRow(`
-		SELECT id, persona_id, run_date, summary, before_json, after_json, status, created_at
+	var beforeCipher, afterCipher []byte
+	err := s.readOrPrimaryDB().QueryRow(`
+		SELECT id, persona_id, run_date, summary, before_json, after_json, before_cipher, after_cipher, status, created_at
 		FROM companion_reflection_logs WHERE id = ?
-	`, strings.TrimSpace(logID)).Scan(&entry.ID, &entry.PersonaID, &entry.RunDate, &entry.Summary, &beforeRaw, &afterRaw, &entry.Status, &entry.CreatedAt)
+	`, strings.TrimSpace(logID)).Scan(&entry.ID, &entry.PersonaID, &entry.RunDate, &entry.Summary, &beforeRaw, &afterRaw, &beforeCipher, &afterCipher, &entry.Status, &entry.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return companionReflectionLog{}, mgmtNotFound("reflection log")
 	}
 	if err != nil {
 		return companionReflectionLog{}, err
 	}
-	_ = json.Unmarshal([]byte(beforeRaw), &entry.BeforeBlocks)
-	_ = json.Unmarshal([]byte(afterRaw), &entry.AfterBlocks)
+	_ = json.Unmarshal([]byte(s.openRelationshipText(beforeRaw, beforeCipher)), &entry.BeforeBlocks)
+	_ = json.Unmarshal([]byte(s.openRelationshipText(afterRaw, afterCipher)), &entry.AfterBlocks)
 
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -656,9 +671,9 @@ func sortRelationshipMemoriesBySalience(items []relationshipMemoryRecord, now ti
 		if items[i].Pinned != items[j].Pinned {
 			return items[i].Pinned
 		}
-		si := float64(items[i].Importance) * items[i].SalienceScore
-		sj := float64(items[j].Importance) * items[j].SalienceScore
-		if math.Abs(si-sj) > 0.05 {
+		si := math.Round(float64(items[i].Importance) * items[i].SalienceScore * 20)
+		sj := math.Round(float64(items[j].Importance) * items[j].SalienceScore * 20)
+		if si != sj {
 			return si > sj
 		}
 		return items[i].UpdatedAt > items[j].UpdatedAt
@@ -730,9 +745,12 @@ func (a *AgentRuntime) handleRelationshipReflectionsAPI(w http.ResponseWriter, r
 			Force     bool   `json:"force"`
 			DryRun    bool   `json:"dryRun"`
 		}
-		if r.ContentLength > 0 {
-			if _, err := decodeCoreObject(r, coreFieldSet("personaId", "runDate", "force", "dryRun"), "sleep reflection run", &input); err != nil {
-				return err
+		if r.Body != nil && r.ContentLength != 0 {
+			if _, err := decodeCoreObject(r, coreFieldSet("personaId", "runDate", "force", "dryRun"), "sleep reflection run", &input); err != nil && !errors.Is(err, io.EOF) {
+				var apiErr *coreAPIError
+				if !errors.As(err, &apiErr) || !strings.Contains(strings.ToLower(apiErr.message), "empty") {
+					return err
+				}
 			}
 		}
 		report, err := a.configStore.runSleepReflection(r.Context(), input.PersonaID, input.RunDate, input.Force, input.DryRun)

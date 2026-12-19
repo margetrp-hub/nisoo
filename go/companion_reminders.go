@@ -141,7 +141,7 @@ func (s *coreConfigStore) createCompanionReminder(rec companionReminderRecord) (
 	if err != nil {
 		return companionReminderRecord{}, coreInvalid("triggerAt must be valid RFC3339 time")
 	}
-	rec.TriggerAt = parsedTrigger.UTC().Format(time.RFC3339Nano)
+	rec.TriggerAt = companionFormatSortableUTC(parsedTrigger)
 	id, err := randomID("crem")
 	if err != nil {
 		return companionReminderRecord{}, err
@@ -242,6 +242,16 @@ func (s *coreConfigStore) deleteCompanionReminder(id string) error {
 	return nil
 }
 
+func advanceRepeatTrigger(base, now time.Time, step time.Duration) time.Time {
+	if step <= 0 {
+		return now
+	}
+	if !base.After(now) {
+		steps := int64(now.Sub(base)/step) + 1
+		base = base.Add(time.Duration(steps) * step)
+	}
+	return base
+}
 func (s *coreConfigStore) updateCompanionReminderStatus(id, status string) (companionReminderRecord, error) {
 	if s == nil || s.db == nil {
 		return companionReminderRecord{}, errors.New("configuration store is unavailable")
@@ -267,13 +277,11 @@ func (s *coreConfigStore) updateCompanionReminderStatus(id, status string) (comp
 			if rec.RepeatRule == "weekly" {
 				step = 7 * 24 * time.Hour
 			}
-			for !parsed.After(now) {
-				parsed = parsed.Add(step)
-			}
-			nextTrigger = parsed.UTC().Format(time.RFC3339Nano)
+			parsed = advanceRepeatTrigger(parsed, now, step)
+			nextTrigger = companionFormatSortableUTC(parsed)
 		}
 	}
-	nowISO := now.Format(time.RFC3339Nano)
+	nowISO := companionFormatSortableUTC(now)
 	_, err = s.db.Exec(`
 		UPDATE companion_reminders
 		SET status = ?, trigger_at = ?, updated_at = ?
@@ -286,7 +294,12 @@ func (s *coreConfigStore) updateCompanionReminderStatus(id, status string) (comp
 }
 
 func (a *AgentRuntime) deliverReminder(rec companionReminderRecord, now time.Time) companionEvent {
-	nowISO := now.UTC().Format(time.RFC3339Nano)
+	evt, _ := a.deliverReminderInternal(rec, now, false)
+	return evt
+}
+
+func (a *AgentRuntime) deliverReminderInternal(rec companionReminderRecord, now time.Time, claimPending bool) (companionEvent, bool) {
+	nowISO := companionFormatSortableUTC(now)
 	nextStatus := "fired"
 	nextTrigger := rec.TriggerAt
 	switch rec.RepeatRule {
@@ -296,26 +309,35 @@ func (a *AgentRuntime) deliverReminder(rec companionReminderRecord, now time.Tim
 		if err != nil {
 			base = now
 		}
-		for !base.After(now) {
-			base = base.Add(24 * time.Hour)
-		}
-		nextTrigger = base.UTC().Format(time.RFC3339Nano)
+		base = advanceRepeatTrigger(base, now, 24*time.Hour)
+		nextTrigger = companionFormatSortableUTC(base)
 	case "weekly":
 		nextStatus = "pending"
 		base, err := time.Parse(time.RFC3339Nano, rec.TriggerAt)
 		if err != nil {
 			base = now
 		}
-		for !base.After(now) {
-			base = base.Add(7 * 24 * time.Hour)
-		}
-		nextTrigger = base.UTC().Format(time.RFC3339Nano)
+		base = advanceRepeatTrigger(base, now, 7*24*time.Hour)
+		nextTrigger = companionFormatSortableUTC(base)
 	}
 	if a.configStore != nil && a.configStore.db != nil {
-		_, _ = a.configStore.db.Exec(`
-			UPDATE companion_reminders
-			SET status = ?, trigger_at = ?, last_fired_at = ?, updated_at = ?
-			WHERE id = ?`, nextStatus, nextTrigger, nowISO, nowISO, rec.ID)
+		if claimPending {
+			res, err := a.configStore.db.Exec(`
+				UPDATE companion_reminders
+				SET status = ?, trigger_at = ?, last_fired_at = ?, updated_at = ?
+				WHERE id = ? AND status = 'pending' AND trigger_at = ?`, nextStatus, nextTrigger, nowISO, nowISO, rec.ID, rec.TriggerAt)
+			if err != nil {
+				return companionEvent{}, false
+			}
+			if affected, _ := res.RowsAffected(); affected == 0 {
+				return companionEvent{}, false
+			}
+		} else {
+			_, _ = a.configStore.db.Exec(`
+				UPDATE companion_reminders
+				SET status = ?, trigger_at = ?, last_fired_at = ?, updated_at = ?
+				WHERE id = ?`, nextStatus, nextTrigger, nowISO, nowISO, rec.ID)
+		}
 	}
 	evt := a.publishCompanionEvent(companionEvent{
 		Type:      "reminder",
@@ -332,6 +354,7 @@ func (a *AgentRuntime) deliverReminder(rec companionReminderRecord, now time.Tim
 	if a.eventHub().SubscriberCount() == 0 {
 		text := "🔔 " + rec.Title + "\n" + rec.Message
 		go func(title, body, fullText, pid, sid string) {
+			defer func() { _ = recover() }()
 			sendCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			_ = a.dispatchNotification(sendCtx, notifyMessage{
@@ -345,7 +368,7 @@ func (a *AgentRuntime) deliverReminder(rec companionReminderRecord, now time.Tim
 			})
 		}(rec.Title, rec.Message, text, rec.PersonaID, rec.SessionID)
 	}
-	return evt
+	return evt, true
 }
 
 func (a *AgentRuntime) processDueCompanionReminders(ctx context.Context, now time.Time) int {
@@ -355,7 +378,7 @@ func (a *AgentRuntime) processDueCompanionReminders(ctx context.Context, now tim
 	if err := ensureCompanionSchema(a.configStore.db); err != nil {
 		return 0
 	}
-	nowISO := now.UTC().Format(time.RFC3339Nano)
+	nowISO := companionFormatSortableUTC(now)
 	rows, err := a.configStore.readOrPrimaryDB().QueryContext(ctx, `
 		SELECT id, persona_id, session_id, title, message, trigger_at, repeat_rule, quiet_respect, status, last_fired_at, created_at, updated_at
 		FROM companion_reminders
@@ -379,14 +402,15 @@ func (a *AgentRuntime) processDueCompanionReminders(ctx context.Context, now tim
 	fired := 0
 	for _, r := range due {
 		if r.QuietRespect && isQuietReminderWindow(now) {
-			deferred := nextMorningAfterQuiet(now).Format(time.RFC3339Nano)
+			deferred := companionFormatSortableUTC(nextMorningAfterQuiet(now))
 			_, _ = a.configStore.db.ExecContext(ctx,
-				`UPDATE companion_reminders SET trigger_at = ?, updated_at = ? WHERE id = ?`,
-				deferred, nowISO, r.ID)
+				`UPDATE companion_reminders SET trigger_at = ?, updated_at = ? WHERE id = ? AND status = 'pending' AND trigger_at = ?`,
+				deferred, nowISO, r.ID, r.TriggerAt)
 			continue
 		}
-		a.deliverReminder(r, now)
-		fired++
+		if _, ok := a.deliverReminderInternal(r, now, true); ok {
+			fired++
+		}
 	}
 	return fired
 }
@@ -445,7 +469,10 @@ func (a *AgentRuntime) handleCompanionRemindersCollection(w http.ResponseWriter,
 		if triggerAt == "" {
 			switch {
 			case input.DelayMinutes > 0:
-				triggerAt = now.Add(time.Duration(input.DelayMinutes) * time.Minute).Format(time.RFC3339Nano)
+				if input.DelayMinutes > 525600 {
+					return coreInvalid("delayMinutes must be <= 525600")
+				}
+				triggerAt = companionFormatSortableUTC(now.Add(time.Duration(input.DelayMinutes) * time.Minute))
 			case strings.TrimSpace(input.DailyTime) != "":
 				parsed, rep, ok := parseNaturalReminder("每天 "+strings.TrimSpace(input.DailyTime), now)
 				if !ok {

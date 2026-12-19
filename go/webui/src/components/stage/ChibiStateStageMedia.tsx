@@ -1,13 +1,135 @@
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 import { isVideoMediaURL } from './avatarPackApi';
 
-function readGlobalPageHidden(): boolean {
+export function readGlobalPageHidden(): boolean {
   if (typeof document === 'undefined') return false;
   if (document.hidden) return true;
   const root = document.documentElement;
   return (
     root.getAttribute('data-page-hidden') === 'true' ||
     root.classList.contains('erdai-tray-hidden')
+  );
+}
+
+// Singleton global visibility store: 1 MutationObserver + 5 listeners across entire app.
+const globalVisListeners = new Set<() => void>();
+let globalPageHidden = readGlobalPageHidden();
+let globalTrayHidden = false;
+let globalVisInstalled = false;
+let globalVisCleanup: (() => void) | null = null;
+
+function notifyGlobalVis() {
+  globalVisListeners.forEach((fn) => fn());
+}
+
+function getGlobalHiddenSnapshot(): boolean {
+  return globalPageHidden || globalTrayHidden;
+}
+
+function installGlobalVis() {
+  if (globalVisInstalled || typeof window === 'undefined' || typeof document === 'undefined') return;
+  globalVisInstalled = true;
+  globalPageHidden = readGlobalPageHidden();
+
+  const syncGlobal = () => {
+    const next = readGlobalPageHidden();
+    if (next !== globalPageHidden) {
+      globalPageHidden = next;
+      notifyGlobalVis();
+    }
+  };
+  const onPageHide = () => {
+    if (!globalPageHidden) {
+      globalPageHidden = true;
+      notifyGlobalVis();
+    }
+  };
+  const onPageShow = () => syncGlobal();
+  const onDesktopVisibility = (ev: Event) => {
+    const detail = (ev as CustomEvent<{ hidden?: boolean; visible?: boolean }>).detail;
+    if (detail && typeof detail.hidden === 'boolean') {
+      if (globalTrayHidden !== detail.hidden) {
+        globalTrayHidden = detail.hidden;
+        notifyGlobalVis();
+      }
+    } else if (detail && typeof detail.visible === 'boolean') {
+      const next = !detail.visible;
+      if (globalTrayHidden !== next) {
+        globalTrayHidden = next;
+        notifyGlobalVis();
+      }
+    } else {
+      syncGlobal();
+    }
+  };
+
+  document.addEventListener('visibilitychange', syncGlobal);
+  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('pageshow', onPageShow);
+  window.addEventListener('erdai:desktop-visibility', onDesktopVisibility);
+  window.addEventListener('erdai:window-visibility', onDesktopVisibility);
+
+  const observer =
+    typeof MutationObserver !== 'undefined' ? new MutationObserver(syncGlobal) : null;
+  observer?.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-page-hidden', 'class'],
+  });
+
+  globalVisCleanup = () => {
+    document.removeEventListener('visibilitychange', syncGlobal);
+    window.removeEventListener('pagehide', onPageHide);
+    window.removeEventListener('pageshow', onPageShow);
+    window.removeEventListener('erdai:desktop-visibility', onDesktopVisibility);
+    window.removeEventListener('erdai:window-visibility', onDesktopVisibility);
+    observer?.disconnect();
+    globalVisInstalled = false;
+    globalVisCleanup = null;
+  };
+}
+
+export function subscribeGlobalVisibility(listener: () => void): () => void {
+  globalVisListeners.add(listener);
+  installGlobalVis();
+  return () => {
+    globalVisListeners.delete(listener);
+    if (globalVisListeners.size === 0) {
+      globalVisCleanup?.();
+    }
+  };
+}
+
+export function isGloballyHidden(): boolean {
+  return getGlobalHiddenSnapshot();
+}
+
+// Singleton prefers-reduced-motion store
+const reducedMotionListeners = new Set<() => void>();
+let reducedMotionQuery: MediaQueryList | null = null;
+let reducedMotionState =
+  typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+function subscribeReducedMotion(listener: () => void): () => void {
+  reducedMotionListeners.add(listener);
+  if (!reducedMotionQuery && typeof window !== 'undefined' && window.matchMedia) {
+    reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    reducedMotionState = reducedMotionQuery.matches;
+    const onChange = (ev: MediaQueryListEvent) => {
+      reducedMotionState = ev.matches;
+      reducedMotionListeners.forEach((fn) => fn());
+    };
+    reducedMotionQuery.addEventListener('change', onChange);
+  }
+  return () => {
+    reducedMotionListeners.delete(listener);
+  };
+}
+
+export function usePrefersReducedMotion(): boolean {
+  return useSyncExternalStore(
+    subscribeReducedMotion,
+    () => reducedMotionState,
+    () => false,
   );
 }
 
@@ -18,58 +140,22 @@ function readGlobalPageHidden(): boolean {
 export function useStageVisibilityPaused(
   targetRef: RefObject<HTMLElement | null>,
   externalPaused = false,
+  observeTarget = true,
 ): boolean {
-  const [globalHidden, setGlobalHidden] = useState<boolean>(() => readGlobalPageHidden());
-  const [trayHidden, setTrayHidden] = useState(false);
+  const globalHidden = useSyncExternalStore(
+    subscribeGlobalVisibility,
+    getGlobalHiddenSnapshot,
+    () => false,
+  );
   const [inViewport, setInViewport] = useState(true);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof document === 'undefined') return;
-
-    const syncGlobal = () => {
-      setGlobalHidden(readGlobalPageHidden());
-    };
-    const onPageHide = () => setGlobalHidden(true);
-    const onPageShow = () => syncGlobal();
-    const onDesktopVisibility = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ hidden?: boolean; visible?: boolean }>).detail;
-      if (detail && typeof detail.hidden === 'boolean') {
-        setTrayHidden(detail.hidden);
-      } else if (detail && typeof detail.visible === 'boolean') {
-        setTrayHidden(!detail.visible);
-      } else {
-        syncGlobal();
-      }
-    };
-
-    document.addEventListener('visibilitychange', syncGlobal);
-    window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('pageshow', onPageShow);
-    window.addEventListener('erdai:desktop-visibility', onDesktopVisibility);
-    window.addEventListener('erdai:window-visibility', onDesktopVisibility);
-
-    const observer =
-      typeof MutationObserver !== 'undefined'
-        ? new MutationObserver(syncGlobal)
-        : null;
-    observer?.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-page-hidden', 'class'],
-    });
-
-    return () => {
-      document.removeEventListener('visibilitychange', syncGlobal);
-      window.removeEventListener('pagehide', onPageHide);
-      window.removeEventListener('pageshow', onPageShow);
-      window.removeEventListener('erdai:desktop-visibility', onDesktopVisibility);
-      window.removeEventListener('erdai:window-visibility', onDesktopVisibility);
-      observer?.disconnect();
-    };
-  }, []);
-
-  useEffect(() => {
+    if (!observeTarget || externalPaused) return;
     const el = targetRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setInViewport(true);
+      return;
+    }
     const io = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
@@ -81,13 +167,9 @@ export function useStageVisibilityPaused(
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [targetRef]);
+  }, [targetRef, observeTarget, externalPaused]);
 
-  return externalPaused || globalHidden || trayHidden || !inViewport;
-}
-
-function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  return externalPaused || globalHidden || !inViewport;
 }
 
 function MediaElementSlot({
@@ -180,7 +262,7 @@ function MediaElementSlot({
  * - 切后台 / 不可见 / 托盘隐藏时自动 pause()，恢复可见时无缝续播；
  * - 任一媒体报错时透传 onMediaError 供上层沿回退链切换或回退静态/矢量伴侣。
  */
-export function ChibiStateStageMedia({
+export const ChibiStateStageMedia = memo(function ChibiStateStageMedia({
   url,
   forceVideo = false,
   paused,
@@ -201,28 +283,44 @@ export function ChibiStateStageMedia({
   }));
   const [exitingMedia, setExitingMedia] = useState<{ url: string; forceVideo: boolean } | null>(null);
   const [incomingReady, setIncomingReady] = useState(true);
+  const activeUrlRef = useRef(activeMedia.url);
+  activeUrlRef.current = activeMedia.url;
+  const onMediaErrorRef = useRef(onMediaError);
+  onMediaErrorRef.current = onMediaError;
 
-  const reducedMotion = prefersReducedMotion();
+  const reducedMotion = usePrefersReducedMotion();
   const transitionMs = reducedMotion ? 0 : 240;
 
   useEffect(() => {
     const nextForceVideo = Boolean(forceVideo);
     if (!url) {
-      setActiveMedia({ url: '', forceVideo: false });
+      setActiveMedia((prev) => (prev.url === '' && !prev.forceVideo ? prev : { url: '', forceVideo: false }));
       setExitingMedia(null);
       setIncomingReady(true);
       return;
     }
-    if (url === activeMedia.url && nextForceVideo === activeMedia.forceVideo) return;
+    setActiveMedia((prev) => {
+      if (url === prev.url && nextForceVideo === prev.forceVideo) return prev;
+      if (prev.url) {
+        setExitingMedia(prev);
+        setIncomingReady(false);
+      } else {
+        setIncomingReady(true);
+      }
+      return { url, forceVideo: nextForceVideo };
+    });
+  }, [url, forceVideo]);
 
-    if (activeMedia.url) {
-      setExitingMedia(activeMedia);
-      setIncomingReady(false);
-    } else {
-      setIncomingReady(true);
+  const handleIncomingReady = useCallback(() => {
+    setIncomingReady(true);
+  }, []);
+
+  const handleIncomingError = useCallback(() => {
+    setIncomingReady(true);
+    if (activeUrlRef.current) {
+      onMediaErrorRef.current?.(activeUrlRef.current);
     }
-    setActiveMedia({ url, forceVideo: nextForceVideo });
-  }, [url, forceVideo, activeMedia]);
+  }, []);
 
   // 兜底定时器：若新视频在 360ms 内未回调 loadeddata，仍执行平滑显隐防止卡死在旧帧
   useEffect(() => {
@@ -268,13 +366,10 @@ export function ChibiStateStageMedia({
           className={`${mediaClassName}${incomingReady ? ' is-visible' : ''}`}
           alt={alt}
           transitionMs={transitionMs}
-          onReady={() => setIncomingReady(true)}
-          onError={() => {
-            setIncomingReady(true);
-            onMediaError?.(activeMedia.url);
-          }}
+          onReady={handleIncomingReady}
+          onError={handleIncomingError}
         />
       ) : null}
     </div>
   );
-}
+});

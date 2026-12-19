@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,7 +36,9 @@ type feishuConnector struct {
 	apiClient       *lark.Client
 	state           nativeConnectorState
 	mu              sync.Mutex
+	runCtx          context.Context
 	cancel          context.CancelFunc
+	inboundSem      chan struct{}
 }
 
 func feishuBaseURLForRegion(region string) string {
@@ -92,6 +95,7 @@ func newFeishuConnector(runtime *AgentRuntime, platform mgmtPlatform) (*feishuCo
 		adminIDs:        adminIDs,
 		apiClient:       apiClient,
 		state:           newNativeConnectorState(platform),
+		inboundSem:      make(chan struct{}, 16),
 	}, nil
 }
 
@@ -103,6 +107,7 @@ func (c *feishuConnector) Health() platformConnectorHealth { return c.state.snap
 func (c *feishuConnector) Start(parent context.Context) error {
 	ctx, cancel := context.WithCancel(parent)
 	c.mu.Lock()
+	c.runCtx = ctx
 	c.cancel = cancel
 	c.mu.Unlock()
 
@@ -138,6 +143,7 @@ func (c *feishuConnector) Close() error {
 	c.mu.Lock()
 	cancel := c.cancel
 	c.cancel = nil
+	c.runCtx = nil
 	c.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -284,11 +290,16 @@ func collectFeishuPostText(node any, out *strings.Builder) {
 		if content, exists := typed["content"]; exists {
 			collectFeishuPostText(content, out)
 		}
-		for k, v := range typed {
+		keys := make([]string, 0, len(typed))
+		for k := range typed {
 			if k == "title" || k == "text" || k == "content" || k == "tag" {
 				continue
 			}
-			collectFeishuPostText(v, out)
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			collectFeishuPostText(typed[k], out)
 		}
 	case []any:
 		for _, item := range typed {
@@ -329,8 +340,26 @@ func (c *feishuConnector) handleMessageEvent(ctx context.Context, event *larkim.
 		IsMentionBot:     normalized.IsMentionBot,
 		IsCommand:        normalized.IsCommand,
 	}
+	c.mu.Lock()
+	baseCtx := c.runCtx
+	c.mu.Unlock()
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	sem := c.inboundSem
+	if sem != nil {
+		select {
+		case sem <- struct{}{}:
+		default:
+			c.state.setError(errors.New("feishu inbound queue saturated"))
+			return nil
+		}
+	}
 	go func() {
-		acceptCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		if sem != nil {
+			defer func() { <-sem }()
+		}
+		acceptCtx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
 		defer cancel()
 		if err := c.runtime.acceptNativePlatformInbound(acceptCtx, inbound); err != nil {
 			c.state.setError(err)
@@ -404,8 +433,17 @@ func (c *feishuConnector) Deliver(ctx context.Context, route platformReplyRoute,
 				Build()).
 			Build()
 		imgResp, err := c.apiClient.Im.V1.Image.Create(ctx, imgReq)
-		if err != nil || imgResp == nil || !imgResp.Success() || imgResp.Data == nil || imgResp.Data.ImageKey == nil {
+		if err != nil {
+			c.state.setError(err)
 			return &platformDeliveryError{Retryable: true, Reason: "feishu_image_upload_failed", Cause: err}
+		}
+		if imgResp == nil || !imgResp.Success() || imgResp.Data == nil || imgResp.Data.ImageKey == nil {
+			apiErr := errors.New("feishu image upload returned empty response")
+			if imgResp != nil && !imgResp.Success() {
+				apiErr = fmt.Errorf("feishu error code=%d msg=%s", imgResp.Code, imgResp.Msg)
+			}
+			c.state.setError(apiErr)
+			return &platformDeliveryError{Retryable: true, Reason: "feishu_image_upload_failed", Cause: apiErr}
 		}
 		contentJSON, _ := json.Marshal(map[string]string{"image_key": *imgResp.Data.ImageKey})
 		msgReq := larkim.NewCreateMessageReqBuilder().
@@ -417,10 +455,18 @@ func (c *feishuConnector) Deliver(ctx context.Context, route platformReplyRoute,
 				Build()).
 			Build()
 		msgResp, err := c.apiClient.Im.V1.Message.Create(ctx, msgReq)
-		if err != nil || (msgResp != nil && !msgResp.Success()) {
+		if err != nil {
+			c.state.setError(err)
 			return &platformDeliveryError{Retryable: true, Reason: "feishu_image_send_failed", Cause: err}
 		}
-		_ = c.runtime.markPlatformDeliveryPartSent(ctx, delivery.ID, partKey)
+		if msgResp != nil && !msgResp.Success() {
+			apiErr := fmt.Errorf("feishu error code=%d msg=%s", msgResp.Code, msgResp.Msg)
+			c.state.setError(apiErr)
+			return &platformDeliveryError{Retryable: true, Reason: "feishu_image_send_failed", Cause: apiErr}
+		}
+		if err = c.runtime.markPlatformDeliveryPartSent(ctx, delivery.ID, partKey); err != nil {
+			return &platformDeliveryError{Retryable: true, Reason: "feishu_receipt_write_failed", Cause: err}
+		}
 	}
 
 	c.state.markDelivery()
@@ -480,7 +526,9 @@ func splitLongPlatformText(text string, maxRunes int) []string {
 	var chunks []string
 	for len(runes) > 0 {
 		if len(runes) <= maxRunes {
-			chunks = append(chunks, string(runes))
+			if trimmed := strings.TrimSpace(string(runes)); trimmed != "" {
+				chunks = append(chunks, trimmed)
+			}
 			break
 		}
 		cut := maxRunes
@@ -490,10 +538,10 @@ func splitLongPlatformText(text string, maxRunes int) []string {
 				break
 			}
 		}
-		chunks = append(chunks, strings.TrimSpace(string(runes[:cut])))
+		if trimmed := strings.TrimSpace(string(runes[:cut])); trimmed != "" {
+			chunks = append(chunks, trimmed)
+		}
 		runes = runes[cut:]
 	}
 	return chunks
 }
-
-var _ error = errors.New("")

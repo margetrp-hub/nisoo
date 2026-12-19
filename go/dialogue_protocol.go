@@ -1,6 +1,21 @@
 package main
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
+
+var (
+	protocolNegativeAnswers   = []string{"不是", "不对", "否", "没有", "并非"}
+	protocolPositiveAnswers   = []string{"是的", "是", "对的", "对", "没错", "确实"}
+	protocolContinueMarkers   = []string{"继续", "然后", "那就", "所以", "但是", "可是", "刚才", "你说", "为什么", "怎么", "啥意思", "不对", "没错", "是的", "不是"}
+	protocolGuessingMarkers   = []string{"只能回答是或者不是", "只能回答是或不是", "只能说是或不是", "你来提问", "你提问", "问关于这个人", "猜出来", "猜出这个人", "猜猜这个人", "猜一下这个人", "几个问题能猜"}
+	protocolNonSubstantiveQs  = []string{"继续说", "继续猜", "下一个问题", "告诉我", "怎么了"}
+	protocolBinaryStrong      = []string{"是的", "不是", "不对", "没错", "确实", "没有", "并非", "对的"}
+	protocolBinaryShort       = []string{"是", "否", "对", "不"}
+	protocolBinaryNounMarkers = []string{"真人", "男生", "女生", "成年人", "中国人", "认识"}
+	protocolBinaryFragment    = []string{"是", "不是", "对", "不"}
+)
 
 // inferDialogueProtocolHint turns a small, recognizable conversation protocol
 // into an explicit action hint. The model still writes the reply, but it no
@@ -50,9 +65,9 @@ func inferDialogueProtocolHint(events []RecalledGroupEvent, currentEventID, mess
 		return ""
 	}
 	answer := "补充了线索"
-	if containsAnyText(message, []string{"不是", "不对", "否", "没有", "并非"}) {
+	if containsAnyText(message, protocolNegativeAnswers) {
 		answer = "否定"
-	} else if containsAnyText(message, []string{"是的", "是", "对的", "对", "没错", "确实"}) {
+	} else if containsAnyText(message, protocolPositiveAnswers) {
 		answer = "肯定"
 	}
 	return "当前在玩只能用是/不是回答的猜人游戏。上一轮角色问的是：\"" + question + "\"。当前消息是对上一问的" + answer + "，不要重复已经确认的判断，也不要说‘继续说呗’或只问‘下一个问题？’；直接提出一个新的、能继续缩小范围的判断问题。"
@@ -67,26 +82,20 @@ func clearlyContinuesRecentAssistant(events []RecalledGroupEvent, currentEventID
 	if thread.PreviousAssistant.ID == "" {
 		return false
 	}
-	if thread.PendingQuestion.ID != "" && (len([]rune(message)) <= 24 || strings.ContainsAny(message, "?？")) {
+	msgRunes := utf8.RuneCountInString(message)
+	if thread.PendingQuestion.ID != "" && (msgRunes <= 24 || strings.ContainsAny(message, "?？")) {
 		return dialogueLooksLikeAnswer(message) || strings.ContainsAny(message, "?？")
 	}
 	if thread.AnsweredQuestion.ID != "" && looksLikeBinaryAnswer(message, thread.AnsweredQuestion.UntrustedText) && !looksLikeCorrection(message, thread.PreviousAssistant.UntrustedText) {
 		return false
 	}
-	return len([]rune(message)) <= 40 && containsAnyText(message, []string{
-		"继续", "然后", "那就", "所以", "但是", "可是", "刚才", "你说",
-		"为什么", "怎么", "啥意思", "不对", "没错", "是的", "不是",
-	})
+	return msgRunes <= 40 && containsAnyText(message, protocolContinueMarkers)
 }
 
 func guessingGameContext(events []RecalledGroupEvent) bool {
 	for _, event := range events {
 		text := strings.ToLower(strings.TrimSpace(event.UntrustedText))
-		if containsAnyText(text, []string{
-			"只能回答是或者不是", "只能回答是或不是", "只能说是或不是",
-			"你来提问", "你提问", "问关于这个人", "猜出来", "猜出这个人",
-			"猜猜这个人", "猜一下这个人", "几个问题能猜",
-		}) {
+		if containsAnyText(text, protocolGuessingMarkers) {
 			return true
 		}
 	}
@@ -98,25 +107,27 @@ func isSubstantiveGuessingQuestion(text string) bool {
 	if text == "" || !strings.ContainsAny(text, "?？") {
 		return false
 	}
-	return !containsAnyText(text, []string{"继续说", "继续猜", "下一个问题", "告诉我", "怎么了"})
+	return !containsAnyText(text, protocolNonSubstantiveQs)
 }
 
 func looksLikeBinaryAnswer(message, question string) bool {
 	message = strings.TrimSpace(message)
-	if len([]rune(message)) > 24 {
+	msgRunes := utf8.RuneCountInString(message)
+	if msgRunes > 24 {
 		return false
 	}
-	if containsAnyText(message, []string{"是的", "不是", "不对", "没错", "确实", "没有", "并非", "对的"}) {
+	if containsAnyText(message, protocolBinaryStrong) {
 		return true
 	}
-	if len([]rune(message)) <= 8 && containsAnyText(message, []string{"是", "否", "对", "不"}) {
+	if msgRunes <= 8 && containsAnyText(message, protocolBinaryShort) {
 		return true
 	}
 	// Some group members answer in a natural fragment such as “是真人”。
-	questionWords := []rune(strings.TrimSpace(question))
-	for _, marker := range []string{"真人", "男生", "女生", "成年人", "中国人", "认识"} {
-		if strings.Contains(question, marker) && strings.Contains(message, marker) && len(questionWords) <= 80 {
-			return containsAnyText(message, []string{"是", "不是", "对", "不"})
+	if utf8.RuneCountInString(strings.TrimSpace(question)) <= 80 {
+		for _, marker := range protocolBinaryNounMarkers {
+			if strings.Contains(question, marker) && strings.Contains(message, marker) {
+				return containsAnyText(message, protocolBinaryFragment)
+			}
 		}
 	}
 	return false

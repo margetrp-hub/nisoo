@@ -171,11 +171,35 @@ type trayHost struct {
 	hwnd           uintptr
 	hIcon          uintptr
 	ready          bool
+	cleanedUp      bool
 	hotkeyOK       bool
 	hotkeyScreenOK bool
 	lastTip        string
 	stopOnce       sync.Once
 	cb             trayCallbacks
+}
+
+func (h *trayHost) cleanupWindowResources(hwnd uintptr) {
+	if h == nil || hwnd == 0 {
+		return
+	}
+	h.mu.Lock()
+	if h.cleanedUp {
+		h.mu.Unlock()
+		return
+	}
+	h.cleanedUp = true
+	h.hwnd, h.hIcon, h.ready = 0, 0, false
+	h.mu.Unlock()
+
+	_, _, _ = procUnregisterHotKey.Call(hwnd, hotkeyToggle)
+	_, _, _ = procUnregisterHotKey.Call(hwnd, hotkeyScreenshot)
+	del := notifyIconDataW{
+		cbSize: uint32(unsafe.Sizeof(notifyIconDataW{})),
+		hWnd:   hwnd,
+		uID:    1,
+	}
+	_, _, _ = procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&del)))
 }
 
 var (
@@ -256,6 +280,9 @@ func trayWndProc(hwnd, message, wParam, lParam uintptr) uintptr {
 		_, _, _ = procDestroyWindow.Call(hwnd)
 		return 0
 	case wmDestroy:
+		if host != nil {
+			host.cleanupWindowResources(hwnd)
+		}
 		_, _, _ = procPostQuitMessage.Call(0)
 		return 0
 	}
@@ -355,17 +382,7 @@ func (h *trayHost) runMessageLoop(readyCh chan<- struct{}) {
 		_, _, _ = procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
 
-	h.mu.Lock()
-	h.hwnd, h.hIcon, h.ready = 0, 0, false
-	h.mu.Unlock()
-	_, _, _ = procUnregisterHotKey.Call(hwnd, hotkeyToggle)
-	_, _, _ = procUnregisterHotKey.Call(hwnd, hotkeyScreenshot)
-	del := notifyIconDataW{
-		cbSize: uint32(unsafe.Sizeof(notifyIconDataW{})),
-		hWnd:   hwnd,
-		uID:    1,
-	}
-	_, _, _ = procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&del)))
+	h.cleanupWindowResources(hwnd)
 	if customIcon && hIcon != 0 {
 		_, _, _ = procDestroyIcon.Call(hIcon)
 	}

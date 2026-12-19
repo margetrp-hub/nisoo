@@ -10,11 +10,11 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -85,9 +85,14 @@ func (a *AgentRuntime) searchRunPersisted(run *runRecord) bool {
 	return a.db.QueryRow(`SELECT 1 FROM agent_runs WHERE id = ? LIMIT 1`, run.ID).Scan(&exists) == nil
 }
 
-func (a *AgentRuntime) reserveEphemeralSearch(runID, query string) (string, bool, error) {
+type ephemeralSearchCacheRecord struct {
+	Text    string         `json:"text"`
+	Sources []searchSource `json:"sources,omitempty"`
+}
+
+func (a *AgentRuntime) reserveEphemeralSearch(runID, query string) (string, []searchSource, bool, error) {
 	if a == nil || strings.TrimSpace(runID) == "" {
-		return "", false, nil
+		return "", nil, false, nil
 	}
 	hash := searchQueryHash(query)
 	a.ephemeralSearchMu.Lock()
@@ -95,39 +100,65 @@ func (a *AgentRuntime) reserveEphemeralSearch(runID, query string) (string, bool
 	if a.ephemeralSearchQueries == nil {
 		a.ephemeralSearchQueries = make(map[string][]string)
 	}
-	if len(a.ephemeralSearchQueries) > 256 {
-		clear(a.ephemeralSearchQueries)
+	for len(a.ephemeralSearchQueries) >= 256 {
+		for k := range a.ephemeralSearchQueries {
+			if k != runID {
+				delete(a.ephemeralSearchQueries, k)
+				break
+			}
+		}
+		if len(a.ephemeralSearchQueries) >= 256 {
+			break
+		}
 	}
 	seen := a.ephemeralSearchQueries[runID]
 	for _, h := range seen {
 		if h == hash {
-			if cached, ok := a.ephemeralSearchCache[runID+"\x00"+hash]; ok {
-				return cached, true, nil
+			if raw, ok := a.ephemeralSearchCache[runID+"\x00"+hash]; ok {
+				var rec ephemeralSearchCacheRecord
+				if strings.HasPrefix(raw, "{") && json.Unmarshal([]byte(raw), &rec) == nil && rec.Text != "" {
+					return rec.Text, rec.Sources, true, nil
+				}
+				return raw, nil, true, nil
 			}
-			return "", true, errors.New("search query already attempted in this run")
+			return "", nil, true, errors.New("search query already attempted in this run")
 		}
 	}
 	if len(seen) >= maxSearchQueriesPerRun {
-		return "", true, errors.New("search query budget exhausted; summarize available sources or ask the user to narrow the request")
+		return "", nil, true, errors.New("search query budget exhausted; summarize available sources or ask the user to narrow the request")
 	}
 	a.ephemeralSearchQueries[runID] = append(seen, hash)
-	return "", false, nil
+	return "", nil, false, nil
 }
 
-func (a *AgentRuntime) finishEphemeralSearch(runID, query, text string, err error) {
+func (a *AgentRuntime) finishEphemeralSearch(runID, query, text string, sources []searchSource, err error) {
 	if a == nil || strings.TrimSpace(runID) == "" || err != nil || strings.TrimSpace(text) == "" {
 		return
 	}
 	hash := searchQueryHash(query)
+	key := runID + "\x00" + hash
+	encoded, encErr := json.Marshal(ephemeralSearchCacheRecord{Text: text, Sources: sources})
+	val := text
+	if encErr == nil {
+		val = string(encoded)
+	}
 	a.ephemeralSearchMu.Lock()
 	defer a.ephemeralSearchMu.Unlock()
 	if a.ephemeralSearchCache == nil {
 		a.ephemeralSearchCache = make(map[string]string)
 	}
-	if len(a.ephemeralSearchCache) > 256 {
-		clear(a.ephemeralSearchCache)
+	for len(a.ephemeralSearchCache) >= 256 {
+		for k := range a.ephemeralSearchCache {
+			if k != key {
+				delete(a.ephemeralSearchCache, k)
+				break
+			}
+		}
+		if len(a.ephemeralSearchCache) >= 256 {
+			break
+		}
 	}
-	a.ephemeralSearchCache[runID+"\x00"+hash] = text
+	a.ephemeralSearchCache[key] = val
 }
 
 func (a *AgentRuntime) grokResearchForRunWithPrompt(ctx context.Context, run *runRecord, query, systemPrompt string) (text string, sources []searchSource, err error) {
@@ -153,12 +184,12 @@ func (a *AgentRuntime) grokResearchForRunWithPrompt(ctx context.Context, run *ru
 				}
 			}()
 		} else if strings.TrimSpace(run.ID) != "" {
-			cachedText, handled, cacheErr := a.reserveEphemeralSearch(run.ID, originalQuery)
+			cachedText, cachedSources, handled, cacheErr := a.reserveEphemeralSearch(run.ID, originalQuery)
 			if handled {
-				return cachedText, nil, cacheErr
+				return cachedText, cachedSources, cacheErr
 			}
 			defer func() {
-				a.finishEphemeralSearch(run.ID, originalQuery, text, err)
+				a.finishEphemeralSearch(run.ID, originalQuery, text, sources, err)
 			}()
 		}
 	}
@@ -370,17 +401,18 @@ func (a *AgentRuntime) resolveGeminiSummaryCandidates(primary providerConnection
 	return candidates
 }
 
+var searchRetrievalReplacer = strings.NewReplacer(
+	"帮我搜索一下", " ", "帮我搜索", " ", "搜索一下", " ",
+	"帮我搜一下", " ", "帮我搜", " ", "帮我查一下", " ", "帮我查", " ", "查一下", " ",
+	"联网看看", " ", "网上看看", " ", "给我找一下", " ", "找一下", " ",
+	"并用一句话总结", " ", "用一句话总结", " ", "一句话总结", " ",
+	"简单总结", " ", "总结一下", " ", "今天的", " ", "今天", " ",
+	"的最新消息", " 最新消息", "，", " ", "。", " ", "？", " ", "！", " ",
+)
+
 func searchRetrievalQuery(query string) string {
 	original := strings.TrimSpace(query)
-	replacer := strings.NewReplacer(
-		"帮我搜索一下", " ", "帮我搜索", " ", "搜索一下", " ",
-		"帮我搜一下", " ", "帮我搜", " ", "帮我查一下", " ", "帮我查", " ", "查一下", " ",
-		"联网看看", " ", "网上看看", " ", "给我找一下", " ", "找一下", " ",
-		"并用一句话总结", " ", "用一句话总结", " ", "一句话总结", " ",
-		"简单总结", " ", "总结一下", " ", "今天的", " ", "今天", " ",
-		"的最新消息", " 最新消息", "，", " ", "。", " ", "？", " ", "！", " ",
-	)
-	query = strings.Join(strings.Fields(replacer.Replace(original)), " ")
+	query = strings.Join(strings.Fields(searchRetrievalReplacer.Replace(original)), " ")
 	if query == "" {
 		return original
 	}
@@ -471,7 +503,7 @@ func (a *AgentRuntime) finishSearchRunFailure(runID, query string, searchErr err
 		message = searchErr.Error()
 	}
 	if len(message) > 500 {
-		message = message[:500]
+		message = utf8Prefix(message, 500)
 	}
 	result, err := a.db.Exec(`UPDATE agent_search_queries SET status = 'failed', error_message = ?,
 		updated_at = ? WHERE run_id = ? AND query_hash = ? AND status = 'running'`, message, time.Now().UTC().Format(time.RFC3339Nano), runID, searchQueryHash(query))
@@ -540,7 +572,7 @@ func (a *AgentRuntime) searchRSS(ctx context.Context, query string) ([]searchSou
 	}
 	request.Header.Set("Accept", "application/rss+xml, application/xml;q=0.9")
 	request.Header.Set("User-Agent", "Mozilla/5.0")
-	response, err := a.client.Do(request)
+	response, err := a.httpClient().Do(request)
 	if err != nil {
 		return nil, err
 	}
@@ -562,6 +594,7 @@ func (a *AgentRuntime) searchRSS(ctx context.Context, query string) ([]searchSou
 		return nil, err
 	}
 	sources := make([]searchSource, 0, 6)
+	fetchIndices := make([]int, 0, 3)
 	for _, item := range feed.Channel.Items {
 		title := strings.TrimSpace(item.Title)
 		link, err := url.Parse(strings.TrimSpace(item.Link))
@@ -569,17 +602,32 @@ func (a *AgentRuntime) searchRSS(ctx context.Context, query string) ([]searchSou
 			continue
 		}
 		source := searchSource{Title: title, URL: link.String(), Snippet: cleanSearchText(item.Description), Published: strings.TrimSpace(item.Published)}
-		if len(sources) < 3 && !strings.EqualFold(link.Host, "news.google.com") {
-			fetchCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-			source.Content, _ = a.fetchSearchContent(fetchCtx, source.URL)
-			cancel()
-		}
-		if source.Content == "" {
-			source.Content = source.Snippet
-		}
+		idx := len(sources)
 		sources = append(sources, source)
+		if idx < 3 && !strings.EqualFold(link.Host, "news.google.com") {
+			fetchIndices = append(fetchIndices, idx)
+		}
 		if len(sources) == 6 {
 			break
+		}
+	}
+	if len(fetchIndices) > 0 {
+		var wg sync.WaitGroup
+		for _, idx := range fetchIndices {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				fetchCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+				defer cancel()
+				content, _ := a.fetchSearchContent(fetchCtx, sources[i].URL)
+				sources[i].Content = content
+			}(idx)
+		}
+		wg.Wait()
+	}
+	for i := range sources {
+		if sources[i].Content == "" {
+			sources[i].Content = sources[i].Snippet
 		}
 	}
 	return sources, nil
@@ -598,15 +646,16 @@ func cleanSearchText(value string) string {
 
 func (a *AgentRuntime) fetchSearchContent(ctx context.Context, rawURL string) (string, error) {
 	allowLoopback := a != nil && a.webFetchAllowLoopbackForTest
-	var endpoint *url.URL
-	var err error
-	if allowLoopback {
-		endpoint, err = validateSafePublicURL(ctx, rawURL, true)
-	} else {
-		endpoint, err = validateNativeMCPEndpoint(ctx, rawURL, net.DefaultResolver)
-	}
+	endpoint, err := validateSafePublicURLSyntax(rawURL, allowLoopback)
 	if err != nil {
 		return "", err
+	}
+	if a != nil && a.client != nil && a.client.Transport != nil {
+		if _, ok := a.client.Transport.(*http.Transport); !ok {
+			if _, err := validateSafePublicURL(ctx, endpoint.String(), allowLoopback); err != nil {
+				return "", err
+			}
+		}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
@@ -614,21 +663,7 @@ func (a *AgentRuntime) fetchSearchContent(ctx context.Context, rawURL string) (s
 	}
 	request.Header.Set("Accept", "text/html, text/plain;q=0.8")
 	request.Header.Set("User-Agent", "Mozilla/5.0")
-	var transport http.RoundTripper
-	if a != nil && a.client != nil && a.client.Transport != nil {
-		transport = a.client.Transport
-	}
-	fetchClient := &http.Client{
-		Timeout:   5 * time.Second,
-		Transport: transport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 5 {
-				return errors.New("too many redirects")
-			}
-			_, redirErr := validateNativeMCPEndpoint(req.Context(), req.URL.String(), net.DefaultResolver)
-			return redirErr
-		},
-	}
+	fetchClient := a.safePublicHTTPClient(5 * time.Second)
 	response, err := fetchClient.Do(request)
 	if err != nil {
 		return "", err
@@ -817,16 +852,8 @@ func (a *AgentRuntime) expandSearchQuery(run *runRecord, query string) string {
 }
 
 func searchFollowUpIntent(query string) bool {
-	for _, marker := range []string{
-		"\u8fd9\u662f\u8c01", "\u8fd9\u4e2a\u4eba", "\u4ed6\u662f\u8c01", "\u5979\u662f\u8c01", "\u5b83\u662f\u8c01",
-		"\u539f\u578b", "\u51fa\u5904", "\u6765\u6e90",
-	} {
-		if strings.Contains(query, marker) {
-			return true
-		}
-	}
 	query = strings.TrimSpace(query)
-	for _, marker := range []string{"这是谁", "这个人", "他是谁", "她是谁", "原型", "出处", "来源", "它是谁"} {
+	for _, marker := range []string{"这是谁", "这个人", "他是谁", "她是谁", "它是谁", "原型", "出处", "来源"} {
 		if strings.Contains(query, marker) {
 			return true
 		}
@@ -864,9 +891,9 @@ func (a *AgentRuntime) recordSearchEntity(run runRecord, query string, sources [
 	_, _ = a.db.Exec(`INSERT INTO agent_search_entities
 		(agent_instance_id, transport, transport_instance, conversation_ref, sender_ref, thread_key, persona_id, entity_hint, query, sources_json,
 		 entity_cipher, query_cipher, sources_cipher, expires_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '[]', ?, ?, ?, ?, ?)`, runtimeInstanceScopeID(run), run.Transport,
+		VALUES (?, ?, ?, ?, ?, ?, ?, '', '', '[]', ?, ?, ?, ?, ?)`, runtimeInstanceScopeID(run), run.Transport,
 		runtimeTransportInstanceScopeID(run), run.ConversationRef, run.SenderRef, run.ThreadKey, run.PersonaID,
-		entityHint, entityCipher, queryCipher, sourcesCipher, expiresAt, time.Now().UTC().Format(time.RFC3339Nano))
+		entityCipher, queryCipher, sourcesCipher, expiresAt, time.Now().UTC().Format(time.RFC3339Nano))
 }
 
 func deriveSearchEntityHint(query string, sources []searchSource) string {

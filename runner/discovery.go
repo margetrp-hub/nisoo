@@ -28,7 +28,9 @@ func FindExecutable(explicitPath string, candidates ...string) string {
 		if appData != "" {
 			searchDirs = append(searchDirs, filepath.Join(appData, "npm"))
 		}
-		searchDirs = append(searchDirs, `D:\Nodejs\node_global`)
+		if nodeGlobal := strings.TrimSpace(os.Getenv("NODE_GLOBAL_BIN")); nodeGlobal != "" {
+			searchDirs = append(searchDirs, nodeGlobal)
+		}
 		if localAppData != "" {
 			searchDirs = append(searchDirs,
 				filepath.Join(localAppData, "Programs", "Antigravity", "bin"),

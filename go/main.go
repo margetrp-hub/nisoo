@@ -3,8 +3,11 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/hmac"
+	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -18,6 +21,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -39,6 +43,7 @@ const (
 	defaultLoginMaxFailures = 5
 	defaultLoginWindow      = 15 * time.Minute
 	defaultLoginLockout     = 15 * time.Minute
+	maxLoginAttemptEntries  = 4096
 )
 
 type loginAttemptState struct {
@@ -62,18 +67,26 @@ const (
 var webFiles embed.FS
 
 var allowedMethods = map[string]bool{
-	http.MethodGet: true, http.MethodPost: true, http.MethodPut: true, http.MethodDelete: true,
+	http.MethodGet: true, http.MethodPost: true, http.MethodPut: true, http.MethodPatch: true, http.MethodDelete: true,
+}
+
+type cachedGzipAsset struct {
+	data        []byte
+	contentType string
 }
 
 type Gateway struct {
 	static            http.Handler
+	staticFS          fs.FS
+	gzipCache         sync.Map // clean asset path -> *cachedGzipAsset (nil sentinel if not compressible)
 	assetETag         string
+	cachedMediaToken  string
 	adminToken        string
 	adminUsername     string
 	adminPasswordHash string
 	desktopBootToken  string
 	runtime           *AgentRuntime
-	sessionMu         sync.Mutex
+	sessionMu         sync.RWMutex
 	adminSessions     map[string]time.Time
 	loginMu           sync.Mutex
 	loginAttempts     map[string]*loginAttemptState
@@ -348,7 +361,19 @@ func NewGatewayWithCredentials(adminToken, adminUsername, adminPasswordHash stri
 	}
 	digest := sha256.Sum256(index)
 	etag := fmt.Sprintf(`"erdai-webui-%x"`, digest[:8])
-	gateway := &Gateway{static: http.FileServer(http.FS(staticFS)), assetETag: etag, adminToken: adminToken, adminUsername: adminUsername, adminPasswordHash: adminPasswordHash}
+	gateway := &Gateway{
+		static:            http.FileServer(http.FS(staticFS)),
+		staticFS:          staticFS,
+		assetETag:         etag,
+		adminToken:        adminToken,
+		adminUsername:     adminUsername,
+		adminPasswordHash: adminPasswordHash,
+	}
+	if adminToken != "" {
+		mac := hmac.New(sha256.New, []byte(adminToken))
+		_, _ = mac.Write([]byte("nisoo-readonly-media-v1"))
+		gateway.cachedMediaToken = hex.EncodeToString(mac.Sum(nil))[:32]
+	}
 	if adminToken != "" || (adminUsername != "" && adminPasswordHash != "") {
 		gateway.adminSessions = map[string]time.Time{}
 	}
@@ -406,6 +431,9 @@ func handleNativeClientCORS(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (g *Gateway) readOnlyMediaToken() string {
+	if g.cachedMediaToken != "" {
+		return g.cachedMediaToken
+	}
 	if strings.TrimSpace(g.adminToken) == "" {
 		return ""
 	}
@@ -445,8 +473,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleAdminAuth(w, r)
 		return
 	}
+	cleanedPath := cleanPath(r.URL.Path)
 	if g.runtime != nil && g.runtime.localMCP != nil &&
-		g.runtime.localMCP.handleHTTP(w, r, cleanPath(r.URL.Path), g.authorizeMCPRequest(r, cleanPath(r.URL.Path))) {
+		g.runtime.localMCP.handleHTTP(w, r, cleanedPath, g.authorizeMCPRequest(r, cleanedPath)) {
 		return
 	}
 	if g.runtime != nil && g.runtime.handleOpenAIGateway(w, r) {
@@ -456,7 +485,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
-		if !strings.HasPrefix(r.URL.Path, "/api/v1/") || r.URL.Path != cleanPath(r.URL.Path) {
+		if !strings.HasPrefix(r.URL.Path, "/api/v1/") || r.URL.Path != cleanedPath {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "route not found"})
 			return
 		}
@@ -472,13 +501,16 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if g.runtime != nil {
-			runtimeRequest := r.Clone(r.Context())
-			runtimeRequest.Header = r.Header.Clone()
 			if g.adminToken != "" {
 				headerAuthenticated := tokenMatches(r.Header.Get(adminTokenHeader), g.adminToken)
-				sessionAuthenticated := g.validAdminSession(r)
-				mediaAuthenticated := isReadOnlyMediaAssetPath(r.Method, r.URL.Path) &&
-					tokenMatches(strings.TrimSpace(r.URL.Query().Get("mt")), g.readOnlyMediaToken())
+				sessionAuthenticated := false
+				if !headerAuthenticated {
+					sessionAuthenticated = g.validAdminSession(r)
+				}
+				mediaAuthenticated := false
+				if !headerAuthenticated && !sessionAuthenticated && isReadOnlyMediaAssetPath(r.Method, r.URL.Path) {
+					mediaAuthenticated = tokenMatches(strings.TrimSpace(r.URL.Query().Get("mt")), g.readOnlyMediaToken())
+				}
 				if !headerAuthenticated && !sessionAuthenticated && !mediaAuthenticated {
 					writeJSON(w, http.StatusUnauthorized, map[string]any{
 						"error": map[string]string{"code": "unauthorized", "message": "administrator login required"},
@@ -491,7 +523,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					})
 					return
 				}
-				runtimeRequest.Header.Del(adminTokenHeader)
+			}
+			// r.Clone already deep-clones r.Header; do not clone twice or before auth.
+			runtimeRequest := r.Clone(r.Context())
+			if g.adminToken != "" {
 				runtimeRequest.Header.Set(adminTokenHeader, g.adminToken)
 			}
 			if g.runtime.Handle(w, runtimeRequest) {
@@ -517,15 +552,19 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	setStaticHeaders(w)
+	isHashedAsset := strings.HasPrefix(cleanedPath, "/assets/")
+	setStaticHeaders(w, isHashedAsset)
 	w.Header().Set("etag", g.assetETag)
-	if r.Header.Get("if-none-match") == g.assetETag {
+	if ifNoneMatchMatches(r.Header.Get("if-none-match"), g.assetETag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	if r.URL.Path == "" || r.URL.Path == "/chat" || strings.HasPrefix(r.URL.Path, "/chat/") ||
 		r.URL.Path == "/control" || strings.HasPrefix(r.URL.Path, "/control/") {
 		r.URL.Path = "/"
+	}
+	if g.tryServeGzippedStatic(w, r) {
+		return
 	}
 	g.static.ServeHTTP(w, r)
 }
@@ -723,6 +762,20 @@ func (g *Gateway) recordLoginFailure(ip string) {
 				delete(g.loginAttempts, k)
 			}
 		}
+		for len(g.loginAttempts) >= maxLoginAttemptEntries {
+			var oldestKey string
+			var oldestTime time.Time
+			for k, v := range g.loginAttempts {
+				if oldestKey == "" || v.windowStart.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = v.windowStart
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			delete(g.loginAttempts, oldestKey)
+		}
 	}
 	state, ok := g.loginAttempts[ip]
 	if !ok || now.Sub(state.windowStart) > defaultLoginWindow {
@@ -784,25 +837,11 @@ func passwordHashMatches(password, expectedHash string) bool {
 }
 
 func derivePasswordKey(password string, salt []byte, iterations int) []byte {
-	const keyLength = sha256.Size
-	result := make([]byte, 0, keyLength)
-	for block := uint32(1); len(result) < keyLength; block++ {
-		mac := hmac.New(sha256.New, []byte(password))
-		_, _ = mac.Write(salt)
-		_, _ = mac.Write([]byte{byte(block >> 24), byte(block >> 16), byte(block >> 8), byte(block)})
-		u := mac.Sum(nil)
-		accumulator := append([]byte(nil), u...)
-		for index := 1; index < iterations; index++ {
-			mac = hmac.New(sha256.New, []byte(password))
-			_, _ = mac.Write(u)
-			u = mac.Sum(nil)
-			for offset := range accumulator {
-				accumulator[offset] ^= u[offset]
-			}
-		}
-		result = append(result, accumulator...)
+	derived, err := pbkdf2.Key(sha256.New, password, salt, iterations, sha256.Size)
+	if err != nil {
+		return nil
 	}
-	return result[:keyLength]
+	return derived
 }
 
 func legacyPasswordHash(password string) string {
@@ -848,14 +887,21 @@ func (g *Gateway) validAdminSession(r *http.Request) bool {
 		return false
 	}
 	now := time.Now()
-	g.sessionMu.Lock()
-	defer g.sessionMu.Unlock()
+	g.sessionMu.RLock()
 	expiresAt, found := g.adminSessions[cookie.Value]
-	if !found || !expiresAt.After(now) {
-		delete(g.adminSessions, cookie.Value)
+	g.sessionMu.RUnlock()
+	if !found {
 		return false
 	}
-	return true
+	if expiresAt.After(now) {
+		return true
+	}
+	g.sessionMu.Lock()
+	if cur, ok := g.adminSessions[cookie.Value]; ok && !cur.After(now) {
+		delete(g.adminSessions, cookie.Value)
+	}
+	g.sessionMu.Unlock()
+	return false
 }
 
 func (g *Gateway) setAdminSessionCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
@@ -947,12 +993,100 @@ func cleanPath(path string) string {
 	return pathpkg.Clean(path)
 }
 
-func setStaticHeaders(w http.ResponseWriter) {
-	w.Header().Set("cache-control", "private, max-age=0, must-revalidate")
+func setStaticHeaders(w http.ResponseWriter, immutableAsset bool) {
+	if immutableAsset {
+		w.Header().Set("cache-control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("cache-control", "private, max-age=0, must-revalidate")
+	}
 	w.Header().Set("content-security-policy", "default-src 'self'; connect-src 'self' https://craft.ohlao.cfd/nisoo-index.json https://craft.ohlao.cfd/api/v1/submit; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
-	w.Header().Set("referrer-policy", "no-referrer")
-	w.Header().Set("x-content-type-options", "nosniff")
-	w.Header().Set("x-frame-options", "DENY")
+}
+
+func ifNoneMatchMatches(header, etag string) bool {
+	header = strings.TrimSpace(header)
+	if header == "" || etag == "" {
+		return false
+	}
+	if header == etag || header == "*" {
+		return true
+	}
+	for _, part := range strings.Split(header, ",") {
+		candidate := strings.TrimSpace(part)
+		candidate = strings.TrimPrefix(candidate, "W/")
+		if candidate == etag {
+			return true
+		}
+	}
+	return false
+}
+
+func isCompressibleStaticPath(fsPath string) (string, bool) {
+	switch strings.ToLower(pathpkg.Ext(fsPath)) {
+	case ".js", ".mjs":
+		return "text/javascript; charset=utf-8", true
+	case ".css":
+		return "text/css; charset=utf-8", true
+	case ".html":
+		return "text/html; charset=utf-8", true
+	case ".svg":
+		return "image/svg+xml", true
+	case ".json":
+		return "application/json; charset=utf-8", true
+	default:
+		if ct := mime.TypeByExtension(pathpkg.Ext(fsPath)); strings.HasPrefix(ct, "text/") {
+			return ct, true
+		}
+		return "", false
+	}
+}
+
+func (g *Gateway) tryServeGzippedStatic(w http.ResponseWriter, r *http.Request) bool {
+	if g.staticFS == nil || !strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
+		return false
+	}
+	fsPath := strings.TrimPrefix(cleanPath(r.URL.Path), "/")
+	if fsPath == "" || fsPath == "." {
+		fsPath = "index.html"
+	}
+	contentType, compressible := isCompressibleStaticPath(fsPath)
+	if !compressible {
+		return false
+	}
+	var asset *cachedGzipAsset
+	if cached, ok := g.gzipCache.Load(fsPath); ok {
+		asset, _ = cached.(*cachedGzipAsset)
+	} else {
+		raw, err := fs.ReadFile(g.staticFS, fsPath)
+		if err != nil || len(raw) < 1024 {
+			g.gzipCache.Store(fsPath, (*cachedGzipAsset)(nil))
+			return false
+		}
+		var buf bytes.Buffer
+		gz, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+		if err != nil {
+			return false
+		}
+		_, wErr := gz.Write(raw)
+		cErr := gz.Close()
+		if wErr != nil || cErr != nil || buf.Len() >= len(raw) {
+			g.gzipCache.Store(fsPath, (*cachedGzipAsset)(nil))
+			return false
+		}
+		asset = &cachedGzipAsset{data: buf.Bytes(), contentType: contentType}
+		g.gzipCache.Store(fsPath, asset)
+	}
+	if asset == nil {
+		return false
+	}
+	w.Header().Add("Vary", "Accept-Encoding")
+	w.Header().Set("Content-Encoding", "gzip")
+	w.Header().Set("Content-Type", asset.contentType)
+	w.Header().Set("Content-Length", strconv.Itoa(len(asset.data)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(asset.data)
+	}
+	return true
 }
 
 func serveArtifactSandboxFrame(w http.ResponseWriter, r *http.Request) {

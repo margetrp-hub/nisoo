@@ -287,9 +287,22 @@ func (a *AgentRuntime) leaseTransportDeliveries(ctx context.Context, consumerID 
 	if leaseSeconds < 5 || leaseSeconds > 300 {
 		leaseSeconds = 30
 	}
+	// Fast-path empty-outbox check on read pool using split partial covering
+	// indexes (agent_deliveries_pending_idx + agent_deliveries_sending_idx) so
+	// 1 Hz idle polling avoids leaseMu and BEGIN IMMEDIATE write locks.
+	var hasActive int
+	if err := a.readOrPrimaryDB().QueryRowContext(ctx, `
+		SELECT CASE
+			WHEN EXISTS(SELECT 1 FROM agent_deliveries WHERE status = 'pending')
+			  OR EXISTS(SELECT 1 FROM agent_deliveries WHERE status = 'sending')
+			THEN 1 ELSE 0 END
+	`).Scan(&hasActive); err == nil && hasActive == 0 {
+		return nil, nil
+	}
 	a.leaseMu.Lock()
 	defer a.leaseMu.Unlock()
-	now := time.Now()
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339Nano)
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -297,17 +310,17 @@ func (a *AgentRuntime) leaseTransportDeliveries(ctx context.Context, consumerID 
 	defer tx.Rollback()
 	if _, err = tx.ExecContext(ctx, `UPDATE agent_deliveries SET status='cancelled', lease_owner=NULL,
 		lease_expires_at=NULL, last_error='task_revision_superseded', updated_at=?
-		WHERE status IN ('pending','sending') AND run_id IN (SELECT r.id FROM agent_runs r
+		WHERE (status = 'pending' OR status = 'sending') AND run_id IN (SELECT r.id FROM agent_runs r
 		WHERE r.state='cancelled' OR (r.task_id<>'' AND EXISTS(SELECT 1 FROM agent_runs newer
 		WHERE newer.task_id=r.task_id AND newer.task_scope_key=r.task_scope_key AND newer.task_revision>r.task_revision)))`,
-		now.UTC().Format(time.RFC3339Nano)); err != nil {
+		nowStr); err != nil {
 		return nil, err
 	}
 	_, err = tx.ExecContext(ctx, `
 		UPDATE agent_deliveries
 		SET status = 'pending', lease_owner = NULL, lease_expires_at = NULL, updated_at = ?
 		WHERE status = 'sending' AND julianday(lease_expires_at) <= julianday(?)
-	`, now.UTC().Format(time.RFC3339Nano), now.UTC().Format(time.RFC3339Nano))
+	`, nowStr, nowStr)
 	if err != nil {
 		return nil, err
 	}
@@ -320,13 +333,13 @@ func (a *AgentRuntime) leaseTransportDeliveries(ctx context.Context, consumerID 
 		WHERE d.status = 'pending' AND (d.next_attempt_at IS NULL OR julianday(d.next_attempt_at) <= julianday(?))
 		AND NOT EXISTS (
 			SELECT 1 FROM agent_deliveries earlier JOIN agent_runs er ON er.id = earlier.run_id
-			WHERE er.transport = r.transport AND er.transport_instance = r.transport_instance
+			WHERE (earlier.status = 'sending' OR (earlier.status = 'pending' AND earlier.rowid < d.rowid))
+			AND earlier.id <> d.id
+			AND er.transport = r.transport AND er.transport_instance = r.transport_instance
 			AND er.conversation_ref = r.conversation_ref
-			AND earlier.id <> d.id AND (earlier.status = 'sending' OR
-				(earlier.status = 'pending' AND earlier.rowid < d.rowid))
 		)
 		ORDER BY d.rowid LIMIT ?
-	`, now.UTC().Format(time.RFC3339Nano), limit)
+	`, nowStr, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -349,30 +362,38 @@ func (a *AgentRuntime) leaseTransportDeliveries(ctx context.Context, consumerID 
 		return nil, err
 	}
 	rows.Close()
-	expires := now.Add(time.Duration(leaseSeconds) * time.Second).UTC().Format(time.RFC3339Nano)
-	updatedAt := now.UTC().Format(time.RFC3339Nano)
+	if len(selected) == 0 {
+		if err = tx.Commit(); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+	// Pre-validate payloads before updating rows so corrupt JSON rolls back cleanly.
+	messages := make([]transportDeliveryMessage, len(selected))
+	for i, item := range selected {
+		if err = json.Unmarshal([]byte(item.Payload), &messages[i]); err != nil {
+			return nil, err
+		}
+		if messages[i].Attachments == nil {
+			messages[i].Attachments = []agentAttachment{}
+		}
+	}
+	expires := now.Add(time.Duration(leaseSeconds) * time.Second).Format(time.RFC3339Nano)
 	output := make([]leasedTransportDelivery, 0, len(selected))
-	for _, item := range selected {
+	for i, item := range selected {
 		if _, err = tx.ExecContext(ctx, `
 			UPDATE agent_deliveries
 			SET status = 'sending', attempts = attempts + 1, lease_owner = ?,
 			    lease_expires_at = ?, updated_at = ?
 			WHERE id = ? AND status = 'pending'
-		`, consumerID, expires, updatedAt, item.ID); err != nil {
+		`, consumerID, expires, nowStr, item.ID); err != nil {
 			return nil, err
-		}
-		var message transportDeliveryMessage
-		if err = json.Unmarshal([]byte(item.Payload), &message); err != nil {
-			return nil, err
-		}
-		if message.Attachments == nil {
-			message.Attachments = []agentAttachment{}
 		}
 		output = append(output, leasedTransportDelivery{
 			ID: item.ID, RunID: item.RunID, ReplyHandle: item.ReplyHandle,
-			Message: message, Phase: item.Phase, Status: "sending", Attempts: item.Attempts + 1,
+			Message: messages[i], Phase: item.Phase, Status: "sending", Attempts: item.Attempts + 1,
 			LeaseOwner: consumerID, LeaseExpiresAt: expires,
-			CreatedAt: item.CreatedAt, UpdatedAt: updatedAt,
+			CreatedAt: item.CreatedAt, UpdatedAt: nowStr,
 		})
 	}
 	if err = tx.Commit(); err != nil {

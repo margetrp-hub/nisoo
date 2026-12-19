@@ -1,0 +1,313 @@
+/* Lazy MuseSettingsModal & Vault styles */
+
+
+.muse-settings-dialog {
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.muse-settings-dialog[open] {
+  display: grid;
+  place-items: center;
+}
+
+.muse-settings-frame {
+  width: min(840px, 94dvw);
+  height: min(580px, 88svh);
+  border-radius: 24px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, #ffffff);
+  color: var(--muse-text, #111827);
+  box-shadow: 0 24px 72px rgba(15, 23, 42, 0.22);
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  overflow: hidden;
+  contain: layout style;
+}
+
+.muse-settings-sidebar {
+  border-inline-end: 1px solid var(--muse-border, var(--line-soft));
+  background: var(--muse-surface, #ffffff);
+  padding: 18px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.muse-settings-sidebar-title {
+  padding: 0 12px 6px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.muse-settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.muse-settings-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--muse-text-secondary, var(--muted));
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.muse-settings-nav-btn:hover {
+  background: var(--muse-surface-muted, #f4f4f5);
+  color: var(--muse-text, var(--text));
+}
+
+.muse-settings-nav-btn.is-active {
+  background: color-mix(in srgb, #71947a 16%, var(--muse-surface, var(--panel)));
+  color: var(--muse-text, var(--text));
+  font-weight: 600;
+}
+
+.muse-settings-logout {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--muse-text-secondary, var(--muted));
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.muse-settings-logout:hover {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.muse-settings-main {
+  min-inline-size: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--muse-surface, #ffffff);
+}
+
+.muse-settings-header {
+  padding: 16px 20px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.muse-settings-header h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.muse-settings-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 22px 24px;
+}
+
+.muse-settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.muse-settings-group-label {
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.muse-settings-card {
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--muse-surface-muted, #f4f4f6);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.muse-settings-card-row,
+.muse-settings-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 13.5px;
+}
+
+.muse-settings-card-row.is-clickable,
+.muse-settings-list-row.is-clickable {
+  cursor: pointer;
+}
+
+.muse-settings-card-row strong,
+.muse-settings-list-row strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.muse-settings-card-row small,
+.muse-settings-list-row small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.muse-settings-divider {
+  height: 1px;
+  background: var(--muse-border, rgba(0, 0, 0, 0.06));
+}
+
+.muse-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--muse-surface, #ffffff);
+  color: var(--muse-text-secondary, var(--muted));
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.muse-pill-badge.is-ok {
+  color: #16a34a;
+}
+
+.muse-swatch-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.muse-swatch-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28), 0 0 0 1px rgba(15, 23, 42, 0.16);
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.muse-swatch-dot.is-active {
+  border-color: var(--muse-surface, #ffffff);
+  box-shadow: 0 0 0 2px var(--muse-text, #18181b);
+  transform: scale(1.08);
+}
+
+.muse-native-select {
+  max-width: 220px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, #ffffff);
+  color: var(--muse-text, var(--text));
+  font-size: 12.5px;
+}
+
+@media (max-width: 767px) {
+  .muse-settings-frame {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    height: 88svh;
+    border-radius: 22px;
+  }
+  .muse-settings-sidebar-title {
+    display: none;
+  }
+  .muse-settings-nav .muse-settings-nav-btn {
+    min-height: 42px;
+    padding: 5px 2px;
+    justify-content: center;
+    gap: 4px;
+  }
+  .muse-settings-sidebar { gap: 4px; display: grid; grid-template-columns: 1fr auto; }
+  .muse-settings-sidebar .muse-settings-logout { width: auto; margin: 0; padding: 6px; }
+}
+
+
+
+.muse-vault-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.muse-vault-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.muse-vault-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-muted, #94a3b8);
+}
+
+.muse-vault-form input,
+.muse-vault-form select {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.24));
+  background: var(--surface-subtle, rgba(15, 23, 42, 0.04));
+  color: inherit;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.muse-vault-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .muse-vault-form-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.muse-vault-env-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.14);
+  color: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}

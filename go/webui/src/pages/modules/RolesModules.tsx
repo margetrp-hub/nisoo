@@ -1,11 +1,12 @@
 import { UiDropdownMenu, type UiMenuItem } from '@ai-design-system/react';
 import { ArrowUpRight, Blocks, Check, MoreHorizontal, Package, Pencil, Play, Plus, Search, Trash2, Upload, UserRound, Volume2 } from 'lucide-react';
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { NisooPackDialog } from '../../components/NisooPackDialog';
-import { PersonaWorkshopPanel } from '../../components/chat/PersonaWorkshopPanel';
+import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Button, InfoDialog, Panel, PanelHeading } from '../../components/ui';
-import { AppearanceModule } from './AppearanceModule';
-import { MediaModule } from './MediaModule';
+
+const NisooPackDialog = lazy(() => import('../../components/NisooPackDialog').then((m) => ({ default: m.NisooPackDialog })));
+const PersonaWorkshopPanel = lazy(() => import('../../components/chat/PersonaWorkshopPanel').then((m) => ({ default: m.PersonaWorkshopPanel })));
+const AppearanceModule = lazy(() => import('./AppearanceModule').then((m) => ({ default: m.AppearanceModule })));
+const MediaModule = lazy(() => import('./MediaModule').then((m) => ({ default: m.MediaModule })));
 import {
   apiRequest,
   collectionItems,
@@ -90,7 +91,21 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
   } | null>(null);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState('');
-  const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
+  const voiceAudioRef = useRef<{ audio: HTMLAudioElement; revoke: () => void } | null>(null);
+
+  const stopVoiceAudition = () => {
+    const prev = voiceAudioRef.current;
+    if (!prev) return;
+    voiceAudioRef.current = null;
+    try {
+      prev.audio.pause();
+    } catch {
+      // ignore
+    }
+    prev.revoke();
+  };
+
+  useEffect(() => () => stopVoiceAudition(), []);
 
   const openPersonaVoiceModal = (personaId: string, name: string) => {
     const r = asRecord(readinessById[personaId]);
@@ -119,10 +134,7 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
     setVoiceBusy(true);
     setVoiceNotice(`正在合成 ${engineLabel} 试听语音…`);
     try {
-      if (voiceAudioRef.current) {
-        voiceAudioRef.current.pause();
-        voiceAudioRef.current = null;
-      }
+      stopVoiceAudition();
       const res = await apiRequest<{ ok?: boolean; audioUrl?: string; message?: string }>('/api/v1/voice/tts', {
         method: 'POST',
         body: JSON.stringify({
@@ -136,9 +148,14 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
       if (res?.ok && res.audioUrl) {
         const handle = await fetchAuthenticatedAudioUrl(res.audioUrl);
         const audio = new Audio(handle.url);
-        audio.onended = () => handle.revoke();
-        audio.onerror = () => handle.revoke();
-        voiceAudioRef.current = audio;
+        const entry = { audio, revoke: handle.revoke };
+        const cleanup = () => {
+          if (voiceAudioRef.current === entry) voiceAudioRef.current = null;
+          handle.revoke();
+        };
+        audio.onended = cleanup;
+        audio.onerror = cleanup;
+        voiceAudioRef.current = entry;
         await audio.play();
         setVoiceNotice(`已播放 ${engineLabel} 试听（${chosenVoice || '默认声线'}）`);
       } else {
@@ -492,18 +509,24 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
                           method: 'PUT',
                           body: JSON.stringify({ personaId: pid }),
                         });
-                        ctx.setPersonaId(pid);
-                        await ctx.refreshRoot?.();
-                        ctx.reload();
+                        if (ctx.refreshRoot) {
+                          await ctx.refreshRoot();
+                        } else {
+                          ctx.setPersonaId(pid);
+                          ctx.reload();
+                        }
                         ctx.notify?.(`已将「${ctx.activeInstanceName || ctx.activeInstanceId}」当前角色切换为「${targetName}」。`);
                       } else {
                         await apiRequest('/api/v1/runtime/config', {
                           method: 'PUT',
                           body: JSON.stringify({ activePersonaId: pid }),
                         });
-                        ctx.setPersonaId(pid);
-                        await ctx.refreshRoot?.();
-                        ctx.reload();
+                        if (ctx.refreshRoot) {
+                          await ctx.refreshRoot();
+                        } else {
+                          ctx.setPersonaId(pid);
+                          ctx.reload();
+                        }
                         ctx.notify?.(`已将默认角色切换为「${targetName}」。`);
                       }
                     } catch (cause) {
@@ -555,25 +578,29 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
             className="dialog-wide"
           >
             <div style={{ width: '100%' }}>
-              <PersonaWorkshopPanel
-                active={workshopModal.open}
-                editPersonaId={workshopModal.editPersonaId}
-                onCloseModal={() => setWorkshopModal({ open: false, editPersonaId: '' })}
-                onActivated={async () => {
-                  setWorkshopModal({ open: false, editPersonaId: '' });
-                  await ctx.refreshRoot?.();
-                  await ctx.reload();
-                }}
-                onSwitchToSimpleForm={() => {
-                  setWorkshopModal({ open: false, editPersonaId: '' });
-                  ctx.openEditor(
-                    '新建角色卡',
-                    { id: crypto.randomUUID(), namespace: 'default', name: '', description: '', personality: '', scenario: '', systemPrompt: '', enabled: true },
-                    '/api/v1/personas',
-                    'POST',
-                  );
-                }}
-              />
+              {workshopModal.open ? (
+                <Suspense fallback={null}>
+                  <PersonaWorkshopPanel
+                    active={workshopModal.open}
+                    editPersonaId={workshopModal.editPersonaId}
+                    onCloseModal={() => setWorkshopModal({ open: false, editPersonaId: '' })}
+                    onActivated={async () => {
+                      setWorkshopModal({ open: false, editPersonaId: '' });
+                      await ctx.refreshRoot?.();
+                      await ctx.reload();
+                    }}
+                    onSwitchToSimpleForm={() => {
+                      setWorkshopModal({ open: false, editPersonaId: '' });
+                      ctx.openEditor(
+                        '新建角色卡',
+                        { id: crypto.randomUUID(), namespace: 'default', name: '', description: '', personality: '', scenario: '', systemPrompt: '', enabled: true },
+                        '/api/v1/personas',
+                        'POST',
+                      );
+                    }}
+                  />
+                </Suspense>
+              ) : null}
             </div>
           </InfoDialog>
 
@@ -581,10 +608,7 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
             open={Boolean(voiceModal)}
             onOpenChange={(open) => {
               if (!open) {
-                if (voiceAudioRef.current) {
-                  voiceAudioRef.current.pause();
-                  voiceAudioRef.current = null;
-                }
+                stopVoiceAudition();
                 setVoiceModal(null);
               }
             }}
@@ -1292,19 +1316,23 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
         />
       ) : null}
 
-      {active === 'appearance' ? <AppearanceModule data={data} ctx={ctx} embedded /> : null}
-      {active === 'voice' ? <MediaModule data={data} ctx={ctx} embeddedSection="voice" /> : null}
+      {active === 'appearance' ? <Suspense fallback={null}><AppearanceModule data={data} ctx={ctx} embedded /></Suspense> : null}
+      {active === 'voice' ? <Suspense fallback={null}><MediaModule data={data} ctx={ctx} embeddedSection="voice" /></Suspense> : null}
 
-      <NisooPackDialog
-        open={packDialogOpen}
-        onOpenChange={setPackDialogOpen}
-        personas={people.map((p) => ({ id: itemId(p), name: text(p.name, itemId(p)) }))}
-        defaultPersonaId={ctx.activePersonaId}
-        onChanged={async () => {
-          await ctx.refreshRoot?.();
-          ctx.reload();
-        }}
-      />
+      {packDialogOpen ? (
+        <Suspense fallback={null}>
+          <NisooPackDialog
+            open={packDialogOpen}
+            onOpenChange={setPackDialogOpen}
+            personas={people.map((p) => ({ id: itemId(p), name: text(p.name, itemId(p)) }))}
+            defaultPersonaId={ctx.activePersonaId}
+            onChanged={async () => {
+              await ctx.refreshRoot?.();
+              ctx.reload();
+            }}
+          />
+        </Suspense>
+      ) : null}
     </ModuleShell>
   );
 }

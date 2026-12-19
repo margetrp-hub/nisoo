@@ -135,36 +135,113 @@ func extractPDF(data []byte, byteLimit int64) (text string, err error) {
 	return text, nil
 }
 
-func readZipFile(archive *zip.Reader, name string, limit int64) ([]byte, error) {
+const maxDocumentZipArchiveBytes = int64(64 * 1024 * 1024)
+
+var (
+	errDocumentPartMissing  = errors.New("document part is missing")
+	errDocumentPartTooLarge = errors.New("document part is too large")
+)
+
+type budgetedZipReader struct {
+	rc            io.ReadCloser
+	remaining     *int64
+	partRemaining int64
+}
+
+func (r *budgetedZipReader) Read(p []byte) (int, error) {
+	limit := r.partRemaining
+	if *r.remaining < limit {
+		limit = *r.remaining
+	}
+	if limit <= 0 {
+		var probe [1]byte
+		n, err := r.rc.Read(probe[:])
+		if n > 0 {
+			return 0, errDocumentPartTooLarge
+		}
+		return 0, err
+	}
+	if int64(len(p)) > limit {
+		p = p[:limit]
+	}
+	n, err := r.rc.Read(p)
+	if n > 0 {
+		r.partRemaining -= int64(n)
+		*r.remaining -= int64(n)
+	}
+	return n, err
+}
+
+func (r *budgetedZipReader) Close() error {
+	return r.rc.Close()
+}
+
+func openZipPartBudget(archive *zip.Reader, name string, partLimit int64, archiveRemaining *int64) (io.ReadCloser, error) {
 	for _, file := range archive.File {
 		if file.Name != name {
 			continue
 		}
-		if file.UncompressedSize64 > uint64(limit) {
-			return nil, errors.New("document part is too large")
+		if partLimit <= 0 || *archiveRemaining <= 0 {
+			return nil, errDocumentPartTooLarge
+		}
+		if file.UncompressedSize64 > uint64(partLimit) || file.UncompressedSize64 > uint64(*archiveRemaining) {
+			return nil, errDocumentPartTooLarge
 		}
 		reader, err := file.Open()
 		if err != nil {
 			return nil, err
 		}
-		defer reader.Close()
-		value, err := io.ReadAll(io.LimitReader(reader, limit+1))
-		if err != nil {
-			return nil, err
-		}
-		if int64(len(value)) > limit {
-			return nil, errors.New("document part is too large")
-		}
-		return value, nil
+		return &budgetedZipReader{
+			rc:            reader,
+			remaining:     archiveRemaining,
+			partRemaining: partLimit,
+		}, nil
 	}
-	return nil, errors.New("document part is missing")
+	return nil, errDocumentPartMissing
 }
 
-func extractXMLText(value []byte) (string, error) {
-	decoder := xml.NewDecoder(bytes.NewReader(value))
+func readZipFile(archive *zip.Reader, name string, limit int64) ([]byte, error) {
+	remaining := limit
+	reader, err := openZipPartBudget(archive, name, limit, &remaining)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	return io.ReadAll(reader)
+}
+
+func sortOfficeNumberedParts(names []string, prefix, suffix string) {
+	partNum := func(name string) (int, bool) {
+		trimmed := strings.TrimSuffix(strings.TrimPrefix(name, prefix), suffix)
+		n, err := strconv.Atoi(trimmed)
+		if err != nil {
+			return 0, false
+		}
+		return n, true
+	}
+	sort.Slice(names, func(i, j int) bool {
+		ni, oki := partNum(names[i])
+		nj, okj := partNum(names[j])
+		if oki && okj && ni != nj {
+			return ni < nj
+		}
+		return names[i] < names[j]
+	})
+}
+
+func extractXMLTextStream(ctx context.Context, reader io.Reader, maxRunes int) (string, error) {
+	decoder := xml.NewDecoder(reader)
 	var output strings.Builder
 	insideText := false
+	runeCount := 0
+	tokens := 0
 	for {
+		if ctx != nil && tokens&255 == 0 {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+		}
+		tokens++
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) {
 			break
@@ -179,10 +256,12 @@ func extractXMLText(value []byte) (string, error) {
 			}
 			if typed.Name.Local == "tab" {
 				output.WriteByte('\t')
+				runeCount++
 			}
 		case xml.CharData:
 			if insideText {
 				output.Write([]byte(typed))
+				runeCount += utf8.RuneCount(typed)
 			}
 		case xml.EndElement:
 			if typed.Name.Local == "t" || typed.Name.Local == "v" {
@@ -190,52 +269,86 @@ func extractXMLText(value []byte) (string, error) {
 			}
 			if typed.Name.Local == "p" || typed.Name.Local == "tr" {
 				output.WriteByte('\n')
+				runeCount++
 			}
+		}
+		if maxRunes > 0 && runeCount >= maxRunes {
+			break
 		}
 	}
 	return output.String(), nil
 }
 
-func extractDocx(archive *zip.Reader, partLimit int64) (string, error) {
-	value, err := readZipFile(archive, "word/document.xml", partLimit)
+func extractXMLText(value []byte) (string, error) {
+	return extractXMLTextStream(context.Background(), bytes.NewReader(value), 0)
+}
+
+func extractDocx(ctx context.Context, archive *zip.Reader, partLimit int64, archiveRemaining *int64, maxRunes int) (string, error) {
+	reader, err := openZipPartBudget(archive, "word/document.xml", partLimit, archiveRemaining)
 	if err != nil {
 		return "", err
 	}
-	return extractXMLText(value)
+	defer reader.Close()
+	return extractXMLTextStream(ctx, reader, maxRunes)
 }
 
-func extractPptx(archive *zip.Reader, partLimit int64) (string, error) {
+func extractPptx(ctx context.Context, archive *zip.Reader, partLimit int64, archiveRemaining *int64, maxRunes int) (string, error) {
 	names := []string{}
 	for _, file := range archive.File {
 		if strings.HasPrefix(file.Name, "ppt/slides/slide") && strings.HasSuffix(file.Name, ".xml") {
 			names = append(names, file.Name)
 		}
 	}
-	sort.Strings(names)
-	var output strings.Builder
-	for index, name := range names {
-		value, err := readZipFile(archive, name, partLimit)
-		if err != nil {
-			return "", err
-		}
-		text, err := extractXMLText(value)
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(&output, "第 %d 页\n%s\n", index+1, strings.TrimSpace(text))
-	}
+	sortOfficeNumberedParts(names, "ppt/slides/slide", ".xml")
 	if len(names) == 0 {
 		return "", errors.New("presentation contains no slides")
+	}
+	var output strings.Builder
+	writtenRunes := 0
+	for index, name := range names {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+		}
+		remainingRunes := 0
+		if maxRunes > 0 {
+			if writtenRunes >= maxRunes {
+				break
+			}
+			remainingRunes = maxRunes - writtenRunes
+		}
+		reader, err := openZipPartBudget(archive, name, partLimit, archiveRemaining)
+		if err != nil {
+			return "", err
+		}
+		text, err := extractXMLTextStream(ctx, reader, remainingRunes)
+		_ = reader.Close()
+		if err != nil {
+			return "", err
+		}
+		trimmed := strings.TrimSpace(text)
+		fmt.Fprintf(&output, "第 %d 页\n%s\n", index+1, trimmed)
+		if maxRunes > 0 {
+			writtenRunes += 8 + utf8.RuneCountInString(trimmed)
+		}
 	}
 	return output.String(), nil
 }
 
-func extractSharedStrings(value []byte) ([]string, error) {
-	decoder := xml.NewDecoder(bytes.NewReader(value))
+func extractSharedStringsStream(ctx context.Context, reader io.Reader) ([]string, error) {
+	decoder := xml.NewDecoder(reader)
 	stringsList := []string{}
 	var current strings.Builder
 	insideItem, insideText := false, false
+	tokens := 0
 	for {
+		if ctx != nil && tokens&255 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		tokens++
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) {
 			break
@@ -269,12 +382,25 @@ func extractSharedStrings(value []byte) ([]string, error) {
 	return stringsList, nil
 }
 
-func extractWorksheet(value []byte, shared []string) (string, error) {
-	decoder := xml.NewDecoder(bytes.NewReader(value))
+func extractSharedStrings(value []byte) ([]string, error) {
+	return extractSharedStringsStream(context.Background(), bytes.NewReader(value))
+}
+
+func extractWorksheetStream(ctx context.Context, reader io.Reader, shared []string, maxRunes int) (string, error) {
+	decoder := xml.NewDecoder(reader)
 	var output strings.Builder
-	cellRef, cellType, cellValue := "", "", ""
+	var cellValue strings.Builder
+	cellRef, cellType := "", ""
 	insideCell, insideValue := false, false
+	runeCount := 0
+	tokens := 0
 	for {
+		if ctx != nil && tokens&255 == 0 {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+		}
+		tokens++
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) {
 			break
@@ -285,7 +411,8 @@ func extractWorksheet(value []byte, shared []string) (string, error) {
 		switch typed := token.(type) {
 		case xml.StartElement:
 			if typed.Name.Local == "c" {
-				insideCell, cellRef, cellType, cellValue = true, "", "", ""
+				insideCell, cellRef, cellType = true, "", ""
+				cellValue.Reset()
 				for _, attribute := range typed.Attr {
 					if attribute.Name.Local == "r" {
 						cellRef = attribute.Value
@@ -299,40 +426,56 @@ func extractWorksheet(value []byte, shared []string) (string, error) {
 			}
 		case xml.CharData:
 			if insideValue {
-				cellValue += string(typed)
+				cellValue.Write([]byte(typed))
 			}
 		case xml.EndElement:
 			if typed.Name.Local == "v" || typed.Name.Local == "t" {
 				insideValue = false
 			}
 			if typed.Name.Local == "c" {
-				value := cellValue
+				rawValue := cellValue.String()
+				value := rawValue
 				if cellType == "s" {
-					index, convertErr := strconv.Atoi(strings.TrimSpace(cellValue))
+					index, convertErr := strconv.Atoi(strings.TrimSpace(rawValue))
 					if convertErr == nil && index >= 0 && index < len(shared) {
 						value = shared[index]
 					}
 				}
-				if strings.TrimSpace(value) != "" {
-					fmt.Fprintf(&output, "%s=%s\t", cellRef, strings.TrimSpace(value))
+				trimmed := strings.TrimSpace(value)
+				if trimmed != "" {
+					fmt.Fprintf(&output, "%s=%s\t", cellRef, trimmed)
+					if maxRunes > 0 {
+						runeCount += len(cellRef) + 2 + utf8.RuneCountInString(trimmed)
+					}
 				}
 				insideCell = false
 			}
 			if typed.Name.Local == "row" {
 				output.WriteByte('\n')
+				runeCount++
 			}
+		}
+		if maxRunes > 0 && runeCount >= maxRunes {
+			break
 		}
 	}
 	return output.String(), nil
 }
 
-func extractXlsx(archive *zip.Reader, partLimit int64) (string, error) {
+func extractWorksheet(value []byte, shared []string) (string, error) {
+	return extractWorksheetStream(context.Background(), bytes.NewReader(value), shared, 0)
+}
+
+func extractXlsx(ctx context.Context, archive *zip.Reader, partLimit int64, archiveRemaining *int64, maxRunes int) (string, error) {
 	shared := []string{}
-	if value, err := readZipFile(archive, "xl/sharedStrings.xml", partLimit); err == nil {
-		shared, err = extractSharedStrings(value)
+	if reader, err := openZipPartBudget(archive, "xl/sharedStrings.xml", partLimit, archiveRemaining); err == nil {
+		shared, err = extractSharedStringsStream(ctx, reader)
+		_ = reader.Close()
 		if err != nil {
 			return "", err
 		}
+	} else if !errors.Is(err, errDocumentPartMissing) {
+		return "", err
 	}
 	names := []string{}
 	for _, file := range archive.File {
@@ -340,26 +483,73 @@ func extractXlsx(archive *zip.Reader, partLimit int64) (string, error) {
 			names = append(names, file.Name)
 		}
 	}
-	sort.Strings(names)
-	var output strings.Builder
-	for index, name := range names {
-		value, err := readZipFile(archive, name, partLimit)
-		if err != nil {
-			return "", err
-		}
-		text, err := extractWorksheet(value, shared)
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(&output, "工作表 %d\n%s\n", index+1, strings.TrimSpace(text))
-	}
+	sortOfficeNumberedParts(names, "xl/worksheets/sheet", ".xml")
 	if len(names) == 0 {
 		return "", errors.New("workbook contains no worksheets")
+	}
+	var output strings.Builder
+	writtenRunes := 0
+	for index, name := range names {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+		}
+		remainingRunes := 0
+		if maxRunes > 0 {
+			if writtenRunes >= maxRunes {
+				break
+			}
+			remainingRunes = maxRunes - writtenRunes
+		}
+		reader, err := openZipPartBudget(archive, name, partLimit, archiveRemaining)
+		if err != nil {
+			return "", err
+		}
+		text, err := extractWorksheetStream(ctx, reader, shared, remainingRunes)
+		_ = reader.Close()
+		if err != nil {
+			return "", err
+		}
+		trimmed := strings.TrimSpace(text)
+		fmt.Fprintf(&output, "工作表 %d\n%s\n", index+1, trimmed)
+		if maxRunes > 0 {
+			writtenRunes += 8 + utf8.RuneCountInString(trimmed)
+		}
 	}
 	return output.String(), nil
 }
 
+func truncateToMaxRunes(text string, maxChars int) (string, bool) {
+	if maxChars <= 0 {
+		if text == "" {
+			return "", false
+		}
+		return "", true
+	}
+	if len(text) <= maxChars {
+		return text, false
+	}
+	count := 0
+	for index := range text {
+		if count == maxChars {
+			return text[:index], true
+		}
+		count++
+	}
+	return text, false
+}
+
 func extractDocument(data []byte, extension string, maxChars int) (string, bool, error) {
+	return extractDocumentContext(context.Background(), data, extension, maxChars)
+}
+
+func extractDocumentContext(ctx context.Context, data []byte, extension string, maxChars int) (string, bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return "", false, err
+		}
+	}
 	var text string
 	var err error
 	switch extension {
@@ -372,16 +562,21 @@ func extractDocument(data []byte, extension string, maxChars int) (string, bool,
 			return "", false, openErr
 		}
 		partLimit := int64(len(data))*8 + 1024*1024
-		if partLimit > 64*1024*1024 {
-			partLimit = 64 * 1024 * 1024
+		if partLimit > maxDocumentZipArchiveBytes {
+			partLimit = maxDocumentZipArchiveBytes
+		}
+		archiveRemaining := partLimit
+		streamRunes := 0
+		if maxChars > 0 {
+			streamRunes = maxChars + 64
 		}
 		switch extension {
 		case ".docx":
-			text, err = extractDocx(archive, partLimit)
+			text, err = extractDocx(ctx, archive, partLimit, &archiveRemaining, streamRunes)
 		case ".pptx":
-			text, err = extractPptx(archive, partLimit)
+			text, err = extractPptx(ctx, archive, partLimit, &archiveRemaining, streamRunes)
 		case ".xlsx":
-			text, err = extractXlsx(archive, partLimit)
+			text, err = extractXlsx(ctx, archive, partLimit, &archiveRemaining, streamRunes)
 		}
 	default:
 		if !utf8.Valid(data) {
@@ -392,21 +587,43 @@ func extractDocument(data []byte, extension string, maxChars int) (string, bool,
 	if err != nil {
 		return "", false, err
 	}
-	text = strings.TrimSpace(strings.ReplaceAll(text, "\x00", ""))
-	runes := []rune(text)
-	truncated := len(runes) > maxChars
-	if truncated {
-		text = string(runes[:maxChars])
+	if strings.IndexByte(text, 0) >= 0 {
+		text = strings.ReplaceAll(text, "\x00", "")
 	}
-	return text, truncated, nil
+	text = strings.TrimSpace(text)
+	truncatedText, truncated := truncateToMaxRunes(text, maxChars)
+	return truncatedText, truncated, nil
 }
+
+var (
+	documentFollowUpMarkers = []string{
+		"附件", "文件", "文档", "pdf", "总结", "概括", "摘要", "提炼", "分析",
+		"归纳", "要点", "重点", "待办", "结论", "这份", "刚才那份", "上一个",
+	}
+	officeDocFormatMarkers     = []string{"word", ".docx", "文档", "ppt", ".pptx", "幻灯片", "excel", ".xlsx", "表格", "csv"}
+	officeDocCreateMarkers     = []string{"做", "生成", "写", "导出", "创建", "制作", "整理成", "转成", "弄个"}
+	officeDocReadMarkers       = []string{"看看", "查看", "读取", "解析", "总结", "分析", "打开"}
+	imageFollowUpOriginMarkers = []string{
+		"\u539f\u578b\u662f\u8c01", "\u91cc\u9762\u4eba\u7269", "\u56fe\u4e2d\u4eba\u7269", "\u8fd9\u662f\u8c01",
+		"\u4ed6\u662f\u8c01", "\u5979\u662f\u8c01", "\u51fa\u81ea\u54ea\u91cc", "\u4ec0\u4e48\u4f5c\u54c1",
+		"\u89d2\u8272\u540d", "\u5361\u540d", "\u4eba\u7269\u6765\u6e90", "\u89d2\u8272\u6765\u6e90",
+	}
+	imageFollowUpMarkers = []string{
+		"这是谁", "这张图", "这张图片", "这张照片", "看看这张图", "看看图片",
+		"图里", "图中", "图片里", "照片里", "识图", "认一下这张", "刚才发的图",
+		"上面的图", "刚才那张图",
+		"找找", "去找找", "查查", "去查查", "核实", "查证",
+		"其他日期", "别的日期", "还有哪些", "还有呢", "后面呢", "剩下的", "完整日期",
+		"逐个", "具体事件", "具体对应", "哪次发布", "什么梗", "原图", "那张图",
+		"答复我", "再看看", "展开说说", "发生了什么",
+		"看看", "看下", "看一下", "帮我看", "帮我看看", "截图", "报错", "错误",
+		"怎么回事", "怎么办", "这是啥", "啥意思", "什么意思", "翻译一下", "解读一下",
+	}
+)
 
 func documentFollowUpIntent(message string) bool {
 	message = strings.ToLower(strings.TrimSpace(message))
-	for _, marker := range []string{
-		"附件", "文件", "文档", "pdf", "总结", "概括", "摘要", "提炼", "分析",
-		"归纳", "要点", "重点", "待办", "结论", "这份", "刚才那份", "上一个",
-	} {
+	for _, marker := range documentFollowUpMarkers {
 		if strings.Contains(message, marker) {
 			return true
 		}
@@ -420,7 +637,7 @@ func officeDocumentRequestIntent(message string) bool {
 		return false
 	}
 	format := false
-	for _, marker := range []string{"word", ".docx", "文档", "ppt", ".pptx", "幻灯片", "excel", ".xlsx", "表格", "csv"} {
+	for _, marker := range officeDocFormatMarkers {
 		if strings.Contains(message, marker) {
 			format = true
 			break
@@ -430,7 +647,7 @@ func officeDocumentRequestIntent(message string) bool {
 		return false
 	}
 	create := false
-	for _, marker := range []string{"做", "生成", "写", "导出", "创建", "制作", "整理成", "转成", "弄个"} {
+	for _, marker := range officeDocCreateMarkers {
 		if strings.Contains(message, marker) {
 			create = true
 			break
@@ -439,7 +656,7 @@ func officeDocumentRequestIntent(message string) bool {
 	if !create {
 		return false
 	}
-	for _, marker := range []string{"看看", "查看", "读取", "解析", "总结", "分析", "打开"} {
+	for _, marker := range officeDocReadMarkers {
 		if strings.Contains(message, marker) && !strings.Contains(message, "做") && !strings.Contains(message, "生成") && !strings.Contains(message, "导出") {
 			return false
 		}
@@ -451,26 +668,12 @@ const recentMentionAttachmentWindow = 90 * time.Second
 
 func imageFollowUpIntent(message string) bool {
 	message = strings.ToLower(strings.TrimSpace(message))
-	for _, marker := range []string{
-		"\u539f\u578b\u662f\u8c01", "\u91cc\u9762\u4eba\u7269", "\u56fe\u4e2d\u4eba\u7269", "\u8fd9\u662f\u8c01",
-		"\u4ed6\u662f\u8c01", "\u5979\u662f\u8c01", "\u51fa\u81ea\u54ea\u91cc", "\u4ec0\u4e48\u4f5c\u54c1",
-		"\u89d2\u8272\u540d", "\u5361\u540d", "\u4eba\u7269\u6765\u6e90", "\u89d2\u8272\u6765\u6e90",
-	} {
+	for _, marker := range imageFollowUpOriginMarkers {
 		if strings.Contains(message, marker) {
 			return true
 		}
 	}
-	for _, marker := range []string{
-		"这是谁", "这张图", "这张图片", "这张照片", "看看这张图", "看看图片",
-		"图里", "图中", "图片里", "照片里", "识图", "认一下这张", "刚才发的图",
-		"上面的图", "刚才那张图",
-		"找找", "去找找", "查查", "去查查", "核实", "查证",
-		"其他日期", "别的日期", "还有哪些", "还有呢", "后面呢", "剩下的", "完整日期",
-		"逐个", "具体事件", "具体对应", "哪次发布", "什么梗", "原图", "那张图",
-		"答复我", "再看看", "展开说说", "发生了什么",
-		"看看", "看下", "看一下", "帮我看", "帮我看看", "截图", "报错", "错误",
-		"怎么回事", "怎么办", "这是啥", "啥意思", "什么意思", "翻译一下", "解读一下",
-	} {
+	for _, marker := range imageFollowUpMarkers {
 		if strings.Contains(message, marker) {
 			return true
 		}
@@ -553,15 +756,18 @@ func (a *AgentRuntime) rememberRecentDocuments(run runRecord) {
 }
 
 func (a *AgentRuntime) recentDocuments(run runRecord, message string) []transportAttachment {
-	if a == nil || !recentAttachmentFollowUpIntent(message) {
+	if a == nil {
+		return nil
+	}
+	wantsDocuments := documentFollowUpIntent(message)
+	wantsImages := imageFollowUpIntent(message)
+	if !wantsDocuments && !wantsImages {
 		return nil
 	}
 	attachments := a.loadRecentAttachments(run)
 	if len(attachments) == 0 {
 		return nil
 	}
-	wantsImages := imageFollowUpIntent(message)
-	wantsDocuments := documentFollowUpIntent(message)
 	contextMax := a.documentPolicy().RecentAttachmentContextMax
 	filtered := make([]transportAttachment, 0, len(attachments))
 	appendMatch := func(attachment transportAttachment) {
@@ -677,7 +883,7 @@ func (a *AgentRuntime) loadAllRecentAttachments(run runRecord) []transportAttach
 	}
 	var ciphertext []byte
 	var expiresAt string
-	err := a.db.QueryRow(`
+	err := a.readOrPrimaryDB().QueryRow(`
 		SELECT attachments_cipher, expires_at FROM agent_recent_attachments
 		WHERE agent_instance_id = ? AND transport = ? AND transport_instance = ? AND conversation_ref = ?
 	`, runtimeInstanceScopeID(run), run.Transport, runtimeTransportInstanceScopeID(run), run.ConversationRef).Scan(&ciphertext, &expiresAt)
@@ -772,7 +978,7 @@ func (a *AgentRuntime) readDocumentAttachment(ctx context.Context, run runRecord
 	if int64(len(data)) > limit {
 		return toolResult{}, errors.New("document exceeds configured size limit")
 	}
-	text, truncated, err := extractDocument(data, extension, policy.MaxExtractChars)
+	text, truncated, err := extractDocumentContext(ctx, data, extension, policy.MaxExtractChars)
 	if err != nil {
 		return toolResult{}, err
 	}

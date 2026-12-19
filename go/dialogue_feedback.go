@@ -20,8 +20,15 @@ type dialogueOutputFeedback struct {
 // question time to receive an answer and require a known recipient. Missing
 // history is unknown rather than negative feedback.
 func dialogueQuestionFeedback(events []RecalledGroupEvent, sender string, now time.Time) (asked, answered int) {
+	return dialogueQuestionFeedbackMemo(events, sender, now, nil)
+}
+
+func dialogueQuestionFeedbackMemo(events []RecalledGroupEvent, sender string, now time.Time, memo *dialogueTargetMemo) (asked, answered int) {
 	if sender == "" {
 		return
+	}
+	if memo == nil {
+		memo = newDialogueTargetMemo(events)
 	}
 	seen := map[string]bool{}
 	for index, question := range events {
@@ -29,15 +36,16 @@ func dialogueQuestionFeedback(events []RecalledGroupEvent, sender string, now ti
 			continue
 		}
 		seen[question.ID] = true
-		target, ambiguous := dialogueAssistantTarget(events, index)
+		target, ambiguous := memo.target(index)
 		if ambiguous || target != sender {
 			continue
 		}
 		end := index + 1
-		for end < len(events) && !events[end].OccurredAt.After(question.OccurredAt.Add(10*time.Minute)) {
+		deadline := question.OccurredAt.Add(10 * time.Minute)
+		for end < len(events) && !events[end].OccurredAt.After(deadline) {
 			end++
 		}
-		answer := dialogueQuestionAnswer(events, index, end, target, RecalledGroupEvent{SenderRef: sender, PersonaID: question.PersonaID})
+		answer := dialogueQuestionAnswerMemo(events, index, end, target, RecalledGroupEvent{SenderRef: sender, PersonaID: question.PersonaID}, memo)
 		if answer.ID == "" && now.Sub(question.OccurredAt) < 10*time.Minute {
 			continue
 		}
@@ -50,16 +58,17 @@ func dialogueQuestionFeedback(events []RecalledGroupEvent, sender string, now ti
 }
 
 func dialogueOutputFeedbackSummary(events []RecalledGroupEvent, sender string, now time.Time) dialogueOutputFeedback {
-	asked, answered := dialogueQuestionFeedback(events, sender, now)
-	result := dialogueOutputFeedback{QuestionsObserved: asked, QuestionsAnswered: answered}
 	if sender == "" {
-		return result
+		return dialogueOutputFeedback{}
 	}
+	memo := newDialogueTargetMemo(events)
+	asked, answered := dialogueQuestionFeedbackMemo(events, sender, now, memo)
+	result := dialogueOutputFeedback{QuestionsObserved: asked, QuestionsAnswered: answered}
 	for index, event := range events {
 		if event.Role != "user" || event.SenderRef != sender || event.ID == "" || event.OccurredAt.IsZero() || event.OccurredAt.After(now) || now.Sub(event.OccurredAt) > 24*time.Hour {
 			continue
 		}
-		thread := resolveDialogueThread(events, event.ID)
+		thread := resolveDialogueThreadAt(events, index, event.ID, memo)
 		if thread.PreviousAssistant.ID == "" {
 			continue
 		}
@@ -67,7 +76,7 @@ func dialogueOutputFeedbackSummary(events []RecalledGroupEvent, sender string, n
 			result.Corrections++
 			continue
 		}
-		if dialogueExplicitAcceptance(event.UntrustedText) && dialogueAssistantTargetMatches(events, index, sender) {
+		if dialogueExplicitAcceptance(event.UntrustedText) && dialogueAssistantTargetMatchesMemo(events, index, sender, memo) {
 			result.Accepted++
 		}
 	}
@@ -75,6 +84,10 @@ func dialogueOutputFeedbackSummary(events []RecalledGroupEvent, sender string, n
 }
 
 func dialogueAssistantTargetMatches(events []RecalledGroupEvent, userIndex int, sender string) bool {
+	return dialogueAssistantTargetMatchesMemo(events, userIndex, sender, nil)
+}
+
+func dialogueAssistantTargetMatchesMemo(events []RecalledGroupEvent, userIndex int, sender string, memo *dialogueTargetMemo) bool {
 	for index := userIndex - 1; index >= 0; index-- {
 		event := events[index]
 		if event.Role != "assistant" {
@@ -86,7 +99,13 @@ func dialogueAssistantTargetMatches(events []RecalledGroupEvent, userIndex int, 
 		if dialogueHasQuestion(event.UntrustedText) {
 			return false
 		}
-		target, ambiguous := dialogueAssistantTarget(events, index)
+		var target string
+		var ambiguous bool
+		if memo != nil {
+			target, ambiguous = memo.target(index)
+		} else {
+			target, ambiguous = dialogueAssistantTarget(events, index)
+		}
 		return !ambiguous && target != "" && target == sender
 	}
 	return false

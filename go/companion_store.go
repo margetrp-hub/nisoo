@@ -2,7 +2,9 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +46,9 @@ CREATE TABLE IF NOT EXISTS companion_sessions (
 CREATE INDEX IF NOT EXISTS idx_companion_sessions_order
   ON companion_sessions(pinned DESC, updated_at DESC);
 
+CREATE INDEX IF NOT EXISTS idx_companion_sessions_persona_order
+  ON companion_sessions(persona_id, pinned DESC, updated_at DESC);
+
 CREATE TABLE IF NOT EXISTS companion_messages (
   id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL REFERENCES companion_sessions(id) ON DELETE CASCADE,
@@ -59,6 +64,9 @@ CREATE TABLE IF NOT EXISTS companion_messages (
 
 CREATE INDEX IF NOT EXISTS idx_companion_messages_session_created
   ON companion_messages(session_id, created_at ASC);
+
+CREATE INDEX IF NOT EXISTS idx_companion_messages_created
+  ON companion_messages(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS custom_reply_styles (
   id TEXT PRIMARY KEY,
@@ -168,6 +176,8 @@ CREATE TABLE IF NOT EXISTS companion_reflection_logs (
   summary TEXT NOT NULL DEFAULT '',
   before_json TEXT NOT NULL DEFAULT '[]',
   after_json TEXT NOT NULL DEFAULT '[]',
+  before_cipher BLOB,
+  after_cipher BLOB,
   status TEXT NOT NULL DEFAULT 'completed',
   created_at TEXT NOT NULL
 );
@@ -242,6 +252,35 @@ CREATE INDEX IF NOT EXISTS idx_persona_preset_songs_persona
   ON persona_preset_songs(persona_id, enabled, usage_count);
 `
 
+func ensureCompanionIndexesV2(db *sql.DB) error {
+	if db == nil || isSchemaReady(db, "companion_indexes_v2") {
+		return nil
+	}
+	if err := ensureRuntimeColumn(db, "relationship_memories", "title_hash", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureRuntimeColumn(db, "companion_reflection_logs", "before_cipher", "BLOB"); err != nil {
+		return err
+	}
+	if err := ensureRuntimeColumn(db, "companion_reflection_logs", "after_cipher", "BLOB"); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_companion_sessions_persona_order
+		  ON companion_sessions(persona_id, pinned DESC, updated_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_relationship_memories_persona_cat
+		  ON relationship_memories(persona_id, category, valid_until, updated_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_relationship_memories_title_hash
+		  ON relationship_memories(persona_id, category, valid_until, title_hash, updated_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_companion_messages_created
+		  ON companion_messages(created_at DESC);
+	`); err != nil {
+		return err
+	}
+	markSchemaReady(db, "companion_indexes_v2")
+	return nil
+}
+
 func ensureCompanionSchema(db *sql.DB) error {
 	if db == nil {
 		return nil
@@ -253,9 +292,14 @@ func ensureCompanionSchema(db *sql.DB) error {
 		markSchemaReady(db, "party_history_v1")
 	}
 	if isSchemaReady(db, "companion_schema") {
-		// 即使老库已完成基础建表，每次进程重启仍需解密回填保险柜环境变量，并确保执行一次 V2 全资产断链自愈迁移
-		if _, err := db.Exec(vaultSchemaSQL); err == nil {
-			hydrateVaultEnvOnStartup(db, "")
+		if !isSchemaReady(db, "companion_vault_hydrated") {
+			if _, err := db.Exec(vaultSchemaSQL); err == nil {
+				hydrateVaultEnvOnStartup(db, "")
+				markSchemaReady(db, "companion_vault_hydrated")
+			}
+		}
+		if err := ensureCompanionIndexesV2(db); err != nil {
+			return err
 		}
 		if !isSchemaReady(db, "aqi_full_migration_v2") {
 			migrateLegacyPrimaryPersonaToAqi(db)
@@ -280,6 +324,7 @@ func ensureCompanionSchema(db *sql.DB) error {
 		{"entities_json", "TEXT NOT NULL DEFAULT '[]'"},
 		{"title_cipher", "BLOB"},
 		{"content_cipher", "BLOB"},
+		{"title_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"salience_score", "REAL NOT NULL DEFAULT 1.0"},
 		{"last_recalled_at", "TEXT NOT NULL DEFAULT ''"},
 	} {
@@ -308,9 +353,13 @@ func ensureCompanionSchema(db *sql.DB) error {
 	if err := ensureRuntimeColumn(db, "companion_messages", "inner_thought", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	if err := ensureCompanionIndexesV2(db); err != nil {
+		return err
+	}
 	migrateLegacyPrimaryPersonaToAqi(db)
 	migrateLegacyPrimaryPersonaToAqiV2(db)
 	hydrateVaultEnvOnStartup(db, "")
+	markSchemaReady(db, "companion_vault_hydrated")
 	markSchemaReady(db, "companion_schema")
 	markSchemaReady(db, "aqi_full_migration_v2")
 	return nil
@@ -556,8 +605,30 @@ type companionSearchHit struct {
 	CreatedAt    string `json:"createdAt"`
 }
 
+const companionSortableTimeFormat = "2006-01-02T15:04:05.000000000Z"
+
+func companionFormatSortableUTC(t time.Time) string {
+	return t.UTC().Format(companionSortableTimeFormat)
+}
+
 func companionNowISO() string {
-	return time.Now().UTC().Format(time.RFC3339Nano)
+	return companionFormatSortableUTC(time.Now())
+}
+
+func escapeSQLLike(q string) string {
+	q = strings.ReplaceAll(q, `\`, `\\`)
+	q = strings.ReplaceAll(q, `%`, `\%`)
+	q = strings.ReplaceAll(q, `_`, `\_`)
+	return q
+}
+
+func relationshipTitleHash(title string) string {
+	norm := strings.ToLower(strings.TrimSpace(title))
+	if norm == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(norm))
+	return hex.EncodeToString(sum[:16])
 }
 
 func normalizeRelationshipCategory(raw string) string {
@@ -608,11 +679,22 @@ func (s *coreConfigStore) createCompanionSession(personaID, title, styleID strin
 }
 
 func (s *coreConfigStore) listCompanionSessions(personaID, query string, limit int) ([]companionSessionRecord, error) {
-	if s == nil || s.db == nil {
-		return nil, errors.New("configuration store is unavailable")
-	}
 	if limit <= 0 || limit > 200 {
 		limit = 60
+	}
+	return s.listCompanionSessionsLimit(personaID, query, limit)
+}
+
+func (s *coreConfigStore) listCompanionSessionsForBackup(limit int) ([]companionSessionRecord, error) {
+	if limit <= 0 || limit > maxBackupSessions {
+		limit = maxBackupSessions
+	}
+	return s.listCompanionSessionsLimit("", "", limit)
+}
+
+func (s *coreConfigStore) listCompanionSessionsLimit(personaID, query string, limit int) ([]companionSessionRecord, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("configuration store is unavailable")
 	}
 	var conds []string
 	var args []any
@@ -621,8 +703,8 @@ func (s *coreConfigStore) listCompanionSessions(personaID, query string, limit i
 		args = append(args, pid)
 	}
 	if q := strings.TrimSpace(query); q != "" {
-		conds = append(conds, "(title LIKE ? OR last_message_preview LIKE ?)")
-		pat := "%" + q + "%"
+		conds = append(conds, "(title LIKE ? ESCAPE '\\' OR last_message_preview LIKE ? ESCAPE '\\')")
+		pat := "%" + escapeSQLLike(q) + "%"
 		args = append(args, pat, pat)
 	}
 	where := ""
@@ -660,18 +742,17 @@ func (s *coreConfigStore) listCompanionSessions(personaID, query string, limit i
 	return items, rows.Err()
 }
 
-func (s *coreConfigStore) getCompanionSession(id string) (companionSessionRecord, []companionMessageRecord, error) {
+func (s *coreConfigStore) getCompanionSessionMeta(id string) (companionSessionRecord, error) {
 	if s == nil || s.db == nil {
-		return companionSessionRecord{}, nil, errors.New("configuration store is unavailable")
+		return companionSessionRecord{}, errors.New("configuration store is unavailable")
 	}
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return companionSessionRecord{}, nil, coreInvalid("session id is required")
+		return companionSessionRecord{}, coreInvalid("session id is required")
 	}
 	var rec companionSessionRecord
 	var pinned, bubble, autoTTS int
-	rdb := s.readOrPrimaryDB()
-	err := rdb.QueryRow(`
+	err := s.readOrPrimaryDB().QueryRow(`
 		SELECT id, persona_id, title, style_id, pinned, bubble_mode, auto_tts,
 			message_count, last_message_preview, created_at, updated_at
 		FROM companion_sessions WHERE id = ?
@@ -680,21 +761,28 @@ func (s *coreConfigStore) getCompanionSession(id string) (companionSessionRecord
 		&rec.MessageCount, &rec.LastMessagePreview, &rec.CreatedAt, &rec.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return companionSessionRecord{}, nil, mgmtNotFound("chat session")
+		return companionSessionRecord{}, mgmtNotFound("chat session")
 	}
 	if err != nil {
-		return companionSessionRecord{}, nil, err
+		return companionSessionRecord{}, err
 	}
 	rec.Pinned = pinned != 0
 	rec.BubbleMode = bubble != 0
 	rec.AutoTTS = autoTTS != 0
+	return rec, nil
+}
 
-	rows, err := rdb.Query(`
+func (s *coreConfigStore) getCompanionSession(id string) (companionSessionRecord, []companionMessageRecord, error) {
+	rec, err := s.getCompanionSessionMeta(id)
+	if err != nil {
+		return companionSessionRecord{}, nil, err
+	}
+	rows, err := s.readOrPrimaryDB().Query(`
 		SELECT id, session_id, role, content, mood, COALESCE(inner_thought, ''), segments_json, images_json, attachments_json, audio_url, created_at
 		FROM companion_messages
 		WHERE session_id = ?
 		ORDER BY created_at ASC, rowid ASC
-	`, id)
+	`, rec.ID)
 	if err != nil {
 		return rec, nil, err
 	}
@@ -709,9 +797,15 @@ func (s *coreConfigStore) getCompanionSession(id string) (companionSessionRecord
 		); err != nil {
 			return rec, nil, err
 		}
-		_ = json.Unmarshal([]byte(segRaw), &msg.Segments)
-		_ = json.Unmarshal([]byte(imgRaw), &msg.Images)
-		_ = json.Unmarshal([]byte(attRaw), &msg.Attachments)
+		if segRaw != "" && segRaw != "[]" {
+			_ = json.Unmarshal([]byte(segRaw), &msg.Segments)
+		}
+		if imgRaw != "" && imgRaw != "[]" {
+			_ = json.Unmarshal([]byte(imgRaw), &msg.Images)
+		}
+		if attRaw != "" && attRaw != "[]" {
+			_ = json.Unmarshal([]byte(attRaw), &msg.Attachments)
+		}
 		messages = append(messages, msg)
 	}
 	return rec, messages, rows.Err()
@@ -738,7 +832,7 @@ type companionSessionPatch struct {
 }
 
 func (s *coreConfigStore) updateCompanionSession(id string, patch companionSessionPatch) (companionSessionRecord, error) {
-	rec, _, err := s.getCompanionSession(id)
+	rec, err := s.getCompanionSessionMeta(id)
 	if err != nil {
 		return companionSessionRecord{}, err
 	}
@@ -830,7 +924,13 @@ func (s *coreConfigStore) appendCompanionMessageWithThought(
 	attRaw, _ := json.Marshal(attachments)
 	cleanThought := truncateRunes(strings.TrimSpace(innerThought), 80)
 
-	_, err = s.db.Exec(`
+	tx, err := s.db.Begin()
+	if err != nil {
+		return companionMessageRecord{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	_, err = tx.Exec(`
 		INSERT INTO companion_messages (
 			id, session_id, role, content, mood, inner_thought, segments_json, images_json, attachments_json, audio_url, created_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -846,22 +946,29 @@ func (s *coreConfigStore) appendCompanionMessageWithThought(
 	}
 	// Auto-generate a readable session title from the first substantive user prompt.
 	if strings.EqualFold(strings.TrimSpace(role), "user") && preview != "" {
-		_, _ = s.db.Exec(`
+		if _, err = tx.Exec(`
 			UPDATE companion_sessions
 			SET title = CASE WHEN trim(title) = '' OR title = '新对话' THEN ? ELSE title END,
 			    message_count = message_count + 1,
 			    last_message_preview = ?,
 			    updated_at = ?
 			WHERE id = ?
-		`, truncateRunes(preview, 22), preview, now, sessionID)
+		`, truncateRunes(preview, 22), preview, now, sessionID); err != nil {
+			return companionMessageRecord{}, err
+		}
 	} else {
-		_, _ = s.db.Exec(`
+		if _, err = tx.Exec(`
 			UPDATE companion_sessions
 			SET message_count = message_count + 1,
 			    last_message_preview = CASE WHEN ? <> '' THEN ? ELSE last_message_preview END,
 			    updated_at = ?
 			WHERE id = ?
-		`, preview, preview, now, sessionID)
+		`, preview, preview, now, sessionID); err != nil {
+			return companionMessageRecord{}, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return companionMessageRecord{}, err
 	}
 
 	return companionMessageRecord{
@@ -890,7 +997,7 @@ func (s *coreConfigStore) searchCompanionMessages(query, personaID string, limit
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
-	pat := "%" + q + "%"
+	pat := "%" + escapeSQLLike(q) + "%"
 	args := []any{pat}
 	extra := ""
 	if pid := strings.TrimSpace(personaID); pid != "" {
@@ -902,7 +1009,7 @@ func (s *coreConfigStore) searchCompanionMessages(query, personaID string, limit
 		SELECT s.id, s.title, s.persona_id, m.id, m.role, m.content, m.created_at
 		FROM companion_messages m
 		JOIN companion_sessions s ON s.id = m.session_id
-		WHERE m.content LIKE ?`+extra+`
+		WHERE m.content LIKE ? ESCAPE '\'`+extra+`
 		ORDER BY m.created_at DESC
 		LIMIT ?
 	`, args...)
@@ -1112,18 +1219,14 @@ func (s *coreConfigStore) upsertRelationshipMemory(input relationshipMemoryRecor
 	entities := extractMemoryEntities(category, normTitle, normContent)
 	entitiesRaw, _ := json.Marshal(entities)
 
+	titleHash := relationshipTitleHash(normTitle)
 	id := explicitID
 	supersededID := ""
+	generatedNewID := false
 	if id == "" {
-		rows, qErr := s.db.Query(`
-			SELECT id, title, content, title_cipher, content_cipher, created_at, valid_from
-			FROM relationship_memories
-			WHERE persona_id = ? AND category = ? AND COALESCE(valid_until, '') = ''
-			ORDER BY updated_at DESC
-			LIMIT 200
-		`, personaID, category)
-		if qErr == nil {
-			targetTitle := strings.ToLower(strings.TrimSpace(normTitle))
+		targetTitle := strings.ToLower(strings.TrimSpace(normTitle))
+		checkRows := func(rows *sql.Rows) bool {
+			defer rows.Close()
 			for rows.Next() {
 				var prevID, prevTitle, prevContent, prevCreated, prevValidFrom string
 				var prevTitleCipher, prevContentCipher []byte
@@ -1143,10 +1246,33 @@ func (s *coreConfigStore) upsertRelationshipMemory(input relationshipMemoryRecor
 					} else {
 						supersededID = prevID
 					}
-					break
+					return true
 				}
 			}
-			_ = rows.Close()
+			return false
+		}
+		matched := false
+		if titleHash != "" {
+			if rows, qErr := s.readOrPrimaryDB().Query(`
+				SELECT id, title, content, title_cipher, content_cipher, created_at, valid_from
+				FROM relationship_memories
+				WHERE persona_id = ? AND category = ? AND COALESCE(valid_until, '') = '' AND title_hash = ?
+				ORDER BY updated_at DESC
+				LIMIT 10
+			`, personaID, category, titleHash); qErr == nil {
+				matched = checkRows(rows)
+			}
+		}
+		if !matched {
+			if rows, qErr := s.readOrPrimaryDB().Query(`
+				SELECT id, title, content, title_cipher, content_cipher, created_at, valid_from
+				FROM relationship_memories
+				WHERE persona_id = ? AND category = ? AND COALESCE(valid_until, '') = '' AND title_hash = ''
+				ORDER BY updated_at DESC
+				LIMIT 200
+			`, personaID, category); qErr == nil {
+				checkRows(rows)
+			}
 		}
 	}
 	if id == "" {
@@ -1155,19 +1281,27 @@ func (s *coreConfigStore) upsertRelationshipMemory(input relationshipMemoryRecor
 			return relationshipMemoryRecord{}, err
 		}
 		id = gen
+		generatedNewID = true
 	}
 	createdAt := strings.TrimSpace(input.CreatedAt)
-	if createdAt == "" {
-		_ = s.db.QueryRow(`SELECT created_at FROM relationship_memories WHERE id = ?`, id).Scan(&createdAt)
+	validFrom := strings.TrimSpace(input.ValidFrom)
+	if generatedNewID {
 		if createdAt == "" {
 			createdAt = now
 		}
-	}
-	validFrom := strings.TrimSpace(input.ValidFrom)
-	if validFrom == "" {
-		_ = s.db.QueryRow(`SELECT valid_from FROM relationship_memories WHERE id = ?`, id).Scan(&validFrom)
 		if validFrom == "" {
 			validFrom = createdAt
+		}
+	} else {
+		if createdAt == "" || validFrom == "" {
+			var existingCreated, existingValidFrom string
+			_ = s.readOrPrimaryDB().QueryRow(`SELECT created_at, COALESCE(valid_from, '') FROM relationship_memories WHERE id = ?`, id).Scan(&existingCreated, &existingValidFrom)
+			if createdAt == "" {
+				createdAt = firstNonEmpty(existingCreated, now)
+			}
+			if validFrom == "" {
+				validFrom = firstNonEmpty(existingValidFrom, createdAt)
+			}
 		}
 	}
 	validUntil := strings.TrimSpace(input.ValidUntil)
@@ -1197,11 +1331,16 @@ func (s *coreConfigStore) upsertRelationshipMemory(input relationshipMemoryRecor
 	if err != nil {
 		return relationshipMemoryRecord{}, err
 	}
-	_, err = s.db.Exec(`
+	tx, err := s.db.Begin()
+	if err != nil {
+		return relationshipMemoryRecord{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.Exec(`
 		INSERT INTO relationship_memories (
-			id, persona_id, category, title, content, title_cipher, content_cipher, importance, pinned,
+			id, persona_id, category, title, content, title_cipher, content_cipher, title_hash, importance, pinned,
 			valid_from, valid_until, superseded_by, entities_json, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			persona_id = excluded.persona_id,
 			category = excluded.category,
@@ -1209,6 +1348,7 @@ func (s *coreConfigStore) upsertRelationshipMemory(input relationshipMemoryRecor
 			content = excluded.content,
 			title_cipher = excluded.title_cipher,
 			content_cipher = excluded.content_cipher,
+			title_hash = excluded.title_hash,
 			importance = excluded.importance,
 			pinned = excluded.pinned,
 			valid_from = CASE WHEN relationship_memories.valid_from = '' THEN excluded.valid_from ELSE relationship_memories.valid_from END,
@@ -1216,17 +1356,22 @@ func (s *coreConfigStore) upsertRelationshipMemory(input relationshipMemoryRecor
 			superseded_by = excluded.superseded_by,
 			entities_json = excluded.entities_json,
 			updated_at = excluded.updated_at
-	`, rec.ID, rec.PersonaID, rec.Category, storedTitle, storedContent, titleCipher, contentCipher, rec.Importance, boolInt(rec.Pinned),
+	`, rec.ID, rec.PersonaID, rec.Category, storedTitle, storedContent, titleCipher, contentCipher, titleHash, rec.Importance, boolInt(rec.Pinned),
 		rec.ValidFrom, rec.ValidUntil, rec.SupersededBy, string(entitiesRaw), rec.CreatedAt, rec.UpdatedAt)
 	if err != nil {
 		return relationshipMemoryRecord{}, err
 	}
 	if supersededID != "" && supersededID != rec.ID {
-		_, _ = s.db.Exec(`
+		if _, err = tx.Exec(`
 			UPDATE relationship_memories
 			SET valid_until = ?, superseded_by = ?, updated_at = ?
 			WHERE id = ? AND COALESCE(valid_until, '') = ''
-		`, now, rec.ID, now, supersededID)
+		`, now, rec.ID, now, supersededID); err != nil {
+			return relationshipMemoryRecord{}, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return relationshipMemoryRecord{}, err
 	}
 	return rec, nil
 }

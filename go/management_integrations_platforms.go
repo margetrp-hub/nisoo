@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"erdai-agent-core/internal/netguard"
 	"errors"
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"sort"
@@ -15,7 +18,7 @@ import (
 
 const mgmtLegacyQQPlatformID = "qq_official"
 
-var mgmtEnvironmentRefPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{2,119}$`)
+var mgmtEnvironmentRefPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{2,95}$`)
 
 type mgmtIntegration struct {
 	ID        string         `json:"id"`
@@ -170,9 +173,17 @@ func mgmtDecodeObjectJSON(raw string) map[string]any {
 }
 
 func (s *coreConfigStore) mgmtStoredIntegration(id string) (mgmtIntegration, bool, error) {
+	return s.mgmtStoredIntegrationContext(context.Background(), id)
+}
+
+func (s *coreConfigStore) mgmtStoredIntegrationContext(ctx context.Context, id string) (mgmtIntegration, bool, error) {
+	return readMgmtStoredIntegration(ctx, s.readOrPrimaryDB(), id)
+}
+
+func readMgmtStoredIntegration(ctx context.Context, q mgmtSQLQuerier, id string) (mgmtIntegration, bool, error) {
 	var value mgmtIntegration
 	var configJSON, updatedAt string
-	err := s.db.QueryRow(`
+	err := q.QueryRowContext(ctx, `
 		SELECT id, config_json, updated_at FROM integration_settings WHERE id = ?
 	`, id).Scan(&value.ID, &configJSON, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -190,18 +201,26 @@ func (s *coreConfigStore) mgmtStoredIntegration(id string) (mgmtIntegration, boo
 }
 
 func (s *coreConfigStore) mgmtIntegration(id string) (mgmtIntegration, bool, error) {
+	return s.mgmtIntegrationContext(context.Background(), id)
+}
+
+func (s *coreConfigStore) mgmtIntegrationContext(ctx context.Context, id string) (mgmtIntegration, bool, error) {
 	if id == "channel_platforms" {
-		value, err := s.mgmtPlatformRegistry()
+		value, err := s.mgmtPlatformRegistryContext(ctx)
 		return value, err == nil, err
 	}
 	if _, ok := mgmtIntegrationFields[id]; !ok {
 		return mgmtIntegration{}, false, nil
 	}
-	return s.mgmtStoredIntegration(id)
+	return s.mgmtStoredIntegrationContext(ctx, id)
 }
 
 func (s *coreConfigStore) mgmtIntegrations() ([]mgmtIntegration, error) {
-	rows, err := s.db.Query("SELECT id, config_json, updated_at FROM integration_settings ORDER BY id")
+	return s.mgmtIntegrationsContext(context.Background())
+}
+
+func (s *coreConfigStore) mgmtIntegrationsContext(ctx context.Context) ([]mgmtIntegration, error) {
+	rows, err := s.readOrPrimaryDB().QueryContext(ctx, "SELECT id, config_json, updated_at FROM integration_settings ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +242,7 @@ func (s *coreConfigStore) mgmtIntegrations() ([]mgmtIntegration, error) {
 	if err = rows.Close(); err != nil {
 		return nil, err
 	}
-	registry, err := s.mgmtPlatformRegistry()
+	registry, err := s.mgmtPlatformRegistryContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -260,6 +279,16 @@ func mgmtHTTPURL(raw, name string, privateOnly, securePublic, allowQuery bool) (
 	if parsed.Fragment != "" {
 		return "", coreInvalid(name + " cannot contain a fragment")
 	}
+	host := strings.TrimRight(strings.Trim(strings.ToLower(parsed.Hostname()), "[]"), ".")
+	if host == "metadata.google.internal" || host == "metadata.goog" || host == "metadata" {
+		return "", coreInvalid(name + " cannot target a metadata endpoint")
+	}
+	if addr, parseErr := netip.ParseAddr(host); parseErr == nil {
+		addr = addr.Unmap()
+		if netguard.IsLinkLocalOrMetadataAddr(addr) || addr.IsMulticast() {
+			return "", coreInvalid(name + " cannot target a link-local, unspecified, or multicast address")
+		}
+	}
 	private := mgmtPrivateHost(parsed.Hostname())
 	if privateOnly && !private {
 		return "", coreInvalid(name + " must use a private Core host")
@@ -271,12 +300,18 @@ func mgmtHTTPURL(raw, name string, privateOnly, securePublic, allowQuery bool) (
 }
 
 func mgmtEnvironmentReference(value, name string) (string, error) {
-	value, err := normalizeCoreText(value, name, 120, true)
+	value, err := normalizeCoreText(value, name, 96, true)
 	if err != nil {
 		return "", err
 	}
 	if !mgmtEnvironmentRefPattern.MatchString(value) {
 		return "", coreInvalid(name + " must reference an environment variable")
+	}
+	if _, blocked := blockedManagedCredentials[value]; blocked {
+		return "", coreInvalid(name + " cannot reference a reserved credential")
+	}
+	if _, blockedOS := blockedOSEnvReferences[value]; blockedOS {
+		return "", coreInvalid(name + " cannot reference a system environment variable")
 	}
 	return value, nil
 }
@@ -290,19 +325,56 @@ func mgmtFiniteNumber(value any, name string) (float64, error) {
 }
 
 func mgmtStringArray(value any, name string, maxItems, maxLength int) ([]string, error) {
-	raw, ok := value.([]any)
-	if !ok || len(raw) > maxItems {
+	switch raw := value.(type) {
+	case []string:
+		if len(raw) > maxItems {
+			return nil, coreInvalid(name + " is invalid")
+		}
+		return normalizeCoreStrings(raw, name, maxItems, maxLength)
+	case []any:
+		if len(raw) > maxItems {
+			return nil, coreInvalid(name + " is invalid")
+		}
+		stringsValue := make([]string, 0, len(raw))
+		for _, item := range raw {
+			text, ok := item.(string)
+			if !ok {
+				return nil, coreInvalid(name + " must contain strings")
+			}
+			stringsValue = append(stringsValue, text)
+		}
+		return normalizeCoreStrings(stringsValue, name, maxItems, maxLength)
+	default:
 		return nil, coreInvalid(name + " is invalid")
 	}
-	stringsValue := make([]string, 0, len(raw))
-	for _, item := range raw {
-		text, ok := item.(string)
-		if !ok {
-			return nil, coreInvalid(name + " must contain strings")
+}
+
+func mgmtNonEmptyStringSlice(raw any) bool {
+	switch typed := raw.(type) {
+	case []string:
+		if len(typed) == 0 {
+			return false
 		}
-		stringsValue = append(stringsValue, text)
+		for _, item := range typed {
+			if strings.TrimSpace(item) == "" {
+				return false
+			}
+		}
+		return true
+	case []any:
+		if len(typed) == 0 {
+			return false
+		}
+		for _, item := range typed {
+			text, ok := item.(string)
+			if !ok || strings.TrimSpace(text) == "" {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
 	}
-	return normalizeCoreStrings(stringsValue, name, maxItems, maxLength)
 }
 
 func mgmtSameJSONKind(value, current any, name string) error {
@@ -319,9 +391,11 @@ func mgmtSameJSONKind(value, current any, name string) error {
 		if _, err := mgmtFiniteNumber(value, name); err != nil {
 			return err
 		}
-	case []any:
+	case []any, []string:
 		if _, ok := value.([]any); !ok {
-			return coreInvalid(name + " must be an array")
+			if _, okStr := value.([]string); !okStr {
+				return coreInvalid(name + " must be an array")
+			}
 		}
 	case map[string]any:
 		if _, ok := value.(map[string]any); !ok {
@@ -366,12 +440,16 @@ func mgmtValidateIntegration(id string, current, input map[string]any) (map[stri
 				return nil, err
 			}
 			value = normalized
-		case "credentialRef":
+		case "credentialRef", "ttsCredentialRef":
 			reference, ok := value.(string)
 			if !ok {
-				return nil, coreInvalid("credentialRef must be a string")
+				return nil, coreInvalid(field + " must be a string")
 			}
-			normalized, err := mgmtEnvironmentReference(reference, "credentialRef")
+			if field == "ttsCredentialRef" && strings.TrimSpace(reference) == "" {
+				value = ""
+				break
+			}
+			normalized, err := mgmtEnvironmentReference(reference, field)
 			if err != nil {
 				return nil, err
 			}
@@ -400,17 +478,17 @@ func mgmtValidateIntegration(id string, current, input map[string]any) (map[stri
 				normalized[slot] = reference
 			}
 			value = normalized
-		case "apiBase", "statusUrl", "cardPageUrl", "radarUrl", "radarLiveBenchUrl", "radarGeminiUrl", "radarSpeedUrl", "lotteryUrl":
+		case "apiBase", "ttsApiBase", "statusUrl", "cardPageUrl", "radarUrl", "radarLiveBenchUrl", "radarGeminiUrl", "radarSpeedUrl", "lotteryUrl", "summaryUrl", "registerBaseUrl":
 			raw, ok := value.(string)
 			if !ok {
 				return nil, coreInvalid(field + " must be a string")
 			}
-			if (field == "lotteryUrl" || field == "cardPageUrl" || field == "radarLiveBenchUrl" || field == "radarGeminiUrl" || field == "radarSpeedUrl" || (id == "ops_policy" && field == "statusUrl")) && strings.TrimSpace(raw) == "" {
+			if (field == "ttsApiBase" || field == "summaryUrl" || field == "registerBaseUrl" || field == "lotteryUrl" || field == "cardPageUrl" || field == "radarLiveBenchUrl" || field == "radarGeminiUrl" || field == "radarSpeedUrl" || (id == "ops_policy" && field == "statusUrl")) && strings.TrimSpace(raw) == "" {
 				value = ""
 				break
 			}
 			allowQuery := id == "ops_policy" && (field == "statusUrl" || field == "radarUrl" || field == "radarLiveBenchUrl" || field == "radarGeminiUrl" || field == "radarSpeedUrl")
-			securePublic := id == "grok_policy" || id == "search_policy" || id == "media_policy" || id == "voice_policy" || id == "ops_policy" || (id == "affiliate_policy" && field == "lotteryUrl")
+			securePublic := id == "grok_policy" || id == "search_policy" || id == "media_policy" || id == "voice_policy" || id == "ops_policy" || id == "affiliate_policy"
 			normalized, err := mgmtHTTPURL(raw, field, false, securePublic, allowQuery)
 			if err != nil {
 				return nil, err
@@ -511,8 +589,15 @@ func mgmtValidateIntegration(id string, current, input map[string]any) (map[stri
 				return nil, normalizeErr
 			}
 			value = normalized
+		case []string:
+			normalized, normalizeErr := mgmtStringArray(typed, field, 100, 500)
+			if normalizeErr != nil {
+				return nil, normalizeErr
+			}
+			value = normalized
 		case float64:
-			if math.IsNaN(typed) || math.IsInf(typed, 0) || typed < 0 || typed > 1_000_000_000 {
+			if math.IsNaN(typed) || math.IsInf(typed, 0) || typed > 1_000_000_000 ||
+				(typed < 0 && !(id == "memory_policy" && field == "timezoneOffsetMinutes")) {
 				return nil, coreInvalid(field + " is out of range")
 			}
 		}
@@ -569,8 +654,7 @@ func mgmtValidateIntegration(id string, current, input map[string]any) (map[stri
 			}
 		}
 		for _, field := range []string{"sexualReplies", "violenceReplies", "abuseReplies", "provocationReplies"} {
-			values, ok := next[field].([]any)
-			if !ok || len(values) == 0 {
+			if !mgmtNonEmptyStringSlice(next[field]) {
 				return nil, coreInvalid(field + " requires at least one reply")
 			}
 		}
@@ -763,7 +847,7 @@ func (s *coreConfigStore) handleManagementIntegrations(w http.ResponseWriter, r 
 		if r.Method != http.MethodGet {
 			return mgmtMethodNotAllowed()
 		}
-		values, err := s.mgmtIntegrations()
+		values, err := s.mgmtIntegrationsContext(r.Context())
 		if err == nil {
 			mgmtWriteData(w, http.StatusOK, values)
 		}
@@ -775,7 +859,7 @@ func (s *coreConfigStore) handleManagementIntegrations(w http.ResponseWriter, r 
 	}
 	switch r.Method {
 	case http.MethodGet:
-		value, found, err := s.mgmtIntegration(id)
+		value, found, err := s.mgmtIntegrationContext(r.Context(), id)
 		if err != nil {
 			return err
 		}
@@ -907,11 +991,7 @@ func scanMgmtPlatform(scanner interface{ Scan(...any) error }) (mgmtPlatform, er
 	return value, nil
 }
 
-func (s *coreConfigStore) mgmtLegacyQQ() (mgmtPlatform, bool, error) {
-	integration, found, err := s.mgmtStoredIntegration(mgmtLegacyQQPlatformID)
-	if err != nil || !found {
-		return mgmtPlatform{}, found, err
-	}
+func mgmtLegacyQQFromIntegration(integration mgmtIntegration) mgmtPlatform {
 	compatibility := "integration_settings.qq_official"
 	displayName, _ := integration.Config["platformId"].(string)
 	enabled, _ := integration.Config["enabled"].(bool)
@@ -930,18 +1010,30 @@ func (s *coreConfigStore) mgmtLegacyQQ() (mgmtPlatform, bool, error) {
 		Settings:       map[string]any{"appid": appid, "admin_openids": adminOpenIDs, "enable_group_c2c": groupC2C, "enable_guild_direct_message": guildDM},
 		CredentialRefs: credentialRefs, CompatibilitySource: &compatibility,
 		UpdatedAt: integration.UpdatedAt,
-	}, true, nil
+	}
 }
 
-func (s *coreConfigStore) mgmtPlatform(id string) (mgmtPlatform, bool, error) {
+func (s *coreConfigStore) mgmtLegacyQQContext(ctx context.Context) (mgmtPlatform, bool, error) {
+	integration, found, err := s.mgmtStoredIntegrationContext(ctx, mgmtLegacyQQPlatformID)
+	if err != nil || !found {
+		return mgmtPlatform{}, found, err
+	}
+	return mgmtLegacyQQFromIntegration(integration), true, nil
+}
+
+func readMgmtPlatform(ctx context.Context, q mgmtSQLQuerier, id string) (mgmtPlatform, bool, error) {
 	id, err := mgmtIdentifier(id, "id")
 	if err != nil {
 		return mgmtPlatform{}, false, err
 	}
 	if id == mgmtLegacyQQPlatformID {
-		return s.mgmtLegacyQQ()
+		integration, found, qErr := readMgmtStoredIntegration(ctx, q, mgmtLegacyQQPlatformID)
+		if qErr != nil || !found {
+			return mgmtPlatform{}, found, qErr
+		}
+		return mgmtLegacyQQFromIntegration(integration), true, nil
 	}
-	value, err := scanMgmtPlatform(s.db.QueryRow(`
+	value, err := scanMgmtPlatform(q.QueryRowContext(ctx, `
 		SELECT id, platform_type, display_name, enabled, credential_configured,
 			settings_json, credential_refs_json, created_at, updated_at
 		FROM platform_integrations WHERE id = ?
@@ -952,8 +1044,20 @@ func (s *coreConfigStore) mgmtPlatform(id string) (mgmtPlatform, bool, error) {
 	return value, err == nil, err
 }
 
+func (s *coreConfigStore) mgmtPlatform(id string) (mgmtPlatform, bool, error) {
+	return s.mgmtPlatformContext(context.Background(), id)
+}
+
+func (s *coreConfigStore) mgmtPlatformContext(ctx context.Context, id string) (mgmtPlatform, bool, error) {
+	return readMgmtPlatform(ctx, s.readOrPrimaryDB(), id)
+}
+
 func (s *coreConfigStore) mgmtPlatforms() ([]mgmtPlatform, error) {
-	rows, err := s.db.Query(`
+	return s.mgmtPlatformsContext(context.Background())
+}
+
+func (s *coreConfigStore) mgmtPlatformsContext(ctx context.Context) ([]mgmtPlatform, error) {
+	rows, err := s.readOrPrimaryDB().QueryContext(ctx, `
 		SELECT id, platform_type, display_name, enabled, credential_configured,
 			settings_json, credential_refs_json, created_at, updated_at
 		FROM platform_integrations ORDER BY id
@@ -976,7 +1080,7 @@ func (s *coreConfigStore) mgmtPlatforms() ([]mgmtPlatform, error) {
 	if err = rows.Close(); err != nil {
 		return nil, err
 	}
-	if legacy, found, err := s.mgmtLegacyQQ(); err != nil {
+	if legacy, found, err := s.mgmtLegacyQQContext(ctx); err != nil {
 		return nil, err
 	} else if found {
 		values = append(values, legacy)
@@ -1233,10 +1337,27 @@ func (s *coreConfigStore) mgmtUpdatePlatform(r *http.Request, id string) (mgmtPl
 	return value, true, err
 }
 
+func mgmtAuditTx(ctx context.Context, tx *sql.Tx, action, targetType, targetID string, fields []string) error {
+	fields = append([]string{}, fields...)
+	sort.Strings(fields)
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO audit_events (actor, action, target_type, target_id, details_json, created_at)
+		VALUES ('admin', ?, ?, ?, ?, ?)
+	`, action, targetType, targetID, mgmtJSON(map[string]any{"fields": fields}), mgmtNow())
+	return err
+}
+
 func (s *coreConfigStore) mgmtPlatformRegistry() (mgmtIntegration, error) {
-	instances, err := s.mgmtPlatforms()
+	return s.mgmtPlatformRegistryContext(context.Background())
+}
+
+func (s *coreConfigStore) mgmtPlatformRegistryContext(ctx context.Context) (mgmtIntegration, error) {
+	instances, err := s.mgmtPlatformsContext(ctx)
 	if err != nil {
 		return mgmtIntegration{}, err
+	}
+	if instances == nil {
+		instances = []mgmtPlatform{}
 	}
 	var updatedAt *string
 	for _, instance := range instances {
@@ -1245,15 +1366,13 @@ func (s *coreConfigStore) mgmtPlatformRegistry() (mgmtIntegration, error) {
 			updatedAt = &value
 		}
 	}
-	serialized, _ := json.Marshal(instances)
-	var instanceValues []any
-	_ = json.Unmarshal(serialized, &instanceValues)
-	catalogJSON, _ := json.Marshal(mgmtPlatformCatalog())
-	var catalogValues []any
-	_ = json.Unmarshal(catalogJSON, &catalogValues)
 	return mgmtIntegration{
 		ID: "channel_platforms", UpdatedAt: updatedAt,
-		Config: map[string]any{"runtimeVersion": erdaiRuntimeVersion, "catalog": catalogValues, "instances": instanceValues},
+		Config: map[string]any{
+			"runtimeVersion": erdaiRuntimeVersion,
+			"catalog":        mgmtPlatformCatalog(),
+			"instances":      instances,
+		},
 	}, nil
 }
 
@@ -1269,10 +1388,17 @@ func (s *coreConfigStore) mgmtUpdatePlatformRegistry(r *http.Request) (mgmtInteg
 		return mgmtIntegration{}, coreInvalid("instances must be an array with at most 64 items")
 	}
 	type registryItem struct {
-		raw   json.RawMessage
-		id    string
-		found bool
+		id          string
+		found       bool
+		value       mgmtPlatform
+		auditFields []string
 	}
+	ctx := r.Context()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return mgmtIntegration{}, err
+	}
+	defer tx.Rollback()
 	items := make([]registryItem, 0, len(body.Instances))
 	seen := map[string]struct{}{}
 	for _, raw := range body.Instances {
@@ -1300,43 +1426,83 @@ func (s *coreConfigStore) mgmtUpdatePlatformRegistry(r *http.Request) (mgmtInteg
 			return mgmtIntegration{}, coreInvalid("platform integration ids must be unique")
 		}
 		seen[id] = struct{}{}
-		current, found, err := s.mgmtPlatform(id)
+		current, found, err := readMgmtPlatform(ctx, tx, id)
 		if err != nil {
 			return mgmtIntegration{}, err
 		}
 		if found && current.Type != strings.TrimSpace(*input.Type) {
 			return mgmtIntegration{}, coreInvalid("platform integration type cannot be changed")
 		}
+		var value mgmtPlatform
+		var auditFields []string
 		if found {
-			if _, err = mgmtPlatformValues(input, &current); err != nil {
+			value, err = mgmtPlatformValues(input, &current)
+			if err != nil {
 				return mgmtIntegration{}, err
 			}
-		} else if _, err = mgmtPlatformValues(input, nil); err != nil {
-			return mgmtIntegration{}, err
-		}
-		items = append(items, registryItem{raw: raw, id: id, found: found})
-	}
-	for _, item := range items {
-		if item.found {
-			changes := map[string]any{}
-			if json.Unmarshal(item.raw, &changes) != nil {
-				return mgmtIntegration{}, coreInvalid("platform integration must be an object")
-			}
-			delete(changes, "id")
-			delete(changes, "type")
-			requestBody := mgmtJSON(changes)
-			request, _ := http.NewRequest(http.MethodPut, "/", strings.NewReader(requestBody))
-			if _, _, err = s.mgmtUpdatePlatform(request, item.id); err != nil {
-				return mgmtIntegration{}, err
+			for field := range fieldMap {
+				if field == "id" || field == "type" {
+					continue
+				}
+				auditFields = append(auditFields, field)
 			}
 		} else {
-			request, _ := http.NewRequest(http.MethodPost, "/", strings.NewReader(string(item.raw)))
-			if _, err = s.mgmtCreatePlatform(request); err != nil {
+			value, err = mgmtPlatformValues(input, nil)
+			if err != nil {
+				return mgmtIntegration{}, err
+			}
+			auditFields = mgmtFieldNames(fieldMap)
+		}
+		items = append(items, registryItem{id: id, found: found, value: value, auditFields: auditFields})
+	}
+	now := mgmtNow()
+	for _, item := range items {
+		if item.found {
+			if item.id == mgmtLegacyQQPlatformID {
+				config := map[string]any{
+					"enabled": item.value.Enabled, "groupC2C": item.value.Settings["enable_group_c2c"],
+					"guildDirectMessage":   item.value.Settings["enable_guild_direct_message"],
+					"credentialConfigured": item.value.CredentialConfigured, "platformId": item.value.DisplayName,
+					"appid": item.value.Settings["appid"], "adminOpenIds": item.value.Settings["admin_openids"],
+					"credentialRefs": item.value.CredentialRefs,
+				}
+				if _, err = tx.ExecContext(ctx, "UPDATE integration_settings SET config_json = ?, updated_at = ? WHERE id = ?", mgmtJSON(config), now, item.id); err != nil {
+					return mgmtIntegration{}, err
+				}
+				if err = mgmtAuditTx(ctx, tx, "update", "integration", item.id, item.auditFields); err != nil {
+					return mgmtIntegration{}, err
+				}
+			} else {
+				if _, err = tx.ExecContext(ctx, `
+					UPDATE platform_integrations SET display_name = ?, enabled = ?, credential_configured = ?,
+						settings_json = ?, credential_refs_json = ?, updated_at = ? WHERE id = ?
+				`, item.value.DisplayName, boolInt(item.value.Enabled), boolInt(item.value.CredentialConfigured),
+					mgmtJSON(item.value.Settings), mgmtJSON(item.value.CredentialRefs), now, item.id); err != nil {
+					return mgmtIntegration{}, err
+				}
+				if err = mgmtAuditTx(ctx, tx, "update", "platform_integration", item.id, item.auditFields); err != nil {
+					return mgmtIntegration{}, err
+				}
+			}
+		} else {
+			if _, err = tx.ExecContext(ctx, `
+				INSERT INTO platform_integrations (
+					id, platform_type, display_name, enabled, credential_configured,
+					settings_json, credential_refs_json, created_at, updated_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`, item.id, item.value.Type, item.value.DisplayName, boolInt(item.value.Enabled), boolInt(item.value.CredentialConfigured),
+				mgmtJSON(item.value.Settings), mgmtJSON(item.value.CredentialRefs), now, now); err != nil {
+				return mgmtIntegration{}, mgmtConstraintError(err, "platform integration id already exists")
+			}
+			if err = mgmtAuditTx(ctx, tx, "create", "platform_integration", item.id, item.auditFields); err != nil {
 				return mgmtIntegration{}, err
 			}
 		}
 	}
-	return s.mgmtPlatformRegistry()
+	if err = tx.Commit(); err != nil {
+		return mgmtIntegration{}, err
+	}
+	return s.mgmtPlatformRegistryContext(ctx)
 }
 
 func (s *coreConfigStore) handleManagementPlatforms(w http.ResponseWriter, r *http.Request, path string) error {
@@ -1350,7 +1516,7 @@ func (s *coreConfigStore) handleManagementPlatforms(w http.ResponseWriter, r *ht
 	if path == "/api/v1/platforms" {
 		switch r.Method {
 		case http.MethodGet:
-			values, err := s.mgmtPlatforms()
+			values, err := s.mgmtPlatformsContext(r.Context())
 			if err == nil {
 				mgmtWriteData(w, http.StatusOK, values)
 			}
@@ -1371,7 +1537,7 @@ func (s *coreConfigStore) handleManagementPlatforms(w http.ResponseWriter, r *ht
 	}
 	switch r.Method {
 	case http.MethodGet:
-		value, found, err := s.mgmtPlatform(id)
+		value, found, err := s.mgmtPlatformContext(r.Context(), id)
 		if err != nil {
 			return err
 		}

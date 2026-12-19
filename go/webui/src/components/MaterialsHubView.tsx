@@ -90,32 +90,34 @@ export function MaterialsHubView({
 
   const currentProjectId = activeProjectId || 'default';
 
-  const loadProjects = useCallback(async () => {
+  const loadProjects = useCallback(async (signal?: AbortSignal) => {
     try {
-      const res = await apiRequest<{ items: WorkspaceProject[] }>('/api/v1/projects');
-      setProjects(res.items || []);
+      const res = await apiRequest<{ items: WorkspaceProject[] }>('/api/v1/projects', { signal });
+      if (!signal?.aborted) setProjects(res.items || []);
     } catch {
       // ignore transient error
     }
   }, []);
 
-  const loadProjectDetail = useCallback(async (pid: string) => {
+  const loadProjectDetail = useCallback(async (pid: string, signal?: AbortSignal) => {
     try {
       const detail = await apiRequest<{
         project: WorkspaceProject;
         grants: ProjectGrant[];
         candidates: ProjectCandidate[];
-      }>(`/api/v1/projects/${encodeURIComponent(pid)}`);
+      }>(`/api/v1/projects/${encodeURIComponent(pid)}`, { signal });
+      if (signal?.aborted) return;
       setGrants(detail.grants || []);
       setCandidates(detail.candidates || []);
       setRulesDraft(detail.project?.rulesMarkdown || '');
     } catch {
+      if (signal?.aborted) return;
       setGrants([]);
       setCandidates([]);
     }
   }, []);
 
-  const loadMemories = useCallback(async () => {
+  const loadMemories = useCallback(async (signal?: AbortSignal) => {
     if (!personaId || personaId === '__direct__') {
       setMemories([]);
       return;
@@ -123,25 +125,31 @@ export function MaterialsHubView({
     try {
       const res = await apiRequest<{ items: MemoryItem[] }>(
         `/api/v1/memories?personaId=${encodeURIComponent(personaId)}&limit=50`,
+        { signal },
       );
-      setMemories(res.items || []);
+      if (!signal?.aborted) setMemories(res.items || []);
     } catch {
-      setMemories([]);
+      if (!signal?.aborted) setMemories([]);
     }
   }, [personaId]);
 
   useEffect(() => {
-    void loadProjects();
+    const controller = new AbortController();
+    void loadProjects(controller.signal);
+    return () => controller.abort();
   }, [loadProjects]);
 
   useEffect(() => {
-    void loadProjectDetail(currentProjectId);
+    const controller = new AbortController();
+    void loadProjectDetail(currentProjectId, controller.signal);
+    return () => controller.abort();
   }, [currentProjectId, loadProjectDetail]);
 
   useEffect(() => {
-    if (tab === 'memories') {
-      void loadMemories();
-    }
+    if (tab !== 'memories') return;
+    const controller = new AbortController();
+    void loadMemories(controller.signal);
+    return () => controller.abort();
   }, [tab, loadMemories]);
 
   const currentProject = projects.find((p) => p.id === currentProjectId);

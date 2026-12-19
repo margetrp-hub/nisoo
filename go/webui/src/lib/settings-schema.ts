@@ -739,6 +739,9 @@ export function integrationTitle(id: string): string {
   return titles[id] || id;
 }
 
+const zhNumMax2 = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
+const zhNumMax6 = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 });
+
 export function humanValue(path: string, key: string, value: unknown): string {
   if (value === null) return fieldSpec(path, key).nullLabel || '未设置';
   if (value === undefined || value === null || value === '') return '未设置';
@@ -768,8 +771,8 @@ export function humanValue(path: string, key: string, value: unknown): string {
   if (option) return option.label;
   if (key === 'timezone' && value === 'Asia/Shanghai') return '北京时间';
   if (typeof value === 'number') {
-    if (spec.scale) return `${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(value * spec.scale)}${spec.unit || ''}`;
-    const formatted = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 6 }).format(value);
+    if (spec.scale) return `${zhNumMax2.format(value * spec.scale)}${spec.unit || ''}`;
+    const formatted = zhNumMax6.format(value);
     return spec.unit ? `${formatted} ${spec.unit}` : formatted;
   }
   return String(value);

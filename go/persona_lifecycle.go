@@ -3,7 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -76,8 +76,23 @@ func decodeAvatarDataURI(raw string) ([]byte, string, string, bool) {
 	default:
 		return nil, "", "", false
 	}
-	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(trimmed[comma+1:]))
+	encoded := strings.TrimSpace(trimmed[comma+1:])
+	if encoded == "" || base64.StdEncoding.DecodedLen(len(encoded)) > maxPersonaReferenceImageBytes+3 {
+		return nil, "", "", false
+	}
+	data, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil || len(data) == 0 || len(data) > maxPersonaReferenceImageBytes {
+		return nil, "", "", false
+	}
+	detected := http.DetectContentType(data)
+	switch detected {
+	case "image/png":
+		mimeType, ext = "image/png", ".png"
+	case "image/jpeg":
+		mimeType, ext = "image/jpeg", ".jpg"
+	case "image/webp":
+		mimeType, ext = "image/webp", ".webp"
+	default:
 		return nil, "", "", false
 	}
 	return data, mimeType, ext, true
@@ -181,20 +196,22 @@ func (s *coreConfigStore) removePersonaFromTTSAllowlist(personaID, nowValue stri
 			if !isArr || len(arr) == 0 {
 				continue
 			}
+			fieldChanged := false
 			filtered := make([]string, 0, len(arr))
 			for _, item := range arr {
 				val, _ := item.(string)
 				val = strings.TrimSpace(val)
 				if val == "" || strings.EqualFold(val, pid) {
 					if strings.EqualFold(val, pid) {
-						changed = true
+						fieldChanged = true
 					}
 					continue
 				}
 				filtered = append(filtered, val)
 			}
-			if changed {
+			if fieldChanged {
 				doc[field] = filtered
+				changed = true
 			}
 		}
 		if changed {
@@ -211,22 +228,92 @@ func (s *coreConfigStore) cleanupDeletedPersonaAssets(personaID string) {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if s.tableExists("companion_persona_voices") {
-		_, _ = s.db.Exec(`DELETE FROM companion_persona_voices WHERE persona_id = ?`, pid)
+	hasVoices := s.tableExists("companion_persona_voices")
+	hasProfiles := s.tableExists("persona_runtime_profiles")
+	hasStickers := s.tableExists("persona_stickers")
+	hasPhotos := s.tableExists("persona_preset_photos")
+	hasVideos := s.tableExists("persona_preset_videos")
+	hasSongs := s.tableExists("persona_preset_songs")
+
+	type mediaRef struct {
+		table string
+		name  string
 	}
-	if s.tableExists("persona_runtime_profiles") {
-		_, _ = s.db.Exec(`DELETE FROM persona_runtime_profiles WHERE persona_id = ?`, pid)
+	var candidateFiles []mediaRef
+	collectStorage := func(table string) {
+		rows, err := s.readOrPrimaryDB().Query(`SELECT storage_name FROM `+table+` WHERE persona_id = ?`, pid)
+		if err != nil {
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name string
+			if rows.Scan(&name) == nil && strings.TrimSpace(name) != "" {
+				candidateFiles = append(candidateFiles, mediaRef{table: table, name: filepath.Base(strings.TrimSpace(name))})
+			}
+		}
 	}
-	if s.tableExists("persona_stickers") {
-		_, _ = s.db.Exec(`DELETE FROM persona_stickers WHERE persona_id = ?`, pid)
+	if hasStickers {
+		collectStorage("persona_stickers")
+	}
+	if hasPhotos {
+		collectStorage("persona_preset_photos")
+	}
+	if hasVideos {
+		collectStorage("persona_preset_videos")
+	}
+	if hasSongs {
+		collectStorage("persona_preset_songs")
+	}
+
+	if tx, err := s.db.Begin(); err == nil {
+		if hasVoices {
+			_, _ = tx.Exec(`DELETE FROM companion_persona_voices WHERE persona_id = ?`, pid)
+		}
+		if hasProfiles {
+			_, _ = tx.Exec(`DELETE FROM persona_runtime_profiles WHERE persona_id = ?`, pid)
+		}
+		if hasStickers {
+			_, _ = tx.Exec(`DELETE FROM persona_stickers WHERE persona_id = ?`, pid)
+		}
+		if hasPhotos {
+			_, _ = tx.Exec(`DELETE FROM persona_preset_photos WHERE persona_id = ?`, pid)
+		}
+		if hasVideos {
+			_, _ = tx.Exec(`DELETE FROM persona_preset_videos WHERE persona_id = ?`, pid)
+		}
+		if hasSongs {
+			_, _ = tx.Exec(`DELETE FROM persona_preset_songs WHERE persona_id = ?`, pid)
+		}
+		var fallbackPID string
+		_ = tx.QueryRow(`SELECT id FROM personas WHERE namespace = 'default' ORDER BY CASE WHEN id = 'xiaoman' THEN 0 ELSE 1 END, created_at ASC LIMIT 1`).Scan(&fallbackPID)
+		if strings.TrimSpace(fallbackPID) != "" {
+			_, _ = tx.Exec(`UPDATE agent_instances SET persona_id = ?, updated_at = ? WHERE persona_id = ?`, fallbackPID, now, pid)
+		}
+		_ = tx.Commit()
 	}
 	s.removePersonaFromTTSAllowlist(pid, now)
 
-	// Reassign any agent_instances pointing to the deleted persona to a fallback persona.
-	var fallbackPID string
-	_ = s.db.QueryRow(`SELECT id FROM personas WHERE namespace = 'default' ORDER BY CASE WHEN id = 'xiaoman' THEN 0 ELSE 1 END, created_at ASC LIMIT 1`).Scan(&fallbackPID)
-	if strings.TrimSpace(fallbackPID) != "" {
-		_, _ = s.db.Exec(`UPDATE agent_instances SET persona_id = ?, updated_at = ? WHERE persona_id = ?`, fallbackPID, now, pid)
+	// Remove now-unreferenced media files & persona avatar directory on disk.
+	if strings.TrimSpace(s.mediaDir) != "" {
+		seen := make(map[string]struct{}, len(candidateFiles))
+		for _, item := range candidateFiles {
+			if item.name == "" || item.name == "." || item.name == ".." {
+				continue
+			}
+			key := item.table + "\x00" + item.name
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			var refs int
+			if s.readOrPrimaryDB().QueryRow(`SELECT count(*) FROM `+item.table+` WHERE storage_name = ?`, item.name).Scan(&refs) == nil && refs == 0 {
+				_ = os.Remove(filepath.Join(s.mediaDir, item.name))
+			}
+		}
+		if safePID, ok := sanitizeAvatarPersonaID(pid); ok {
+			_ = os.RemoveAll(filepath.Join(s.mediaDir, "avatars", safePID))
+		}
 	}
 }
 
@@ -243,23 +330,25 @@ func (s *coreConfigStore) ttsAllowlistStatus() (map[string]bool, bool) {
 			continue
 		}
 		var doc struct {
-			TTSPersonaIDs []string `json:"ttsPersonaIds"`
-			PersonaIDs    []string `json:"personaIds"`
+			TTSPersonaIDs *[]string `json:"ttsPersonaIds"`
+			PersonaIDs    *[]string `json:"personaIds"`
 		}
 		if json.Unmarshal([]byte(rawCfg), &doc) != nil {
 			continue
 		}
-		cand := doc.TTSPersonaIDs
-		if len(cand) == 0 {
-			cand = doc.PersonaIDs
-		}
-		if len(cand) > 0 {
-			pool = cand
+		if doc.TTSPersonaIDs != nil {
+			pool = *doc.TTSPersonaIDs
+			foundPool = true
+		} else if doc.PersonaIDs != nil {
+			pool = *doc.PersonaIDs
 			foundPool = true
 		}
 	}
-	if !foundPool || len(pool) == 0 {
+	if !foundPool {
 		return allowed, true
+	}
+	if len(pool) == 0 {
+		return allowed, false
 	}
 	wildcard := false
 	for _, raw := range pool {
@@ -280,10 +369,35 @@ func (s *coreConfigStore) listPersonaReadiness(namespace string) ([]personaReadi
 	if err != nil {
 		return nil, err
 	}
-	page, err := s.listPersonas(ns, 200, 0)
+	db := s.readOrPrimaryDB()
+	type personaMeta struct {
+		id, name, namespace, desc, personality, systemPrompt string
+	}
+	rows, err := db.Query(`
+		SELECT id, name, namespace, description, personality, system_prompt
+		FROM personas
+		WHERE namespace = ?
+		ORDER BY name, id
+		LIMIT 200
+	`, ns)
 	if err != nil {
 		return nil, err
 	}
+	personas := make([]personaMeta, 0, 16)
+	for rows.Next() {
+		var p personaMeta
+		if scanErr := rows.Scan(&p.id, &p.name, &p.namespace, &p.desc, &p.personality, &p.systemPrompt); scanErr != nil {
+			_ = rows.Close()
+			return nil, scanErr
+		}
+		personas = append(personas, p)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	_ = rows.Close()
+
 	savedVoices, _ := s.listPersonaVoiceSettings()
 	allowSet, wildcardTTS := s.ttsAllowlistStatus()
 	hasStickers := s.tableExists("persona_stickers")
@@ -292,27 +406,87 @@ func (s *coreConfigStore) listPersonaReadiness(namespace string) ([]personaReadi
 	hasPresetSongs := s.tableExists("persona_preset_songs")
 	hasWorldbookLinks := s.tableExists("persona_worldbook_links")
 
-	items := make([]personaReadinessItem, 0, len(page.Items))
-	for _, p := range page.Items {
-		pid := strings.TrimSpace(p.ID)
-		hasPrompt := strings.TrimSpace(p.Description) != "" ||
-			strings.TrimSpace(p.Personality) != "" ||
-			strings.TrimSpace(p.SystemPrompt) != ""
+	queryCountMap := func(query string) map[string]int {
+		out := map[string]int{}
+		r, qErr := db.Query(query)
+		if qErr != nil {
+			return out
+		}
+		defer r.Close()
+		for r.Next() {
+			var id string
+			var cnt int
+			if r.Scan(&id, &cnt) == nil {
+				out[strings.TrimSpace(id)] = cnt
+			}
+		}
+		return out
+	}
 
-		var rpCount int
-		_ = s.readOrPrimaryDB().QueryRow(`SELECT count(*) FROM persona_runtime_profiles WHERE persona_id = ?`, pid).Scan(&rpCount)
-		hasRuntimeProfile := rpCount > 0
+	runtimeProfileCounts := queryCountMap(`SELECT persona_id, count(*) FROM persona_runtime_profiles GROUP BY persona_id`)
+	ownWBCounts := queryCountMap(`SELECT persona_id, count(*) FROM worldbook_entries WHERE enabled = 1 GROUP BY persona_id`)
+	sampleCounts := queryCountMap(`SELECT persona_id, count(*) FROM persona_samples WHERE enabled = 1 GROUP BY persona_id`)
+	traitCounts := queryCountMap(`SELECT persona_id, count(*) FROM persona_traits WHERE enabled = 1 GROUP BY persona_id`)
+	var stickerCounts, presetPhotoCounts, presetVideoCounts, presetSongCounts map[string]int
+	if hasStickers {
+		stickerCounts = queryCountMap(`SELECT persona_id, count(*) FROM persona_stickers WHERE enabled = 1 GROUP BY persona_id`)
+	}
+	if hasPresetPhotos {
+		presetPhotoCounts = queryCountMap(`SELECT persona_id, count(*) FROM persona_preset_photos WHERE enabled = 1 GROUP BY persona_id`)
+	}
+	if hasPresetVideos {
+		presetVideoCounts = queryCountMap(`SELECT persona_id, count(*) FROM persona_preset_videos WHERE enabled = 1 GROUP BY persona_id`)
+	}
+	if hasPresetSongs {
+		presetSongCounts = queryCountMap(`SELECT persona_id, count(*) FROM persona_preset_songs WHERE enabled = 1 GROUP BY persona_id`)
+	}
 
-		var idRefCount, totalRefCount int
-		_ = s.readOrPrimaryDB().QueryRow(`
-			SELECT COALESCE(SUM(CASE WHEN r.enabled = 1 AND r.media_type = 'image' AND r.category = 'identity' THEN 1 ELSE 0 END), 0),
-			       COALESCE(SUM(CASE WHEN r.enabled = 1 THEN 1 ELSE 0 END), 0)
-			FROM persona_appearance_libraries pal
-			JOIN appearance_libraries l ON l.id = pal.library_id AND l.enabled = 1
-			LEFT JOIN appearance_library_references r ON r.library_id = l.id
-			WHERE pal.persona_id = ?
-		`, pid).Scan(&idRefCount, &totalRefCount)
-		hasPrimaryRef := idRefCount > 0
+	type refCounts struct{ identity, total int }
+	refCountByPersona := map[string]refCounts{}
+	if r, qErr := db.Query(`
+		SELECT pal.persona_id,
+		       COALESCE(SUM(CASE WHEN r.enabled = 1 AND r.media_type = 'image' AND r.category = 'identity' THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN r.enabled = 1 THEN 1 ELSE 0 END), 0)
+		FROM persona_appearance_libraries pal
+		JOIN appearance_libraries l ON l.id = pal.library_id AND l.enabled = 1
+		LEFT JOIN appearance_library_references r ON r.library_id = l.id
+		GROUP BY pal.persona_id
+	`); qErr == nil {
+		for r.Next() {
+			var id string
+			var rc refCounts
+			if r.Scan(&id, &rc.identity, &rc.total) == nil {
+				refCountByPersona[strings.TrimSpace(id)] = rc
+			}
+		}
+		_ = r.Close()
+	}
+
+	sharedWBByPersona := map[string][]string{}
+	if hasWorldbookLinks {
+		if r, qErr := db.Query(`SELECT persona_id, worldbook_id FROM persona_worldbook_links ORDER BY persona_id, worldbook_id`); qErr == nil {
+			for r.Next() {
+				var pid, wid string
+				if r.Scan(&pid, &wid) == nil && strings.TrimSpace(wid) != "" {
+					pid = strings.TrimSpace(pid)
+					sharedWBByPersona[pid] = append(sharedWBByPersona[pid], strings.TrimSpace(wid))
+				}
+			}
+			_ = r.Close()
+		}
+	}
+
+	items := make([]personaReadinessItem, 0, len(personas))
+	for _, p := range personas {
+		pid := strings.TrimSpace(p.id)
+		hasPrompt := strings.TrimSpace(p.desc) != "" ||
+			strings.TrimSpace(p.personality) != "" ||
+			strings.TrimSpace(p.systemPrompt) != ""
+
+		hasRuntimeProfile := runtimeProfileCounts[pid] > 0
+		rc := refCountByPersona[pid]
+		hasPrimaryRef := rc.identity > 0
+		totalRefCount := rc.total
 
 		prof := voice.DefaultPersonaVoiceProfile(pid)
 		voiceEngine := ""
@@ -332,10 +506,7 @@ func (s *coreConfigStore) listPersonaReadiness(namespace string) ([]personaReadi
 		inAllowlist := wildcardTTS || allowSet[strings.ToLower(pid)]
 		voiceReady := voiceEngine != "" && gemVoice != "" && fishVoice != "" && inAllowlist
 
-		var sharedIDs []string
-		if hasWorldbookLinks {
-			sharedIDs, _ = s.listPersonaLinkedWorldbookIDs(pid)
-		}
+		sharedIDs := sharedWBByPersona[pid]
 		if sharedIDs == nil {
 			sharedIDs = []string{}
 		}
@@ -344,24 +515,16 @@ func (s *coreConfigStore) listPersonaReadiness(namespace string) ([]personaReadi
 			wbMode = "shared"
 		}
 
-		var ownWBCount, sampleCount, traitCount, stickerCount, presetPhotoCount, presetVideoCount, presetSongCount, avatarStateCount int
-		_ = s.readOrPrimaryDB().QueryRow(`SELECT count(*) FROM worldbook_entries WHERE persona_id = ? AND enabled = 1`, pid).Scan(&ownWBCount)
-		_ = s.readOrPrimaryDB().QueryRow(`SELECT count(*) FROM persona_samples WHERE persona_id = ? AND enabled = 1`, pid).Scan(&sampleCount)
-		_ = s.readOrPrimaryDB().QueryRow(`SELECT count(*) FROM persona_traits WHERE persona_id = ? AND enabled = 1`, pid).Scan(&traitCount)
-		if hasStickers {
-			_ = s.readOrPrimaryDB().QueryRow(`SELECT count(*) FROM persona_stickers WHERE persona_id = ? AND enabled = 1`, pid).Scan(&stickerCount)
-		}
-		if hasPresetPhotos {
-			_ = s.readOrPrimaryDB().QueryRow(`SELECT count(*) FROM persona_preset_photos WHERE persona_id = ? AND enabled = 1`, pid).Scan(&presetPhotoCount)
-		}
-		if hasPresetVideos {
-			_ = s.readOrPrimaryDB().QueryRow(`SELECT count(*) FROM persona_preset_videos WHERE persona_id = ? AND enabled = 1`, pid).Scan(&presetVideoCount)
-		}
-		if hasPresetSongs {
-			_ = s.readOrPrimaryDB().QueryRow(`SELECT count(*) FROM persona_preset_songs WHERE persona_id = ? AND enabled = 1`, pid).Scan(&presetSongCount)
-		}
-		if strings.TrimSpace(s.mediaDir) != "" {
-			if entries, err := os.ReadDir(filepath.Join(s.mediaDir, "avatars", pid, "states")); err == nil {
+		ownWBCount := ownWBCounts[pid]
+		sampleCount := sampleCounts[pid]
+		traitCount := traitCounts[pid]
+		stickerCount := stickerCounts[pid]
+		presetPhotoCount := presetPhotoCounts[pid]
+		presetVideoCount := presetVideoCounts[pid]
+		presetSongCount := presetSongCounts[pid]
+		avatarStateCount := 0
+		if safePID, ok := sanitizeAvatarPersonaID(pid); strings.TrimSpace(s.mediaDir) != "" && ok {
+			if entries, err := os.ReadDir(filepath.Join(s.mediaDir, "avatars", safePID, "states")); err == nil {
 				seenSlots := map[string]bool{}
 				for _, entry := range entries {
 					if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
@@ -418,8 +581,8 @@ func (s *coreConfigStore) listPersonaReadiness(namespace string) ([]personaReadi
 
 		items = append(items, personaReadinessItem{
 			PersonaID:           pid,
-			Name:                p.Name,
-			Namespace:           p.Namespace,
+			Name:                p.name,
+			Namespace:           p.namespace,
 			ReadyScore:          score,
 			MaxScore:            5,
 			HasPrompt:           hasPrompt,
@@ -479,6 +642,6 @@ func ensurePersonaWorkshopLinkSync(s *coreConfigStore, ns, pid string, ids *[]st
 		return
 	}
 	if _, err := s.setPersonaWorldbookLinks(ns, pid, *ids); err != nil {
-		_ = fmt.Errorf("sync workshop shared worldbooks for %s: %w", pid, err)
+		log.Printf("sync workshop shared worldbooks for %s: %v", pid, err)
 	}
 }

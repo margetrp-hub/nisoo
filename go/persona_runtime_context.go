@@ -194,8 +194,12 @@ func (a *AgentRuntime) personaContext(ctx context.Context, run runRecord, messag
 	if strings.EqualFold(strings.TrimSpace(run.ConversationKind), "group") && strings.TrimSpace(run.PersonaID) != "" {
 		if sisterEvents, sErr := a.memory.RecentGroupSisterEvents(ctx, memoryConversation, run.PersonaID, 15*time.Minute, 3); sErr == nil && len(sisterEvents) > 0 {
 			sisterLines := make([]string, 0, len(sisterEvents))
+			var allowPeer func(string) bool
+			if a.configStore != nil {
+				allowPeer = a.configStore.peerInteractionChecker("default", run.PersonaID)
+			}
 			for _, ev := range sisterEvents {
-				if a.configStore != nil && !a.configStore.canPersonasInteractAsPeers("default", run.PersonaID, ev.PersonaID) {
+				if allowPeer != nil && !allowPeer(ev.PersonaID) {
 					continue
 				}
 				label := sisterDisplayNameWithStore(a.configStore, ev.PersonaID)
@@ -461,19 +465,25 @@ func (a *AgentRuntime) captureStableMemory(ctx context.Context, run runRecord, m
 	if policy.DreamMemoryIsolation && imaginaryMemoryContext(message) {
 		return nil
 	}
-	for _, candidate := range extractStableMemories(message) {
-		// Project mentions are conversation context, not durable relationship memory.
-		if candidate.Kind == "project" {
-			continue
-		}
+	candidates := extractStableMemories(message)
+	if len(candidates) > 0 {
 		memoryScope := personaMemoryScope(run.PersonaID, "user", runtimeScopeFromRun(run).userMemoryRef())
-		observedAt, _ := time.Parse(time.RFC3339Nano, run.CreatedAt)
-		err := a.memory.captureMemoryFact(ctx, memoryScope, candidate, run.EventID, observedAt)
-		if err != nil {
-			return err
+		observedAt := relationshipObservationTime(run.CreatedAt)
+		captured := 0
+		for _, candidate := range candidates {
+			// Project mentions are conversation context, not durable relationship memory.
+			if candidate.Kind == "project" {
+				continue
+			}
+			if err := a.memory.captureMemoryFact(ctx, memoryScope, candidate, run.EventID, observedAt); err != nil {
+				return err
+			}
+			captured++
 		}
-		if err = a.memory.TrimScope(ctx, memoryScope, policy.MaxMemoriesPerScope); err != nil {
-			return err
+		if captured > 0 {
+			if err := a.memory.TrimScope(ctx, memoryScope, policy.MaxMemoriesPerScope); err != nil {
+				return err
+			}
 		}
 	}
 	if event, ok := extractDialogueEvent(message, relationshipObservationTime(run.CreatedAt), policy.TimezoneOffsetMinutes); ok {
@@ -603,9 +613,10 @@ func sisterDisplayNameForID(personaID string) string {
 
 func sisterDisplayNameWithStore(store *coreConfigStore, personaID string) string {
 	pid := strings.TrimSpace(personaID)
-	if pid != "" && store != nil {
-		if p, found, err := store.persona("default", pid); err == nil && found && strings.TrimSpace(p.Name) != "" {
-			return strings.TrimSpace(p.Name)
+	if pid != "" && store != nil && store.db != nil {
+		var name string
+		if err := store.readOrPrimaryDB().QueryRow(`SELECT name FROM personas WHERE namespace = 'default' AND id = ? LIMIT 1`, pid).Scan(&name); err == nil && strings.TrimSpace(name) != "" {
+			return strings.TrimSpace(name)
 		}
 	}
 	return sisterDisplayNameForID(pid)

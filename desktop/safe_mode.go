@@ -136,6 +136,15 @@ func saveSafeModeOverrides(dataDir string, o safeModeOverrides) error {
 	return os.WriteFile(filepath.Join(dataDir, safeModeOverridesFile), raw, 0o600)
 }
 
+type countingWriter struct {
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	c.n += int64(len(p))
+	return len(p), nil
+}
+
 // exportSafeModeBackup creates a protected ZIP snapshot of the SQLite database
 // (excluding plaintext .env secret files) directly from the desktop shell so
 // users can rescue data even when the main React bundle fails to load.
@@ -156,7 +165,9 @@ func exportSafeModeBackup(dataDir string) (safeModeBackupResult, error) {
 	if err != nil {
 		return safeModeBackupResult{}, fmt.Errorf("无法写入备份文件: %w", err)
 	}
-	zw := zip.NewWriter(f)
+	outHash := sha256.New()
+	var outCount countingWriter
+	zw := zip.NewWriter(io.MultiWriter(f, outHash, &outCount))
 
 	manifestFiles := map[string]string{}
 	addFileIfPresent := func(srcName, zipName string) error {
@@ -222,16 +233,11 @@ func exportSafeModeBackup(dataDir string) (safeModeBackupResult, error) {
 		return safeModeBackupResult{}, err
 	}
 
-	outBytes, err := os.ReadFile(outPath)
-	if err != nil {
-		return safeModeBackupResult{}, err
-	}
-	sum := sha256.Sum256(outBytes)
 	return safeModeBackupResult{
 		OK:         true,
 		FileName:   fileName,
-		SizeBytes:  int64(len(outBytes)),
-		SHA256:     hex.EncodeToString(sum[:]),
+		SizeBytes:  outCount.n,
+		SHA256:     hex.EncodeToString(outHash.Sum(nil)),
 		CreatedAt:  now.Format(time.RFC3339),
 		SecretNote: "已导出加密数据库与配置快照至 backups/ 目录，并自动排除明文 .env 密钥文件。",
 	}, nil

@@ -172,12 +172,17 @@ func extractCardJSONFromPNG(pngBytes []byte) (specHint string, rawJSON []byte, e
 	offset := len(pngSignature)
 	var v3Raw, v2Raw []byte
 	for offset+12 <= len(pngBytes) {
-		chunkLen := int(binary.BigEndian.Uint32(pngBytes[offset : offset+4]))
+		chunkLenU64 := uint64(binary.BigEndian.Uint32(pngBytes[offset : offset+4]))
+		if uint64(offset)+12+chunkLenU64 > uint64(len(pngBytes)) {
+			return "", nil, coreInvalid("corrupted PNG chunk structure")
+		}
+		chunkLen := int(chunkLenU64)
 		chunkType := string(pngBytes[offset+4 : offset+8])
 		dataStart := offset + 8
 		dataEnd := dataStart + chunkLen
-		if chunkLen < 0 || dataEnd+4 > len(pngBytes) {
-			return "", nil, coreInvalid("corrupted PNG chunk structure")
+		wantCRC := binary.BigEndian.Uint32(pngBytes[dataEnd : dataEnd+4])
+		if crc32.ChecksumIEEE(pngBytes[offset+4:dataEnd]) != wantCRC {
+			return "", nil, coreInvalid("corrupted PNG chunk CRC")
 		}
 		chunkData := pngBytes[dataStart:dataEnd]
 		switch chunkType {
@@ -298,15 +303,20 @@ func embedCardJSONIntoPNG(basePNG []byte, ccv3JSON, charaJSON []byte) ([]byte, e
 	offset := len(pngSignature)
 	inserted := false
 	for offset+12 <= len(basePNG) {
-		chunkLen := int(binary.BigEndian.Uint32(basePNG[offset : offset+4]))
+		chunkLenU64 := uint64(binary.BigEndian.Uint32(basePNG[offset : offset+4]))
+		if uint64(offset)+12+chunkLenU64 > uint64(len(basePNG)) {
+			return nil, coreInvalid("corrupted PNG structure")
+		}
+		chunkLen := int(chunkLenU64)
 		chunkType := string(basePNG[offset+4 : offset+8])
 		dataStart := offset + 8
 		dataEnd := dataStart + chunkLen
-		if chunkLen < 0 || dataEnd+4 > len(basePNG) {
-			return nil, coreInvalid("corrupted PNG structure")
+		wantCRC := binary.BigEndian.Uint32(basePNG[dataEnd : dataEnd+4])
+		if crc32.ChecksumIEEE(basePNG[offset+4:dataEnd]) != wantCRC {
+			return nil, coreInvalid("corrupted PNG chunk CRC")
 		}
 		chunkData := basePNG[dataStart:dataEnd]
-		if chunkType == "tEXt" {
+		if chunkType == "tEXt" || chunkType == "iTXt" || chunkType == "zTXt" {
 			if nul := bytes.IndexByte(chunkData, 0); nul > 0 {
 				kw := strings.ToLower(strings.TrimSpace(string(chunkData[:nul])))
 				if kw == "ccv3" || kw == "chara" {
@@ -630,12 +640,18 @@ func (s *coreConfigStore) importParsedPersonaCard(parsed parsedPersonaCard, name
 	if parsed.Persona.AvatarDataURI != "" {
 		payload.AvatarDataURI = &parsed.Persona.AvatarDataURI
 	}
-	created, err := s.createPersona(payload)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	personaVal, err := personaPayloadValues(payload, nativePersona{
+		ID: pid, Namespace: ns, CharacterVersion: "1.0", SourceFormat: "native", SourceVersion: "1.0",
+		AlternateGreetings: []string{}, Tags: []string{}, CreatedAt: now, UpdatedAt: now,
+	})
 	if err != nil {
 		return nativePersona{}, 0, err
 	}
+	altJSON, _ := json.Marshal(nonNilStrings(personaVal.AlternateGreetings))
+	tagsJSON, _ := json.Marshal(nonNilStrings(personaVal.Tags))
 
-	importedLore := 0
+	validatedLore := make([]nativeWorldbookEntry, 0, len(parsed.Worldbook))
 	for _, entry := range parsed.Worldbook {
 		eCopy := entry
 		wbID, idErr := randomID("wb")
@@ -657,9 +673,70 @@ func (s *coreConfigStore) importParsedPersonaCard(parsed parsedPersonaCard, name
 			InsertionOrder: &eCopy.InsertionOrder,
 			ScanDepth:      &eCopy.ScanDepth,
 		}
-		if _, wbErr := s.createWorldbook(ns, created.ID, wbPayload, map[string]json.RawMessage{}); wbErr == nil {
+		wbVal, wbErr := worldbookPayloadValues(wbPayload, map[string]json.RawMessage{}, nativeWorldbookEntry{
+			ID: wbID, PersonaID: pid, Keys: []string{}, SecondaryKeys: []string{},
+			Enabled: true, SelectiveLogic: "and_any", Position: "after_char",
+			CreatedAt: now, UpdatedAt: now,
+		})
+		if wbErr == nil {
+			validatedLore = append(validatedLore, wbVal)
+		}
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nativePersona{}, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err = tx.Exec(`
+		INSERT INTO personas (
+			id, namespace, name, description, personality, scenario, first_message,
+			system_prompt, post_history_instructions, message_example, alternate_greetings_json,
+			tags_json, creator, character_version, source_format, source_version, avatar_data_uri, visual_description,
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, personaVal.ID, personaVal.Namespace, personaVal.Name, personaVal.Description, personaVal.Personality, personaVal.Scenario,
+		personaVal.FirstMessage, personaVal.SystemPrompt, personaVal.PostHistoryInstructions, personaVal.MessageExample,
+		string(altJSON), string(tagsJSON), personaVal.Creator, personaVal.CharacterVersion, personaVal.SourceFormat,
+		personaVal.SourceVersion, personaVal.AvatarDataURI, personaVal.VisualDescription, personaVal.CreatedAt, personaVal.UpdatedAt); err != nil {
+		return nativePersona{}, 0, err
+	}
+	importedLore := 0
+	if len(validatedLore) > 0 {
+		stmt, prepErr := tx.Prepare(`
+			INSERT INTO worldbook_entries (
+				id, persona_id, keys_json, secondary_keys_json, comment, content, enabled, constant,
+				selective, selective_logic, priority, position, insertion_order, scan_depth, token_budget, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`)
+		if prepErr != nil {
+			return nativePersona{}, 0, prepErr
+		}
+		for _, wbVal := range validatedLore {
+			keysJSON, _ := json.Marshal(nonNilStrings(wbVal.Keys))
+			secJSON, _ := json.Marshal(nonNilStrings(wbVal.SecondaryKeys))
+			if _, execErr := stmt.Exec(
+				wbVal.ID, wbVal.PersonaID, string(keysJSON), string(secJSON), wbVal.Comment, wbVal.Content,
+				boolInt(wbVal.Enabled), boolInt(wbVal.Constant), boolInt(wbVal.Selective), normalizeSelectiveLogic(wbVal.SelectiveLogic),
+				wbVal.Priority, wbVal.Position, wbVal.InsertionOrder, wbVal.ScanDepth, wbVal.TokenBudget, wbVal.CreatedAt, wbVal.UpdatedAt,
+			); execErr != nil {
+				_ = stmt.Close()
+				return nativePersona{}, 0, execErr
+			}
 			importedLore++
 		}
+		_ = stmt.Close()
+	}
+	if err = tx.Commit(); err != nil {
+		return nativePersona{}, 0, err
+	}
+
+	created, _, err := s.persona(ns, pid)
+	if err != nil {
+		return nativePersona{}, 0, err
+	}
+	if ensureErr := s.ensurePersonaAppearanceLibrary(ns, created.ID, created.Name, created.VisualDescription); ensureErr != nil {
+		return nativePersona{}, 0, ensureErr
 	}
 	if err := s.ensurePersonaReadyForCompanion(created, companionReadyOptions{}); err != nil {
 		return nativePersona{}, 0, err
@@ -688,6 +765,9 @@ func (s *coreConfigStore) handleImportPersonaCard(w http.ResponseWriter, r *http
 	if strings.HasPrefix(contentType, "multipart/form-data") {
 		if err := r.ParseMultipartForm(maxCCv3PNGBytes + 64*1024); err != nil {
 			return coreInvalid("failed to parse multipart card upload")
+		}
+		if r.MultipartForm != nil {
+			defer r.MultipartForm.RemoveAll()
 		}
 		file, header, err := r.FormFile("file")
 		if err != nil {
@@ -787,6 +867,8 @@ func (s *coreConfigStore) handleExportPersonaCard(w http.ResponseWriter, r *http
 		}
 		w.Header().Set("Content-Type", "image/png")
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-ccv3.png"`, safeName))
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Export-Timestamp", time.Now().UTC().Format(time.RFC3339))
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(pngBytes)
@@ -795,6 +877,8 @@ func (s *coreConfigStore) handleExportPersonaCard(w http.ResponseWriter, r *http
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-ccv3.json"`, safeName))
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(ccv3JSON)
 	return nil

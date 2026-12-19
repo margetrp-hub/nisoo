@@ -254,11 +254,18 @@ func cleanTextForTTS(raw string, maxChars int) string {
 }
 
 var (
-	spokenHaHaRe   = regexp.MustCompile(`哈{3,}`)
-	spoken233Re    = regexp.MustCompile(`(?i)\b(?:233+|666+|www+)\b`)
-	spokenQMarkRe  = regexp.MustCompile(`[？?]{2,}`)
-	spokenExclRe   = regexp.MustCompile(`[！!]{2,}`)
-	spokenStageRe  = regexp.MustCompile(`[（(](?:笑|轻笑|偷笑|噗嗤|翻白眼|叹气|叹了口气|小声|嘀咕|摊手|托腮|点头|摇头|眨眼|托脸)[）)]`)
+	spokenHaHaRe         = regexp.MustCompile(`哈{3,}`)
+	spoken233Re          = regexp.MustCompile(`(?i)\b(?:233+|666+|www+)\b`)
+	spokenQMarkRe        = regexp.MustCompile(`[？?]{2,}`)
+	spokenExclRe         = regexp.MustCompile(`[！!]{2,}`)
+	spokenStageRe        = regexp.MustCompile(`[（(](?:笑|轻笑|偷笑|噗嗤|翻白眼|叹气|叹了口气|小声|嘀咕|摊手|托腮|点头|摇头|眨眼|托脸)[）)]`)
+	spokenPhraseReplacer = strings.NewReplacer(
+		"综上所述，", "说白了就是",
+		"需要注意的是，", "不过得留意一下，",
+		"因此，", "所以嘛，",
+		"此外，", "还有就是，",
+		"略略略", "",
+	)
 )
 
 func humanizeTextForSpokenTTS(personaID, raw string, maxChars int) string {
@@ -271,13 +278,7 @@ func humanizeTextForSpokenTTS(personaID, raw string, maxChars int) string {
 	text = spoken233Re.ReplaceAllString(text, "哈，")
 	text = spokenQMarkRe.ReplaceAllString(text, "？")
 	text = spokenExclRe.ReplaceAllString(text, "！")
-	text = strings.NewReplacer(
-		"综上所述，", "说白了就是",
-		"需要注意的是，", "不过得留意一下，",
-		"因此，", "所以嘛，",
-		"此外，", "还有就是，",
-		"略略略", "",
-	).Replace(text)
+	text = spokenPhraseReplacer.Replace(text)
 	_ = personaID
 	return cleanTextForTTS(text, maxChars)
 }
@@ -292,13 +293,7 @@ func humanizeTextWithVocalCuesForTTS(raw string, maxChars int) string {
 	text = spoken233Re.ReplaceAllString(text, "哈，")
 	text = spokenQMarkRe.ReplaceAllString(text, "？")
 	text = spokenExclRe.ReplaceAllString(text, "！")
-	text = strings.NewReplacer(
-		"综上所述，", "说白了就是",
-		"需要注意的是，", "不过得留意一下，",
-		"因此，", "所以嘛，",
-		"此外，", "还有就是，",
-		"略略略", "",
-	).Replace(text)
+	text = spokenPhraseReplacer.Replace(text)
 	return cleanTextForTTS(text, maxChars)
 }
 
@@ -329,6 +324,14 @@ func (a *AgentRuntime) allowGroupCasualCooldown(conversationRef string, cooldown
 	}
 	if last, ok := a.groupTTSLastAt[key]; ok && now.Sub(last) < cooldown {
 		return false
+	}
+	if len(a.groupTTSLastAt) > 256 {
+		cutoff := now.Add(-cooldown * 2)
+		for k, ts := range a.groupTTSLastAt {
+			if ts.Before(cutoff) {
+				delete(a.groupTTSLastAt, k)
+			}
+		}
 	}
 	a.groupTTSLastAt[key] = now
 	return true
@@ -534,17 +537,32 @@ func (a *AgentRuntime) maybeAttachPersonaSpeech(
 	if text == "" {
 		return reply
 	}
-	expressiveText := humanizeTextWithVocalCuesForTTS(reply.Text, maxChars)
-	if expressiveText == "" {
-		expressiveText = text
+	var (
+		expressiveReady bool
+		expressiveVal   string
+	)
+	getExpressiveText := func() string {
+		if !expressiveReady {
+			expressiveReady = true
+			expressiveVal = humanizeTextWithVocalCuesForTTS(reply.Text, maxChars)
+			if expressiveVal == "" {
+				expressiveVal = text
+			}
+		}
+		return expressiveVal
 	}
 	timeoutSeconds := policy.TimeoutSeconds
 	if timeoutSeconds <= 0 || timeoutSeconds > 180 {
 		timeoutSeconds = defaultTTSTimeoutSeconds
 	}
-	// 剥离父 ctx 剩余超时，防止前序对话/生图耗时较长把整个 TTS 阶段饿死；
+	// 剥离父 ctx 剩余超时，同时绑定生命周期与总上限（35s），防止无界挂起；
 	// 并为每次引擎尝试（Fish / Gemini / Grok / Edge）分配独立子超时，确保兜底引擎不被主引擎超时连坐。
-	baseTTSCtx := context.WithoutCancel(ctx)
+	parentTTSCtx := context.WithoutCancel(ctx)
+	if a.lifecycle != nil {
+		parentTTSCtx = a.lifecycle
+	}
+	baseTTSCtx, cancelOverallTTS := context.WithTimeout(parentTTSCtx, 35*time.Second)
+	defer cancelOverallTTS()
 	primaryBudget := time.Duration(timeoutSeconds) * time.Second
 	if primaryBudget > 25*time.Second {
 		primaryBudget = 25 * time.Second
@@ -558,20 +576,12 @@ func (a *AgentRuntime) maybeAttachPersonaSpeech(
 	}
 
 	engine := strings.ToLower(strings.TrimSpace(policy.Engine))
-	hasFishCred := func() bool {
-		_, fKey := a.resolveFishTTSCredential(policy)
-		return fKey != ""
-	}
-	hasGeminiCred := func() bool {
-		return len(a.resolveGeminiTTSCandidates(policy)) > 0
-	}
-	hasGrokCred := func() bool {
-		lowerBase := strings.ToLower(strings.TrimSpace(policy.APIBase))
-		if lowerBase == "" || strings.Contains(lowerBase, "generativelanguage") || strings.Contains(lowerBase, "fish.audio") {
-			return false
-		}
-		return a.grokCredential(policy.CredentialRef) != ""
-	}
+	_, fishKeyOnce := a.resolveFishTTSCredential(policy)
+	hasFish := fishKeyOnce != ""
+	geminiCandsOnce := a.resolveGeminiTTSCandidates(policy)
+	hasGemini := len(geminiCandsOnce) > 0
+	lowerBase := strings.ToLower(strings.TrimSpace(policy.APIBase))
+	hasGrok := lowerBase != "" && !strings.Contains(lowerBase, "generativelanguage") && !strings.Contains(lowerBase, "fish.audio") && a.grokCredential(policy.CredentialRef) != ""
 	if pid := strings.TrimSpace(run.PersonaID); pid != "" {
 		if saved, found := a.lookupPersonaVoiceSetting(pid); found {
 			savedEngine := strings.ToLower(strings.TrimSpace(saved.Engine))
@@ -580,19 +590,19 @@ func (a *AgentRuntime) maybeAttachPersonaSpeech(
 				case "edge":
 					engine = "edge"
 				case "fish":
-					if hasFishCred() {
+					if hasFish {
 						engine = "fish"
 					} else {
 						log.Printf("persona %s prefers fish tts but fish credential missing, falling back", pid)
 					}
 				case "gemini":
-					if hasGeminiCred() {
+					if hasGemini {
 						engine = "gemini"
 					} else {
 						log.Printf("persona %s prefers gemini tts but gemini credential missing, falling back", pid)
 					}
 				case "grok", "openai":
-					if hasGrokCred() {
+					if hasGrok {
 						engine = savedEngine
 					} else {
 						log.Printf("persona %s prefers %s tts but credential missing, falling back", pid, savedEngine)
@@ -607,11 +617,11 @@ func (a *AgentRuntime) maybeAttachPersonaSpeech(
 	}
 	if engine == "" {
 		switch {
-		case hasFishCred():
+		case hasFish:
 			engine = "fish"
-		case hasGeminiCred():
+		case hasGemini:
 			engine = "gemini"
-		case hasGrokCred():
+		case hasGrok:
 			engine = "grok"
 		default:
 			engine = "edge"
@@ -625,15 +635,15 @@ func (a *AgentRuntime) maybeAttachPersonaSpeech(
 	switch engine {
 	case "fish":
 		attachment, err = runTTSAttempt(primaryBudget, func(c context.Context) (agentAttachment, error) {
-			return a.synthesizePersonaFishTTS(c, run, message, expressiveText, policy)
+			return a.synthesizePersonaFishTTS(c, run, message, getExpressiveText(), policy)
 		})
-		if err != nil && hasGeminiCred() {
+		if err != nil && hasGemini {
 			log.Printf("fish tts fallback to gemini for run %s: %v", run.ID, err)
 			attachment, err = runTTSAttempt(fallbackBudget, func(c context.Context) (agentAttachment, error) {
-				return a.synthesizePersonaGeminiTTS(c, run, message, expressiveText, policy)
+				return a.synthesizePersonaGeminiTTS(c, run, message, getExpressiveText(), policy)
 			})
 		}
-		if err != nil && hasGrokCred() {
+		if err != nil && hasGrok {
 			log.Printf("fish tts fallback to grok for run %s: %v", run.ID, err)
 			attachment, err = runTTSAttempt(fallbackBudget, func(c context.Context) (agentAttachment, error) {
 				return a.synthesizeGrokTTS(c, run, text, policy)
@@ -647,15 +657,15 @@ func (a *AgentRuntime) maybeAttachPersonaSpeech(
 		}
 	case "gemini":
 		attachment, err = runTTSAttempt(primaryBudget, func(c context.Context) (agentAttachment, error) {
-			return a.synthesizePersonaGeminiTTS(c, run, message, expressiveText, policy)
+			return a.synthesizePersonaGeminiTTS(c, run, message, getExpressiveText(), policy)
 		})
-		if err != nil && hasFishCred() {
+		if err != nil && hasFish {
 			log.Printf("gemini tts fallback to fish for run %s: %v", run.ID, err)
 			attachment, err = runTTSAttempt(fallbackBudget, func(c context.Context) (agentAttachment, error) {
-				return a.synthesizePersonaFishTTS(c, run, message, expressiveText, policy)
+				return a.synthesizePersonaFishTTS(c, run, message, getExpressiveText(), policy)
 			})
 		}
-		if err != nil && hasGrokCred() {
+		if err != nil && hasGrok {
 			log.Printf("gemini tts fallback to grok for run %s: %v", run.ID, err)
 			attachment, err = runTTSAttempt(fallbackBudget, func(c context.Context) (agentAttachment, error) {
 				return a.synthesizeGrokTTS(c, run, text, policy)
@@ -679,17 +689,17 @@ func (a *AgentRuntime) maybeAttachPersonaSpeech(
 		}
 	case "auto":
 		err = errors.New("no voice engine attempted")
-		if hasFishCred() {
+		if hasFish {
 			attachment, err = runTTSAttempt(primaryBudget, func(c context.Context) (agentAttachment, error) {
-				return a.synthesizePersonaFishTTS(c, run, message, expressiveText, policy)
+				return a.synthesizePersonaFishTTS(c, run, message, getExpressiveText(), policy)
 			})
 		}
-		if err != nil && hasGeminiCred() {
+		if err != nil && hasGemini {
 			attachment, err = runTTSAttempt(fallbackBudget, func(c context.Context) (agentAttachment, error) {
-				return a.synthesizePersonaGeminiTTS(c, run, message, expressiveText, policy)
+				return a.synthesizePersonaGeminiTTS(c, run, message, getExpressiveText(), policy)
 			})
 		}
-		if err != nil && hasGrokCred() {
+		if err != nil && hasGrok {
 			attachment, err = runTTSAttempt(fallbackBudget, func(c context.Context) (agentAttachment, error) {
 				return a.synthesizeGrokTTS(c, run, text, policy)
 			})
@@ -994,6 +1004,136 @@ func (a *AgentRuntime) tryHandleVoiceModeCommand(_ context.Context, run runRecor
 	return agentReply{Text: personaVoiceModeReply(personaID, enableMatch)}, true
 }
 
+type cachedTTSAudioResult struct {
+	FileName string
+	MimeType string
+}
+
+var ttsSynthFlight inFlightGroup[cachedTTSAudioResult]
+
+func ttsContentHashHex(parts ...string) string {
+	h := sha256.New()
+	for i, part := range parts {
+		if i > 0 {
+			h.Write([]byte{0})
+		}
+		h.Write([]byte(part))
+	}
+	return hex.EncodeToString(h.Sum(nil)[:8])
+}
+
+func ttsMimeForExt(ext string) string {
+	switch strings.ToLower(ext) {
+	case ".wav":
+		return "audio/wav"
+	case ".ogg":
+		return "audio/ogg"
+	default:
+		return "audio/mpeg"
+	}
+}
+
+func ttsExtForMime(mimeType string) string {
+	lower := strings.ToLower(strings.TrimSpace(mimeType))
+	switch {
+	case strings.Contains(lower, "wav"):
+		return ".wav"
+	case strings.Contains(lower, "ogg"):
+		return ".ogg"
+	default:
+		return ".mp3"
+	}
+}
+
+func (a *AgentRuntime) lookupCachedTTSFile(prefix, hashHex string, exts []string) (string, string, bool) {
+	if a == nil || strings.TrimSpace(a.mediaDir) == "" {
+		return "", "", false
+	}
+	root, err := os.OpenRoot(a.mediaDir)
+	if err != nil {
+		return "", "", false
+	}
+	defer root.Close()
+	for _, ext := range exts {
+		name := prefix + "_" + hashHex + ext
+		if info, statErr := root.Stat(name); statErr == nil && info.Mode().IsRegular() && info.Size() > 0 {
+			return name, ttsMimeForExt(ext), true
+		}
+	}
+	return "", "", false
+}
+
+func (a *AgentRuntime) lookupOrSynthesizeCachedTTS(
+	prefix, hashHex string,
+	exts []string,
+	synthesize func() ([]byte, string, error),
+) (string, string, error) {
+	if name, mimeType, ok := a.lookupCachedTTSFile(prefix, hashHex, exts); ok {
+		return name, mimeType, nil
+	}
+	flightKey := filepath.Clean(a.mediaDir) + "\x00" + prefix + "_" + hashHex
+	res, err := ttsSynthFlight.Do(flightKey, func() (cachedTTSAudioResult, error) {
+		if name, mimeType, ok := a.lookupCachedTTSFile(prefix, hashHex, exts); ok {
+			return cachedTTSAudioResult{FileName: name, MimeType: mimeType}, nil
+		}
+		audioData, mimeType, synErr := synthesize()
+		if synErr != nil {
+			return cachedTTSAudioResult{}, synErr
+		}
+		if len(audioData) == 0 || len(audioData) > maxTTSAudioBytes {
+			return cachedTTSAudioResult{}, errors.New("tts returned invalid audio size")
+		}
+		ext := ttsExtForMime(mimeType)
+		if strings.TrimSpace(mimeType) == "" {
+			mimeType = ttsMimeForExt(ext)
+		}
+		fileName := prefix + "_" + hashHex + ext
+		if _, wErr := a.writeAtomicMediaFile(fileName, audioData); wErr != nil {
+			return cachedTTSAudioResult{}, wErr
+		}
+		return cachedTTSAudioResult{FileName: fileName, MimeType: mimeType}, nil
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return res.FileName, res.MimeType, nil
+}
+
+func (a *AgentRuntime) finalizeCachedTTSAttachment(
+	ctx context.Context,
+	run runRecord,
+	prefix, hashHex, rawName, rawMime string,
+) (agentAttachment, error) {
+	silkName := prefix + "_" + hashHex + ".silk"
+	if isQQOfficialTransport(run.Transport) {
+		if _, _, ok := a.lookupCachedTTSFile(prefix, hashHex, []string{".silk"}); ok {
+			return agentAttachment{Kind: "audio", LocalPath: mediaMountRoot + "/" + silkName, Name: silkName, MimeType: "audio/silk"}, nil
+		}
+		silkBytes, silkErr := a.encodeSilkViaMediaCheck(ctx, rawName)
+		if silkErr != nil {
+			return agentAttachment{}, silkErr
+		}
+		if _, err := a.writeAtomicMediaFile(silkName, silkBytes); err != nil {
+			return agentAttachment{}, err
+		}
+		return agentAttachment{Kind: "audio", LocalPath: mediaMountRoot + "/" + silkName, Name: silkName, MimeType: "audio/silk"}, nil
+	}
+	if isOneBotTransport(run.Transport) && strings.TrimSpace(a.effectiveMediaCheckURL()) != "" {
+		if _, _, ok := a.lookupCachedTTSFile(prefix, hashHex, []string{".silk"}); ok {
+			return agentAttachment{Kind: "audio", LocalPath: mediaMountRoot + "/" + silkName, Name: silkName, MimeType: "audio/silk"}, nil
+		}
+		silkBytes, silkErr := a.encodeSilkViaMediaCheck(ctx, rawName)
+		if silkErr == nil {
+			if _, err := a.writeAtomicMediaFile(silkName, silkBytes); err != nil {
+				return agentAttachment{}, err
+			}
+			return agentAttachment{Kind: "audio", LocalPath: mediaMountRoot + "/" + silkName, Name: silkName, MimeType: "audio/silk"}, nil
+		}
+		log.Printf("onebot silk transcode fallback to raw audio for run %s: %v", run.ID, silkErr)
+	}
+	return agentAttachment{Kind: "audio", LocalPath: mediaMountRoot + "/" + rawName, Name: rawName, MimeType: rawMime}, nil
+}
+
 func (a *AgentRuntime) writeAtomicMediaFile(name string, data []byte) (string, error) {
 	if strings.TrimSpace(a.mediaDir) == "" {
 		return "", errors.New("tts media directory is not configured")
@@ -1051,6 +1191,7 @@ func (a *AgentRuntime) encodeSilkViaMediaCheck(ctx context.Context, mp3Name stri
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return nil, fmt.Errorf("silk transcoder returned HTTP %d", resp.StatusCode)
 	}
 	silkBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxTTSSilkBytes+1))
@@ -1092,40 +1233,35 @@ func (a *AgentRuntime) synthesizePersonaEdgeTTS(
 			}
 		}
 	}
-	reqSum := sha256.Sum256([]byte("edge:" + pid + ":" + chosenVoice + ":" + stableTTSRequestID(run)))
-	edgeCfg := voice.EdgeTTSConfig{
-		EndpointURL: strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_WSS_URL")),
-		HTTPProxy:   strings.TrimSpace(a.effectiveEdgeTTSProxy()),
-		GECVersion:  strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_GEC_VERSION")),
-		Voice:       chosenVoice,
-		Rate:        chosenRate,
-		Pitch:       chosenPitch,
-		RequestID:   hex.EncodeToString(reqSum[:16]),
-	}
-	audioData, _, err := voice.SynthesizeEdge(ctx, edgeCfg, text)
-	if err != nil && voice.IsEdgeUnsupportedVoiceError(err) && !strings.EqualFold(chosenVoice, voice.FallbackEdgeVoice) {
-		log.Printf("edge tts voice %s unsupported for persona %s, retrying with fallback %s", chosenVoice, pid, voice.FallbackEdgeVoice)
-		fallbackSum := sha256.Sum256([]byte("edge:" + pid + ":" + voice.FallbackEdgeVoice + ":" + stableTTSRequestID(run)))
-		edgeCfg.Voice = voice.FallbackEdgeVoice
-		edgeCfg.RequestID = hex.EncodeToString(fallbackSum[:16])
-		audioData, _, err = voice.SynthesizeEdge(ctx, edgeCfg, text)
-	}
+	hashHex := ttsContentHashHex("edge", chosenVoice, chosenRate, chosenPitch, text)
+	fileName, mimeType, err := a.lookupOrSynthesizeCachedTTS("cvoice", hashHex, []string{".mp3", ".wav", ".ogg"}, func() ([]byte, string, error) {
+		reqSum := sha256.Sum256([]byte("edge:" + pid + ":" + chosenVoice + ":" + stableTTSRequestID(run)))
+		edgeCfg := voice.EdgeTTSConfig{
+			EndpointURL: strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_WSS_URL")),
+			HTTPProxy:   strings.TrimSpace(a.effectiveEdgeTTSProxy()),
+			GECVersion:  strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_GEC_VERSION")),
+			Voice:       chosenVoice,
+			Rate:        chosenRate,
+			Pitch:       chosenPitch,
+			RequestID:   hex.EncodeToString(reqSum[:16]),
+		}
+		audioData, mt, synErr := voice.SynthesizeEdge(ctx, edgeCfg, text)
+		if synErr != nil && voice.IsEdgeUnsupportedVoiceError(synErr) && !strings.EqualFold(chosenVoice, voice.FallbackEdgeVoice) {
+			log.Printf("edge tts voice %s unsupported for persona %s, retrying with fallback %s", chosenVoice, pid, voice.FallbackEdgeVoice)
+			fallbackSum := sha256.Sum256([]byte("edge:" + pid + ":" + voice.FallbackEdgeVoice + ":" + stableTTSRequestID(run)))
+			edgeCfg.Voice = voice.FallbackEdgeVoice
+			edgeCfg.RequestID = hex.EncodeToString(fallbackSum[:16])
+			audioData, mt, synErr = voice.SynthesizeEdge(ctx, edgeCfg, text)
+		}
+		if mt == "" {
+			mt = "audio/mpeg"
+		}
+		return audioData, mt, synErr
+	})
 	if err != nil {
 		return agentAttachment{}, err
 	}
-	if len(audioData) == 0 || len(audioData) > maxTTSAudioBytes {
-		return agentAttachment{}, errors.New("edge tts returned invalid audio size")
-	}
-	id, err := randomID("voice")
-	if err != nil {
-		return agentAttachment{}, err
-	}
-	mp3Name := id + ".mp3"
-	mp3Dest, err := a.writeAtomicMediaFile(mp3Name, audioData)
-	if err != nil {
-		return agentAttachment{}, err
-	}
-	return a.finalizeTTSAttachment(ctx, run, id, mp3Name, mp3Dest, "audio/mpeg")
+	return a.finalizeCachedTTSAttachment(ctx, run, "cvoice", hashHex, fileName, mimeType)
 }
 
 func (a *AgentRuntime) saveTTSAudioAttachment(
@@ -1345,29 +1481,32 @@ func (a *AgentRuntime) synthesizePersonaFishTTS(
 		lang = defaultTTSLanguage
 	}
 	chunkLen, temp, topP, repPenalty, speed, vol := resolveFishAcousticParamsForContext(ctx, run.ID, pid, profile, message)
-	audioData, mimeType, err := voice.SynthesizeFish(ctx, a.client, voice.FishTTSConfig{
-		APIBase:                   apiBase,
-		APIKey:                    apiKey,
-		Model:                     fishModel,
-		ReferenceID:               chosenVoice,
-		Language:                  lang,
-		Format:                    "mp3",
-		Latency:                   "normal",
-		ChunkLength:               chunkLen,
-		Temperature:               temp,
-		TopP:                      topP,
-		RepetitionPenalty:         repPenalty,
-		MaxNewTokens:              1024,
-		ProsodySpeed:              speed,
-		ProsodyVolume:             vol,
-		SampleRate:                44100,
-		PreferProWithFreeFallback: strings.EqualFold(fishModel, voice.PreferredFishTTSProModel),
-		TimeoutSeconds:            policy.TimeoutSeconds,
-	}, text)
+	hashHex := ttsContentHashHex("fish", apiBase, fishModel, chosenVoice, lang, text)
+	fileName, mimeType, err := a.lookupOrSynthesizeCachedTTS("cvoice", hashHex, []string{".mp3", ".wav", ".ogg"}, func() ([]byte, string, error) {
+		return voice.SynthesizeFish(ctx, a.client, voice.FishTTSConfig{
+			APIBase:                   apiBase,
+			APIKey:                    apiKey,
+			Model:                     fishModel,
+			ReferenceID:               chosenVoice,
+			Language:                  lang,
+			Format:                    "mp3",
+			Latency:                   "normal",
+			ChunkLength:               chunkLen,
+			Temperature:               temp,
+			TopP:                      topP,
+			RepetitionPenalty:         repPenalty,
+			MaxNewTokens:              1024,
+			ProsodySpeed:              speed,
+			ProsodyVolume:             vol,
+			SampleRate:                44100,
+			PreferProWithFreeFallback: strings.EqualFold(fishModel, voice.PreferredFishTTSProModel),
+			TimeoutSeconds:            policy.TimeoutSeconds,
+		}, text)
+	})
 	if err != nil {
 		return agentAttachment{}, err
 	}
-	return a.saveTTSAudioAttachment(ctx, run, audioData, ".mp3", mimeType)
+	return a.finalizeCachedTTSAttachment(ctx, run, "cvoice", hashHex, fileName, mimeType)
 }
 
 type geminiTTSCandidate struct {
@@ -1399,15 +1538,20 @@ func deterministicCandidateStartIndex(seed string, count int) int {
 	return int(binary.BigEndian.Uint64(sum[:8]) % uint64(count))
 }
 
+func geminiTTSKeyDigest(apiKey string) [32]byte {
+	return sha256.Sum256([]byte(apiKey))
+}
+
 func isGeminiTTSKeyQuarantined(apiKey string, now time.Time) bool {
 	if apiKey == "" {
 		return false
 	}
-	if val, ok := geminiTTSQuarantine.Load(apiKey); ok {
+	k := geminiTTSKeyDigest(apiKey)
+	if val, ok := geminiTTSQuarantine.Load(k); ok {
 		if exp, ok := val.(time.Time); ok && now.Before(exp) {
 			return true
 		}
-		geminiTTSQuarantine.Delete(apiKey)
+		geminiTTSQuarantine.Delete(k)
 	}
 	return false
 }
@@ -1416,7 +1560,7 @@ func quarantineGeminiTTSKey(apiKey string, ttl time.Duration) {
 	if apiKey == "" || ttl <= 0 {
 		return
 	}
-	geminiTTSQuarantine.Store(apiKey, time.Now().UTC().Add(ttl))
+	geminiTTSQuarantine.Store(geminiTTSKeyDigest(apiKey), time.Now().UTC().Add(ttl))
 }
 
 func convertVocalCuesForGeminiTTS(raw string) string {
@@ -1574,6 +1718,15 @@ func (a *AgentRuntime) synthesizeGeminiWithFailover(
 	seed, model, chosenVoice, styleHint, text string,
 ) ([]byte, string, error) {
 	candidates := a.resolveGeminiTTSCandidates(policy)
+	return a.synthesizeGeminiWithCandidates(ctx, policy, candidates, seed, model, chosenVoice, styleHint, text)
+}
+
+func (a *AgentRuntime) synthesizeGeminiWithCandidates(
+	ctx context.Context,
+	policy grokTTSPolicy,
+	candidates []geminiTTSCandidate,
+	seed, model, chosenVoice, styleHint, text string,
+) ([]byte, string, error) {
 	if len(candidates) == 0 {
 		return nil, "", errors.New("gemini tts credential is not configured")
 	}
@@ -1601,10 +1754,15 @@ func (a *AgentRuntime) synthesizeGeminiWithFailover(
 			}
 			lastErr = err
 			errMsg := err.Error()
-			if strings.Contains(errMsg, "HTTP 403") {
+			switch {
+			case strings.Contains(errMsg, "HTTP 403"):
 				quarantineGeminiTTSKey(cand.APIKey, 6*time.Hour)
-			}
-			if strings.Contains(errMsg, "HTTP 503") || strings.Contains(errMsg, "HTTP 429") || errors.Is(err, context.DeadlineExceeded) {
+			case strings.Contains(errMsg, "HTTP 401"):
+				quarantineGeminiTTSKey(cand.APIKey, 1*time.Hour)
+			case strings.Contains(errMsg, "HTTP 429"):
+				quarantineGeminiTTSKey(cand.APIKey, 45*time.Second)
+				sawTransientOverload = true
+			case strings.Contains(errMsg, "HTTP 503") || errors.Is(err, context.DeadlineExceeded):
 				sawTransientOverload = true
 			}
 			if ctx.Err() != nil {
@@ -1625,7 +1783,13 @@ func (a *AgentRuntime) synthesizeGeminiWithFailover(
 		return audioData, mimeType, nil
 	}
 	if sawOverload && strings.EqualFold(primaryModel, voice.DefaultGeminiTTSModel) && ctx.Err() == nil {
-		healthyPool := a.resolveGeminiTTSCandidates(policy)
+		now := time.Now().UTC()
+		healthyPool := make([]geminiTTSCandidate, 0, len(candidates))
+		for _, c := range candidates {
+			if !isGeminiTTSKeyQuarantined(c.APIKey, now) {
+				healthyPool = append(healthyPool, c)
+			}
+		}
 		if len(healthyPool) > 0 {
 			log.Printf("gemini tts %s overloaded, falling back to %s across %d healthy key(s)", primaryModel, voice.FallbackGeminiTTSLiteModel, len(healthyPool))
 			if liteAudio, liteMime, _, liteErr := tryModelAcrossPool(voice.FallbackGeminiTTSLiteModel, healthyPool); liteErr == nil {
@@ -1667,18 +1831,15 @@ func (a *AgentRuntime) synthesizePersonaGeminiTTS(
 		}
 	}
 	tunedStyle := buildGeminiDynamicStyleHintForContext(ctx, run.ID, styleHint, message, text)
-	seed := run.ID + ":" + chosenVoice + ":" + text
-	audioData, mimeType, err := a.synthesizeGeminiWithFailover(ctx, policy, seed, policy.Model, chosenVoice, tunedStyle, text)
+	hashHex := ttsContentHashHex("gemini", policy.Model, chosenVoice, tunedStyle, text)
+	fileName, mimeType, err := a.lookupOrSynthesizeCachedTTS("cvoice", hashHex, []string{".wav", ".mp3", ".ogg"}, func() ([]byte, string, error) {
+		seed := run.ID + ":" + chosenVoice + ":" + text
+		return a.synthesizeGeminiWithFailover(ctx, policy, seed, policy.Model, chosenVoice, tunedStyle, text)
+	})
 	if err != nil {
 		return agentAttachment{}, err
 	}
-	ext := ".wav"
-	if strings.Contains(mimeType, "mpeg") {
-		ext = ".mp3"
-	} else if strings.Contains(mimeType, "ogg") {
-		ext = ".ogg"
-	}
-	return a.saveTTSAudioAttachment(ctx, run, audioData, ext, mimeType)
+	return a.finalizeCachedTTSAttachment(ctx, run, "cvoice", hashHex, fileName, mimeType)
 }
 
 func (a *AgentRuntime) synthesizeGrokTTS(

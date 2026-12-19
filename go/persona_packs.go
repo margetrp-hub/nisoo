@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"erdai-agent-core/internal/voice"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 	"sync"
 	"time"
 )
+
+const maxPrivatePersonaPackBytes = 4 * 1024 * 1024
 
 type privatePersonaVoiceProfile struct {
 	FishVoice       string `json:"fishVoice,omitempty"`
@@ -263,7 +266,6 @@ func stripPrivateAccessoryTokens(lower string) string {
 
 func resetPrivatePersonaRegistryForTest() {
 	privatePersonaRegistryMu.Lock()
-	defer privatePersonaRegistryMu.Unlock()
 	privatePersonaAliasKeywords = map[string][]string{}
 	privatePersonaAliasFallback = map[string]string{}
 	privatePersonaFacialAnchors = map[string]string{}
@@ -271,6 +273,16 @@ func resetPrivatePersonaRegistryForTest() {
 	privatePersonaSwitchGreeting = map[string]string{}
 	privatePersonaVideoMotions = map[string]string{}
 	privatePersonaDailyCosAnchors = map[string]string{}
+	privatePersonaRegistryMu.Unlock()
+
+	privatePersonaCardV4Mu.Lock()
+	privatePersonaFirstPersonIdentity = map[string]string{}
+	privatePersonaWorkModeVoice = map[string]string{}
+	privatePersonaPromptProfile = map[string]string{}
+	privatePersonaLiveFewShots = map[string][]PersonaDialoguePair{}
+	privatePersonaLiveSchedule = map[string][]PersonaScheduleSlot{}
+	privatePersonaFullCosAnchors = map[string]string{}
+	privatePersonaCardV4Mu.Unlock()
 }
 
 func (a *AgentRuntime) loadPrivatePersonaPacks() {
@@ -303,9 +315,17 @@ func (a *AgentRuntime) loadPrivatePersonaPacks() {
 }
 
 func (a *AgentRuntime) applyPrivatePersonaPackFile(filePath string) error {
-	raw, err := os.ReadFile(filePath)
+	f, err := os.Open(filePath)
 	if err != nil {
 		return err
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxPrivatePersonaPackBytes+1))
+	_ = f.Close()
+	if err != nil {
+		return err
+	}
+	if len(raw) > maxPrivatePersonaPackBytes {
+		return fmt.Errorf("persona pack %s exceeds %d byte limit", filePath, maxPrivatePersonaPackBytes)
 	}
 	var pack privatePersonaPack
 	if err := json.Unmarshal(raw, &pack); err != nil {
@@ -413,14 +433,28 @@ func (a *AgentRuntime) applyPrivatePersonaPackFile(filePath string) error {
 			budget = 350
 		}
 		if _, err := tx.Exec(
-			`INSERT OR REPLACE INTO worldbook_entries (
+			`INSERT INTO worldbook_entries (
 				id, persona_id, keys_json, secondary_keys_json, comment, content,
 				enabled, constant, selective, priority, position, insertion_order, token_budget,
 				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, COALESCE((SELECT created_at FROM worldbook_entries WHERE id = ?), ?), ?)`,
+			) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET
+				persona_id = excluded.persona_id,
+				keys_json = excluded.keys_json,
+				secondary_keys_json = excluded.secondary_keys_json,
+				comment = excluded.comment,
+				content = excluded.content,
+				enabled = excluded.enabled,
+				constant = excluded.constant,
+				selective = excluded.selective,
+				priority = excluded.priority,
+				position = excluded.position,
+				insertion_order = excluded.insertion_order,
+				token_budget = excluded.token_budget,
+				updated_at = excluded.updated_at`,
 			bgID, pid, string(keysJSON), string(secJSON), bg.Comment, bg.Content,
 			boolToInt(bg.Constant), boolToInt(bg.Selective), prio, pos, bg.InsertionOrder, budget,
-			bgID, now, now,
+			now, now,
 		); err != nil {
 			return err
 		}
@@ -442,11 +476,20 @@ func (a *AgentRuntime) applyPrivatePersonaPackFile(filePath string) error {
 			weight = 14
 		}
 		if _, err := tx.Exec(
-			`INSERT OR REPLACE INTO persona_traits (
+			`INSERT INTO persona_traits (
 				id, persona_id, name, description, triggers_json, supports_json, conflicts_json,
 				source, weight, enabled, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, '[]', '[]', 'private-persona-pack', ?, 1, COALESCE((SELECT created_at FROM persona_traits WHERE id = ?), ?), ?)`,
-			tr.ID, pid, tr.Name, tr.Description, string(triggersJSON), weight, tr.ID, now, now,
+			) VALUES (?, ?, ?, ?, ?, '[]', '[]', 'private-persona-pack', ?, 1, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET
+				persona_id = excluded.persona_id,
+				name = excluded.name,
+				description = excluded.description,
+				triggers_json = excluded.triggers_json,
+				source = excluded.source,
+				weight = excluded.weight,
+				enabled = excluded.enabled,
+				updated_at = excluded.updated_at`,
+			tr.ID, pid, tr.Name, tr.Description, string(triggersJSON), weight, now, now,
 		); err != nil {
 			return err
 		}
@@ -464,14 +507,26 @@ func (a *AgentRuntime) applyPrivatePersonaPackFile(filePath string) error {
 			weight = 48
 		}
 		if _, err := tx.Exec(
-			`INSERT OR REPLACE INTO persona_samples (
+			`INSERT INTO persona_samples (
 				id, persona_id, scene_tags_json, relationship_stage, emotion, context,
 				candidate_replies_json, forbidden_expressions_json, source, weight, enabled,
 				created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'private-persona-pack', ?, 1, COALESCE((SELECT created_at FROM persona_samples WHERE id = ?), ?), ?)`,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'private-persona-pack', ?, 1, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET
+				persona_id = excluded.persona_id,
+				scene_tags_json = excluded.scene_tags_json,
+				relationship_stage = excluded.relationship_stage,
+				emotion = excluded.emotion,
+				context = excluded.context,
+				candidate_replies_json = excluded.candidate_replies_json,
+				forbidden_expressions_json = excluded.forbidden_expressions_json,
+				source = excluded.source,
+				weight = excluded.weight,
+				enabled = excluded.enabled,
+				updated_at = excluded.updated_at`,
 			s.ID, pid, string(tagsJSON), firstNonEmpty(strings.TrimSpace(s.Stage), "*"),
 			firstNonEmpty(strings.TrimSpace(s.Emotion), "自然"), s.Context,
-			string(repliesJSON), string(forbJSON), weight, s.ID, now, now,
+			string(repliesJSON), string(forbJSON), weight, now, now,
 		); err != nil {
 			return err
 		}
@@ -501,21 +556,19 @@ func (a *AgentRuntime) applyPrivatePersonaPackFile(filePath string) error {
 	}
 
 	if pack.VoiceProfile != nil {
-		prof := voice.PersonaVoiceProfile{
-			EdgeVoice:       strings.TrimSpace(pack.VoiceProfile.EdgeVoice),
-			EdgeRate:        strings.TrimSpace(pack.VoiceProfile.EdgeRate),
-			EdgePitch:       strings.TrimSpace(pack.VoiceProfile.EdgePitch),
-			GeminiStyleHint: strings.TrimSpace(pack.VoiceProfile.GeminiStyleHint),
-		}
 		baseProf := voice.DefaultPersonaVoiceProfile(pid)
-		edgeVoice := firstNonEmpty(prof.EdgeVoice, baseProf.EdgeVoice)
-		edgeRate := firstNonEmpty(prof.EdgeRate, baseProf.EdgeRate)
-		edgePitch := firstNonEmpty(prof.EdgePitch, baseProf.EdgePitch)
-		styleHint := firstNonEmpty(prof.GeminiStyleHint, baseProf.GeminiStyleHint)
+		edgeVoice := firstNonEmpty(strings.TrimSpace(pack.VoiceProfile.EdgeVoice), baseProf.EdgeVoice)
+		edgeRate := firstNonEmpty(strings.TrimSpace(pack.VoiceProfile.EdgeRate), baseProf.EdgeRate)
+		edgePitch := firstNonEmpty(strings.TrimSpace(pack.VoiceProfile.EdgePitch), baseProf.EdgePitch)
+		styleHint := firstNonEmpty(strings.TrimSpace(pack.VoiceProfile.GeminiStyleHint), baseProf.GeminiStyleHint)
+		geminiVoice := firstNonEmpty(strings.TrimSpace(pack.VoiceProfile.GeminiVoice), baseProf.GeminiVoice)
+		fishVoice := firstNonEmpty(strings.TrimSpace(pack.VoiceProfile.FishVoice), baseProf.FishVoice)
+		grokVoice := firstNonEmpty(strings.TrimSpace(pack.VoiceProfile.GrokVoice), baseProf.GrokVoice)
 		if _, err := tx.Exec(`
-			INSERT OR IGNORE INTO companion_persona_voices (persona_id, engine, voice_id, rate, pitch, style_prompt, updated_at)
-			VALUES (?, 'edge', ?, ?, ?, ?, ?)
-		`, pid, edgeVoice, edgeRate, edgePitch, styleHint, now); err != nil {
+			INSERT OR IGNORE INTO companion_persona_voices (
+				persona_id, engine, voice_id, gemini_voice, fish_voice, grok_voice, rate, pitch, style_prompt, updated_at
+			) VALUES (?, 'edge', ?, ?, ?, ?, ?, ?, ?, ?)
+		`, pid, edgeVoice, geminiVoice, fishVoice, grokVoice, edgeRate, edgePitch, styleHint, now); err != nil {
 			return err
 		}
 	}

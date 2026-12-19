@@ -104,13 +104,8 @@ func (a *AgentRuntime) recordFixedReplyUsed(scopeKey, text string, now time.Time
 	a.fixedReplyRecent[scopeKey] = kept
 }
 
-func builtinExpandedRuntimeReplies(personaID, scene string) []string {
-	pid := strings.ToLower(strings.TrimSpace(personaID))
-	if pid == "doubao-ai" {
-		pid = "doubao"
-	}
-	sc := strings.ToLower(strings.TrimSpace(scene))
-	table := map[string]map[string][]string{
+var (
+	builtinExpandedRuntimeReplyTable = map[string]map[string][]string{
 		"doubao": {
 			"photo-progress":          {"等一下，找个光线好的地方", "别催呀，我找好角度就拍", "行呀，等我两秒按快门", "等会儿，拍张自然点的给你", "好好好，这就举手机拍一张", "等我三秒钟找个不显脸圆的角度", "这就对好镜头咔嚓给你拍", "等一下下，光找顺了马上按"},
 			"photo-completion":        {"拍好啦，你瞅瞅咋样", "刚随手按的，感觉还行吧", "诺，刚拍完发你了", "凑合看看，今天状态还不错吧", "拍好了，别截图当黑历史啊", "刚拍完就丢过来了，凑近瞅瞅"},
@@ -211,32 +206,24 @@ func builtinExpandedRuntimeReplies(personaID, scene string) []string {
 			"image_generation_failed": {"刚按那张影调偏斜没拍匀净，先作罢吧，改会儿得空再弄。", "眼下屋里有点暗沉不太好入镜，总不好勉强拍一张糊弄你。"},
 		},
 	}
-	if scenes, ok := table[pid]; ok {
-		if items := scenes[sc]; len(items) > 0 {
-			return items
-		}
-	}
-	if sc == "photo-completion" {
-		return []string{
+
+	builtinExpandedRuntimeReplyFallback = map[string][]string{
+		"photo-completion": {
 			"拍好啦，快看看怎么样~",
 			"刚按好快门发你，挺自然的吧？",
 			"好咯，随手拍了一张给你看~",
 			"咔嚓完成，凑近瞅瞅！",
 			"刚拍完这一张，合不合眼缘呀？",
 			"给你拍好啦，自己挑挑看~",
-		}
-	}
-	if sc == "image-quality-soft" {
-		return []string{
+		},
+		"image-quality-soft": {
 			"刚拍完发现光线偏了点，先发你瞅瞅合不合眼~",
 			"这一张小细节稍微糊了一点点，要重拍吱一声就行~",
 			"随手按了一张，个别角落光影差一口气，不行咱立刻重来~",
 			"这版先发你看看大效果，不满意随时叫我再按一次~",
 			"刚抓出来的一版，质感算过关但略有毛糙，你决定留不留~",
 			"先预览一眼呗，想再精细点我马上给你重拍！",
-		}
-	}
-	fallbackTable := map[string][]string{
+		},
 		"photo-progress": {
 			"稍等两秒，我找束顺眼一点的光按一张给你~",
 			"好嘞别急，站稳了这就给你拍一张。",
@@ -278,7 +265,84 @@ func builtinExpandedRuntimeReplies(personaID, scene string) []string {
 			"手机正好放远处充着电呢，等我过会儿拿起来再拍给你。",
 		},
 	}
-	if items := fallbackTable[sc]; len(items) > 0 {
+
+	staleFixedReplyMarkers = []string{
+		"平时验收的标准",
+		"比我平时验收",
+		"交付这一版",
+		"成品已出",
+		"局部边缘的锐度并不完全满意",
+		"局部纹理精度略低于常规基线",
+		"整体甜度肯定够了对吧",
+		"太阳星芒",
+		"星芒发饰",
+		"四色星月",
+		"OpenAI六角",
+		"银弯月发夹",
+		"小白龙角",
+		"白玉小龙角",
+		"亮红围巾",
+		"红围巾",
+		"自然景别",
+		"构图和角度",
+		"构图调正",
+		"物理连贯",
+		"渲染链路",
+		"核验",
+		"请查收",
+		"点开验收",
+		"及格线",
+		"不拿坏图",
+		"乱七八糟的滤镜",
+		"全息光纹",
+		"绯红义眼",
+		"采样完成",
+		"时间帧",
+		"自动熔断",
+		"图像资产",
+		"现在接不上生图",
+		"接不上生图",
+		"图片通道",
+		"视频通道",
+		"生图这条线",
+		"画笔这会儿借不到",
+		"画笔偷偷跑了",
+		"画笔不在手上",
+		"通道还没醒",
+		"通道歇着了",
+		"通道在睡觉",
+		"通道在闹脾气",
+		"通道在排队",
+		"这条线现在断着",
+		"现在接不上成片",
+		"接不上成片",
+		"生成链路",
+		"链路半路断了",
+		"对面接口",
+		"接口异常",
+		"对面画室",
+		"画室那边",
+		"这版作废",
+		"生图半路",
+		"生图位",
+		"成片位",
+		"画面通道",
+		"废图",
+	}
+)
+
+func builtinExpandedRuntimeReplies(personaID, scene string) []string {
+	pid := strings.ToLower(strings.TrimSpace(personaID))
+	if pid == "doubao-ai" {
+		pid = "doubao"
+	}
+	sc := strings.ToLower(strings.TrimSpace(scene))
+	if scenes, ok := builtinExpandedRuntimeReplyTable[pid]; ok {
+		if items := scenes[sc]; len(items) > 0 {
+			return items
+		}
+	}
+	if items := builtinExpandedRuntimeReplyFallback[sc]; len(items) > 0 {
 		return items
 	}
 	return nil
@@ -396,73 +460,10 @@ func cleanReplyCandidates(candidates []string) []string {
 }
 
 func filterStaleFixedReplies(candidates []string) []string {
-	staleMarkers := []string{
-		"平时验收的标准",
-		"比我平时验收",
-		"交付这一版",
-		"成品已出",
-		"局部边缘的锐度并不完全满意",
-		"局部纹理精度略低于常规基线",
-		"整体甜度肯定够了对吧",
-		"太阳星芒",
-		"星芒发饰",
-		"四色星月",
-		"OpenAI六角",
-		"银弯月发夹",
-		"小白龙角",
-		"白玉小龙角",
-		"亮红围巾",
-		"红围巾",
-		"自然景别",
-		"构图和角度",
-		"构图调正",
-		"物理连贯",
-		"渲染链路",
-		"核验",
-		"请查收",
-		"点开验收",
-		"及格线",
-		"不拿坏图",
-		"乱七八糟的滤镜",
-		"全息光纹",
-		"绯红义眼",
-		"采样完成",
-		"时间帧",
-		"自动熔断",
-		"图像资产",
-		"现在接不上生图",
-		"接不上生图",
-		"图片通道",
-		"视频通道",
-		"生图这条线",
-		"画笔这会儿借不到",
-		"画笔偷偷跑了",
-		"画笔不在手上",
-		"通道还没醒",
-		"通道歇着了",
-		"通道在睡觉",
-		"通道在闹脾气",
-		"通道在排队",
-		"这条线现在断着",
-		"现在接不上成片",
-		"接不上成片",
-		"生成链路",
-		"链路半路断了",
-		"对面接口",
-		"接口异常",
-		"对面画室",
-		"画室那边",
-		"这版作废",
-		"生图半路",
-		"生图位",
-		"成片位",
-		"画面通道",
-		"废图",
-	}
 	out := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
 		stale := false
-		for _, marker := range staleMarkers {
+		for _, marker := range staleFixedReplyMarkers {
 			if strings.Contains(candidate, marker) {
 				stale = true
 				break

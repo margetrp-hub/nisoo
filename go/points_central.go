@@ -63,10 +63,6 @@ func pointIdentity(run runRecord) pointsIdentity {
 	return pointsIdentity{transport, instance, sender}
 }
 
-func (identity pointsIdentity) run() runRecord {
-	return runRecord{Transport: identity.Transport, TransportInstance: identity.TransportInstance, SenderRef: identity.SenderRef}
-}
-
 // When configured, Sub2API is the sole ledger. Network/unknown results must
 // never fall back to SQLite; safe retries keep the server's idempotency key.
 type centralPointsClient struct {
@@ -186,11 +182,16 @@ func (a *AgentRuntime) centralPointsCommand(ctx context.Context, run runRecord, 
 		return agentReply{Text: "账号关联成功。积分由 OH LAO 统一保存，可在个人中心查看或解除关联。发送 /积分 查看余额。"}, nil
 	}
 	prefix := "🎁 统一积分账户"
+	var (
+		account pointsSiteAccount
+		err     error
+	)
 	if command.Kind == directCommandCheckIn {
-		if _, _, err := cp.account(ctx, pointIdentity(run), "register", 20, 0); err != nil {
+		if _, _, err = cp.account(ctx, pointIdentity(run), "register", 20, 0); err != nil {
 			return agentReply{Text: centralPointsErrorText(err)}, nil
 		}
-		account, awarded, err := cp.account(ctx, pointIdentity(run), "checkin", 20, 0)
+		var awarded bool
+		account, awarded, err = cp.account(ctx, pointIdentity(run), "checkin", 20, 0)
 		if err != nil {
 			return agentReply{Text: centralPointsErrorText(err)}, nil
 		}
@@ -198,10 +199,11 @@ func (a *AgentRuntime) centralPointsCommand(ctx context.Context, run runRecord, 
 		if awarded {
 			prefix = "签到成功，+" + strconv.FormatInt(account.CheckInPoints, 10) + " 积分"
 		}
-	}
-	account, _, err := cp.account(ctx, pointIdentity(run), "register", 20, 0)
-	if err != nil {
-		return agentReply{Text: centralPointsErrorText(err)}, nil
+	} else {
+		account, _, err = cp.account(ctx, pointIdentity(run), "register", 20, 0)
+		if err != nil {
+			return agentReply{Text: centralPointsErrorText(err)}, nil
+		}
 	}
 	note := ""
 	if command.Kind == directCommandPointsRedeem {

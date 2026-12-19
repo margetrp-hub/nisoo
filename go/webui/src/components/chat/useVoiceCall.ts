@@ -1,6 +1,7 @@
 import { type Dispatch, type MutableRefObject, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest, fetchAuthenticatedAudioUrl, resolveApiUrl } from '../../lib/api';
 import { voiceRoutePath } from '../../lib/voiceRoute';
+import { speakingLevelStore } from './speakingLevelStore';
 import type { ChatMessage, SpeechRecognitionLike } from './types';
 
 function getSpeechConstructor(): (new () => SpeechRecognitionLike) | null {
@@ -35,7 +36,6 @@ export function useVoiceCall({
   const [recordingAudio, setRecordingAudio] = useState(false);
   const [speakingMsgId, setSpeakingMsgId] = useState('');
   const [speakingPersonaId, setSpeakingPersonaId] = useState('');
-  const [speakingLevel, setSpeakingLevel] = useState(0);
   const [callMode, setCallMode] = useState(false);
   const [vadHint, setVadHint] = useState('');
 
@@ -43,8 +43,12 @@ export function useVoiceCall({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const activePlaybackCleanupRef = useRef<(() => void) | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const sttAbortRef = useRef<AbortController | null>(null);
   const lipSyncTimerRef = useRef<number | null>(null);
   const lipSyncCtxRef = useRef<AudioContext | null>(null);
+  const lipSyncNodesRef = useRef<{ source: MediaElementAudioSourceNode; analyser: AnalyserNode } | null>(null);
   const pendingTimersRef = useRef<Set<number>>(new Set());
   const unmountedRef = useRef(false);
   const lastLevelCommitRef = useRef<{ value: number; at: number }>({ value: 0, at: 0 });
@@ -97,7 +101,7 @@ export function useVoiceCall({
       return;
     }
     lastLevelCommitRef.current = { value: clamped, at: now };
-    setSpeakingLevel(clamped);
+    speakingLevelStore.set(clamped);
   }, []);
 
   const speechSupported = useMemo(() => Boolean(getSpeechConstructor()), []);
@@ -111,9 +115,14 @@ export function useVoiceCall({
       window.clearInterval(lipSyncTimerRef.current);
       lipSyncTimerRef.current = null;
     }
-    if (lipSyncCtxRef.current) {
-      void lipSyncCtxRef.current.close().catch(() => {});
-      lipSyncCtxRef.current = null;
+    if (lipSyncNodesRef.current) {
+      try {
+        lipSyncNodesRef.current.source.disconnect();
+        lipSyncNodesRef.current.analyser.disconnect();
+      } catch {
+        // ignore disconnect errors
+      }
+      lipSyncNodesRef.current = null;
     }
     commitSpeakingLevel(0, true);
   }, [commitSpeakingLevel]);
@@ -126,14 +135,21 @@ export function useVoiceCall({
     try {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
-        const ctx = new AudioCtx();
+        let ctx = lipSyncCtxRef.current;
+        if (!ctx || ctx.state === 'closed') {
+          ctx = new AudioCtx();
+          lipSyncCtxRef.current = ctx;
+        }
+        if (ctx.state === 'suspended') {
+          void ctx.resume().catch(() => {});
+        }
         const source = ctx.createMediaElementSource(audio);
         analyser = ctx.createAnalyser();
         analyser.fftSize = 64;
         source.connect(analyser);
         analyser.connect(ctx.destination);
+        lipSyncNodesRef.current = { source, analyser };
         freqData = new Uint8Array(analyser.frequencyBinCount);
-        lipSyncCtxRef.current = ctx;
       }
     } catch {
       analyser = null;
@@ -186,6 +202,8 @@ export function useVoiceCall({
     ttsGenRef.current += 1;
     ttsQueueRef.current = [];
     ttsBusyRef.current = false;
+    ttsAbortRef.current?.abort();
+    ttsAbortRef.current = null;
     stopBargeInMonitor();
     stopLipSyncMeter();
     if (audioPlayerRef.current) {
@@ -197,11 +215,19 @@ export function useVoiceCall({
       player.load();
       audioPlayerRef.current = null;
     }
+    // Always invoke active playback cleanup so Blob ObjectURLs revoke and drainTtsQueue Promise resolves.
+    if (activePlaybackCleanupRef.current) {
+      const cleanup = activePlaybackCleanupRef.current;
+      activePlaybackCleanupRef.current = null;
+      cleanup();
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
-    setSpeakingMsgId('');
-    setSpeakingPersonaId('');
+    if (!unmountedRef.current) {
+      setSpeakingMsgId('');
+      setSpeakingPersonaId('');
+    }
   }, [stopBargeInMonitor, stopLipSyncMeter]);
 
   // A recording and its eventual response belong to one character only.
@@ -209,6 +235,8 @@ export function useVoiceCall({
   useEffect(()=>{
     recordingEpoch.current++;
     callModeRef.current=false;
+    sttAbortRef.current?.abort();
+    sttAbortRef.current=null;
     setCallMode(false);setListening(false);setRecordingAudio(false);setVadHint('');
     stopVadLoop();
     clearPendingTimers();
@@ -260,13 +288,22 @@ export function useVoiceCall({
       stream.getTracks().forEach((t) => t.stop());
       return endCall('当前环境不支持静音断句。');
     }
-    const audioCtx = new AudioCtx();
-    const source = audioCtx.createMediaStreamSource(stream);
-    const analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 1024;
-    source.connect(analyser);
+    let audioCtx: AudioContext | null = null;
+    let analyser: AnalyserNode;
+    let recorder: MediaRecorder;
+    try {
+      audioCtx = new AudioCtx();
+      const source = audioCtx.createMediaStreamSource(stream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 1024;
+      source.connect(analyser);
+      recorder = new MediaRecorder(stream);
+    } catch {
+      stream.getTracks().forEach((t) => t.stop());
+      if (audioCtx) void audioCtx.close().catch(() => {});
+      return endCall('当前环境无法启动静音断句录音。');
+    }
     const buf = new Float32Array(analyser.fftSize);
-    const recorder = new MediaRecorder(stream);
     const chunks: BlobPart[] = [];
     let spokeAt = 0;
     let lastLoudAt = 0;
@@ -302,7 +339,7 @@ export function useVoiceCall({
         try { recorder.stop(); } catch { /* ignore */ }
       }
       stream.getTracks().forEach((t) => t.stop());
-      void audioCtx.close().catch(() => {});
+      void audioCtx?.close().catch(() => {});
       setListening(false);
     };
     vadCleanupRef.current = cleanup;
@@ -383,18 +420,26 @@ export function useVoiceCall({
       stream.getTracks().forEach((t) => t.stop());
       return;
     }
-    const ctx = new AudioCtx();
-    const src = ctx.createMediaStreamSource(stream);
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 512;
-    src.connect(analyser);
+    let ctx: AudioContext | null = null;
+    let analyser: AnalyserNode;
+    try {
+      ctx = new AudioCtx();
+      const src = ctx.createMediaStreamSource(stream);
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      src.connect(analyser);
+    } catch {
+      stream.getTracks().forEach((t) => t.stop());
+      if (ctx) void ctx.close().catch(() => {});
+      return;
+    }
     const buf = new Float32Array(analyser.fftSize);
     let speechHits = 0;
     let timer = 0;
     const cleanup = () => {
       if (timer) window.clearInterval(timer);
       stream.getTracks().forEach((t) => t.stop());
-      void ctx.close().catch(() => {});
+      void ctx?.close().catch(() => {});
     };
     bargeInCleanupRef.current = cleanup;
     timer = window.setInterval(() => {
@@ -444,8 +489,11 @@ export function useVoiceCall({
             if (/^[0-9a-f]{24,64}$/i.test(trimmed)) return 'fish';
             return selectedVoiceEngine || '';
           };
+          const ttsController = new AbortController();
+          ttsAbortRef.current = ttsController;
           const res = await apiRequest<{ ok: boolean; audioUrl?: string; fallback?: string; message?: string }>('/api/v1/voice/tts', {
             method: 'POST',
+            signal: ttsController.signal,
             body: JSON.stringify({
               text: next.text,
               chatPlayback: true,
@@ -454,6 +502,7 @@ export function useVoiceCall({
               engine: inferEngine(next.voiceId || ''),
             }),
           });
+          if (ttsAbortRef.current === ttsController) ttsAbortRef.current = null;
           if (unmountedRef.current || gen !== ttsGenRef.current) break;
           if (res.fallback === 'text') {
             setError(res.message || '朗读不可用，已保留文字。');
@@ -472,11 +521,18 @@ export function useVoiceCall({
               break;
             }
             await new Promise<void>((resolve) => {
+              let settled = false;
               const finish = () => {
+                if (settled) return;
+                settled = true;
+                if (activePlaybackCleanupRef.current === finish) {
+                  activePlaybackCleanupRef.current = null;
+                }
                 stopLipSyncMeter();
                 audioHandle?.revoke();
                 resolve();
               };
+              activePlaybackCleanupRef.current = finish;
               const audio = new Audio(audioHandle!.url);
               audioPlayerRef.current = audio;
               startLipSyncForAudio(audio);
@@ -486,7 +542,8 @@ export function useVoiceCall({
             });
             played = true;
           }
-        } catch {
+        } catch (err) {
+          if (err instanceof Error && err.name === 'AbortError') break;
           if (!unmountedRef.current && gen === ttsGenRef.current) {
             setError('无法确认朗读结果，已保留文字。');
             ttsQueueRef.current = [];
@@ -496,18 +553,23 @@ export function useVoiceCall({
         if (unmountedRef.current || gen !== ttsGenRef.current) break;
         if (!played && typeof window !== 'undefined' && 'speechSynthesis' in window) {
           await new Promise<void>((resolve) => {
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              if (activePlaybackCleanupRef.current === finish) {
+                activePlaybackCleanupRef.current = null;
+              }
+              stopLipSyncMeter();
+              resolve();
+            };
+            activePlaybackCleanupRef.current = finish;
             const utter = new SpeechSynthesisUtterance(next.text.replace(/```[\s\S]*?```/g, '代码片段'));
             utter.lang = 'zh-CN';
             utter.rate = 1.05;
             startLipSyncFallback();
-            utter.onend = () => {
-              stopLipSyncMeter();
-              resolve();
-            };
-            utter.onerror = () => {
-              stopLipSyncMeter();
-              resolve();
-            };
+            utter.onend = finish;
+            utter.onerror = finish;
             window.speechSynthesis.speak(utter);
           });
         }
@@ -587,11 +649,16 @@ export function useVoiceCall({
         const form = new FormData();
         form.append('file', blob, 'voice.webm');
         form.append('personaId',personaId);form.append('routeVersion',version);
+        const sttController = new AbortController();
+        sttAbortRef.current = sttController;
         try {
-          const {text}=await apiRequest<{text:string}>('/api/v1/voice/stt',{method:'POST',body:form});
+          const {text}=await apiRequest<{text:string}>('/api/v1/voice/stt',{method:'POST',body:form,signal:sttController.signal});
           if (!unmountedRef.current && epoch===recordingEpoch.current && text) setInput(prev=>prev?`${prev} ${text}`:text);
         } catch(err){
+          if (err instanceof Error && err.name === 'AbortError') return;
           if (!unmountedRef.current && epoch===recordingEpoch.current) setError(err instanceof Error?err.message:'转写失败，请使用文字输入。');
+        } finally {
+          if (sttAbortRef.current === sttController) sttAbortRef.current = null;
         }
       };
       mediaRecorderRef.current = recorder;
@@ -629,7 +696,11 @@ export function useVoiceCall({
     rec.onend = () => setListening(false);
     recognitionRef.current = rec;
     setListening(true);
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      setListening(false);
+    }
   }, [listening, setInput, toggleAudioRecording]);
 
   const toggleCallMode = useCallback(() => {
@@ -660,9 +731,15 @@ export function useVoiceCall({
 
   useEffect(() => () => {
     clearPendingTimers();
+    sttAbortRef.current?.abort();
+    sttAbortRef.current = null;
     stopBargeInMonitor();
     stopVadLoop();
     stopAudioPlayback();
+    if (lipSyncCtxRef.current) {
+      void lipSyncCtxRef.current.close().catch(() => {});
+      lipSyncCtxRef.current = null;
+    }
     if (recognitionRef.current) {
       recognitionRef.current.onresult = null;
       recognitionRef.current.onerror = null;
@@ -685,7 +762,6 @@ export function useVoiceCall({
     recordingAudio,
     speakingMsgId,
     speakingPersonaId,
-    speakingLevel,
     callMode,
     callModeRef,
     vadHint,

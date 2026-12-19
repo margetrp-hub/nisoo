@@ -45,6 +45,16 @@ var durableJobStatusSet = map[string]struct{}{
 	durableJobCancelled: {}, durableJobDeadLetter: {}, durableJobUnknownManual: {},
 }
 
+const durableTimestampLayout = "2006-01-02T15:04:05.000000000Z"
+
+func durableJobNow() string {
+	return time.Now().UTC().Format(durableTimestampLayout)
+}
+
+func formatDurableTimestamp(t time.Time) string {
+	return t.UTC().Format(durableTimestampLayout)
+}
+
 // ensureDurableJobsSchema is deliberately idempotent and does not change the
 // Core PRAGMA user_version. The release line can therefore introduce the
 // control-plane tables without invalidating an existing runtime database.
@@ -52,7 +62,7 @@ func ensureDurableJobsSchema(db interface {
 	Exec(query string, args ...any) (sql.Result, error)
 }) error {
 	sqlDB, isSQLDB := db.(*sql.DB)
-	if isSQLDB && isSchemaReady(sqlDB, "durable_jobs_schema") {
+	if isSQLDB && isSchemaReady(sqlDB, "durable_jobs_schema_v2") {
 		return nil
 	}
 	_, err := db.Exec(`
@@ -76,6 +86,7 @@ CREATE TABLE IF NOT EXISTS durable_jobs (
   lease_expires_at TEXT,
   heartbeat_at TEXT,
   attempts INTEGER NOT NULL DEFAULT 0,
+  consecutive_failures INTEGER NOT NULL DEFAULT 0,
   max_attempts INTEGER NOT NULL DEFAULT 3 CHECK (max_attempts BETWEEN 1 AND 100),
   idempotency_key TEXT NOT NULL DEFAULT '',
   last_error TEXT NOT NULL DEFAULT '',
@@ -89,6 +100,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_durable_jobs_idempotency
   WHERE idempotency_key <> '';
 CREATE INDEX IF NOT EXISTS idx_durable_jobs_queue
   ON durable_jobs(status, next_run_at, priority DESC, created_at);
+CREATE INDEX IF NOT EXISTS idx_durable_jobs_list
+  ON durable_jobs(source_transport, status, priority DESC, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_durable_jobs_lease
+  ON durable_jobs(status, lease_expires_at);
 CREATE INDEX IF NOT EXISTS idx_durable_jobs_owner
   ON durable_jobs(owner_id, workspace_id, updated_at DESC);
 CREATE TABLE IF NOT EXISTS durable_job_checkpoints (
@@ -119,7 +134,10 @@ CREATE TABLE IF NOT EXISTS durable_job_results (
 );
 `)
 	if err == nil && isSQLDB {
-		markSchemaReady(sqlDB, "durable_jobs_schema")
+		err = ensureRuntimeColumn(sqlDB, "durable_jobs", "consecutive_failures", "INTEGER NOT NULL DEFAULT 0")
+	}
+	if err == nil && isSQLDB {
+		markSchemaReady(sqlDB, "durable_jobs_schema_v2")
 	}
 	return err
 }
@@ -155,13 +173,17 @@ type durableJobRecord struct {
 	Title, Goal, Status, NextAction, NextRunAt              string
 	Plan                                                    map[string]any
 	RequiresApproval                                        bool
-	Priority, Attempts, MaxAttempts                         int
+	Priority, Attempts, ConsecutiveFailures, MaxAttempts    int
 	LeaseOwner, LeaseExpiresAt, HeartbeatAt, LastError      string
 	CreatedAt, UpdatedAt, StartedAt, FinishedAt             string
 	ResultText                                              string
 }
 
 func (a *AgentRuntime) updateDurableJobGoal(ctx context.Context, id, goal, actor string) (durableJobRecord, error) {
+	return a.updateDurableJobGoalAndPlan(ctx, id, goal, actor, nil, nil, "")
+}
+
+func (a *AgentRuntime) updateDurableJobGoalAndPlan(ctx context.Context, id, goal, actor string, schedulePlan map[string]any, notifyOverride *bool, nextRunAt string) (durableJobRecord, error) {
 	goal = strings.TrimSpace(goal)
 	if goal == "" {
 		return durableJobRecord{}, coreInvalid("goal is required")
@@ -173,25 +195,25 @@ func (a *AgentRuntime) updateDurableJobGoal(ctx context.Context, id, goal, actor
 	if a.aead == nil {
 		return durableJobRecord{}, errors.New("durable job encryption is unavailable")
 	}
+	var normalizedNextRun any
+	if strings.TrimSpace(nextRunAt) != "" {
+		parsedNext, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(nextRunAt))
+		if parseErr != nil {
+			return durableJobRecord{}, coreInvalid("nextRunAt must be RFC3339")
+		}
+		normalizedNextRun = formatDurableTimestamp(parsedNext)
+	}
 	ciphertext, err := a.encrypt([]byte(goal))
 	if err != nil {
 		return durableJobRecord{}, err
-	}
-	planJSON := "{}"
-	if plan := durableJobPlanFromGoal(goal); plan != nil {
-		encoded, marshalErr := json.Marshal(plan)
-		if marshalErr != nil {
-			return durableJobRecord{}, marshalErr
-		}
-		planJSON = string(encoded)
 	}
 	tx, err := a.durableJobsDatabase().BeginTx(ctx, nil)
 	if err != nil {
 		return durableJobRecord{}, err
 	}
 	defer tx.Rollback()
-	var status string
-	if err = tx.QueryRowContext(ctx, "SELECT status FROM durable_jobs WHERE id=? AND source_transport<>?", id, workTransport).Scan(&status); errors.Is(err, sql.ErrNoRows) {
+	var status, existingPlanJSON string
+	if err = tx.QueryRowContext(ctx, "SELECT status, plan_json FROM durable_jobs WHERE id=? AND source_transport<>?", id, workTransport).Scan(&status, &existingPlanJSON); errors.Is(err, sql.ErrNoRows) {
 		return durableJobRecord{}, mgmtNotFound("durable job")
 	} else if err != nil {
 		return durableJobRecord{}, err
@@ -199,24 +221,61 @@ func (a *AgentRuntime) updateDurableJobGoal(ctx context.Context, id, goal, actor
 	if status == durableJobSucceeded || status == durableJobCancelled || status == durableJobDeadLetter {
 		return durableJobRecord{}, coreInvalid("terminal durable job cannot be edited")
 	}
-	now := mgmtNow()
+	if status == durableJobRunning || status == durableJobLeased {
+		return durableJobRecord{}, coreInvalid("running or leased durable job cannot be edited")
+	}
+
+	mergedPlan := decodeDurableJobPlan(existingPlanJSON)
+	if schedulePlan != nil {
+		for _, k := range []string{"kind", "interval", "everyMinutes", "dailyTime", "cron", "schedule"} {
+			delete(mergedPlan, k)
+		}
+		for k, v := range schedulePlan {
+			mergedPlan[k] = v
+		}
+	} else if derived := durableJobPlanFromGoal(goal); derived != nil {
+		for _, k := range []string{"kind", "interval", "everyMinutes", "dailyTime", "cron", "schedule"} {
+			delete(mergedPlan, k)
+		}
+		for k, v := range derived {
+			mergedPlan[k] = v
+		}
+	}
+	if notifyOverride != nil {
+		mergedPlan["notify"] = *notifyOverride
+	}
+	planJSON := "{}"
+	if len(mergedPlan) > 0 {
+		encoded, marshalErr := json.Marshal(mergedPlan)
+		if marshalErr != nil {
+			return durableJobRecord{}, marshalErr
+		}
+		planJSON = string(encoded)
+	}
+
+	now := durableJobNow()
 	// A revised goal is a new execution attempt. Clear an old lease/error and
-	// queue it immediately unless the job still requires approval.
+	// queue it immediately unless the job requires approval or has an explicit future schedule.
 	target := durableJobQueued
+	nextAction := "等待调度器领取"
 	// Re-evaluate the approval policy from the replacement goal. Callers may
 	// explicitly request approval, but they must not be able to clear the
 	// built-in high-risk gate by editing a task through the API.
 	requiresApproval := durableJobNeedsApproval(goal)
 	if requiresApproval {
 		target = durableJobWaitingApproval
+		nextAction = "等待管理员批准"
+	} else if normalizedNextRun != nil {
+		target = durableJobPlanned
+		nextAction = "等待下一次执行"
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE durable_jobs SET goal_cipher=?, plan_json=?, requires_approval=?, status=?, next_action=?, next_run_at=NULL,
-		last_error='', lease_owner=NULL, lease_expires_at=NULL, heartbeat_at=NULL, finished_at=NULL, updated_at=? WHERE id=?`,
-		ciphertext, planJSON, boolInt(requiresApproval), target, "等待调度器领取", now, id)
+	_, err = tx.ExecContext(ctx, `UPDATE durable_jobs SET goal_cipher=?, plan_json=?, requires_approval=?, status=?, next_action=?, next_run_at=?,
+		consecutive_failures=0, last_error='', lease_owner=NULL, lease_expires_at=NULL, heartbeat_at=NULL, finished_at=NULL, updated_at=? WHERE id=?`,
+		ciphertext, planJSON, boolInt(requiresApproval), target, nextAction, normalizedNextRun, now, id)
 	if err != nil {
 		return durableJobRecord{}, err
 	}
-	if err = a.appendDurableJobEvent(ctx, tx, id, "goal_updated", status, target, "user changed the goal", "等待调度器领取", actor, map[string]any{"goalLength": len([]rune(goal))}); err != nil {
+	if err = a.appendDurableJobEvent(ctx, tx, id, "goal_updated", status, target, "user changed the goal", nextAction, actor, map[string]any{"goalLength": len([]rune(goal))}); err != nil {
 		return durableJobRecord{}, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -275,12 +334,10 @@ func durableJobPlanFromGoal(goal string) map[string]any {
 		markers  []string
 		interval string
 	}{
-		{[]string{"每分钟", "每1分钟"}, "minutely"},
-		{[]string{"每半小时", "每30分钟"}, "every_30m"},
-		{[]string{"每15分钟"}, "every_15m"},
-		{[]string{"每小时", "每1小时"}, "hourly"},
-		{[]string{"每2小时", "每两小时"}, "every_2h"},
-		{[]string{"每6小时"}, "every_6h"},
+		{[]string{"每分钟"}, "minutely"},
+		{[]string{"每半小时"}, "every_30m"},
+		{[]string{"每小时"}, "hourly"},
+		{[]string{"每两小时"}, "every_2h"},
 		{[]string{"每天", "每日"}, "daily"},
 		{[]string{"每周", "每星期"}, "weekly"},
 	} {
@@ -438,9 +495,6 @@ func (a *AgentRuntime) handleDurableJobDirectCommand(ctx context.Context, run ru
 	if err != nil {
 		return agentReply{}, err
 	}
-	if !run.IsAdmin && value.OwnerID != actor {
-		return agentReply{}, coreInvalid("只能操作自己创建的任务")
-	}
 	if command.DurableJobAction == "update" {
 		value, err = a.updateDurableJobGoal(ctx, value.ID, command.DurableJobGoal, actor)
 	} else {
@@ -465,6 +519,18 @@ func (a *AgentRuntime) durableJobsDatabase() *sql.DB {
 		return nil
 	}
 	return a.db
+}
+
+func (a *AgentRuntime) durableJobsReadDatabase() *sql.DB {
+	if a != nil && a.configStore != nil {
+		if db := a.configStore.readOrPrimaryDB(); db != nil {
+			return db
+		}
+	}
+	if a != nil && a.readDB != nil {
+		return a.readDB
+	}
+	return a.durableJobsDatabase()
 }
 
 func normalizeDurableJobStatus(value string) string {
@@ -516,24 +582,26 @@ func decodeDurableJobPlan(raw string) map[string]any {
 	return value
 }
 
-func (a *AgentRuntime) durableJobRecord(ctx context.Context, id string) (durableJobRecord, error) {
+const durableJobSelectColumns = `j.id, j.owner_id, j.workspace_id, j.bot_id, j.source_transport, j.source_conversation_ref,
+	j.source_message_id, j.title, j.goal_cipher, j.plan_json, j.status, j.requires_approval, j.priority,
+	j.next_action, j.next_run_at, j.lease_owner, j.lease_expires_at, j.heartbeat_at, j.attempts,
+	j.consecutive_failures, j.max_attempts, j.last_error, j.created_at, j.updated_at, j.started_at, j.finished_at,
+	(SELECT r.result_cipher FROM durable_job_results r WHERE r.job_id = j.id ORDER BY r.attempt DESC LIMIT 1)`
+
+func (a *AgentRuntime) scanDurableJobRow(scanner interface{ Scan(...any) error }) (durableJobRecord, error) {
 	var value durableJobRecord
-	var goalCipher []byte
+	var goalCipher, resultCipher []byte
 	var planJSON string
 	var approval int
 	var nextRun, leaseOwner, leaseExpires, heartbeat, started, finished sql.NullString
-	err := a.durableJobsDatabase().QueryRowContext(ctx, `SELECT id,owner_id,workspace_id,bot_id,source_transport,source_conversation_ref,
-		source_message_id,title,goal_cipher,plan_json,status,requires_approval,priority,next_action,next_run_at,
-		lease_owner,lease_expires_at,heartbeat_at,attempts,max_attempts,last_error,created_at,updated_at,started_at,finished_at
-		FROM durable_jobs WHERE id = ?`, id).Scan(
+	err := scanner.Scan(
 		&value.ID, &value.OwnerID, &value.WorkspaceID, &value.BotID, &value.SourceTransport, &value.SourceConversationRef,
 		&value.SourceMessageID, &value.Title, &goalCipher, &planJSON, &value.Status, &approval, &value.Priority,
-		&value.NextAction, &nextRun, &leaseOwner, &leaseExpires, &heartbeat, &value.Attempts, &value.MaxAttempts,
-		&value.LastError, &value.CreatedAt, &value.UpdatedAt, &started, &finished)
+		&value.NextAction, &nextRun, &leaseOwner, &leaseExpires, &heartbeat, &value.Attempts,
+		&value.ConsecutiveFailures, &value.MaxAttempts,
+		&value.LastError, &value.CreatedAt, &value.UpdatedAt, &started, &finished, &resultCipher,
+	)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return durableJobRecord{}, mgmtNotFound("durable job")
-		}
 		return durableJobRecord{}, err
 	}
 	if len(goalCipher) > 0 && a.aead != nil {
@@ -546,14 +614,25 @@ func (a *AgentRuntime) durableJobRecord(ctx context.Context, id string) (durable
 	value.Plan = decodeDurableJobPlan(planJSON)
 	value.RequiresApproval = approval == 1
 	value.NextRunAt, value.LeaseOwner, value.LeaseExpiresAt, value.HeartbeatAt, value.StartedAt, value.FinishedAt = nextRun.String, leaseOwner.String, leaseExpires.String, heartbeat.String, started.String, finished.String
-	var resultCipher []byte
-	if err := a.durableJobsDatabase().QueryRowContext(ctx, `SELECT result_cipher FROM durable_job_results WHERE job_id=? ORDER BY attempt DESC LIMIT 1`, id).Scan(&resultCipher); err == nil && len(resultCipher) > 0 && a.aead != nil {
+	if len(resultCipher) > 0 && a.aead != nil {
 		if plain, decryptErr := a.decrypt(resultCipher); decryptErr == nil {
 			var reply agentReply
 			if json.Unmarshal(plain, &reply) == nil {
 				value.ResultText = strings.TrimSpace(reply.Text)
 			}
 		}
+	}
+	return value, nil
+}
+
+func (a *AgentRuntime) durableJobRecord(ctx context.Context, id string) (durableJobRecord, error) {
+	value, err := a.scanDurableJobRow(a.durableJobsReadDatabase().QueryRowContext(ctx,
+		`SELECT `+durableJobSelectColumns+` FROM durable_jobs j WHERE j.id = ?`, id))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return durableJobRecord{}, mgmtNotFound("durable job")
+		}
+		return durableJobRecord{}, err
 	}
 	return value, nil
 }
@@ -634,9 +713,11 @@ func (a *AgentRuntime) createDurableJob(ctx context.Context, input durableJobCre
 		return durableJobRecord{}, false, coreInvalid("maxAttempts is out of range")
 	}
 	if input.NextRunAt != "" {
-		if _, err = time.Parse(time.RFC3339Nano, input.NextRunAt); err != nil {
+		parsedNext, parseErr := time.Parse(time.RFC3339Nano, input.NextRunAt)
+		if parseErr != nil {
 			return durableJobRecord{}, false, coreInvalid("nextRunAt must be RFC3339")
 		}
+		input.NextRunAt = formatDurableTimestamp(parsedNext)
 	}
 	if len(input.IdempotencyKey) > 160 {
 		return durableJobRecord{}, false, coreInvalid("idempotencyKey is too long")
@@ -751,18 +832,18 @@ func (a *AgentRuntime) transitionDurableJob(ctx context.Context, id, action, act
 	if target == durableJobPaused {
 		nextAction = "等待恢复"
 	}
-	if target == durableJobWaitingApproval {
-		nextAction = "等待管理员批准"
-	}
-	if target == durableJobSucceeded || target == durableJobFailed || target == durableJobCancelled || target == durableJobDeadLetter {
+	if target == durableJobCancelled {
 		nextAction = "已结束"
 	}
 	approvalReset := 0
 	if action == "approve" {
 		approvalReset = 1
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE durable_jobs SET status=?, requires_approval=CASE WHEN ?=1 THEN 0 ELSE requires_approval END, next_action=?, last_error=CASE WHEN ?='retrying' THEN '' ELSE last_error END,
-		lease_owner=NULL, lease_expires_at=NULL, heartbeat_at=NULL, updated_at=?, finished_at=CASE WHEN ? IN ('succeeded','failed','cancelled','dead_letter') THEN ? ELSE finished_at END WHERE id=?`, target, approvalReset, nextAction, target, now, target, now, id)
+	_, err = tx.ExecContext(ctx, `UPDATE durable_jobs SET status=?, requires_approval=CASE WHEN ?=1 THEN 0 ELSE requires_approval END, next_action=?,
+		consecutive_failures=CASE WHEN ?='retrying' THEN 0 ELSE consecutive_failures END,
+		last_error=CASE WHEN ?='retrying' THEN '' ELSE last_error END,
+		lease_owner=NULL, lease_expires_at=NULL, heartbeat_at=NULL, updated_at=?, finished_at=CASE WHEN ?='cancelled' THEN ? ELSE finished_at END WHERE id=?`,
+		target, approvalReset, nextAction, target, target, now, target, now, id)
 	if err != nil {
 		return durableJobRecord{}, err
 	}
@@ -779,8 +860,21 @@ func (a *AgentRuntime) transitionDurableJob(ctx context.Context, id, action, act
 }
 
 func (a *AgentRuntime) durableJobEvents(ctx context.Context, id string) ([]map[string]any, error) {
-	rows, err := a.durableJobsDatabase().QueryContext(ctx, `SELECT id,event_type,from_status,to_status,reason,next_action,actor,payload_json,created_at
-		FROM durable_job_events WHERE job_id=? ORDER BY id`, id)
+	return a.durableJobEventsLimited(ctx, id, 100)
+}
+
+func (a *AgentRuntime) durableJobEventsLimited(ctx context.Context, id string, limit int) ([]map[string]any, error) {
+	if limit < 1 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	rows, err := a.durableJobsReadDatabase().QueryContext(ctx, `SELECT id,event_type,from_status,to_status,reason,next_action,actor,payload_json,created_at
+		FROM (
+			SELECT id,event_type,from_status,to_status,reason,next_action,actor,payload_json,created_at
+			FROM durable_job_events WHERE job_id=? ORDER BY id DESC LIMIT ?
+		) ORDER BY id ASC`, id, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -842,48 +936,67 @@ func (a *AgentRuntime) handleDurableJobManagement(w http.ResponseWriter, r *http
 			limit = 50
 		}
 		status := normalizeDurableJobStatus(r.URL.Query().Get("status"))
-		query := `SELECT id FROM durable_jobs`
-		args := []any{}
+		query := `SELECT ` + durableJobSelectColumns + ` FROM durable_jobs j WHERE j.source_transport <> ?`
+		args := []any{workTransport}
 		if status != "" {
-			query += " WHERE status=?"
+			query += " AND j.status = ?"
 			args = append(args, status)
 		}
-		query += " ORDER BY priority DESC, updated_at DESC LIMIT ?"
+		query += " ORDER BY j.priority DESC, j.updated_at DESC LIMIT ?"
 		args = append(args, limit)
-		rows, err := db.QueryContext(r.Context(), query, args...)
+		rows, err := a.durableJobsReadDatabase().QueryContext(r.Context(), query, args...)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
 		items := []map[string]any{}
 		for rows.Next() {
-			var id string
-			if err = rows.Scan(&id); err != nil {
-				return err
-			}
-			value, readErr := a.durableJobRecord(r.Context(), id)
-			if readErr != nil {
-				return readErr
+			value, scanErr := a.scanDurableJobRow(rows)
+			if scanErr != nil {
+				rows.Close()
+				return scanErr
 			}
 			items = append(items, durableJobResponse(value))
 		}
+		if err = rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		if err = rows.Close(); err != nil {
+			return err
+		}
 		mgmtWriteData(w, http.StatusOK, items)
-		return rows.Err()
+		return nil
 	}
 	idPath := strings.TrimPrefix(path, "/api/v1/jobs/")
 	parts := strings.Split(strings.TrimSuffix(idPath, "/"), "/")
 	if len(parts) == 0 || parts[0] == "" || strings.Contains(parts[0], "?") {
 		return mgmtNotFound("durable job")
 	}
+	if len(parts) > 2 {
+		return mgmtNotFound("route")
+	}
 	id := parts[0]
 	if len(parts) == 2 && parts[1] == "events" {
 		if r.Method != http.MethodGet {
 			return mgmtMethodNotAllowed()
 		}
-		if _, err := a.durableJobRecord(r.Context(), id); err != nil {
+		var exists int
+		if err := a.durableJobsReadDatabase().QueryRowContext(r.Context(), "SELECT 1 FROM durable_jobs WHERE id=?", id).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+			return mgmtNotFound("durable job")
+		} else if err != nil {
 			return err
 		}
-		events, err := a.durableJobEvents(r.Context(), id)
+		eventLimit := 100
+		if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+			if parsed, convErr := strconv.Atoi(rawLimit); convErr == nil {
+				if parsed > 500 {
+					eventLimit = 500
+				} else if parsed >= 1 {
+					eventLimit = parsed
+				}
+			}
+		}
+		events, err := a.durableJobEventsLimited(r.Context(), id, eventLimit)
 		if err == nil {
 			mgmtWriteData(w, http.StatusOK, events)
 		}
@@ -948,17 +1061,32 @@ func (a *AgentRuntime) reconcileDurableJobs(ctx context.Context) {
 	if db == nil || ensureDurableJobsSchema(db) != nil {
 		return
 	}
-	now := mgmtNow()
+	now := durableJobNow()
+	// Fast read-only peek avoids acquiring SQLite BEGIN IMMEDIATE write locks when idle.
+	var hasDue int
+	peekErr := a.durableJobsReadDatabase().QueryRowContext(ctx, `SELECT 1 WHERE
+		EXISTS(SELECT 1 FROM durable_jobs WHERE status='planned' AND requires_approval=0 AND next_run_at IS NOT NULL AND next_run_at <= ?) OR
+		EXISTS(SELECT 1 FROM durable_jobs WHERE status='retrying' AND (next_run_at IS NULL OR next_run_at <= ?)) OR
+		EXISTS(SELECT 1 FROM durable_jobs WHERE status='leased' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?) OR
+		EXISTS(SELECT 1 FROM durable_jobs WHERE status='running' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?)`,
+		now, now, now, now).Scan(&hasDue)
+	if errors.Is(peekErr, sql.ErrNoRows) {
+		return
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT id,status FROM durable_jobs
-		WHERE (status='planned' AND requires_approval=0 AND next_run_at IS NOT NULL AND julianday(next_run_at) <= julianday(?))
-		   OR (status='retrying' AND (next_run_at IS NULL OR julianday(next_run_at) <= julianday(?)))
-		   OR (status='leased' AND lease_expires_at IS NOT NULL AND julianday(lease_expires_at) <= julianday(?))
-		   OR (status='running' AND lease_expires_at IS NOT NULL AND julianday(lease_expires_at) <= julianday(?))`, now, now, now, now)
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, status FROM durable_jobs WHERE status='planned' AND requires_approval=0 AND next_run_at IS NOT NULL AND next_run_at <= ?
+		UNION ALL
+		SELECT id, status FROM durable_jobs WHERE status='retrying' AND (next_run_at IS NULL OR next_run_at <= ?)
+		UNION ALL
+		SELECT id, status FROM durable_jobs WHERE status='leased' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
+		UNION ALL
+		SELECT id, status FROM durable_jobs WHERE status='running' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?`,
+		now, now, now, now)
 	if err != nil {
 		return
 	}
@@ -972,6 +1100,10 @@ func (a *AgentRuntime) reconcileDurableJobs(ctx context.Context) {
 		}
 		due = append(due, value)
 	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return
+	}
 	if rows.Close() != nil {
 		return
 	}
@@ -980,21 +1112,43 @@ func (a *AgentRuntime) reconcileDurableJobs(ctx context.Context) {
 		eventType := "scheduled"
 		nextAction := "等待调度器领取"
 		reason := "next_run_at reached"
-		if item.status == durableJobRunning {
+		updateError := false
+		lastError := ""
+		switch item.status {
+		case durableJobPlanned:
+			updateError = true
+			lastError = ""
+		case durableJobRetrying:
+			target = durableJobQueued
+			eventType = "retry_due"
+			reason = "retry backoff elapsed"
+		case durableJobLeased:
+			target = durableJobQueued
+			eventType = "lease_expired"
+			nextAction = "等待调度器领取"
+			reason = "lease expired before worker started"
+			updateError = true
+			lastError = reason
+		case durableJobRunning:
 			target = durableJobUnknownManual
 			eventType = "lease_expired"
 			nextAction = "需要人工确认执行结果"
 			reason = "running lease expired; side effect may be unknown"
+			updateError = true
+			lastError = reason
 		}
-		if item.status == durableJobRetrying {
-			target = durableJobQueued
-			eventType = "retry_due"
-			reason = "retry backoff elapsed"
-		}
-		if _, err = tx.ExecContext(ctx, `UPDATE durable_jobs SET status=?, next_action=?, lease_owner=NULL,
-			lease_expires_at=NULL, heartbeat_at=NULL, updated_at=?, last_error=? WHERE id=? AND status=?`,
-			target, nextAction, now, reason, item.id, item.status); err != nil {
-			return
+		if updateError {
+			if _, err = tx.ExecContext(ctx, `UPDATE durable_jobs SET status=?, next_action=?, lease_owner=NULL,
+				lease_expires_at=NULL, heartbeat_at=NULL, updated_at=?, last_error=? WHERE id=? AND status=?`,
+				target, nextAction, now, lastError, item.id, item.status); err != nil {
+				return
+			}
+		} else {
+			if _, err = tx.ExecContext(ctx, `UPDATE durable_jobs SET status=?, next_action=?, lease_owner=NULL,
+				lease_expires_at=NULL, heartbeat_at=NULL, updated_at=? WHERE id=? AND status=?`,
+				target, nextAction, now, item.id, item.status); err != nil {
+				return
+			}
 		}
 		if err = a.appendDurableJobEvent(ctx, tx, item.id, eventType, item.status, target, reason, nextAction, "reconciler", nil); err != nil {
 			return
@@ -1012,16 +1166,28 @@ func (a *AgentRuntime) claimDurableJob(ctx context.Context, workerID string) (du
 	if db == nil {
 		return durableJobRecord{}, false, errors.New("runtime database is unavailable")
 	}
+	now := durableJobNow()
+	// Fast read-only peek prevents idle BEGIN IMMEDIATE write-lock polling every 2s.
+	var hasQueued int
+	peekErr := a.durableJobsReadDatabase().QueryRowContext(ctx, `SELECT 1 FROM durable_jobs
+		WHERE status='queued' AND requires_approval=0
+		  AND (next_run_at IS NULL OR next_run_at <= ?)
+		LIMIT 1`, now).Scan(&hasQueued)
+	if errors.Is(peekErr, sql.ErrNoRows) {
+		return durableJobRecord{}, false, nil
+	}
+	if peekErr != nil {
+		return durableJobRecord{}, false, peekErr
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return durableJobRecord{}, false, err
 	}
 	defer tx.Rollback()
-	now := mgmtNow()
 	var id string
 	err = tx.QueryRowContext(ctx, `SELECT id FROM durable_jobs
 		WHERE status='queued' AND requires_approval=0
-		  AND (next_run_at IS NULL OR julianday(next_run_at) <= julianday(?))
+		  AND (next_run_at IS NULL OR next_run_at <= ?)
 		ORDER BY priority DESC, COALESCE(next_run_at, created_at), created_at LIMIT 1`, now).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return durableJobRecord{}, false, nil
@@ -1029,7 +1195,7 @@ func (a *AgentRuntime) claimDurableJob(ctx context.Context, workerID string) (du
 	if err != nil {
 		return durableJobRecord{}, false, err
 	}
-	leaseUntil := time.Now().UTC().Add(durableJobLeaseDuration).Format(time.RFC3339Nano)
+	leaseUntil := formatDurableTimestamp(time.Now().UTC().Add(durableJobLeaseDuration))
 	result, err := tx.ExecContext(ctx, `UPDATE durable_jobs SET status='leased', lease_owner=?, lease_expires_at=?, heartbeat_at=?, attempts=attempts+1, started_at=COALESCE(started_at,?), updated_at=?, next_action='准备执行' WHERE id=? AND status='queued'`, workerID, leaseUntil, now, now, now, id)
 	if err != nil {
 		return durableJobRecord{}, false, err
@@ -1049,8 +1215,8 @@ func (a *AgentRuntime) claimDurableJob(ctx context.Context, workerID string) (du
 }
 
 func (a *AgentRuntime) setDurableJobRunning(ctx context.Context, jobID, workerID string) error {
-	now := mgmtNow()
-	leaseUntil := time.Now().UTC().Add(durableJobLeaseDuration).Format(time.RFC3339Nano)
+	now := durableJobNow()
+	leaseUntil := formatDurableTimestamp(time.Now().UTC().Add(durableJobLeaseDuration))
 	tx, err := a.durableJobsDatabase().BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -1073,7 +1239,7 @@ func (a *AgentRuntime) setDurableJobRunning(ctx context.Context, jobID, workerID
 	return tx.Commit()
 }
 
-func (a *AgentRuntime) heartbeatDurableJob(ctx context.Context, jobID, workerID string) {
+func (a *AgentRuntime) heartbeatDurableJob(ctx context.Context, cancel context.CancelFunc, jobID, workerID string) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -1081,9 +1247,15 @@ func (a *AgentRuntime) heartbeatDurableJob(ctx context.Context, jobID, workerID 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			now := mgmtNow()
-			leaseUntil := time.Now().UTC().Add(durableJobLeaseDuration).Format(time.RFC3339Nano)
-			_, _ = a.durableJobsDatabase().ExecContext(ctx, `UPDATE durable_jobs SET heartbeat_at=?, lease_expires_at=?, updated_at=? WHERE id=? AND status='running' AND lease_owner=?`, now, leaseUntil, now, jobID, workerID)
+			now := durableJobNow()
+			leaseUntil := formatDurableTimestamp(time.Now().UTC().Add(durableJobLeaseDuration))
+			res, err := a.durableJobsDatabase().ExecContext(ctx, `UPDATE durable_jobs SET heartbeat_at=?, lease_expires_at=?, updated_at=? WHERE id=? AND status='running' AND lease_owner=?`, now, leaseUntil, now, jobID, workerID)
+			if err == nil {
+				if changed, aErr := res.RowsAffected(); aErr == nil && changed == 0 {
+					cancel()
+					return
+				}
+			}
 		}
 	}
 }
@@ -1132,8 +1304,8 @@ func (a *AgentRuntime) durableJobRunRecord(ctx context.Context, job durableJobRe
 
 func (a *AgentRuntime) finishDurableJob(ctx context.Context, job durableJobRecord, workerID string, run runRecord, reply agentReply, runErr error) error {
 	if errors.Is(runErr, errDurableVideoStillPending) {
-		now := mgmtNow()
-		nextPoll := time.Now().UTC().Add(8 * time.Second).Format(time.RFC3339Nano)
+		now := durableJobNow()
+		nextPoll := formatDurableTimestamp(time.Now().UTC().Add(8 * time.Second))
 		tx, err := a.durableJobsDatabase().BeginTx(ctx, nil)
 		if err != nil {
 			return err
@@ -1156,14 +1328,18 @@ func (a *AgentRuntime) finishDurableJob(ctx context.Context, job durableJobRecor
 	}
 	status := durableJobSucceeded
 	reason, nextAction := "执行完成", "已完成"
+	lastError := ""
+	consecutiveFailures := 0
 	if runErr != nil {
+		consecutiveFailures = job.ConsecutiveFailures + 1
 		if errors.Is(runErr, errTaskExecutionUncertain) || errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
 			status, reason, nextAction = durableJobUnknownManual, runErr.Error(), "需要人工确认执行结果"
-		} else if job.Attempts >= job.MaxAttempts {
+		} else if consecutiveFailures >= job.MaxAttempts {
 			status, reason, nextAction = durableJobDeadLetter, runErr.Error(), "已超过最大重试次数"
 		} else {
 			status, reason, nextAction = durableJobRetrying, runErr.Error(), "等待自动重试"
 		}
+		lastError = strings.TrimSpace(reason)
 	}
 	var nextRunValue any
 	if runErr == nil {
@@ -1171,10 +1347,10 @@ func (a *AgentRuntime) finishDurableJob(ctx context.Context, job durableJobRecor
 			status = durableJobPlanned
 			reason = "本轮执行完成"
 			nextAction = "等待下一次执行"
-			nextRunValue = nextRun.Format(time.RFC3339Nano)
+			nextRunValue = formatDurableTimestamp(nextRun)
 		}
 	}
-	now := mgmtNow()
+	now := durableJobNow()
 	tx, err := a.durableJobsDatabase().BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -1195,14 +1371,15 @@ func (a *AgentRuntime) finishDurableJob(ctx context.Context, job durableJobRecor
 	}
 	nextRun := nextRunValue
 	if status == durableJobRetrying {
-		backoff := time.Duration(1<<minInt(job.Attempts-1, 6)) * time.Minute
-		nextRun = time.Now().UTC().Add(backoff).Format(time.RFC3339Nano)
+		backoff := time.Duration(1<<minInt(consecutiveFailures-1, 6)) * time.Minute
+		nextRun = formatDurableTimestamp(time.Now().UTC().Add(backoff))
 	}
 	finishedAt := any(nil)
 	if status == durableJobSucceeded || status == durableJobDeadLetter || status == durableJobUnknownManual {
 		finishedAt = now
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE durable_jobs SET status=?, next_action=?, next_run_at=?, last_error=?, lease_owner=NULL, lease_expires_at=NULL, heartbeat_at=NULL, updated_at=?, finished_at=? WHERE id=? AND status='running' AND lease_owner=?`, status, nextAction, nextRun, strings.TrimSpace(reason), now, finishedAt, job.ID, workerID)
+	result, err := tx.ExecContext(ctx, `UPDATE durable_jobs SET status=?, next_action=?, next_run_at=?, consecutive_failures=?, last_error=?, lease_owner=NULL, lease_expires_at=NULL, heartbeat_at=NULL, updated_at=?, finished_at=? WHERE id=? AND status='running' AND lease_owner=?`,
+		status, nextAction, nextRun, consecutiveFailures, lastError, now, finishedAt, job.ID, workerID)
 	if err != nil {
 		return err
 	}
@@ -1228,7 +1405,7 @@ func (a *AgentRuntime) finishDurableJob(ctx context.Context, job durableJobRecor
 		if runErr != nil {
 			runState = "failed"
 		}
-		_, _ = a.db.ExecContext(ctx, `UPDATE agent_runs SET state=?, error_code=?, input_cipher=NULL, updated_at=? WHERE id=?`, runState, strings.TrimSpace(reason), now, run.ID)
+		_, _ = a.db.ExecContext(ctx, `UPDATE agent_runs SET state=?, error_code=?, input_cipher=NULL, updated_at=? WHERE id=?`, runState, lastError, now, run.ID)
 		if runErr == nil && (strings.TrimSpace(reply.Text) != "" || len(reply.Attachments) > 0) {
 			a.publishCompanionEvent(companionEvent{
 				Type:      "job_completed",
@@ -1276,12 +1453,17 @@ func (a *AgentRuntime) runOneDurableJob(ctx context.Context) {
 	job.Status = durableJobRunning
 	run, err := a.durableJobRunRecord(ctx, job)
 	if err != nil {
-		_ = a.finishDurableJob(ctx, job, workerID, runRecord{}, agentReply{}, err)
+		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer finishCancel()
+		_ = a.finishDurableJob(finishCtx, job, workerID, runRecord{}, agentReply{}, err)
 		return
 	}
 	jobCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go a.heartbeatDurableJob(jobCtx, job.ID, workerID)
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		a.heartbeatDurableJob(jobCtx, cancel, job.ID, workerID)
+	}()
 	var reply agentReply
 	if kind, _ := job.Plan["kind"].(string); kind == "video_poll" {
 		reply, err = a.executeDurableVideoPoll(jobCtx, job)
@@ -1290,7 +1472,11 @@ func (a *AgentRuntime) runOneDurableJob(ctx context.Context) {
 	} else {
 		reply, err = a.generate(jobCtx, run, job.Goal)
 	}
-	if finishErr := a.finishDurableJob(ctx, job, workerID, run, reply, err); finishErr != nil {
+	cancel()
+	<-heartbeatDone
+	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer finishCancel()
+	if finishErr := a.finishDurableJob(finishCtx, job, workerID, run, reply, err); finishErr != nil {
 		log.Printf("durable job %s finish failed: %v", job.ID, finishErr)
 	}
 }

@@ -1,4 +1,4 @@
-import { type Dispatch, type SetStateAction, useCallback, useEffect, useState } from 'react';
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import type { ChatAttachment, ChatMessage, CompanionSession } from './types';
 
@@ -26,12 +26,32 @@ export function useCompanionSessions({
   const [sessions, setSessions] = useState<CompanionSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState('');
   const [sessionQuery, setSessionQuery] = useState('');
+  const listAbortRef = useRef<AbortController | null>(null);
+  const listSeqRef = useRef(0);
+  const openAbortRef = useRef<AbortController | null>(null);
+  const openSeqRef = useRef(0);
+  const didMountQueryRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      listAbortRef.current?.abort();
+      openAbortRef.current?.abort();
+    };
+  }, []);
 
   const loadSessionsList = useCallback(async (q?: string) => {
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
+    const seq = ++listSeqRef.current;
     try {
       const qs = new URLSearchParams();
       if (q && q.trim()) qs.set('q', q.trim());
-      const res = await apiRequest<{ items?: CompanionSession[] }>(`/api/v1/chat/sessions?${qs.toString()}`);
+      const res = await apiRequest<{ items?: CompanionSession[] }>(
+        `/api/v1/chat/sessions?${qs.toString()}`,
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted || listSeqRef.current !== seq) return [];
       const list = Array.isArray(res.items) ? res.items : [];
       setSessions(list);
       return list;
@@ -42,6 +62,10 @@ export function useCompanionSessions({
 
   const openSession = useCallback(async (sessionId: string) => {
     if (!sessionId) return;
+    openAbortRef.current?.abort();
+    const controller = new AbortController();
+    openAbortRef.current = controller;
+    const seq = ++openSeqRef.current;
     setError('');
     try {
       const detail = await apiRequest<{
@@ -57,7 +81,8 @@ export function useCompanionSessions({
           attachments?: ChatAttachment[];
           createdAt: string;
         }>;
-      }>(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}`);
+      }>(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}`, { signal: controller.signal });
+      if (controller.signal.aborted || openSeqRef.current !== seq) return;
       setActiveSessionId(detail.session.id);
       if (detail.session.personaId) setPersonaId(detail.session.personaId);
       setBubbleMode(detail.session.bubbleMode);
@@ -76,7 +101,10 @@ export function useCompanionSessions({
         })),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : '打开历史会话失败');
+      if (err instanceof Error && err.name === 'AbortError') return;
+      if (openSeqRef.current === seq) {
+        setError(err instanceof Error ? err.message : '打开历史会话失败');
+      }
     }
   }, [setAutoTts, setBubbleMode, setError, setMessages, setPersonaId]);
 
@@ -150,6 +178,10 @@ export function useCompanionSessions({
   }, [activeSessionId, loadSessionsList, openSession, sessionQuery, setMessages]);
 
   useEffect(() => {
+    if (!didMountQueryRef.current) {
+      didMountQueryRef.current = true;
+      return;
+    }
     const timer = window.setTimeout(() => {
       void loadSessionsList(sessionQuery);
     }, 200);

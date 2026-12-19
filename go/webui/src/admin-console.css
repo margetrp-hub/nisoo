@@ -34,9 +34,7 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
   --surface-shadow-hover: 0 4px 12px rgba(0, 0, 0, 0.34);
 }
 
-.admin-shell,
-.admin-auth-shell,
-.admin-loading-shell {
+.admin-shell {
   --shell: var(--ui-bg, var(--shell));
   --shell-soft: var(--ui-soft, var(--shell-soft));
   --panel: var(--ui-surface, var(--panel));
@@ -52,13 +50,7 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
   --theme-button-text: var(--ui-on-accent, #ffffff);
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
-}
-
-.admin-shell :is(button, a, input, select, textarea, summary):focus-visible,
-.admin-auth-shell :is(button, a, input, select, textarea):focus-visible,
-.admin-loading-shell :is(button, a):focus-visible {
+.admin-shell :is(button, a, input, select, textarea, summary):focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--ui-bg, var(--shell)), 0 0 0 4px var(--ui-accent, var(--cyan));
 }
@@ -142,19 +134,6 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
   min-width: 0;
 }
 
-.admin-brand-mark {
-  display: grid;
-  place-items: center;
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-  border-radius: var(--radius-ctrl);
-  background: var(--ui-accent, var(--cyan));
-  color: var(--ui-on-accent, #ffffff);
-  font-size: 12.5px;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-
 .admin-brand strong {
   font-size: 13.5px;
   font-weight: 650;
@@ -193,15 +172,6 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
   flex-shrink: 0;
 }
 
-.admin-select-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-
-.admin-select-wrap svg,
 .admin-theme-wrap svg,
 .admin-dropdown-btn svg {
   pointer-events: none;
@@ -235,30 +205,6 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
 .admin-dropdown-btn.is-theme {
   max-width: 112px;
   font-weight: 500;
-}
-
-.admin-select,
-.admin-theme-select {
-  -webkit-appearance: none !important;
-  -moz-appearance: none !important;
-  appearance: none !important;
-  background-image: none !important;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--ui-text, var(--text));
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  max-width: 170px;
-  padding-inline-end: 2px;
-  text-overflow: ellipsis;
-}
-
-.admin-select option,
-.admin-theme-select option {
-  background: var(--ui-surface, var(--panel));
-  color: var(--ui-text, var(--text));
 }
 
 .admin-instance-empty {
@@ -304,11 +250,6 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
 
 .admin-theme-wrap:hover {
   border-color: var(--ui-border, var(--line));
-}
-
-.admin-theme-select {
-  max-width: 112px;
-  font-weight: 500;
 }
 
 .admin-conn-pill {
@@ -601,15 +542,6 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   opacity: 0.4;
 }
 
-.admin-inline-loading {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 24px 0;
-  color: var(--ui-muted, var(--muted));
-  font-size: 13px;
-}
-
 /* ==========================================================================
    2. 首页总览（去卡片套卡片 + 三层深度 + 商业级数字层级）
    ========================================================================== */
@@ -871,82 +803,6 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
-}
-
-.bento-pulse-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 16px var(--pad-card);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-card);
-  background: var(--ui-surface, var(--panel));
-  box-shadow: var(--surface-highlight), var(--surface-shadow);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 150ms var(--ease-out-expo),
-    box-shadow 180ms var(--ease-out-expo),
-    transform 100ms ease;
-}
-
-.bento-pulse-card:hover {
-  border-color: color-mix(in srgb, var(--ui-accent, var(--cyan)) 44%, var(--ui-border, var(--line)));
-  box-shadow: var(--surface-highlight), var(--surface-shadow-hover);
-}
-
-.bento-pulse-card:active {
-  transform: scale(0.985);
-}
-
-.bento-pulse-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-}
-
-.bento-pulse-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  font-weight: 550;
-  color: var(--ui-muted, var(--muted));
-}
-
-.bento-pulse-arrow {
-  color: var(--ui-muted, var(--muted));
-  opacity: 0.4;
-  transition: opacity 140ms ease, transform 160ms var(--ease-out-expo), color 140ms ease;
-}
-
-.bento-pulse-card:hover .bento-pulse-arrow {
-  opacity: 1;
-  color: var(--ui-accent, var(--cyan));
-  transform: translate(1.5px, -1.5px);
-}
-
-.bento-pulse-value {
-  font-size: 23px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  color: var(--ui-text, var(--text));
-  line-height: 1.2;
-}
-
-.bento-pulse-value em {
-  font-style: normal;
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: 0;
-  color: var(--ui-muted, var(--muted));
-}
-
-.bento-pulse-card small {
-  font-size: 11.5px;
-  color: var(--ui-muted, var(--muted));
 }
 
 /* 24h 体验遥测带（去硬外框，改为上下细分隔线连续通栏带） + 双趋势图 */
@@ -1258,49 +1114,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   color: var(--amber);
 }
 
-.bento-kv-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.bento-kv-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 9px 0;
-  border-bottom: 1px solid var(--line-soft);
-  font-size: 12.5px;
-}
-
-.bento-kv-row:last-child {
-  border-bottom: 0;
-}
-
-.bento-kv-row span {
-  color: var(--ui-muted, var(--muted));
-}
-
-.bento-kv-row strong {
-  color: var(--ui-text, var(--text));
-  font-weight: 600;
-  text-align: right;
-}
-
 /* 就绪度进度与无外框连续检查清单（去卡片套卡片） */
-.bento-progress-track {
-  height: 5px;
-  border-radius: 999px;
-  background: var(--ui-soft, var(--panel-raised));
-  overflow: hidden;
-}
-
-.bento-progress-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: var(--ui-accent, var(--cyan));
-  transition: width 260ms var(--ease-out-expo);
-}
 
 .bento-check-list {
   display: flex;
@@ -1689,37 +1503,6 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   display: none;
 }
 
-.dialog-content {
-  border-radius: var(--radius-card);
-  border-color: var(--line);
-}
-
-.dialog-content.dialog-md {
-  display: flex;
-  flex-direction: column;
-  width: min(680px, calc(100vw - 32px));
-  max-height: calc(100dvh - 36px);
-}
-
-.dialog-content.dialog-wide {
-  display: flex;
-  flex-direction: column;
-  width: min(1120px, calc(100vw - 32px));
-  max-height: calc(100dvh - 36px);
-}
-
-.dialog-content.dialog-md .dialog-header,
-.dialog-content.dialog-wide .dialog-header {
-  flex-shrink: 0;
-}
-
-.dialog-content.dialog-md .dialog-body,
-.dialog-content.dialog-wide .dialog-body {
-  overflow-y: auto;
-  overflow-x: hidden;
-  min-height: 0;
-}
-
 .persona-card-footer {
   display: flex;
   align-items: center;
@@ -1783,83 +1566,6 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 /* ==========================================================================
    4. 登录页 / 启动加载 / 断连恢复
    ========================================================================== */
-
-.desktop-top-drag-strip {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 40;
-  height: 40px;
-  padding: 0 10px 0 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--line-soft);
-  background: color-mix(in srgb, var(--ui-surface, var(--panel)) 90%, transparent);
-  backdrop-filter: blur(8px);
-}
-
-.desktop-top-drag-strip.is-desktop-drag {
-  -webkit-app-region: drag;
-  --wails-draggable: drag;
-}
-
-.desktop-top-drag-strip .desktop-window-controls,
-.desktop-top-drag-strip .desktop-window-controls * {
-  -webkit-app-region: no-drag;
-  --wails-draggable: no-drag;
-}
-
-.desktop-top-drag-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ui-muted, var(--muted));
-}
-
-.admin-auth-shell {
-  min-height: 100dvh;
-  padding-top: 48px;
-  background: var(--ui-bg, var(--shell));
-}
-
-.admin-auth-shell .auth-panel {
-  border-radius: 18px;
-  border: 1px solid var(--line-soft);
-  background: var(--ui-surface, var(--panel));
-  box-shadow: var(--surface-highlight), 0 24px 60px rgba(0, 0, 0, 0.14);
-}
-
-.admin-loading-shell {
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: 56px 20px 24px;
-  background: var(--ui-bg, var(--shell));
-  color: var(--ui-text, var(--text));
-}
-
-.admin-loading-card,
-.admin-recovery-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 28px 32px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-card);
-  background: var(--ui-surface, var(--panel));
-  box-shadow: var(--surface-highlight), var(--surface-shadow);
-  text-align: center;
-  max-width: 420px;
-  width: 100%;
-}
-
-.admin-recovery-card p {
-  margin: 0;
-  font-size: 13px;
-  color: var(--ui-muted, var(--muted));
-}
 
 /* ==========================================================================
    5. 响应式适配与无障碍降级
@@ -1944,7 +1650,6 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   .admin-instance-label {
     display: none;
   }
-  .admin-select,
   .admin-dropdown-btn {
     max-width: 104px;
     min-width: 0;
@@ -1953,7 +1658,6 @@ html[data-erdai-theme="midnight"] .admin-workspace {
     height: 34px;
     padding: 0 7px;
   }
-  .admin-theme-select,
   .admin-dropdown-btn.is-theme {
     max-width: 72px;
   }
@@ -2138,19 +1842,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .admin-shell *,
-  .admin-auth-shell *,
-  .admin-loading-shell * {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-  }
-}
-
 /* 设计库 v1.6.0 控制中心原生组件衔接样式 */
-.admin-breadcrumbs {
-  margin-bottom: 12px;
-}
 
 .bento-stat-trigger {
   display: block;
@@ -2191,49 +1883,6 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   padding-block: 18px;
 }
 
-/* 主题切换零闪屏锁定 */
-:root[data-ui-theme-switching="true"] *,
-:root[data-ui-theme-switching="true"] *::before,
-:root[data-ui-theme-switching="true"] *::after {
-  transition: none !important;
-}
-
-/* 控制中心卡片顶部呼吸灯状态提醒与顺滑入场微动效（纯 GPU 合成层） */
-.erdai-card-breath {
-  position: relative;
-  overflow: hidden;
-  contain: layout style;
-  --erdai-breath-rgb: 22, 163, 74;
-}
-
-.erdai-card-breath.is-breath-live {
-  --erdai-breath-rgb: 22, 163, 74;
-}
-
-.erdai-card-breath.is-breath-working {
-  --erdai-breath-rgb: 56, 189, 248;
-}
-
-.erdai-card-breath.is-breath-attention {
-  --erdai-breath-rgb: 245, 158, 11;
-}
-
-.erdai-card-breath.is-breath-alert {
-  --erdai-breath-rgb: 239, 68, 68;
-}
-
-.erdai-card-breath::before {
-  content: '';
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline: 0;
-  height: 2px;
-  border-radius: 0;
-  background: rgba(var(--erdai-breath-rgb), 0.72);
-  pointer-events: none;
-  z-index: 4;
-}
-
 .bento-onboarding,
 .bento-telemetry-strip,
 .bento-card {
@@ -2257,34 +1906,6 @@ html[data-erdai-theme="midnight"] .admin-workspace {
     opacity: 1;
     transform: translateY(0);
   }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .erdai-card-breath::before,
-  .admin-workspace-inner > * {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-  }
-  .erdai-card-breath::before {
-    opacity: 0.72;
-    transform: none;
-  }
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .admin-topbar,
-  .desktop-top-drag-strip {
-    backdrop-filter: none;
-  }
-}
-
-html[data-page-hidden="true"] .admin-topbar,
-html[data-page-hidden="true"] .desktop-top-drag-strip {
-  backdrop-filter: none !important;
-}
-
-html[data-page-hidden="true"] .erdai-card-breath::before {
-  animation-play-state: paused !important;
 }
 
 .bento-metadata-list {
@@ -2326,38 +1947,6 @@ html[data-page-hidden="true"] .erdai-card-breath::before {
   .admin-cmd-trigger kbd {
     display: none;
   }
-}
-
-.module-filter-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-  padding: 7px 11px;
-  border-radius: var(--radius-ctrl, 10px);
-  border: 1px solid var(--line-soft, var(--line));
-  background: var(--ui-surface, var(--panel));
-  color: var(--ui-muted, var(--muted));
-}
-
-.module-filter-bar:focus-within {
-  border-color: var(--ui-accent, var(--cyan));
-}
-
-.module-filter-bar input {
-  flex: 1 1 auto;
-  min-inline-size: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ui-text, var(--text));
-  font-size: 13px;
-  outline: none;
-}
-
-.module-notice.is-error {
-  border-color: color-mix(in srgb, var(--danger, #dc2626) 45%, transparent);
-  background: color-mix(in srgb, var(--danger, #dc2626) 10%, var(--panel));
-  color: var(--danger, #dc2626);
 }
 
 /* Tab 栏移动端防横向穿出视口 + 紧凑自适应 */
@@ -3085,13 +2674,7 @@ html[data-page-hidden="true"] .erdai-card-breath::before {
 }
 
 /* 竖向侧栏表单（素材上传 / 凭据新增 / 小剧场 / 路由模拟） */
-.ws-vertical-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
 
-.ws-vertical-form > label:not(.sticker-file-picker):not(.nsfw-switch-item),
 .ws-form-row-2 > label {
   display: flex;
   flex-direction: column;
@@ -3099,16 +2682,12 @@ html[data-page-hidden="true"] .erdai-card-breath::before {
   min-inline-size: 0;
 }
 
-.ws-vertical-form > label > span,
 .ws-form-row-2 > label > span {
   font-size: 11.5px;
   font-weight: 550;
   color: var(--ui-muted, var(--muted));
 }
 
-.ws-vertical-form input:not([type="checkbox"]):not([type="file"]),
-.ws-vertical-form select,
-.ws-vertical-form textarea,
 .ws-form-row-2 input,
 .ws-form-row-2 select {
   inline-size: 100%;
@@ -3122,14 +2701,6 @@ html[data-page-hidden="true"] .erdai-card-breath::before {
   font: inherit;
   font-size: 12.5px;
   transition: border-color 140ms ease, box-shadow 140ms ease;
-}
-
-.ws-vertical-form input:not([type="checkbox"]):not([type="file"]):focus,
-.ws-vertical-form select:focus,
-.ws-vertical-form textarea:focus {
-  outline: none;
-  border-color: var(--ui-accent, var(--cyan));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-accent, var(--cyan)) 14%, transparent);
 }
 
 .ws-form-row-2 {
@@ -3297,13 +2868,6 @@ html[data-page-hidden="true"] .erdai-card-breath::before {
   max-block-size: 460px;
 }
 
-.ws-sim-result {
-  padding: 10px 12px;
-  border-radius: var(--radius-inner);
-  border: 1px solid var(--line-soft);
-  background: var(--ui-soft, var(--shell-soft));
-}
-
 .ws-link-btn {
   display: inline-flex;
   align-items: center;
@@ -3359,40 +2923,6 @@ html[data-page-hidden="true"] .erdai-card-breath::before {
 }
 
 /* 复制编号微按钮与积分明细选中态 */
-.ws-copy-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-inline-size: 0;
-}
-
-.ws-copy-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding-inline: 8px;
-  border: 1px solid var(--line-soft);
-  border-radius: 6px;
-  background: var(--ui-surface, var(--panel));
-  color: var(--ui-muted, var(--muted));
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: border-color 120ms ease, color 120ms ease;
-}
-
-.ws-copy-btn:hover {
-  border-color: var(--ui-accent, var(--cyan));
-  color: var(--ui-accent, var(--cyan));
-}
-
-.ws-points-detail-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
 
 .admin-shell .module-table tbody tr {
   transition: background-color 110ms ease;
@@ -3482,18 +3012,9 @@ html[data-page-hidden="true"] .erdai-card-breath::before {
   text-overflow: ellipsis;
 }
 
-@media (max-width: 860px) {
-  .admin-sidebar.is-mobile-open .admin-nav {
-    max-block-size: min(58dvh, 440px);
-    padding-block-end: 24px;
-  }
-}
-
 @media (max-width: 640px) {
   /* 防止 iOS 点击输入框触发页面自动缩放 */
-  .admin-shell :is(input, select, textarea),
-  .admin-auth-shell :is(input, select, textarea),
-  .dialog-content :is(input, select, textarea) {
+  .admin-shell :is(input, select, textarea) {
     font-size: 16px;
   }
 
@@ -3514,17 +3035,6 @@ html[data-page-hidden="true"] .erdai-card-breath::before {
   }
 
   /* 手机端弹窗变为原生底部 Sheet 样式 */
-  .dialog-layer {
-    align-items: flex-end !important;
-    padding: 0 !important;
-  }
-  .dialog-content {
-    width: 100% !important;
-    max-width: 100% !important;
-    max-height: 90dvh !important;
-    border-radius: 18px 18px 0 0 !important;
-    padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)) !important;
-  }
 
   /* 表情包/预置照手机端规整 2 列网格，卡片矩阵单列全宽 */
   .admin-shell .sticker-grid {
@@ -3548,16 +3058,6 @@ html[data-page-hidden="true"] .erdai-card-breath::before {
   }
 
   /* 手机端登录页收紧装饰区，表单首屏完整呈现 */
-  .erdai-auth-split-host {
-    padding: 16px 12px calc(24px + env(safe-area-inset-bottom, 0px)) !important;
-  }
-  .erdai-auth-visual-panel .erdai-auth-characters-wrap,
-  .erdai-auth-visual-panel .erdai-auth-highlights {
-    display: none;
-  }
-  .erdai-auth-visual-panel {
-    padding: 14px 16px !important;
-  }
 
   .ws-form-row-2 {
     grid-template-columns: 1fr;
@@ -3659,13 +3159,130 @@ html[data-page-hidden="true"] .erdai-card-breath::before {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .admin-shell *,
-  .admin-shell *::before,
-  .admin-shell *::after {
-    scroll-behavior: auto !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
+/* Task-oriented navigation and overview, using the existing theme palette. */
+.installation-help { color: var(--muted); font-size: 14px; line-height: 1.8; }
+.installation-help > p { margin-top: 0; }
+.installation-help details { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.installation-help summary { cursor: pointer; }
+.installation-help details p { overflow-wrap: anywhere; font-size: 12px; }
+
+.model-source-section { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); }
+.model-source-section h3 { margin: 0 0 8px; }
+.model-source-section p { overflow-wrap: anywhere; }
+.model-source-section .fact-row { gap: 14px; align-items: flex-start; }
+.model-source-section .fact-row > span { flex-shrink: 0; }
+.model-source-section .fact-row strong { min-width: 0; overflow-wrap: anywhere; text-align: right; }
+
+.nisoo-kbd-hint {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.admin-nav-count {
+  margin-inline-start: auto;
+  font-size: 11.5px;
+  color: var(--dim, var(--muted));
+}
+
+.nisoo-console-telemetry {
+  border: 1px solid var(--line-soft, var(--line));
+  border-radius: 12px;
+  background: var(--shell, var(--panel));
+  padding: 10px 10px 8px;
+  display: grid;
+  gap: 6px;
+}
+
+.nisoo-console-telemetry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.nisoo-console-telemetry-label {
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--dim, var(--muted));
+}
+
+.nisoo-console-telemetry-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.nisoo-console-sparkbars {
+  height: 32px;
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  align-items: end;
+  gap: 2px;
+}
+
+.nisoo-console-sparkbar {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--green) 58%, var(--line));
+  min-height: 4px;
+}
+
+.nisoo-console-sparkbar.is-peak {
+  background: var(--amber);
+}
+
+.nisoo-console-sparkbar.is-offline {
+  background: color-mix(in srgb, var(--danger) 42%, var(--line));
+}
+
+.nisoo-console-sparkaxis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--dim, var(--muted));
+}
+
+.nisoo-console-telemetry-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+  padding-top: 2px;
+}
+
+.nisoo-fake-switch {
+  width: 30px;
+  height: 17px;
+  border-radius: 999px;
+  background: var(--line);
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+  transition: background 140ms ease;
+}
+
+.nisoo-fake-switch.is-on {
+  background: var(--text);
+}
+
+.nisoo-fake-switch-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: var(--panel);
+  transition: transform 140ms ease;
+}
+
+.nisoo-fake-switch.is-on .nisoo-fake-switch-thumb {
+  transform: translateX(13px);
 }

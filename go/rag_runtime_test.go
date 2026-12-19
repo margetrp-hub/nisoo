@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -257,5 +258,198 @@ func TestKeywordChunkScoresHandlesNaturalChineseAndFallback(t *testing.T) {
 	}
 	if !hitFood {
 		t.Fatalf("two-char chunk query missed food chunk: scores=%v", twoChar)
+	}
+}
+
+func TestRerankKnowledgeWithChatSendsStringContent(t *testing.T) {
+	var seenUserContentType string
+	var seenUserContentStr string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		messages, _ := body["messages"].([]any)
+		if len(messages) >= 2 {
+			msg1, _ := messages[1].(map[string]any)
+			switch v := msg1["content"].(type) {
+			case string:
+				seenUserContentType = "string"
+				seenUserContentStr = v
+			default:
+				seenUserContentType = fmt.Sprintf("%T", v)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"results\":[{\"index\":0,\"relevance_score\":0.25},{\"index\":1,\"relevance_score\":0.92}]}"}}]}`))
+	}))
+	defer server.Close()
+
+	runtime := &AgentRuntime{client: server.Client()}
+	endpoint := semanticEndpoint{
+		ID:       "chat-rerank",
+		Protocol: "openai_chat_rerank",
+		APIBase:  server.URL + "/v1",
+		Model:    "rerank-chat-test",
+	}
+	chunks := []knowledgeChunk{
+		{ID: "chunk-a", Title: "菜谱", Content: "番茄炒蛋步骤"},
+		{ID: "chunk-b", Title: "量子计算", Content: "量子纠错降低噪声"},
+	}
+	scores, err := runtime.rerankKnowledgeWithChat(t.Context(), endpoint, "量子纠错", chunks)
+	if err != nil {
+		t.Fatalf("rerankKnowledgeWithChat failed: %v", err)
+	}
+	if seenUserContentType != "string" {
+		t.Fatalf("messages[1].content type = %q, want string", seenUserContentType)
+	}
+	var decoded struct {
+		Query     string           `json:"query"`
+		Documents []map[string]any `json:"documents"`
+	}
+	if err := json.Unmarshal([]byte(seenUserContentStr), &decoded); err != nil {
+		t.Fatalf("messages[1].content is not valid JSON string: %v (raw=%q)", err, seenUserContentStr)
+	}
+	if decoded.Query != "量子纠错" || len(decoded.Documents) != 2 {
+		t.Fatalf("decoded rerank payload = %+v", decoded)
+	}
+	if scores["chunk-b"] <= scores["chunk-a"] || scores["chunk-b"] < 0.9 {
+		t.Fatalf("unexpected rerank scores = %+v", scores)
+	}
+}
+
+func seedBenchmarkRAGCorpus(b *testing.B, count int) *coreConfigStore {
+	b.Helper()
+	store, err := openCoreConfigStore(b.TempDir() + "/rag_bench.sqlite3")
+	if err != nil {
+		b.Fatal(err)
+	}
+	tx, err := store.db.Begin()
+	if err != nil {
+		b.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	stmt, err := tx.Prepare(`
+		INSERT INTO knowledge_documents (
+			id, namespace, title, source_uri, content, content_hash, metadata_json, created_at, updated_at
+		) VALUES (?, 'default', ?, '', ?, ?, '{}', ?, ?)
+	`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for i := 0; i < count; i++ {
+		title := fmt.Sprintf("技术主题文档-%04d", i)
+		content := fmt.Sprintf("第 %d 篇关于分布式系统缓存一致性和性能优化的架构说明。", i)
+		if i == count/2 {
+			title = "量子纠错算法优化"
+			content = "量子纠错编码通过表面码显著降低量子比特噪声和逻辑门错误率。"
+		}
+		h := sha256.Sum256([]byte(content))
+		if _, err = stmt.Exec(fmt.Sprintf("doc-%04d", i), title, content, hex.EncodeToString(h[:]), now, now); err != nil {
+			b.Fatal(err)
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		b.Fatal(err)
+	}
+	return store
+}
+
+func BenchmarkRAGSearchFlatMatrix(b *testing.B) {
+	store := seedBenchmarkRAGCorpus(b, 500)
+	defer store.Close()
+	runtime := &AgentRuntime{configStore: store}
+	ctx := context.Background()
+	if _, err := runtime.searchRuntimeKnowledge(ctx, "default", "量子纠错算法优化"); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		items, err := runtime.searchRuntimeKnowledge(ctx, "default", "量子纠错算法优化")
+		if err != nil || len(items) == 0 {
+			b.Fatalf("searchRuntimeKnowledge: items=%d err=%v", len(items), err)
+		}
+	}
+}
+
+func BenchmarkRAGHybridLocalHash(b *testing.B) {
+	store := seedBenchmarkRAGCorpus(b, 500)
+	defer store.Close()
+	if _, err := store.searchHybridKnowledge("default", "量子纠错算法优化", 0); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		items, err := store.searchHybridKnowledge("default", "量子纠错算法优化", 0)
+		if err != nil || len(items) == 0 {
+			b.Fatalf("searchHybridKnowledge: items=%d err=%v", len(items), err)
+		}
+	}
+}
+
+func BenchmarkRAGRemoteCached(b *testing.B) {
+	store := seedBenchmarkRAGCorpus(b, 100)
+	defer store.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		data := make([]map[string]any, len(req.Input))
+		for i, text := range req.Input {
+			vec := localHashVector(text, 64)
+			data[i] = map[string]any{"index": i, "embedding": vec}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer server.Close()
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	b.Setenv("ERDAI_BENCH_EMBED_KEY", "bench-secret")
+	if _, err := store.db.Exec(`INSERT INTO provider_connections
+		(id, provider, protocol, api_base, credential_ref, timeout_seconds, enabled, created_at, updated_at)
+		VALUES ('bench-embed-conn', 'bench', 'openai_embeddings', ?, 'ERDAI_BENCH_EMBED_KEY', 5, 1, ?, ?)`,
+		server.URL, now, now); err != nil {
+		b.Fatal(err)
+	}
+	if _, err := store.db.Exec(`INSERT INTO model_endpoints
+		(id, provider, model, enabled, capabilities_json, input_cost_per_million, output_cost_per_million,
+		 quality_score, priority, max_context_tokens, execution_kind, adapter_ref, created_at, updated_at)
+		VALUES ('bench-embed', 'bench', 'bench-embed-v1', 1, '["embedding"]', 0, 0, 1, 1, 8192, 'llm', '', ?, ?)`,
+		now, now); err != nil {
+		b.Fatal(err)
+	}
+	if _, err := store.db.Exec(`INSERT INTO model_endpoint_connections
+		(endpoint_id, connection_id, updated_at) VALUES ('bench-embed', 'bench-embed-conn', ?)`, now); err != nil {
+		b.Fatal(err)
+	}
+	rawPolicy, _ := json.Marshal(map[string]any{
+		"enabled": true, "mode": "hybrid", "vectorAlgorithm": "remote_embedding",
+		"embeddingEndpointId": "bench-embed", "dimensions": 64, "minimumSimilarity": 0, "topK": 4, "candidateK": 16,
+	})
+	if _, err := store.db.Exec(`
+		INSERT INTO integration_settings (id, config_json, updated_at) VALUES ('retrieval_policy', ?, ?)
+		ON CONFLICT(id) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at
+	`, string(rawPolicy), now); err != nil {
+		b.Fatal(err)
+	}
+
+	runtime := &AgentRuntime{configStore: store, client: server.Client()}
+	ctx := context.Background()
+	if _, err := runtime.searchRuntimeKnowledge(ctx, "default", "量子纠错算法优化"); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		items, err := runtime.searchRuntimeKnowledge(ctx, "default", "量子纠错算法优化")
+		if err != nil || len(items) == 0 {
+			b.Fatalf("searchRuntimeKnowledge(remote): items=%d err=%v", len(items), err)
+		}
 	}
 }

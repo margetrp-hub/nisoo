@@ -30,7 +30,8 @@ import {
   useState,
   type FormEvent,
 } from 'react';
-import { apiRequest, buildClientAuthHeaders, fetchAuthenticatedAudioUrl, resolveApiUrl, type Persona } from '../../lib/api';
+import { apiRequest, buildClientAuthHeaders, resolveApiUrl, type Persona } from '../../lib/api';
+import { useVoiceAudition } from './useVoiceAudition';
 import '../../styles/persona-workshop.css';
 
 export type PersonaWorkshopBlueprint = {
@@ -399,7 +400,7 @@ export function PersonaWorkshopPanel({
   const [editLoading, setEditLoading] = useState(false);
   const [editError, setEditError] = useState('');
   const [editInferred, setEditInferred] = useState(false);
-  const [auditioningVoiceId, setAuditioningVoiceId] = useState('');
+  const { auditioningId: auditioningVoiceId, stopAudition, toggleAudition } = useVoiceAudition();
   const [exportingFormat, setExportingFormat] = useState<'' | 'ccv3_png' | 'ccv3_json'>('');
   const [tagSearchQuery, setTagSearchQuery] = useState('');
   const [activeQuickTagId, setActiveQuickTagId] = useState('all');
@@ -419,36 +420,31 @@ export function PersonaWorkshopPanel({
 
   const initializedRef = useRef(false);
   const previewSeqRef = useRef(0);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
+  const catalogAbortRef = useRef<AbortController | null>(null);
   const lastAppliedImportRef = useRef<PersonaWorkshopBlueprint | null>(null);
-
-  const stopAudition = useCallback(() => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current = null;
-    }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    setAuditioningVoiceId('');
-  }, []);
 
   useEffect(() => {
     return () => {
-      stopAudition();
+      catalogAbortRef.current?.abort();
     };
-  }, [stopAudition]);
+  }, []);
 
   const loadCatalog = useCallback(async (forceRefresh = false) => {
     if (loadingCatalog) return;
     if (catalog && !forceRefresh) return;
+    catalogAbortRef.current?.abort();
+    const controller = new AbortController();
+    catalogAbortRef.current = controller;
     setLoadingCatalog(true);
     setCatalogError('');
     try {
       const data = await apiRequest<WorkshopCatalogResponse>(
         '/api/v1/companion/persona-workshop/catalog',
-        { credentials: 'include' },
+        { credentials: 'include', signal: controller.signal },
       );
+      if (controller.signal.aborted) return;
       setCatalog(data);
       if (!initializedRef.current) {
         const initBp = buildInitialBlueprint(data);
@@ -457,9 +453,10 @@ export function PersonaWorkshopPanel({
         initializedRef.current = true;
       }
     } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
       setCatalogError(err instanceof Error ? err.message : '加载角色工坊积木目录失败');
     } finally {
-      setLoadingCatalog(false);
+      if (!controller.signal.aborted) setLoadingCatalog(false);
     }
   }, [catalog, loadingCatalog]);
 
@@ -474,8 +471,13 @@ export function PersonaWorkshopPanel({
       stopAudition();
       return;
     }
-    apiRequest<{ items?: Array<{ id?: string; name?: string; description?: string }> }>('/api/v1/worldbooks?namespace=default')
+    const controller = new AbortController();
+    apiRequest<{ items?: Array<{ id?: string; name?: string; description?: string }> }>(
+      '/api/v1/worldbooks?namespace=default',
+      { signal: controller.signal },
+    )
       .then((res) => {
+        if (controller.signal.aborted) return;
         const items = Array.isArray(res?.items) ? res.items : [];
         setSharedWorldbooks(items.filter((it) => Boolean(it?.id)).map((it) => ({
           id: String(it.id),
@@ -484,9 +486,10 @@ export function PersonaWorkshopPanel({
         })));
       })
       .catch(() => {});
+    return () => controller.abort();
   }, [active, stopAudition]);
 
-  // 热改模式：拉取指定角色 Blueprint 回填工坊
+  // 热改模式：拉取指定角色 Blueprint 回填工坊（不依赖 catalog，避免重复拉取两次）
   useEffect(() => {
     const targetId = editPersonaId.trim();
     if (!active || !targetId) {
@@ -494,19 +497,19 @@ export function PersonaWorkshopPanel({
       setEditInferred(false);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     setEditLoading(true);
     setEditError('');
     setCreateError('');
     apiRequest<WorkshopBlueprintGetResponse>(
       `/api/v1/companion/persona-workshop/blueprint/${encodeURIComponent(targetId)}`,
-      { credentials: 'include' },
+      { credentials: 'include', signal: controller.signal },
     )
       .then((res) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const bp = res?.blueprint;
         if (bp) {
-          const normalized = normalizeBlueprintPayload(bp, catalog) || bp;
+          const normalized = normalizeBlueprintPayload(bp, catalogRef.current) || bp;
           setBlueprint(normalized);
           setCatchphrasesInput((normalized.customCatchphrases || []).join('，'));
           setSelectedPresetId('');
@@ -515,16 +518,16 @@ export function PersonaWorkshopPanel({
         }
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setEditError(err instanceof Error ? err.message : '加载已有角色 Blueprint 失败');
       })
       .finally(() => {
-        if (!cancelled) setEditLoading(false);
+        if (!controller.signal.aborted) setEditLoading(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [active, catalog, editPersonaId]);
+  }, [active, editPersonaId]);
 
   // CCv3 导入卡片携带来的 6 维蓝图一键载入工坊
   useEffect(() => {
@@ -739,69 +742,43 @@ export function PersonaWorkshopPanel({
   const handleAuditionVoice = async (presetId: string, voiceLabel?: string) => {
     const cleanId = presetId.trim();
     if (!cleanId) return;
-    if (auditioningVoiceId === cleanId) {
-      stopAudition();
-      return;
-    }
-    stopAudition();
-    setAuditioningVoiceId(cleanId);
     const sampleText = `你好，我是${blueprint.name.trim() || '新搭档'}，正在试听${voiceLabel || '这段声线'}，今天想聊点什么？`;
-    try {
-      const res = await apiRequest<VoiceTTSPreviewResponse>('/api/v1/voice/tts', {
-        method: 'POST',
-        credentials: 'include',
-        body: JSON.stringify({
-          text: sampleText,
-          voicePresetId: cleanId,
-        }),
-      });
-      if (res?.audioUrl) {
-        const handle = await fetchAuthenticatedAudioUrl(res.audioUrl);
-        const audio = new Audio(handle.url);
-        audioRef.current = audio;
-        audio.onended = () => {
-          handle.revoke();
-          stopAudition();
-        };
-        audio.onerror = () => {
-          handle.revoke();
-          stopAudition();
-          toast.notify({
-            tone: 'warning',
-            title: '音频播放失败',
-            description: '请检查浏览器音频权限或稍后重试。',
-          });
-        };
-        await audio.play();
-        return;
-      }
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        const utter = new SpeechSynthesisUtterance(sampleText);
-        utter.lang = 'zh-CN';
-        utter.onend = () => stopAudition();
-        utter.onerror = () => stopAudition();
-        window.speechSynthesis.speak(utter);
+    await toggleAudition(cleanId, {
+      credentials: 'include',
+      body: {
+        text: sampleText,
+        voicePresetId: cleanId,
+      },
+      fallbackSpeechText: sampleText,
+      onPlaybackError: () => {
+        toast.notify({
+          tone: 'warning',
+          title: '音频播放失败',
+          description: '请检查浏览器音频权限或稍后重试。',
+        });
+      },
+      onFallbackSpeech: (res: VoiceTTSPreviewResponse) => {
         toast.notify({
           tone: 'info',
           title: `已触发浏览器兜底试听（${res?.voice || voiceLabel || cleanId}）`,
           description: res?.styleHint || '当前环境未挂载云端音频存储，已使用系统语音预览。',
         });
-        return;
-      }
-      stopAudition();
-      toast.notify({
-        tone: 'info',
-        title: `音色参数就绪：${res?.voice || cleanId}`,
-        description: res?.styleHint || '当前浏览器不支持本地朗读，创建后将由云端 TTS 发声。',
-      });
-    } catch (err) {
-      stopAudition();
-      toast.notify({
-        tone: 'danger',
-        title: '音色试听失败',
-        description: err instanceof Error ? err.message : '无法请求音色试听接口',
-      });
-    }
+      },
+      onNoAudio: (res: VoiceTTSPreviewResponse) => {
+        toast.notify({
+          tone: 'info',
+          title: `音色参数就绪：${res?.voice || cleanId}`,
+          description: res?.styleHint || '当前浏览器不支持本地朗读，创建后将由云端 TTS 发声。',
+        });
+      },
+      onRequestError: (err) => {
+        toast.notify({
+          tone: 'danger',
+          title: '音色试听失败',
+          description: err instanceof Error ? err.message : '无法请求音色试听接口',
+        });
+      },
+    });
   };
 
   const handleExportCard = async (format: 'ccv3_png' | 'ccv3_json') => {
@@ -955,7 +932,15 @@ export function PersonaWorkshopPanel({
       if (dimKey === 'visualPreset') return blueprint.visualPresetId === itemId;
       return false;
     },
-    [blueprint],
+    [
+      blueprint.personalityPrimaryId,
+      blueprint.personalitySecondaryId,
+      blueprint.speechStyleId,
+      blueprint.relationshipId,
+      blueprint.traitIds,
+      blueprint.voicePresetId,
+      blueprint.visualPresetId,
+    ],
   );
 
   const filterDimensionItems = useCallback(

@@ -2,16 +2,51 @@ import { createResident } from './roomResident';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { isGloballyHidden, subscribeGlobalVisibility } from '../stage/ChibiStateStageMedia';
 import type { HomesteadPlacement as Placement, HomesteadRoomRecord } from './HomesteadView';
 
 type Events = {
   persona: string;
+  initialRoom?: HomesteadRoomRecord;
   anchor: HTMLElement;
   ready: () => void;
   error: (message: string) => void;
   select: (id: string | null) => void;
   change: (items: Placement[]) => void;
 };
+
+const TEXTURE_SLOTS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'emissiveMap',
+  'aoMap',
+  'alphaMap',
+  'bumpMap',
+  'lightMap',
+  'envMap',
+  'specularMap',
+  'clearcoatMap',
+  'clearcoatRoughnessMap',
+  'clearcoatNormalMap',
+  'sheenColorMap',
+  'sheenRoughnessMap',
+  'transmissionMap',
+  'thicknessMap',
+] as const;
+
+function disposeMaterialWithTextures(mat: THREE.Material, disposedTextures: Set<THREE.Texture>) {
+  const rec = mat as unknown as Record<string, unknown>;
+  for (const slot of TEXTURE_SLOTS) {
+    const val = rec[slot];
+    if (val instanceof THREE.Texture && !disposedTextures.has(val)) {
+      disposedTextures.add(val);
+      val.dispose();
+    }
+  }
+  mat.dispose();
+}
 
 export function createRoom(host: HTMLElement, events: Events) {
   const touch = matchMedia('(pointer: coarse)').matches || host.clientWidth < 700;
@@ -20,6 +55,7 @@ export function createRoom(host: HTMLElement, events: Events) {
   const renderer = new THREE.WebGLRenderer({alpha:true, antialias:true, powerPreference:touch?'low-power':'default'});
   renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.5 : 2));
   renderer.shadowMap.enabled = true;
+  renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.18;
@@ -31,12 +67,13 @@ export function createRoom(host: HTMLElement, events: Events) {
   const sun = new THREE.DirectionalLight('#ffebcd',2.55);
   sun.position.set(4,9,5);
   sun.castShadow = true;
-  sun.shadow.mapSize.setScalar(touch ? 768 : 1536);
+  sun.shadow.mapSize.setScalar(touch ? 512 : 1024);
   sun.shadow.normalBias = .025;
   sun.shadow.bias = -.00035;
   Object.assign(sun.shadow.camera,{left:-6,right:6,top:6,bottom:-6,near:.1,far:26});
   sun.shadow.camera.updateProjectionMatrix();
-  scene.add(hemi,sun,new THREE.DirectionalLight('#d9ecff',.45));
+  const fillLight = new THREE.DirectionalLight('#d9ecff',.45);
+  scene.add(hemi,sun,fillLight);
   camera.position.set(8,10,12);
   const controls = new OrbitControls(camera,canvas);
   controls.target.set(0,2,0);
@@ -50,19 +87,59 @@ export function createRoom(host: HTMLElement, events: Events) {
   controls.rotateSpeed = .55;
   controls.update();
   let closed = false, frame = 0;
-  const resident = createResident(events.persona);
+  let resident = createResident(events.persona);
+  let activePersonaId = events.persona;
   scene.add(resident.root);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  let timer = 0, waveUntil = 0, live = false;
+  let timer = 0, waveUntil = 0, live = false, inViewport = true;
+  let viewW = host.clientWidth, viewH = host.clientHeight;
+  let cachedRect: DOMRect | null = null;
+  let shadowDirty = true;
+  const lastAnchor = { x: NaN, y: NaN, w: NaN, h: NaN };
+
+  // Scratch math objects reused across frames to eliminate GC churn.
+  const scratchBounds = new THREE.Box3();
+  const scratchVec = new THREE.Vector3();
+  const scratchCenter = new THREE.Vector3();
+  const scratchSize = new THREE.Vector3();
+  const scratchProj = new THREE.Vector3();
+  const scratchNdc = new THREE.Vector2();
+  const scratchHit = new THREE.Vector3();
+  const scratchFloorBox = new THREE.Box3();
+
+  function markShadowDirty() {
+    shadowDirty = true;
+  }
   function wave() {
     waveUntil = performance.now()+940;
+    markShadowDirty();
     draw();
   }
-  function useLive(enabled:boolean) { live=enabled; draw(); }
+  function useLive(enabled:boolean) {
+    if (live !== enabled) {
+      live = enabled;
+      markShadowDirty();
+    }
+    draw();
+  }
   function pauseChanged() {clearTimeout(timer); draw();}
-  document.addEventListener('visibilitychange',pauseChanged);
+  const unsubGlobalVis = subscribeGlobalVisibility(pauseChanged);
   reduced.addEventListener('change',pauseChanged);
+  const io = typeof IntersectionObserver !== 'undefined'
+    ? new IntersectionObserver((entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        const next = entry.isIntersecting;
+        if (next !== inViewport) {
+          inViewport = next;
+          pauseChanged();
+        }
+      }, { threshold: 0.01 })
+    : null;
+  io?.observe(host);
+
   let shell: THREE.Object3D | undefined;
+  const shellClonedMaterials: THREE.Material[] = [];
   let activeShellId = '';
   let shellRequestNonce = 0;
   const corners: THREE.Vector3[] = [];
@@ -70,36 +147,57 @@ export function createRoom(host: HTMLElement, events: Events) {
   // OrbitControls owns zoom. Resizing never compounds a camera translation.
   function render() {
     frame = 0;
-    const width = host.clientWidth, height = host.clientHeight;
+    const width = viewW, height = viewH;
     if (!width || !height || !corners.length) return;
     camera.updateMatrixWorld();
-    const bounds = new THREE.Box3();
-    for (const p of corners) bounds.expandByPoint(p.clone().applyMatrix4(camera.matrixWorldInverse));
-    const center = bounds.getCenter(new THREE.Vector3());
-    const size = bounds.getSize(new THREE.Vector3());
-    const scale = Math.max(size.x / width, size.y / height) * 1.075;
-    camera.left = center.x - width * scale / 2;
-    camera.right = center.x + width * scale / 2;
-    camera.bottom = center.y - height * scale / 2;
-    camera.top = center.y + height * scale / 2;
+    scratchBounds.makeEmpty();
+    for (let i = 0; i < corners.length; i++) {
+      scratchVec.copy(corners[i]).applyMatrix4(camera.matrixWorldInverse);
+      scratchBounds.expandByPoint(scratchVec);
+    }
+    scratchBounds.getCenter(scratchCenter);
+    scratchBounds.getSize(scratchSize);
+    const scale = Math.max(scratchSize.x / width, scratchSize.y / height) * 1.075;
+    camera.left = scratchCenter.x - width * scale / 2;
+    camera.right = scratchCenter.x + width * scale / 2;
+    camera.bottom = scratchCenter.y - height * scale / 2;
+    camera.top = scratchCenter.y + height * scale / 2;
     camera.updateProjectionMatrix();
     const now = performance.now();
-    const wave = reduced.matches ? 0 : Math.sin(Math.PI*Math.max(0,waveUntil-now)/940);
-    resident.root.visible = !editing && !live;
+    const waveAmt = reduced.matches ? 0 : Math.sin(Math.PI*Math.max(0,waveUntil-now)/940);
+    const showResident = !editing && !live;
+    resident.root.visible = showResident;
     if (!editing) {
-      resident.pose(controls.getAzimuthalAngle(),Math.PI/2-controls.getPolarAngle(),reduced.matches?0:now/1000,wave,!reduced.matches && now%4200<160);
-      const point=resident.root.position.clone().project(camera);
+      if (showResident) {
+        resident.pose(controls.getAzimuthalAngle(),Math.PI/2-controls.getPolarAngle(),reduced.matches?0:now/1000,waveAmt,!reduced.matches && now%4200<160);
+        if (waveAmt > 0 || now < waveUntil) shadowDirty = true;
+      }
+      scratchProj.copy(resident.root.position).project(camera);
       const px = height*camera.zoom/(camera.top-camera.bottom);
-      const anchor = events.anchor.style;
-      anchor.left = `${(1+point.x)*width/2}px`;
-      anchor.top = `${(1-point.y)*height/2}px`;
-      anchor.width = `${Math.max(44,px*(live?2.1:1.12))}px`;
-      anchor.height = `${Math.max(44,px*(live?2.1:1.74))}px`;
+      const nextX = Math.round((1 + scratchProj.x) * width / 2);
+      const nextY = Math.round((1 - scratchProj.y) * height / 2);
+      const nextW = Math.round(Math.max(44, px * (live ? 2.1 : 1.12)));
+      const nextH = Math.round(Math.max(44, px * (live ? 2.1 : 1.74)));
+      if (nextX !== lastAnchor.x || nextY !== lastAnchor.y || nextW !== lastAnchor.w || nextH !== lastAnchor.h) {
+        lastAnchor.x = nextX;
+        lastAnchor.y = nextY;
+        lastAnchor.w = nextW;
+        lastAnchor.h = nextH;
+        const anchor = events.anchor.style;
+        anchor.left = `${nextX}px`;
+        anchor.top = `${nextY}px`;
+        anchor.width = `${nextW}px`;
+        anchor.height = `${nextH}px`;
+      }
+    }
+    if (shadowDirty) {
+      renderer.shadowMap.needsUpdate = true;
+      shadowDirty = false;
     }
     renderer.render(scene,camera);
     clearTimeout(timer);
-    if (!editing && !live && !document.hidden && !reduced.matches) {
-      timer=window.setTimeout(draw,wave>0 || now<waveUntil ? 32 : touch ? 110 : 80);
+    if (!editing && !live && inViewport && !isGloballyHidden() && !reduced.matches) {
+      timer=window.setTimeout(draw,waveAmt>0 || now<waveUntil ? 32 : touch ? 110 : 80);
     }
   }
   function draw() { if (!closed && !frame) frame = requestAnimationFrame(render); }
@@ -107,8 +205,12 @@ export function createRoom(host: HTMLElement, events: Events) {
   controls.saveState();
   controls.addEventListener('change',draw);
   const resize = () => {
-    if (!host.clientWidth || !host.clientHeight) return;
-    renderer.setSize(host.clientWidth,host.clientHeight,false);
+    const w = host.clientWidth, h = host.clientHeight;
+    if (!w || !h) return;
+    viewW = w;
+    viewH = h;
+    cachedRect = null;
+    renderer.setSize(w,h,false);
     camera.zoom = 1;
     draw();
   };
@@ -122,7 +224,7 @@ export function createRoom(host: HTMLElement, events: Events) {
   let items: Placement[] = [];
   let editing = false, locked = false, placing = '';
   let ghost: THREE.Group | undefined;
-  let room: HomesteadRoomRecord;
+  let room: HomesteadRoomRecord | undefined = events.initialRoom;
   function load(id: string) {
     let model = models.get(id);
     if (!model) {
@@ -152,12 +254,28 @@ export function createRoom(host: HTMLElement, events: Events) {
     sun.color.set(night ? '#b7ceff' : next.lightingId.includes('sunset') ? '#ffad77' : next.lightingId.includes('neon') ? '#deaaff' : modern ? '#ffffff' : '#ffebcd');
     sun.intensity = night ? 1.25 : modern ? 2.75 : 2.55;
     hemi.color.set(night ? '#dae4ff' : modern ? '#f5f8fc' : '#fff3df');
+    const wallHex = ({bg_modern_loft:'#f2f1ed',bg_sakura_tatami:'#f8d8d3',bg_cyber_penthouse:'#b8c4ec',bg_rain_conservatory:'#c3d8c8',bg_warm_cottage:'#f4dfc0'} as Record<string,string>)[next.backdropId] || '#e5dfd1';
+    const winHex = ({win_ocean_sunset:'#f6af89',win_rainy_courtyard:'#819ca6',win_aurora_pine:'#498c95'} as Record<string,string>)[next.windowId] || (modern ? '#8eb8e5' : '#344d75');
     shell?.traverse(mesh => {
       if (!(mesh instanceof THREE.Mesh)) return;
-      if (mesh.name.includes('wall')) mesh.material.color.set(({bg_modern_loft:'#f2f1ed',bg_sakura_tatami:'#f8d8d3',bg_cyber_penthouse:'#b8c4ec',bg_rain_conservatory:'#c3d8c8',bg_warm_cottage:'#f4dfc0'} as Record<string,string>)[next.backdropId] || '#e5dfd1');
-      if (mesh.name.includes('window_twilight')) mesh.material.color.set(({win_ocean_sunset:'#f6af89',win_rainy_courtyard:'#819ca6',win_aurora_pine:'#498c95'} as Record<string,string>)[next.windowId] || (modern ? '#8eb8e5' : '#344d75'));
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      if (mesh.name.includes('wall')) {
+        for (const m of mats) {
+          if (m && 'color' in m && m.color instanceof THREE.Color) m.color.set(wallHex);
+        }
+      }
+      if (mesh.name.includes('window_twilight')) {
+        for (const m of mats) {
+          if (m && 'color' in m && m.color instanceof THREE.Color) m.color.set(winHex);
+        }
+      }
     });
+    markShadowDirty();
     draw();
+  }
+  function disposeShellClonedMaterials() {
+    for (const m of shellClonedMaterials) m.dispose();
+    shellClonedMaterials.length = 0;
   }
   function mountShell(shellId: string, initial: boolean) {
     if (activeShellId === shellId && shell) {
@@ -167,8 +285,27 @@ export function createRoom(host: HTMLElement, events: Events) {
     const nonce = ++shellRequestNonce;
     void load(shellId).then(root => {
       if (closed || nonce !== shellRequestNonce) return;
-      if (shell) scene.remove(shell);
+      if (shell) {
+        scene.remove(shell);
+        disposeShellClonedMaterials();
+      }
       const clone = root.clone();
+      // Clone only tintable wall/window materials so cached GLB template materials stay immutable.
+      clone.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        if (!o.name.includes('wall') && !o.name.includes('window_twilight')) return;
+        if (Array.isArray(o.material)) {
+          o.material = o.material.map((m) => {
+            const c = m.clone();
+            shellClonedMaterials.push(c);
+            return c;
+          });
+        } else if (o.material) {
+          const c = o.material.clone();
+          shellClonedMaterials.push(c);
+          o.material = c;
+        }
+      });
       shell = clone;
       activeShellId = shellId;
       scene.add(clone);
@@ -178,6 +315,7 @@ export function createRoom(host: HTMLElement, events: Events) {
         const {min,max} = new THREE.Box3().setFromObject(child);
         for (const x of [min.x,max.x]) for (const y of [min.y,max.y]) for (const z of [min.z,max.z]) corners.push(new THREE.Vector3(x,y,z));
       }
+      markShadowDirty();
       if (room) applyShellTint(room);
       if (initial) events.ready();
       else draw();
@@ -194,7 +332,20 @@ export function createRoom(host: HTMLElement, events: Events) {
     }
     applyShellTint(next);
   }
-  mountShell('room-shell', true);
+  mountShell(targetShellId(events.initialRoom), true);
+  function setPersona(nextPersonaId: string) {
+    if (!nextPersonaId || nextPersonaId === activePersonaId) return;
+    activePersonaId = nextPersonaId;
+    const prevPos = resident.root.position.clone();
+    scene.remove(resident.root);
+    resident.dispose();
+    resident = createResident(nextPersonaId);
+    resident.root.position.copy(prevPos);
+    scene.add(resident.root);
+    markShadowDirty();
+    findFloor();
+    draw();
+  }
   function transform(group: THREE.Group, item: Placement) {
     group.position.set(item.x,item.y,item.z);
     group.rotation.y = item.rotation;
@@ -239,16 +390,21 @@ export function createRoom(host: HTMLElement, events: Events) {
         transform(clone,current);
         groups.set(p.id,clone);
         scene.add(clone);
+        markShadowDirty();
         findFloor();
         draw();
       }).catch(()=>{ if (!closed) events.error('家具模型加载失败，请重试。'); });
     }
+    markShadowDirty();
     findFloor();
     draw();
   }
   const previewMaterial = new THREE.MeshStandardMaterial({color:'#a1d8a4',transparent:true,opacity:.6});
   function mode(edit: boolean, itemId: string, saving: boolean) {
-    if (editing !== edit) draw();
+    if (editing !== edit) {
+      markShadowDirty();
+      draw();
+    }
     editing = edit;
     locked = saving;
     if (placing === itemId) return;
@@ -266,17 +422,21 @@ export function createRoom(host: HTMLElement, events: Events) {
   }
   const ray = new THREE.Raycaster();
   const floor = new THREE.Plane(new THREE.Vector3(0,1,0),0);
-  function point(e: PointerEvent) {
-    const rect = canvas.getBoundingClientRect();
-    ray.setFromCamera(new THREE.Vector2(2*(e.clientX-rect.left)/rect.width-1,1-2*(e.clientY-rect.top)/rect.height),camera);
-    return ray.ray.intersectPlane(floor,new THREE.Vector3());
+  function point(e: PointerEvent, refreshRect = false) {
+    if (refreshRect || !cachedRect) cachedRect = canvas.getBoundingClientRect();
+    const rect = cachedRect;
+    if (!rect.width || !rect.height) return null;
+    scratchNdc.set(2*(e.clientX-rect.left)/rect.width-1,1-2*(e.clientY-rect.top)/rect.height);
+    ray.setFromCamera(scratchNdc,camera);
+    return ray.ray.intersectPlane(floor,scratchHit);
   }
   function move(group: THREE.Group, pt: THREE.Vector3) {
     group.position.x = THREE.MathUtils.clamp(pt.x,-3,3);
     group.position.z = THREE.MathUtils.clamp(pt.z,-2.6,2.6);
-    const {min,max} = new THREE.Box3().setFromObject(group);
-    group.position.x += Math.max(0,-3.32-min.x)-Math.max(0,max.x-3.55);
-    group.position.z += Math.max(0,-2.74-min.z)-Math.max(0,max.z-3.05);
+    scratchFloorBox.setFromObject(group);
+    group.position.x += Math.max(0,-3.32-scratchFloorBox.min.x)-Math.max(0,scratchFloorBox.max.x-3.55);
+    group.position.z += Math.max(0,-2.74-scratchFloorBox.min.z)-Math.max(0,scratchFloorBox.max.z-3.05);
+    markShadowDirty();
     draw();
   }
   function rotate(item: Placement) {
@@ -290,7 +450,7 @@ export function createRoom(host: HTMLElement, events: Events) {
   let drag: {pointer:number; group:THREE.Group; offset:THREE.Vector3} | undefined;
   function down(e: PointerEvent) {
     if (!editing || locked || e.button!==0 || !e.isPrimary) return;
-    const pt = point(e);
+    const pt = point(e, true);
     if (!pt) return;
     if (placing) {
       if (!ghost || Math.abs(pt.x)>3.6 || Math.abs(pt.z)>3.1) return;
@@ -338,8 +498,9 @@ export function createRoom(host: HTMLElement, events: Events) {
   function dispose() {
     closed = true;
     clearTimeout(timer);
-    document.removeEventListener('visibilitychange',pauseChanged);
+    unsubGlobalVis();
     reduced.removeEventListener('change',pauseChanged);
+    io?.disconnect();
     resident.dispose();
     cancelAnimationFrame(frame);
     observer.disconnect();
@@ -349,16 +510,23 @@ export function createRoom(host: HTMLElement, events: Events) {
     canvas.removeEventListener('pointerup',up);
     canvas.removeEventListener('pointercancel',up);
     canvas.removeEventListener('lostpointercapture',up);
-    for (const task of models.values()) void task.then(root=>root.traverse(o=>{
+    disposeShellClonedMaterials();
+    const disposedTextures = new Set<THREE.Texture>();
+    const modelTasks = [...models.values()];
+    models.clear();
+    for (const task of modelTasks) void task.then(root=>root.traverse(o=>{
       if (o instanceof THREE.Mesh) {
         o.geometry.dispose();
-        for (const m of [o.material].flat()) m.dispose();
+        for (const m of [o.material].flat()) {
+          if (m) disposeMaterialWithTextures(m, disposedTextures);
+        }
       }
     }),()=>{});
     previewMaterial.dispose();
     sun.shadow.dispose();
+    scene.clear();
     renderer.dispose();
     canvas.remove();
   }
-  return {wave,useLive,sync,style,mode,rotate,reset,dispose};
+  return {wave,useLive,setPersona,sync,style,mode,rotate,reset,dispose};
 }

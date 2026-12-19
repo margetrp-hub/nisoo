@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"erdai-agent-core/internal/workbench"
 	"nisoo/runner"
 )
 
@@ -69,7 +69,7 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 	}
 
 	cfg, _ := a.localProvider(r, agent)
-	if cfg == nil && agent != "antigravity" && agent != "workbuddy" && agent != "claude" && agent != "gemini" && (!hasManifest || manifest.Protocol != "acp_stdio") {
+	if cfg == nil && (agent == "codex" || agent == "dsh" || (agent != "antigravity" && agent != "workbuddy" && agent != "claude" && agent != "gemini" && (!hasManifest || manifest.Protocol != "acp_stdio"))) {
 		return &coreAPIError{
 			status:  http.StatusPreconditionFailed,
 			code:    "native_assistant_unconfigured",
@@ -77,36 +77,76 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	// Assemble strictly scoped project context (rules & confirmed results ONLY — never private persona chats).
+	// Evaluate project_client_grants BEFORE loading project rules/assets or mounting workDir.
+	// Fail closed on DB errors or revoked grants, and require an explicit grant for context/mount.
 	var ctxParts []string
 	ctxParts = append(ctxParts, question)
 	sharedCount := 0
-	if projID := strings.TrimSpace(req.ProjectID); projID != "" && (req.IncludeProjectRules || req.IncludeConfirmedResults) {
-		var projName, rulesMD string
-		if err := a.configStore.db.QueryRowContext(r.Context(),
-			`SELECT name, rules_markdown FROM workspace_projects WHERE id=?`, projID).Scan(&projName, &rulesMD); err == nil {
-			if req.IncludeProjectRules && strings.TrimSpace(rulesMD) != "" {
-				ctxParts = append(ctxParts, "【项目规则 · "+projName+"】\n"+truncateRunes(strings.TrimSpace(rulesMD), 1600))
-				sharedCount++
+	workDir := ""
+	allowWorkspaceWrite := false
+	if projID := strings.TrimSpace(req.ProjectID); projID != "" {
+		grants, gErr := a.listProjectGrants(r.Context(), projID)
+		if gErr != nil {
+			return gErr
+		}
+		hasGrant := false
+		revoked := false
+		for _, g := range grants {
+			if strings.ToLower(strings.TrimSpace(g.ClientID)) == agent {
+				switch g.AccessMode {
+				case "revoked":
+					revoked = true
+				case "candidate_write":
+					hasGrant = true
+					allowWorkspaceWrite = true
+				case "readonly":
+					hasGrant = true
+				}
 			}
-			if req.IncludeConfirmedResults {
-				rows, qErr := a.configStore.db.QueryContext(r.Context(),
-					`SELECT title, content FROM project_candidate_assets WHERE project_id=? AND status='confirmed' ORDER BY updated_at DESC LIMIT 5`, projID)
-				if qErr == nil {
-					var confirmed []string
-					for rows.Next() {
-						var title, content string
-						if rows.Scan(&title, &content) == nil {
-							confirmed = append(confirmed, "- "+title+": "+truncateRunes(strings.TrimSpace(content), 300))
-							sharedCount++
+		}
+		if revoked {
+			return &coreAPIError{
+				status:  http.StatusForbidden,
+				code:    "project_access_revoked",
+				message: "该助手对此项目的访问权限已被撤销，已阻止读取项目规则或挂载目录。",
+			}
+		}
+		if hasGrant {
+			proj, ok, pErr := a.getWorkspaceProject(r.Context(), projID)
+			if pErr != nil {
+				return pErr
+			}
+			if ok {
+				if req.IncludeProjectRules && strings.TrimSpace(proj.RulesMarkdown) != "" {
+					ctxParts = append(ctxParts, "【项目规则 · "+proj.Name+"】\n"+truncateRunes(strings.TrimSpace(proj.RulesMarkdown), 1600))
+					sharedCount++
+				}
+				if req.IncludeConfirmedResults {
+					rows, qErr := a.configStore.readOrPrimaryDB().QueryContext(r.Context(),
+						`SELECT title, content FROM project_candidate_assets WHERE project_id=? AND status='confirmed' ORDER BY updated_at DESC LIMIT 5`, projID)
+					if qErr == nil {
+						var confirmed []string
+						for rows.Next() {
+							var title, content string
+							if rows.Scan(&title, &content) == nil {
+								confirmed = append(confirmed, "- "+title+": "+truncateRunes(strings.TrimSpace(content), 300))
+								sharedCount++
+							}
+						}
+						rows.Close()
+						if len(confirmed) > 0 {
+							ctxParts = append(ctxParts, "【已确认项目成果】\n"+strings.Join(confirmed, "\n"))
 						}
 					}
-					rows.Close()
-					if len(confirmed) > 0 {
-						ctxParts = append(ctxParts, "【已确认项目成果】\n"+strings.Join(confirmed, "\n"))
+				}
+				if rootPath := strings.TrimSpace(proj.RootPath); rootPath != "" {
+					if validRoot, vErr := workbench.ValidateExternalWorkspaceDir(rootPath); vErr == nil {
+						workDir = validRoot
 					}
 				}
 			}
+		} else {
+			allowWorkspaceWrite = false
 		}
 	}
 	composedPrompt := strings.Join(ctxParts, "\n\n")
@@ -149,31 +189,6 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 		sseMu.Unlock()
 	}
 
-	// Resolve optional authorized project root directory for real workspace mounting.
-	workDir := ""
-	allowWorkspaceWrite := false
-	if projID := strings.TrimSpace(req.ProjectID); projID != "" {
-		if proj, ok, _ := a.getWorkspaceProject(r.Context(), projID); ok && filepath.IsAbs(strings.TrimSpace(proj.RootPath)) {
-			if info, statErr := os.Stat(strings.TrimSpace(proj.RootPath)); statErr == nil && info.IsDir() {
-				revoked := false
-				if grants, gErr := a.listProjectGrants(r.Context(), projID); gErr == nil {
-					for _, g := range grants {
-						if strings.EqualFold(strings.TrimSpace(g.ClientID), agent) {
-							if g.AccessMode == "revoked" {
-								revoked = true
-							} else if g.AccessMode == "candidate_write" {
-								allowWorkspaceWrite = true
-							}
-						}
-					}
-				}
-				if !revoked {
-					workDir = strings.TrimSpace(proj.RootPath)
-				}
-			}
-		}
-	}
-
 	diffSeq := 1
 	streamedDelta := false
 	hooks := runner.ACPStreamHooks{
@@ -186,9 +201,9 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 				diffSeq++
 				evKey, _ := randomID("ndiff")
 				patch := ev.Patch
-				summaryOnly := len(patch) > 4096
+				summaryOnly := len([]rune(patch)) > 4096
 				if summaryOnly {
-					patch = patch[:4096] + "\n... [超长差异已折叠为摘要]"
+					patch = truncateRunes(patch, 4096) + "\n... [超长差异已折叠为摘要]"
 				}
 				rec, err := a.upsertExecutionReceipt(r.Context(), executionReceiptRecord{
 					SessionID: strings.TrimSpace(req.SessionID),
@@ -237,12 +252,22 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 			emitSSE("receipt", rec)
 			timer := time.NewTimer(5 * time.Minute)
 			defer timer.Stop()
+			settlePending := func(targetState string) {
+				cleanCtx, cleanCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+				defer cleanCancel()
+				nowStr := mgmtNow()
+				_, _ = a.configStore.db.ExecContext(cleanCtx,
+					`UPDATE execution_receipts SET state=?, updated_at=?, action_version=action_version+1 WHERE id=? AND state='pending'`,
+					targetState, nowStr, rec.ID)
+			}
 			select {
 			case state := <-ch:
 				return state == "approved"
 			case <-timer.C:
+				settlePending("expired")
 				return false
 			case <-ctx.Done():
+				settlePending("cancelled")
 				return false
 			}
 		},
@@ -252,11 +277,25 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 	var receipt runner.AssistantReceipt
 	switch agent {
 	case "dsh":
+		if cfg == nil {
+			return &coreAPIError{
+				status:  http.StatusPreconditionFailed,
+				code:    "native_assistant_unconfigured",
+				message: "本机 DSH 连接尚未保存，请先填写本机端口并保存。",
+			}
+		}
 		receipt = cfg.AskDSHStream(r.Context(), workDir, home, threadID, []string{composedPrompt}, hooks)
 		if receipt.Reply != "" && !streamedDelta {
 			emitSSE("delta", map[string]any{"agent": agent, "text": receipt.Reply})
 		}
 	case "codex":
+		if cfg == nil {
+			return &coreAPIError{
+				status:  http.StatusPreconditionFailed,
+				code:    "native_assistant_unconfigured",
+				message: "本机 CODEX 连接尚未保存，请先填写本机端口并保存。",
+			}
+		}
 		receipt = cfg.AskStream(r.Context(), runner.CodexStreamOptions{
 			Home:                home,
 			WorkDir:             workDir,

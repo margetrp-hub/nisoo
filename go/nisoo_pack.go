@@ -123,8 +123,11 @@ func (a *AgentRuntime) handleNisooPack(w http.ResponseWriter, r *http.Request, p
 		if r.Method != http.MethodGet {
 			return mgmtMethodNotAllowed()
 		}
-		if _, err := a.configStore.db.Exec(packJournalSchema); err != nil {
-			return err
+		if !isSchemaReady(a.configStore.db, "pack_journal_schema") {
+			if _, err := a.configStore.db.Exec(packJournalSchema); err != nil {
+				return err
+			}
+			markSchemaReady(a.configStore.db, "pack_journal_schema")
 		}
 		rows, err := a.configStore.db.QueryContext(r.Context(), `SELECT id,installed FROM nisoo_installations ORDER BY rowid DESC`)
 		if err != nil {
@@ -270,16 +273,12 @@ func decodeNisooPackImportRequest(r *http.Request) (nisooPackImportRequest, []by
 	if err != nil {
 		return nisooPackImportRequest{}, nil, err
 	}
-	var envelope map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &envelope); err != nil || envelope == nil {
+	var req nisooPackImportRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
 		return nisooPackImportRequest{}, nil, coreInvalid("invalid nisoo-pack import JSON")
 	}
-	if packRaw, hasPack := envelope["pack"]; hasPack && len(strings.TrimSpace(string(packRaw))) > 0 {
-		var req nisooPackImportRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return nisooPackImportRequest{}, nil, coreInvalid("invalid nisoo-pack import request")
-		}
-		return req, packRaw, nil
+	if len(strings.TrimSpace(string(req.Pack))) > 0 {
+		return req, req.Pack, nil
 	}
 	return nisooPackImportRequest{Strategy: "merge"}, raw, nil
 }
@@ -458,7 +457,20 @@ func (a *AgentRuntime) exportNisooPack(personaIDs []string) (nisooPackDocument, 
 		_ = profRows.Close()
 	}
 
-	// Appearance libraries linked to exported personas (metadata & anchors only)
+	// Appearance libraries linked to exported personas (metadata & anchors only).
+	// Pre-load links before iterating libraries so MaxOpenConns(1) never deadlocks on nested rows.
+	alLinksByLib := make(map[string][]string)
+	if palRows, palErr := rdb.Query("SELECT library_id, persona_id FROM persona_appearance_libraries ORDER BY library_id, persona_id"); palErr == nil {
+		for palRows.Next() {
+			var libID, pid string
+			if palRows.Scan(&libID, &pid) == nil {
+				if _, ok := selectedSet[pid]; ok {
+					alLinksByLib[libID] = append(alLinksByLib[libID], pid)
+				}
+			}
+		}
+		_ = palRows.Close()
+	}
 	if alRows, alErr := rdb.Query(`SELECT id, namespace, name, description, visual_description, COALESCE(facial_anchor, ''), COALESCE(daily_motif_anchor, ''), COALESCE(video_motion_anchor, ''), COALESCE(outfit_length, 'auto'), COALESCE(source_persona_id, ''), enabled, created_at, updated_at FROM appearance_libraries ORDER BY namespace, id`); alErr == nil {
 		for alRows.Next() {
 			var lib proSyncAppearanceLibrary
@@ -467,20 +479,12 @@ func (a *AgentRuntime) exportNisooPack(personaIDs []string) (nisooPackDocument, 
 				continue
 			}
 			lib.Enabled = enabledInt == 1
-			matchedPIDs := []string{}
-			if palRows, palErr := rdb.Query("SELECT persona_id FROM persona_appearance_libraries WHERE library_id = ? ORDER BY persona_id", lib.ID); palErr == nil {
-				for palRows.Next() {
-					var pid string
-					if palRows.Scan(&pid) == nil {
-						if _, ok := selectedSet[pid]; ok {
-							matchedPIDs = append(matchedPIDs, pid)
-						}
-					}
-				}
-				_ = palRows.Close()
-			}
+			matchedPIDs := alLinksByLib[lib.ID]
 			_, srcMatch := selectedSet[lib.SourcePersonaID]
 			if len(matchedPIDs) > 0 || srcMatch {
+				if matchedPIDs == nil {
+					matchedPIDs = []string{}
+				}
 				lib.PersonaIDs = matchedPIDs
 				if !srcMatch {
 					lib.SourcePersonaID = ""
@@ -562,7 +566,35 @@ func (a *AgentRuntime) exportNisooPack(personaIDs []string) (nisooPackDocument, 
 		_ = wbRows.Close()
 	}
 
-	// Shared worldbooks explicitly linked to exported personas
+	// Shared worldbooks explicitly linked to exported personas.
+	// Pre-load links and entries before querying worldbooks so MaxOpenConns(1) never deadlocks.
+	swbLinksByBook := make(map[string][]string)
+	if linkRows, lErr := rdb.Query("SELECT worldbook_id, persona_id FROM persona_worldbook_links ORDER BY worldbook_id, persona_id"); lErr == nil {
+		for linkRows.Next() {
+			var wbID, pid string
+			if linkRows.Scan(&wbID, &pid) == nil {
+				if _, ok := selectedSet[pid]; ok {
+					swbLinksByBook[wbID] = append(swbLinksByBook[wbID], pid)
+				}
+			}
+		}
+		_ = linkRows.Close()
+	}
+	swbEntriesByBook := make(map[string][]nativeWorldbookEntry)
+	if len(swbLinksByBook) > 0 {
+		if eRows, eErr := rdb.Query("SELECT " + sharedWorldbookEntryColumns + " FROM worldbook_book_entries e ORDER BY e.book_id, e.priority DESC, e.insertion_order, e.id"); eErr == nil {
+			for eRows.Next() {
+				entry, scanErr := scanNativeWorldbook(eRows)
+				if scanErr != nil {
+					continue
+				}
+				if len(swbLinksByBook[entry.PersonaID]) > 0 {
+					swbEntriesByBook[entry.PersonaID] = append(swbEntriesByBook[entry.PersonaID], entry)
+				}
+			}
+			_ = eRows.Close()
+		}
+	}
 	if swbRows, swbErr := rdb.Query("SELECT id, namespace, name, description, enabled, priority, created_at, updated_at FROM worldbooks ORDER BY namespace, priority DESC, id"); swbErr == nil {
 		for swbRows.Next() {
 			var wb sharedWorldbookRecord
@@ -571,25 +603,16 @@ func (a *AgentRuntime) exportNisooPack(personaIDs []string) (nisooPackDocument, 
 				continue
 			}
 			wb.Enabled = enabledInt == 1
-			linked := []string{}
-			if linkRows, lErr := rdb.Query("SELECT persona_id FROM persona_worldbook_links WHERE worldbook_id = ? ORDER BY persona_id", wb.ID); lErr == nil {
-				for linkRows.Next() {
-					var pid string
-					if linkRows.Scan(&pid) == nil {
-						if _, ok := selectedSet[pid]; ok {
-							linked = append(linked, pid)
-						}
-					}
-				}
-				_ = linkRows.Close()
-			}
+			linked := swbLinksByBook[wb.ID]
 			if len(linked) == 0 {
 				continue
 			}
 			wb.PersonaIDs = linked
-			if entries, eErr := s.listSharedWorldbookEntriesByBook(wb.ID); eErr == nil {
+			if entries := swbEntriesByBook[wb.ID]; len(entries) > 0 {
 				wb.Entries = entries
 				wb.EntryCount = len(entries)
+			} else {
+				wb.Entries = []nativeWorldbookEntry{}
 			}
 			pack.SharedWorldbooks = append(pack.SharedWorldbooks, wb)
 		}
@@ -938,6 +961,16 @@ func applyNisooPackTx(tx *sql.Tx, pack nisooPackDocument, strategy string, exist
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	counts := map[string]int{}
 	skippedPersonas := map[string]bool{}
+	knownPersonas := map[string]bool{}
+	if pRows, pErr := tx.Query("SELECT id FROM personas"); pErr == nil {
+		for pRows.Next() {
+			var pid string
+			if pRows.Scan(&pid) == nil && pid != "" {
+				knownPersonas[pid] = true
+			}
+		}
+		_ = pRows.Close()
+	}
 
 	for _, p := range pack.Personas {
 		id := strings.TrimSpace(p.ID)
@@ -995,13 +1028,14 @@ func applyNisooPackTx(tx *sql.Tx, pack nisooPackDocument, strategy string, exist
 			p.AvatarDataURI, p.VisualDescription, createdAt, now); err != nil {
 			return nil, err
 		}
+		knownPersonas[id] = true
 		counts["personas"]++
 	}
 
 	// Runtime profiles
 	for _, prof := range pack.RuntimeProfiles {
 		pid := strings.TrimSpace(prof.PersonaID)
-		if pid == "" || !personaExistsInTx(tx, pid) {
+		if pid == "" || !knownPersonas[pid] {
 			continue
 		}
 		if strategy == "merge" && skippedPersonas[pid] {
@@ -1035,7 +1069,7 @@ func applyNisooPackTx(tx *sql.Tx, pack nisooPackDocument, strategy string, exist
 			id = existingID
 		}
 		var srcPID any
-		if sp := strings.TrimSpace(lib.SourcePersonaID); sp != "" && personaExistsInTx(tx, sp) {
+		if sp := strings.TrimSpace(lib.SourcePersonaID); sp != "" && knownPersonas[sp] {
 			srcPID = sp
 		}
 		outfit := strings.ToLower(strings.TrimSpace(lib.OutfitLength))
@@ -1076,7 +1110,7 @@ func applyNisooPackTx(tx *sql.Tx, pack nisooPackDocument, strategy string, exist
 		}
 		for _, pid := range lib.PersonaIDs {
 			pid = strings.TrimSpace(pid)
-			if pid == "" || !personaExistsInTx(tx, pid) {
+			if pid == "" || !knownPersonas[pid] {
 				continue
 			}
 			if strategy == "merge" && skippedPersonas[pid] {
@@ -1102,7 +1136,7 @@ func applyNisooPackTx(tx *sql.Tx, pack nisooPackDocument, strategy string, exist
 	// Voices
 	for _, v := range pack.Voices {
 		pid := strings.TrimSpace(v.PersonaID)
-		if pid == "" || !personaExistsInTx(tx, pid) {
+		if pid == "" || !knownPersonas[pid] {
 			continue
 		}
 		engine := firstNonEmpty(strings.ToLower(strings.TrimSpace(v.Engine)), "edge")
@@ -1140,7 +1174,7 @@ func applyNisooPackTx(tx *sql.Tx, pack nisooPackDocument, strategy string, exist
 	for _, tr := range pack.Traits {
 		id := strings.TrimSpace(tr.ID)
 		pid := strings.TrimSpace(tr.PersonaID)
-		if id == "" || pid == "" || strings.TrimSpace(tr.Name) == "" || !personaExistsInTx(tx, pid) {
+		if id == "" || pid == "" || strings.TrimSpace(tr.Name) == "" || !knownPersonas[pid] {
 			continue
 		}
 		trigJSON, _ := json.Marshal(nonNilStrings(tr.Triggers))
@@ -1190,7 +1224,7 @@ func applyNisooPackTx(tx *sql.Tx, pack nisooPackDocument, strategy string, exist
 	for _, sm := range pack.Samples {
 		id := strings.TrimSpace(sm.ID)
 		pid := strings.TrimSpace(sm.PersonaID)
-		if id == "" || pid == "" || !personaExistsInTx(tx, pid) {
+		if id == "" || pid == "" || !knownPersonas[pid] {
 			continue
 		}
 		tagsJSON, _ := json.Marshal(nonNilStrings(sm.SceneTags))
@@ -1241,7 +1275,7 @@ func applyNisooPackTx(tx *sql.Tx, pack nisooPackDocument, strategy string, exist
 	for _, wb := range pack.Worldbook {
 		id := strings.TrimSpace(wb.ID)
 		pid := strings.TrimSpace(wb.PersonaID)
-		if id == "" || pid == "" || strings.TrimSpace(wb.Content) == "" || !personaExistsInTx(tx, pid) {
+		if id == "" || pid == "" || strings.TrimSpace(wb.Content) == "" || !knownPersonas[pid] {
 			continue
 		}
 		keysJSON, _ := json.Marshal(nonNilStrings(wb.Keys))
@@ -1378,7 +1412,7 @@ func applyNisooPackTx(tx *sql.Tx, pack nisooPackDocument, strategy string, exist
 		}
 		for _, pid := range wb.PersonaIDs {
 			pid = strings.TrimSpace(pid)
-			if pid == "" || !personaExistsInTx(tx, pid) {
+			if pid == "" || !knownPersonas[pid] {
 				continue
 			}
 			if _, err := tx.Exec(`

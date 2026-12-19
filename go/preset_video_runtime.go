@@ -65,19 +65,14 @@ func validatePresetVideoStorageName(raw string) (string, error) {
 	return clean, nil
 }
 
-func (a *AgentRuntime) verifyPresetVideoFile(storageName string) (string, string, bool) {
-	if a == nil || strings.TrimSpace(a.mediaDir) == "" {
+func verifyPresetVideoFileInRoot(root *os.Root, storageName string) (string, string, bool) {
+	if root == nil {
 		return "", "", false
 	}
 	cleanName, err := validatePresetVideoStorageName(storageName)
 	if err != nil {
 		return "", "", false
 	}
-	root, err := os.OpenRoot(a.mediaDir)
-	if err != nil {
-		return "", "", false
-	}
-	defer root.Close()
 	info, err := root.Stat(cleanName)
 	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxPresetVideoBytes {
 		return "", "", false
@@ -85,7 +80,27 @@ func (a *AgentRuntime) verifyPresetVideoFile(storageName string) (string, string
 	return cleanName, presetVideoMimeFromExt(filepath.Ext(cleanName)), true
 }
 
+func (a *AgentRuntime) verifyPresetVideoFile(storageName string) (string, string, bool) {
+	if a == nil || strings.TrimSpace(a.mediaDir) == "" {
+		return "", "", false
+	}
+	root, err := os.OpenRoot(a.mediaDir)
+	if err != nil {
+		return "", "", false
+	}
+	defer root.Close()
+	return verifyPresetVideoFileInRoot(root, storageName)
+}
+
 func (s *coreConfigStore) listPersonaPresetVideos(personaID string) ([]personaPresetVideoRecord, error) {
+	return s.listPersonaPresetVideosFilter(personaID, false)
+}
+
+func (s *coreConfigStore) listEnabledPersonaPresetVideos(personaID string) ([]personaPresetVideoRecord, error) {
+	return s.listPersonaPresetVideosFilter(personaID, true)
+}
+
+func (s *coreConfigStore) listPersonaPresetVideosFilter(personaID string, enabledOnly bool) ([]personaPresetVideoRecord, error) {
 	if s == nil || s.db == nil {
 		return []personaPresetVideoRecord{}, nil
 	}
@@ -95,12 +110,15 @@ func (s *coreConfigStore) listPersonaPresetVideos(personaID string) ([]personaPr
 	query := `SELECT id, persona_id, title, scene, triggers_json, tags_json, storage_name, mime_type, caption, source, usage_count, enabled, created_at
 		FROM persona_preset_videos WHERE 1=1`
 	var args []any
+	if enabledOnly {
+		query += ` AND enabled = 1`
+	}
 	if pid := strings.TrimSpace(personaID); pid != "" {
 		query += ` AND (persona_id = ? OR persona_id = '*')`
 		args = append(args, pid)
 	}
 	query += ` ORDER BY usage_count ASC, created_at DESC LIMIT 200`
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.readOrPrimaryDB().Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +311,7 @@ func (a *AgentRuntime) tryServePresetVideo(
 		}
 	}
 
-	items, err := a.configStore.listPersonaPresetVideos(targetPersona)
+	items, err := a.configStore.listEnabledPersonaPresetVideos(targetPersona)
 	if err != nil || len(items) == 0 {
 		return agentReply{}, false
 	}
@@ -321,6 +339,12 @@ func (a *AgentRuntime) tryServePresetVideo(
 		score    int
 		matched  bool
 	}
+	mediaRoot, rootErr := os.OpenRoot(a.mediaDir)
+	if rootErr != nil {
+		return agentReply{}, false
+	}
+	defer mediaRoot.Close()
+
 	var best *candidateMatch
 	chibiRequested := presetPhotoChibiCueRe.MatchString(trimmed)
 	for _, item := range items {
@@ -336,7 +360,7 @@ func (a *AgentRuntime) tryServePresetVideo(
 		if isIsolatedSoloPersonaID(targetPersona) && item.PersonaID == "*" {
 			continue
 		}
-		cleanName, mimeType, ok := a.verifyPresetVideoFile(item.StorageName)
+		cleanName, mimeType, ok := verifyPresetVideoFileInRoot(mediaRoot, item.StorageName)
 		if !ok {
 			continue
 		}
@@ -442,6 +466,9 @@ func (a *AgentRuntime) handlePresetVideosAPI(w http.ResponseWriter, r *http.Requ
 				if err := r.ParseMultipartForm(8 * 1024 * 1024); err != nil {
 					return coreInvalid("failed to parse preset video upload: " + err.Error())
 				}
+				if r.MultipartForm != nil {
+					defer r.MultipartForm.RemoveAll()
+				}
 				file, header, err := r.FormFile("file")
 				if err != nil {
 					return coreInvalid("file field is required")
@@ -450,10 +477,6 @@ func (a *AgentRuntime) handlePresetVideosAPI(w http.ResponseWriter, r *http.Requ
 				ext := strings.ToLower(filepath.Ext(strings.TrimSpace(header.Filename)))
 				if ext != ".mp4" && ext != ".mov" && ext != ".webm" {
 					return coreInvalid("only .mp4, .mov, or .webm files are supported")
-				}
-				rawBytes, err := io.ReadAll(io.LimitReader(file, maxPresetVideoBytes+1))
-				if err != nil || len(rawBytes) == 0 || len(rawBytes) > maxPresetVideoBytes {
-					return coreInvalid("preset video file is empty or exceeds 64MB limit")
 				}
 				rawID := strings.TrimSpace(r.FormValue("id"))
 				baseID := rawID
@@ -466,13 +489,38 @@ func (a *AgentRuntime) handlePresetVideosAPI(w http.ResponseWriter, r *http.Requ
 					return coreInvalid("invalid preset video id format")
 				}
 				storageName := baseID + ext
-				if _, err := a.writeAtomicMediaFile(storageName, rawBytes); err != nil {
+				// Stream video upload to a temp file and atomically rename instead of buffering 64 MiB in RAM.
+				if err := os.MkdirAll(a.mediaDir, 0o700); err != nil {
+					return err
+				}
+				tmpFile, err := os.CreateTemp(a.mediaDir, ".pvid-*.tmp")
+				if err != nil {
+					return err
+				}
+				tmpPath := tmpFile.Name()
+				written, copyErr := io.Copy(tmpFile, io.LimitReader(file, maxPresetVideoBytes+1))
+				chmodErr := tmpFile.Chmod(0o600)
+				closeErr := tmpFile.Close()
+				if copyErr != nil || written == 0 || written > maxPresetVideoBytes {
+					_ = os.Remove(tmpPath)
+					return coreInvalid("preset video file is empty or exceeds 64MB limit")
+				}
+				if chmodErr != nil {
+					_ = os.Remove(tmpPath)
+					return chmodErr
+				}
+				if closeErr != nil {
+					_ = os.Remove(tmpPath)
+					return closeErr
+				}
+				if err := os.Rename(tmpPath, filepath.Join(a.mediaDir, storageName)); err != nil {
+					_ = os.Remove(tmpPath)
 					return err
 				}
 				triggers := splitCommaOrLineTokens(r.FormValue("triggers"))
 				tags := splitCommaOrLineTokens(r.FormValue("tags"))
 				rec, err := a.configStore.upsertPersonaPresetVideo(personaPresetVideoRecord{
-					ID:          rawID,
+					ID:          baseID,
 					PersonaID:   r.FormValue("personaId"),
 					Title:       firstNonEmpty(strings.TrimSpace(r.FormValue("title")), strings.TrimSuffix(filepath.Base(header.Filename), ext)),
 					Scene:       r.FormValue("scene"),
@@ -555,17 +603,22 @@ func (a *AgentRuntime) handlePresetVideosAPI(w http.ResponseWriter, r *http.Requ
 	}
 	cleanName := strings.TrimSpace(storageName)
 	if (strings.HasPrefix(cleanName, "pvid_") || strings.HasPrefix(cleanName, "pvid-")) && presetVideoFilePattern.MatchString(cleanName) && strings.TrimSpace(a.mediaDir) != "" {
-		if root, rootErr := os.OpenRoot(a.mediaDir); rootErr == nil {
-			_ = root.Remove(cleanName)
-			_ = root.Close()
+		var refs int
+		if a.configStore.db.QueryRow(`SELECT COUNT(*) FROM persona_preset_videos WHERE storage_name = ?`, cleanName).Scan(&refs) == nil && refs == 0 {
+			if root, rootErr := os.OpenRoot(a.mediaDir); rootErr == nil {
+				_ = root.Remove(cleanName)
+				_ = root.Close()
+			}
 		}
 	}
 	mgmtWriteData(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 	return nil
 }
 
+var splitCommaOrLineReplacer = strings.NewReplacer("，", ",", "\n", ",", "\r", ",", ";", ",", "；", ",")
+
 func splitCommaOrLineTokens(raw string) []string {
-	raw = strings.NewReplacer("，", ",", "\n", ",", "\r", ",", ";", ",", "；", ",").Replace(raw)
+	raw = splitCommaOrLineReplacer.Replace(raw)
 	parts := strings.Split(raw, ",")
 	out := make([]string, 0, len(parts))
 	for _, part := range parts {

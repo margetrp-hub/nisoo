@@ -121,7 +121,7 @@ const knowledgeBaseSelect = `SELECT b.id, b.name, b.description, b.layer, b.owne
 	b.created_at, b.updated_at FROM knowledge_bases b`
 
 func (s *coreConfigStore) listKnowledgeBases() ([]knowledgeBase, error) {
-	rows, err := s.db.Query(knowledgeBaseSelect + " ORDER BY CASE b.layer WHEN 'global' THEN 0 WHEN 'domain' THEN 1 ELSE 2 END, b.priority DESC, b.name")
+	rows, err := s.readOrPrimaryDB().Query(knowledgeBaseSelect + " ORDER BY CASE b.layer WHEN 'global' THEN 0 WHEN 'domain' THEN 1 ELSE 2 END, b.priority DESC, b.name")
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,7 @@ func (s *coreConfigStore) listKnowledgeBases() ([]knowledgeBase, error) {
 }
 
 func (s *coreConfigStore) getKnowledgeBase(id string) (knowledgeBase, bool, error) {
-	value, err := scanKnowledgeBase(s.db.QueryRow(knowledgeBaseSelect+" WHERE b.id = ?", id))
+	value, err := scanKnowledgeBase(s.readOrPrimaryDB().QueryRow(knowledgeBaseSelect+" WHERE b.id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return value, false, nil
 	}
@@ -336,7 +336,7 @@ type knowledgeNamespaceSelection struct {
 }
 
 func (s *coreConfigStore) knowledgeNamespacesForRun(config nativeRuntimeConfig, personaID, instanceID string) ([]knowledgeNamespaceSelection, error) {
-	rows, err := s.db.Query(`SELECT namespace, layer, owner_kind, owner_id, auto_include, priority
+	rows, err := s.readOrPrimaryDB().Query(`SELECT namespace, layer, owner_kind, owner_id, auto_include, priority
 		FROM knowledge_bases WHERE enabled = 1 ORDER BY priority DESC, namespace`)
 	if err != nil {
 		return nil, err
@@ -386,8 +386,21 @@ func (s *coreConfigStore) knowledgeNamespacesForRun(config nativeRuntimeConfig, 
 }
 
 func (s *coreConfigStore) searchHybridKnowledgeNamespaces(namespaces []knowledgeNamespaceSelection, message string, requestedLimit int) ([]nativeRAGItem, error) {
+	policy := s.retrievalPolicy()
 	if len(namespaces) == 0 {
-		return s.searchHybridKnowledge("default", message, requestedLimit)
+		return s.searchHybridKnowledgeWithPolicy("default", message, requestedLimit, policy, nil, nil)
+	}
+	var precomputedQueries []string
+	var precomputedQueryVec []float32
+	effectiveMode := policy.Mode
+	if !policy.Enabled {
+		effectiveMode = "keyword"
+	}
+	if effectiveMode != "vector" {
+		precomputedQueries = buildHybridKeywordQueries(message)
+	}
+	if effectiveMode != "keyword" {
+		precomputedQueryVec = localHashVectorFloat32(message, policy.Dimensions)
 	}
 	type combined struct {
 		item  nativeRAGItem
@@ -395,7 +408,7 @@ func (s *coreConfigStore) searchHybridKnowledgeNamespaces(namespaces []knowledge
 	}
 	values := map[string]combined{}
 	for _, selection := range namespaces {
-		hits, err := s.searchHybridKnowledge(selection.Namespace, message, requestedLimit)
+		hits, err := s.searchHybridKnowledgeWithPolicy(selection.Namespace, message, requestedLimit, policy, precomputedQueries, precomputedQueryVec)
 		if err != nil {
 			return nil, err
 		}
@@ -426,7 +439,7 @@ func (s *coreConfigStore) searchHybridKnowledgeNamespaces(namespaces []knowledge
 	}
 	limit := requestedLimit
 	if limit <= 0 {
-		limit = s.retrievalPolicy().TopK
+		limit = policy.TopK
 	}
 	if len(ranked) > limit {
 		ranked = ranked[:limit]

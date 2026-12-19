@@ -92,3 +92,67 @@ func TestMemoryCaptureBatchAndRestart(t *testing.T) {
 	a.memory.now = func() time.Time { return time.Now().Add(62 * time.Second) }
 	count(0)
 }
+
+func TestCaptureQueuePoisonRowClearedWithoutStarvation(t *testing.T) {
+	cfg := RuntimeConfig{
+		DatabasePath:       filepath.Join(t.TempDir(), "runtime.sqlite3"),
+		ConfigDatabasePath: newTestCoreConfigPath(t),
+		AdminToken:         "admin-test-token",
+		RuntimeToken:       testRuntimeToken,
+		EncryptionKey:      base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32)),
+	}
+	a, err := NewAgentRuntime(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.cancel()
+	a.workers.Wait()
+	defer func() { _ = a.Close() }()
+
+	ctx := t.Context()
+	run := memoryLedgerTestRun("poison-queue", "qq")
+	baseTime := time.Now().UTC().Add(-2 * time.Minute)
+	scope := personaMemoryScope(run.PersonaID, "user", runtimeScopeFromRun(run).userMemoryRef())
+	scopeDigest := a.memory.digest("scope", scope)
+	// Insert two poison rows ahead of valid captures: one undecryptable ciphertext
+	// and one encrypted invalid JSON payload.
+	badJSONCipher, err := a.encrypt([]byte("{not-valid-json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.db.ExecContext(ctx,
+		`INSERT INTO memory_capture_queue (event, scope, payload, queued) VALUES (?, ?, ?, ?), (?, ?, ?, ?)`,
+		a.memory.digest("capture", "poison-cipher"), scopeDigest, []byte("corrupted-non-aes-bytes"), baseTime.Unix(),
+		a.memory.digest("capture", "poison-json"), scopeDigest, badJSONCipher, baseTime.Add(time.Second).Unix(),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	run.CreatedAt = formatStoreTime(baseTime.Add(10 * time.Second))
+	run.EventID = "valid-after-poison"
+	if err := a.queueCapture(ctx, memoryCapture{Run: run, Message: "我喜欢拿铁咖啡", Facts: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Advance clock past queue flush wait so the single valid capture flushes immediately.
+	a.memory.now = func() time.Time { return time.Now().UTC().Add(time.Minute) }
+	if err := a.flushCaptures(ctx); err != nil {
+		t.Fatalf("flushCaptures failed on poison rows: %v", err)
+	}
+
+	var pending int
+	if err := a.db.QueryRow(`SELECT count(*) FROM memory_capture_queue WHERE payload IS NOT NULL`).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending != 0 {
+		t.Fatalf("expected all poison and valid rows cleared, still pending=%d", pending)
+	}
+
+	list, err := a.memory.ListMemories(ctx, scope, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) == 0 {
+		t.Fatalf("valid capture queued after poison rows was starved; memories=%+v", list)
+	}
+}

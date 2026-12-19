@@ -171,3 +171,55 @@ func TestPrepareRuntimePreservesWebSearchWhenExplicitIntentMissesSkillKeywords(t
 		t.Fatalf("expected grok_web_search preserved on vision lane")
 	}
 }
+
+func TestKeywordLikeEscapesWildcards(t *testing.T) {
+	store, err := openCoreConfigStore(t.TempDir() + "/like_escape.sqlite3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	insertVectorTestDocument(t, store, "doc-percent", "折扣说明", "全场 100% 返现优惠")
+	insertVectorTestDocument(t, store, "doc-plain", "普通说明", "全场 100 元优惠")
+	insertVectorTestDocument(t, store, "doc-underscore", "配置键", "set max_retries=5")
+	insertVectorTestDocument(t, store, "doc-other", "普通键", "set maxXretries=5")
+
+	cond, args := buildKeywordLikeCondition([]string{"100%"}, "title", "content")
+	if cond == "" || len(args) != 2 {
+		t.Fatalf("buildKeywordLikeCondition(100%%) = %q, %v", cond, args)
+	}
+	rows, err := store.db.Query(`SELECT id FROM knowledge_documents WHERE namespace = 'default' AND `+cond, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	_ = rows.Close()
+	if len(ids) != 1 || ids[0] != "doc-percent" {
+		t.Fatalf("100%% LIKE query matched wrong rows (wildcard leaked): %v", ids)
+	}
+
+	cond2, args2 := buildKeywordLikeCondition([]string{"max_retries"}, "title", "content")
+	rows2, err := store.db.Query(`SELECT id FROM knowledge_documents WHERE namespace = 'default' AND `+cond2, args2...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids2 []string
+	for rows2.Next() {
+		var id string
+		if err := rows2.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids2 = append(ids2, id)
+	}
+	_ = rows2.Close()
+	if len(ids2) != 1 || ids2[0] != "doc-underscore" {
+		t.Fatalf("max_retries LIKE query matched wrong rows (underscore wildcard leaked): %v", ids2)
+	}
+}

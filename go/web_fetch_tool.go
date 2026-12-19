@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"erdai-agent-core/internal/netguard"
@@ -81,8 +83,32 @@ func validateSafePublicURL(ctx context.Context, rawURL string, allowLoopbackForT
 	return netguard.ValidateSafePublicURL(ctx, rawURL, allowLoopbackForTest)
 }
 
-func isBlockedWebFetchAddr(addr netip.Addr, allowLoopbackForTest bool) bool {
-	return netguard.IsBlockedAddr(addr, allowLoopbackForTest)
+func validateSafePublicURLSyntax(rawURL string, allowLoopbackForTest bool) (*url.URL, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return nil, errors.New("url is required")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed == nil {
+		return nil, errors.New("url is invalid")
+	}
+	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
+	if scheme != "http" && scheme != "https" {
+		return nil, errors.New("only http and https URLs are allowed")
+	}
+	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
+	if host == "" {
+		return nil, errors.New("url host is missing")
+	}
+	if !allowLoopbackForTest && netguard.IsReservedHost(host) {
+		return nil, errors.New("blocked_private_network")
+	}
+	if ip, parseErr := netip.ParseAddr(host); parseErr == nil {
+		if netguard.IsBlockedAddr(ip, allowLoopbackForTest) {
+			return nil, errors.New("blocked_private_network")
+		}
+	}
+	return parsed, nil
 }
 
 func safePublicDialContext(allowLoopbackForTest bool) func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -91,23 +117,117 @@ func safePublicDialContext(allowLoopbackForTest bool) func(ctx context.Context, 
 	})
 }
 
+type safePublicTransportKey struct {
+	base          *http.Transport
+	allowLoopback bool
+}
+
+const maxSafePublicTransportCache = 16
+
+var (
+	safePublicTransportMu    sync.Mutex
+	safePublicTransportCache = make(map[safePublicTransportKey]*http.Transport)
+	safePublicTransportOrder []safePublicTransportKey
+)
+
+func cachedSafePublicTransport(base *http.Transport, allowLoopback bool) *http.Transport {
+	key := safePublicTransportKey{base: base, allowLoopback: allowLoopback}
+	safePublicTransportMu.Lock()
+	defer safePublicTransportMu.Unlock()
+	if tr, ok := safePublicTransportCache[key]; ok {
+		return tr
+	}
+	var tr *http.Transport
+	if base != nil {
+		tr = base.Clone()
+	} else if def, ok := http.DefaultTransport.(*http.Transport); ok && def != nil {
+		tr = def.Clone()
+	} else {
+		tr = &http.Transport{}
+	}
+	tr.Proxy = nil
+	tr.DialContext = safePublicDialContext(allowLoopback)
+	if tr.MaxIdleConns < 64 {
+		tr.MaxIdleConns = 64
+	}
+	if tr.MaxIdleConnsPerHost < 16 {
+		tr.MaxIdleConnsPerHost = 16
+	}
+	tr.ForceAttemptHTTP2 = true
+	if len(safePublicTransportOrder) >= maxSafePublicTransportCache {
+		oldest := safePublicTransportOrder[0]
+		safePublicTransportOrder = safePublicTransportOrder[1:]
+		if evicted, exists := safePublicTransportCache[oldest]; exists {
+			delete(safePublicTransportCache, oldest)
+			if evicted != nil {
+				evicted.CloseIdleConnections()
+			}
+		}
+	}
+	safePublicTransportCache[key] = tr
+	safePublicTransportOrder = append(safePublicTransportOrder, key)
+	return tr
+}
+
 func newSafePublicHTTPClient(timeout time.Duration, allowLoopbackForTest bool, existing *http.Client) *http.Client {
-	return netguard.NewSafeHTTPClient(timeout, maxWebFetchRedirectHops, allowLoopbackForTest, existing, func(host, reason string) {
-		logRuntimeEvent("warn", "ssrf_blocked", "host", host, "reason", reason)
-	})
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	if existing != nil && existing.Transport != nil {
+		if baseTr, ok := existing.Transport.(*http.Transport); ok {
+			return netguard.NewSafePublicHTTPClientWithTransport(
+				cachedSafePublicTransport(baseTr, allowLoopbackForTest),
+				timeout,
+				allowLoopbackForTest,
+			)
+		}
+		cloned := *existing
+		cloned.Timeout = timeout
+		cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxWebFetchRedirectHops {
+				return errors.New("too many redirects")
+			}
+			_, err := validateSafePublicURL(req.Context(), req.URL.String(), allowLoopbackForTest)
+			return err
+		}
+		return &cloned
+	}
+	return netguard.NewSafePublicHTTPClientWithTransport(
+		cachedSafePublicTransport(nil, allowLoopbackForTest),
+		timeout,
+		allowLoopbackForTest,
+	)
+}
+
+func (a *AgentRuntime) safePublicHTTPClient(timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	allowLoopback := a != nil && a.webFetchAllowLoopbackForTest
+	if a != nil && a.client != nil && a.client.Transport != nil {
+		return newSafePublicHTTPClient(timeout, allowLoopback, a.client)
+	}
+	if a != nil && !allowLoopback {
+		return a.safePublicClient(timeout)
+	}
+	return newSafePublicHTTPClient(timeout, allowLoopback, nil)
 }
 
 func (a *AgentRuntime) safeFetchURL(ctx context.Context, rawURL string) (string, string, []byte, error) {
 	allowLoopback := a != nil && a.webFetchAllowLoopbackForTest
-	if _, err := validateSafePublicURL(ctx, rawURL, allowLoopback); err != nil {
+	parsed, err := validateSafePublicURLSyntax(rawURL, allowLoopback)
+	if err != nil {
 		return "", "", nil, err
 	}
-	var existingClient *http.Client
-	if a != nil {
-		existingClient = a.client
+	if a != nil && a.client != nil && a.client.Transport != nil {
+		if _, ok := a.client.Transport.(*http.Transport); !ok {
+			if _, err := validateSafePublicURL(ctx, parsed.String(), allowLoopback); err != nil {
+				return "", "", nil, err
+			}
+		}
 	}
-	client := newSafePublicHTTPClient(15*time.Second, allowLoopback, existingClient)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	client := a.safePublicHTTPClient(15 * time.Second)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -126,11 +246,20 @@ func (a *AgentRuntime) safeFetchURL(ctx context.Context, rawURL string) (string,
 	if err != nil {
 		return "", "", nil, err
 	}
-	finalURL := rawURL
+	finalURL := parsed.String()
 	if resp.Request != nil && resp.Request.URL != nil {
 		finalURL = resp.Request.URL.String()
 	}
 	return finalURL, resp.Header.Get("Content-Type"), body, nil
+}
+
+func isReservedXPathSegment(seg string) bool {
+	switch strings.ToLower(strings.TrimSpace(seg)) {
+	case "search", "explore", "home", "i", "intent", "hashtag", "notifications", "messages", "settings":
+		return true
+	default:
+		return false
+	}
 }
 
 func (a *AgentRuntime) tryFetchXPostViaFxTwitter(ctx context.Context, rawURL string) (string, string, string, bool) {
@@ -152,11 +281,11 @@ func (a *AgentRuntime) tryFetchXPostViaFxTwitter(ctx context.Context, rawURL str
 	apiPath := ""
 	switch {
 	case len(parts) >= 3 && strings.EqualFold(parts[1], "status"):
-		apiPath = "/" + parts[0] + "/status/" + parts[2]
+		apiPath = "/" + url.PathEscape(parts[0]) + "/status/" + url.PathEscape(parts[2])
 	case len(parts) >= 4 && strings.EqualFold(parts[0], "i") && strings.EqualFold(parts[1], "web") && strings.EqualFold(parts[2], "status"):
-		apiPath = "/i/status/" + parts[3]
-	case len(parts) == 1 && parts[0] != "" && !containsAnyText(strings.ToLower(parts[0]), []string{"search", "explore", "home", "i", "intent", "hashtag", "notifications", "messages", "settings"}):
-		apiPath = "/" + parts[0]
+		apiPath = "/i/status/" + url.PathEscape(parts[3])
+	case len(parts) == 1 && parts[0] != "" && !isReservedXPathSegment(parts[0]):
+		apiPath = "/" + url.PathEscape(parts[0])
 	default:
 		hint := "X (Twitter) 动态流或搜索页需要登录，静态网页抓取器无法直接展开页面。查某博主或实时推文请直接调用 `grok_web_search`（在 query 中带上 `x.com`、博主 `@账号` 或关键词）即可实时获取，无需告知用户打不开 X。"
 		return "X 平台实时检索指引", hint, rawURL, true
@@ -287,14 +416,6 @@ func (a *AgentRuntime) executeFetchRSSFeedToolNative(ctx context.Context, rawURL
 
 func extractReadableWebpage(rawHTML, rawURL string) (string, string) {
 	return webreader.ExtractReadableWebpage(rawHTML, rawURL)
-}
-
-func sanitizeHTMLDocument(rawHTML string) (string, string) {
-	return webreader.SanitizeHTMLDocument(rawHTML)
-}
-
-func extractPlainTextFromHTML(raw string) string {
-	return webreader.ExtractPlainTextFromHTML(raw)
 }
 
 func collapseInlineSpace(s string) string {

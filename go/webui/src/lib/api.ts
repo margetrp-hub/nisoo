@@ -454,35 +454,123 @@ export async function fetchAuthenticatedAudioUrl(audioUrl: string): Promise<{ ur
   };
 }
 
-export async function apiRequest<T>(path: string, options?: RequestInit): Promise<T> {
-  const isFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData;
-  const response = await fetch(resolveApiUrl(path), {
-    ...options,
-    headers: buildClientAuthHeaders({
-      accept: 'application/json',
-      ...(options?.body && !isFormData ? { 'content-type': 'application/json' } : {}),
-      ...(options?.headers && !(options.headers instanceof Headers) && !Array.isArray(options.headers)
-        ? (options.headers as Record<string, string>)
-        : {}),
-    }),
-  }).catch((cause: unknown) => {
-    if (cause instanceof Error && cause.name === 'AbortError') throw cause;
-    throw new ApiError('无法连接服务器，请检查网络或云端地址配置后重试。');
+const inflightGets = new Map<string, Promise<unknown>>();
+
+function headersToRecord(extra?: HeadersInit): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!extra) return out;
+  if (extra instanceof Headers) {
+    extra.forEach((v, k) => {
+      out[k] = v;
+    });
+  } else if (Array.isArray(extra)) {
+    for (const [k, v] of extra) out[k] = v;
+  } else {
+    Object.assign(out, extra);
+  }
+  return out;
+}
+
+function createAbortError(): Error {
+  try {
+    return new DOMException('Aborted', 'AbortError');
+  } catch {
+    const err = new Error('Aborted');
+    err.name = 'AbortError';
+    return err;
+  }
+}
+
+function isAbortError(cause: unknown): boolean {
+  return cause instanceof Error && cause.name === 'AbortError';
+}
+
+function waitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(createAbortError());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(createAbortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
   });
-  if (response.status === 204) return undefined as T;
-  const payload = (await response.json().catch(() => null)) as ApiEnvelope<T> | null;
-  if (!response.ok) {
-    const detail = payload?.error?.message || payload?.error?.code || '';
-    const message = response.status === 401 ? '登录已失效，请重新登录后再保存。'
-      : response.status === 403 ? '当前登录没有执行这项操作的权限。'
-        : response.status >= 500 ? `服务暂时无法处理请求，请稍后重试。${detail ? `（${detail}）` : ''}`
-          : detail || `请求失败（HTTP ${response.status}）`;
-    throw new ApiError(message, response.status === 401, response.status);
+}
+
+export async function apiRequest<T>(path: string, options?: RequestInit): Promise<T> {
+  const method = (options?.method || 'GET').toUpperCase();
+  const isFormData = typeof FormData !== 'undefined' && options?.body instanceof FormData;
+  const resolvedUrl = resolveApiUrl(path);
+  const headers = buildClientAuthHeaders({
+    accept: 'application/json',
+    ...(options?.body && !isFormData ? { 'content-type': 'application/json' } : {}),
+    ...headersToRecord(options?.headers),
+  });
+
+  const execute = async (): Promise<T> => {
+    const response = await fetch(resolvedUrl, {
+      ...options,
+      headers,
+    }).catch((cause: unknown) => {
+      if (isAbortError(cause)) throw cause;
+      throw new ApiError('无法连接服务器，请检查网络或云端地址配置后重试。');
+    });
+    if (response.status === 204) return undefined as T;
+    const payload = (await response.json().catch(() => null)) as ApiEnvelope<T> | null;
+    if (!response.ok) {
+      const detail = payload?.error?.message || payload?.error?.code || '';
+      const message = response.status === 401 ? '登录已失效，请重新登录后再保存。'
+        : response.status === 403 ? '当前登录没有执行这项操作的权限。'
+          : response.status >= 500 ? `服务暂时无法处理请求，请稍后重试。${detail ? `（${detail}）` : ''}`
+            : detail || `请求失败（HTTP ${response.status}）`;
+      throw new ApiError(message, response.status === 401, response.status);
+    }
+    if (!payload || typeof payload !== 'object' || !Object.hasOwn(payload, 'data')) {
+      throw new ApiError('服务器返回的内容不完整，请刷新或重试。', false, response.status);
+    }
+    return payload.data as T;
+  };
+
+  // Pure inflight GET deduplication (zero TTL cache).
+  // Preserves primary caller's options.signal verbatim and never deduplicates /auth/session.
+  const canDedup = method === 'GET' && !options?.body && !path.startsWith('/auth/session');
+  if (!canDedup) {
+    return execute();
   }
-  if (!payload || typeof payload !== 'object' || !Object.hasOwn(payload, 'data')) {
-    throw new ApiError('服务器返回的内容不完整，请刷新或重试。', false, response.status);
+
+  const tokenKey = headers['X-Erdai-Admin-Token'] || headers['x-erdai-admin-token'] || '';
+  const dedupKey = `${resolvedUrl}|${tokenKey}|${headers.accept || ''}`;
+  const existing = inflightGets.get(dedupKey) as Promise<T> | undefined;
+  if (existing) {
+    try {
+      return await waitWithSignal(existing, options?.signal);
+    } catch (cause) {
+      // If the primary caller aborted the shared fetch while our signal is still alive, retry once directly.
+      if (isAbortError(cause) && !options?.signal?.aborted) {
+        return execute();
+      }
+      throw cause;
+    }
   }
-  return payload.data as T;
+
+  const reqPromise = execute();
+  inflightGets.set(dedupKey, reqPromise);
+  void reqPromise.then(
+    () => {
+      if (inflightGets.get(dedupKey) === reqPromise) inflightGets.delete(dedupKey);
+    },
+    () => {
+      if (inflightGets.get(dedupKey) === reqPromise) inflightGets.delete(dedupKey);
+    },
+  );
+  return reqPromise;
 }
 
 export function collectionItems<T = JsonMap>(value: unknown): T[] {
@@ -600,14 +688,15 @@ export async function logout() {
   return apiRequest<{ loggedOut: boolean }>('/auth/logout', { method: 'POST' });
 }
 
-export async function loadDashboard(): Promise<DashboardData> {
+export async function loadDashboard(signal?: AbortSignal): Promise<DashboardData> {
+  const reqOpts = signal ? { signal } : undefined;
   const [overview, observability, config, installation, personas, agentInstances] = await Promise.all([
-    apiRequest<Overview>('/api/v1/overview'),
-    apiRequest<Observability>('/api/v1/observability'),
-    apiRequest<RuntimeConfig>('/api/v1/runtime/config'),
-    apiRequest<InstallationStatus>('/api/v1/installation/status'),
-    apiCollection<Persona>('/api/v1/personas?namespace=default'),
-    apiRequest<{ items?: AgentInstance[] }>('/api/v1/agent-instances'),
+    apiRequest<Overview>('/api/v1/overview', reqOpts),
+    apiRequest<Observability>('/api/v1/observability', reqOpts),
+    apiRequest<RuntimeConfig>('/api/v1/runtime/config', reqOpts),
+    apiRequest<InstallationStatus>('/api/v1/installation/status', reqOpts),
+    apiCollection<Persona>('/api/v1/personas?namespace=default', signal),
+    apiRequest<{ items?: AgentInstance[] }>('/api/v1/agent-instances', reqOpts),
   ]);
   return { overview, observability, config, installation, personas, agentInstances };
 }
@@ -616,12 +705,16 @@ export function retryTask(id: string) {
   return apiRequest<{ runId: string; state: string }>(`/api/v1/tasks/${encodeURIComponent(id)}/retry`, { method: 'POST' });
 }
 
-async function loadEntries(entries: Array<[string, string]>): Promise<ModuleData> {
-  const values = await Promise.all(entries.map(([, path]) => path.includes('limit=100') ? apiCollection(path) : apiRequest<unknown>(path)));
+async function loadEntries(entries: Array<[string, string]>, signal?: AbortSignal): Promise<ModuleData> {
+  const reqOpts = signal ? { signal } : undefined;
+  const values = await Promise.all(
+    entries.map(([, path]) => (path.includes('limit=100') ? apiCollection(path, signal) : apiRequest<unknown>(path, reqOpts))),
+  );
   return Object.fromEntries(entries.map(([key], index) => [key, values[index]]));
 }
 
-export async function loadModuleData(view: string, preferredPersonaId?: string): Promise<ModuleData> {
+export async function loadModuleData(view: string, preferredPersonaId?: string, signal?: AbortSignal): Promise<ModuleData> {
+  const reqOpts = signal ? { signal } : undefined;
   switch (view) {
     case 'operations':
       return loadEntries([
@@ -630,7 +723,7 @@ export async function loadModuleData(view: string, preferredPersonaId?: string):
         ['observability', '/api/v1/observability'],
         ['usageStats', '/api/v1/usage/stats?hours=24'],
         ['audit', '/api/v1/audit?limit=100'],
-      ]);
+      ], signal);
     case 'runtime':
       return loadEntries([
         ['platforms', '/api/v1/platforms'],
@@ -644,7 +737,7 @@ export async function loadModuleData(view: string, preferredPersonaId?: string):
         ['integrations', '/api/v1/integrations'],
         ['groupSlang', '/api/v1/group-slang'],
         ['theaterPolicy', '/api/v1/companion/theater/policy'],
-      ]);
+      ], signal);
     case 'media': {
       const [base, visualHistory] = await Promise.all([
         loadEntries([
@@ -654,52 +747,58 @@ export async function loadModuleData(view: string, preferredPersonaId?: string):
           ['personas', '/api/v1/personas?namespace=default&limit=100'],
           ['models', '/api/v1/model-endpoints'],
           ['providerConnections', '/api/v1/provider-connections'],
-        ]),
-        apiRequest<unknown>('/api/v1/observability/visual-history?limit=40').catch(() => ({ items: [] })),
+        ], signal),
+        apiRequest<unknown>('/api/v1/observability/visual-history?limit=40', reqOpts).catch(() => ({ items: [] })),
       ]);
       return { ...base, visualHistory };
     }
     case 'roles': {
-      const personas = await apiCollection<Persona>('/api/v1/personas?namespace=default');
+      // Launch all persona-independent endpoints immediately alongside personas to cut 1 full RTT.
+      const independentPromise = Promise.all([
+        apiRequest<unknown>('/api/v1/persona-bindings', reqOpts),
+        apiRequest<unknown>('/api/v1/personas/runtime-profiles', reqOpts),
+        apiRequest<unknown>('/api/v1/appearance-libraries?namespace=default', reqOpts),
+        apiRequest<unknown>('/api/v1/visual-scenes?namespace=default', reqOpts).catch(() => ({ items: [] })),
+        apiRequest<unknown>('/api/v1/runtime/style-presets', reqOpts),
+        apiRequest<unknown>('/api/v1/worldbooks?namespace=default', reqOpts).catch(() => ({ items: [] })),
+        apiRequest<unknown>('/api/v1/personas/readiness?namespace=default', reqOpts).catch(() => ({ items: [], byId: {} })),
+        apiRequest<unknown>('/api/v1/voice/voices', reqOpts).catch(() => ({})),
+        apiRequest<unknown>('/api/v1/integrations', reqOpts).catch(() => ({ items: [] })),
+        apiRequest<unknown>('/api/v1/provider-connections', reqOpts).catch(() => ({ items: [] })),
+      ]);
+      const personas = await apiCollection<Persona>('/api/v1/personas?namespace=default', signal);
       const personaId = preferredPersonaId || personas.items?.[0]?.id || '';
       const [
-        personaBindings,
-        personaProfiles,
-        appearanceLibraries,
-        visualScenes,
-        stylePresets,
+        [
+          personaBindings,
+          personaProfiles,
+          appearanceLibraries,
+          visualScenes,
+          stylePresets,
+          sharedWorldbooks,
+          personaReadiness,
+          voiceCatalog,
+          integrations,
+          providerConnections,
+        ],
         traits,
         samples,
         worldbook,
-        sharedWorldbooks,
-        personaReadiness,
-        voiceCatalog,
-        integrations,
-        providerConnections,
         appearanceBindings,
       ] = await Promise.all([
-        apiRequest<unknown>('/api/v1/persona-bindings'),
-        apiRequest<unknown>('/api/v1/personas/runtime-profiles'),
-        apiRequest<unknown>('/api/v1/appearance-libraries?namespace=default'),
-        apiRequest<unknown>('/api/v1/visual-scenes?namespace=default').catch(() => ({ items: [] })),
-        apiRequest<unknown>('/api/v1/runtime/style-presets'),
-        personaId ? apiCollection(`/api/v1/personas/${encodeURIComponent(personaId)}/traits?namespace=default`) : { items: [] },
-        personaId ? apiCollection(`/api/v1/personas/${encodeURIComponent(personaId)}/samples?namespace=default`) : { items: [] },
-        personaId ? apiCollection(`/api/v1/personas/${encodeURIComponent(personaId)}/worldbook?namespace=default`) : { items: [] },
-        apiRequest<unknown>('/api/v1/worldbooks?namespace=default').catch(() => ({ items: [] })),
-        apiRequest<unknown>('/api/v1/personas/readiness?namespace=default').catch(() => ({ items: [], byId: {} })),
-        apiRequest<unknown>('/api/v1/voice/voices').catch(() => ({})),
-        apiRequest<unknown>('/api/v1/integrations').catch(() => ({ items: [] })),
-        apiRequest<unknown>('/api/v1/provider-connections').catch(() => ({ items: [] })),
+        independentPromise,
+        personaId ? apiCollection(`/api/v1/personas/${encodeURIComponent(personaId)}/traits?namespace=default`, signal) : { items: [] },
+        personaId ? apiCollection(`/api/v1/personas/${encodeURIComponent(personaId)}/samples?namespace=default`, signal) : { items: [] },
+        personaId ? apiCollection(`/api/v1/personas/${encodeURIComponent(personaId)}/worldbook?namespace=default`, signal) : { items: [] },
         Promise.all((personas.items || []).map(async (persona) => [
           persona.id,
-          await apiRequest<{ libraryId?: string }>(`/api/v1/personas/${encodeURIComponent(persona.id)}/appearance-library?namespace=default`),
+          await apiRequest<{ libraryId?: string }>(`/api/v1/personas/${encodeURIComponent(persona.id)}/appearance-library?namespace=default`, reqOpts),
         ] as const)),
       ]);
       const appearanceAssignments = Object.fromEntries(appearanceBindings.map(([id, binding]) => [id, binding.libraryId || '']));
       const selectedAppearanceLibraryId = appearanceAssignments[personaId] || '';
       const visualReferences = selectedAppearanceLibraryId
-        ? await apiRequest<{ items?: PersonaVisualReference[] }>(`/api/v1/appearance-libraries/${encodeURIComponent(selectedAppearanceLibraryId)}/references?namespace=default`)
+        ? await apiRequest<{ items?: PersonaVisualReference[] }>(`/api/v1/appearance-libraries/${encodeURIComponent(selectedAppearanceLibraryId)}/references?namespace=default`, reqOpts)
         : { items: [] };
       return {
         personas,
@@ -725,24 +824,25 @@ export async function loadModuleData(view: string, preferredPersonaId?: string):
     }
     case 'assets': {
       const [personas, stickers, presetPhotos, presetVideos, presetSongs, integrations, mediaQuotas, visualHistory] = await Promise.all([
-        apiCollection<Persona>('/api/v1/personas?namespace=default'),
-        apiRequest<unknown>('/api/v1/stickers').catch(() => ({ items: [] })),
-        apiRequest<unknown>('/api/v1/preset-photos').catch(() => ({ items: [] })),
-        apiRequest<unknown>('/api/v1/preset-videos').catch(() => ({ items: [] })),
-        apiRequest<unknown>('/api/v1/preset-songs').catch(() => ({ items: [] })),
-        apiRequest<unknown>('/api/v1/integrations').catch(() => ({ items: [] })),
-        apiRequest<unknown>('/api/v1/runtime/media-quotas').catch(() => ({})),
-        apiRequest<unknown>('/api/v1/observability/visual-history?limit=40').catch(() => ({ items: [] })),
+        apiCollection<Persona>('/api/v1/personas?namespace=default', signal),
+        apiRequest<unknown>('/api/v1/stickers', reqOpts).catch(() => ({ items: [] })),
+        apiRequest<unknown>('/api/v1/preset-photos', reqOpts).catch(() => ({ items: [] })),
+        apiRequest<unknown>('/api/v1/preset-videos', reqOpts).catch(() => ({ items: [] })),
+        apiRequest<unknown>('/api/v1/preset-songs', reqOpts).catch(() => ({ items: [] })),
+        apiRequest<unknown>('/api/v1/integrations', reqOpts).catch(() => ({ items: [] })),
+        apiRequest<unknown>('/api/v1/runtime/media-quotas', reqOpts).catch(() => ({})),
+        apiRequest<unknown>('/api/v1/observability/visual-history?limit=40', reqOpts).catch(() => ({ items: [] })),
       ]);
       return { personas, stickers, presetPhotos, presetVideos, presetSongs, integrations, mediaQuotas, visualHistory };
     }
     case 'memories': {
-      const personas = await apiCollection<Persona>('/api/v1/personas?namespace=default');
+      const integrationsPromise = apiRequest<unknown>('/api/v1/integrations', reqOpts);
+      const personas = await apiCollection<Persona>('/api/v1/personas?namespace=default', signal);
       const personaId = preferredPersonaId || personas.items?.[0]?.id || '';
       const [memories, relationships, integrations] = await Promise.all([
-        personaId ? apiCollection(`/api/v1/memories?personaId=${encodeURIComponent(personaId)}`) : { items: [] },
-        personaId ? apiCollection(`/api/v1/relationships?personaId=${encodeURIComponent(personaId)}`) : { items: [] },
-        apiRequest<unknown>('/api/v1/integrations'),
+        personaId ? apiCollection(`/api/v1/memories?personaId=${encodeURIComponent(personaId)}`, signal) : { items: [] },
+        personaId ? apiCollection(`/api/v1/relationships?personaId=${encodeURIComponent(personaId)}`, signal) : { items: [] },
+        integrationsPromise,
       ]);
       return { personas, memories, relationships, integrations, selectedPersonaId: personaId };
     }
@@ -757,8 +857,8 @@ export async function loadModuleData(view: string, preferredPersonaId?: string):
           ['control', '/api/v1/routing/control'],
           ['integrations', '/api/v1/integrations'],
           ['credentials', '/api/v1/credentials'],
-        ]),
-        apiRequest<unknown>('/api/v1/system/local-engines').catch(() => ({ engines: [], summary: {} })),
+        ], signal),
+        apiRequest<unknown>('/api/v1/system/local-engines', reqOpts).catch(() => ({ engines: [], summary: {} })),
       ]);
       return { ...base, localEngines };
     }
@@ -772,13 +872,13 @@ export async function loadModuleData(view: string, preferredPersonaId?: string):
         ['candidates', '/api/v1/runtime/knowledge-candidates?limit=100'],
         ['integrations', '/api/v1/integrations'],
         ['config', '/api/v1/runtime/config'],
-      ]);
+      ], signal);
     case 'security':
       return loadEntries([
         ['integrations', '/api/v1/integrations'],
         ['config', '/api/v1/runtime/config'],
         ['directives', '/api/v1/runtime/directives?limit=100'],
-      ]);
+      ], signal);
     case 'system': {
       const [base, proSyncStatus, localEngines, overview] = await Promise.all([
         loadEntries([
@@ -789,10 +889,10 @@ export async function loadModuleData(view: string, preferredPersonaId?: string):
           ['configLayers', '/api/v1/config/layers'],
           ['installation', '/api/v1/installation/status'],
           ['updateStatus', '/api/v1/update/status'],
-        ]),
-        apiRequest<unknown>('/api/v1/pro-sync/status').catch(() => ({})),
-        apiRequest<unknown>('/api/v1/system/local-engines').catch(() => ({ engines: [], summary: {} })),
-        apiRequest<unknown>('/api/v1/overview').catch(() => ({})),
+        ], signal),
+        apiRequest<unknown>('/api/v1/pro-sync/status', reqOpts).catch(() => ({})),
+        apiRequest<unknown>('/api/v1/system/local-engines', reqOpts).catch(() => ({ engines: [], summary: {} })),
+        apiRequest<unknown>('/api/v1/overview', reqOpts).catch(() => ({})),
       ]);
       return { ...base, proSyncStatus, localEngines, overview };
     }

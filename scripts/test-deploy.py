@@ -101,9 +101,31 @@ exit 1
         self.run_rollback(renamed=True, core_started=True, media_check_started=True, app_moved=True)
 
     def test_shell_syntax(self):
-        for name in ("deploy-release.sh", "set-channel-mode.sh", "build-release.sh",
-                     "verify-production.sh"):
+        for name in (
+            "deploy-release.sh",
+            "set-channel-mode.sh",
+            "build-release.sh",
+            "verify-production.sh",
+            "erdai-update-agent.sh",
+            "erdai-backup.sh",
+            "install-update-agent.sh",
+            "switch-embedding-model.sh",
+        ):
             subprocess.run(["sh", "-n", str(SCRIPTS / name)], check=True)
+
+    def test_deploy_script_and_update_agent_reference_deploy_release(self):
+        update_src = (SCRIPTS / "erdai-update-agent.sh").read_text(encoding="utf-8")
+        build_src = (SCRIPTS / "build-release.sh").read_text(encoding="utf-8")
+        self.assertIn("scripts/deploy-release.sh", build_src)
+        self.assertIn("scripts/deploy-release.sh", update_src)
+        self.assertNotIn("deploy-250.sh", update_src)
+
+        compose_src = (SCRIPTS.parent / "compose.production.yml").read_text(encoding="utf-8")
+        self.assertIn("/tmp:size=64m,noexec,nosuid", compose_src)
+        # Ensure sidecars profile matches verify-production.sh's 3-service contract
+        # (erdai-agent default + erdai-media-check + erdai-embedding; patch-sidecar isolated).
+        self.assertIn('profiles: ["patch-sidecar"]', compose_src)
+        self.assertEqual(compose_src.count('profiles: ["sidecars"]'), 2)
 
     def test_media_checker_failure_removes_candidate_and_restores_previous(self):
         commands = self.run_rollback(renamed=True, app_moved=True, media_check_started=True)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -14,7 +15,9 @@ import (
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-const desktopShellVersion = "1.1.4"
+func desktopShellVersion() string {
+	return desktopClientVersion
+}
 
 type DesktopInfo struct {
 	Desktop                bool     `json:"desktop"`
@@ -290,7 +293,7 @@ func (a *App) GetDesktopInfo() DesktopInfo {
 	conn := a.kernel.statusSnapshot()
 	ver := strings.TrimSpace(info.Version)
 	if ver == "" || ver == "remote" {
-		ver = desktopShellVersion
+		ver = desktopShellVersion()
 	}
 	hotkey := ""
 	trayReady := false
@@ -681,6 +684,17 @@ func isLateNightWindow(now time.Time) bool {
 	return minOfDay >= 23*60+30 || minOfDay < 4*60+30
 }
 
+func nextLateNightWindow(now time.Time) time.Time {
+	if isLateNightWindow(now) {
+		return now
+	}
+	target := time.Date(now.Year(), now.Month(), now.Day(), 23, 30, 0, 0, now.Location())
+	if !target.After(now) {
+		target = target.Add(24 * time.Hour)
+	}
+	return target
+}
+
 func (a *App) runForegroundSenseLoop() {
 	var timer *time.Timer
 	stopTimer := func() {
@@ -702,7 +716,6 @@ func (a *App) runForegroundSenseLoop() {
 		enabled := a.foregroundSenseEnabled
 		pausedUntil := a.foregroundPausedUntil
 		suspended := a.powerSuspended
-		hidden := a.hiddenToTray
 		lastKey := a.lastLateNightNudgeDate
 		ctx := a.ctx
 		a.mu.Unlock()
@@ -711,8 +724,8 @@ func (a *App) runForegroundSenseLoop() {
 		}
 
 		now := time.Now()
-		// Sleep with zero periodic wake-ups when disabled, power-suspended, or hidden outside late-night hours.
-		if !enabled || suspended || (hidden && !isLateNightWindow(now)) {
+		// Sleep with zero periodic wake-ups when disabled or power-suspended.
+		if !enabled || suspended {
 			stopTimer()
 			select {
 			case <-stopCh:
@@ -725,6 +738,9 @@ func (a *App) runForegroundSenseLoop() {
 		var waitDur time.Duration
 		if !pausedUntil.IsZero() && now.Before(pausedUntil) {
 			waitDur = pausedUntil.Sub(now) + time.Second
+		} else if !isLateNightWindow(now) {
+			// Zero daytime wakeups: sleep directly until the 23:30 late-night care window.
+			waitDur = nextLateNightWindow(now).Sub(now) + time.Second
 		} else {
 			waitDur = 45 * time.Second
 		}
@@ -737,6 +753,9 @@ func (a *App) runForegroundSenseLoop() {
 		case <-a.senseWakeCh:
 			continue
 		case <-timer.C:
+			if !isLateNightWindow(time.Now()) {
+				continue
+			}
 			title, procPath := readForegroundWindowNative()
 			snap := SanitizeForegroundWindow(title, procPath)
 			should, nextKey := ShouldCareNudgeLateNight(time.Now(), lastKey, snap)
@@ -769,10 +788,13 @@ func (a *App) ToggleAlwaysOnTop() bool {
 }
 
 func (a *App) ReadClipboardText() (string, error) {
-	if a.ctx == nil {
+	a.mu.Lock()
+	ctx := a.ctx
+	a.mu.Unlock()
+	if ctx == nil {
 		return "", nil
 	}
-	return wailsruntime.ClipboardGetText(a.ctx)
+	return wailsruntime.ClipboardGetText(ctx)
 }
 
 func (a *App) ReadClipboardImage() (string, error) {
@@ -823,10 +845,14 @@ type desktopUpdateStatus struct {
 }
 
 func checkReleaseUpdateFromEndpoint(client *http.Client, url, currentVersion string) desktopUpdateStatus {
+	return fetchReleaseUpdate(client, url, currentVersion, false)
+}
+
+func fetchReleaseUpdate(client *http.Client, url, currentVersion string, allowPrivate404 bool) desktopUpdateStatus {
 	cur := strings.TrimPrefix(strings.TrimSpace(currentVersion), "v")
 	out := desktopUpdateStatus{CurrentVersion: cur}
 	if client == nil {
-		client = &http.Client{Timeout: 6 * time.Second}
+		client = &http.Client{Timeout: 8 * time.Second}
 	}
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -834,14 +860,25 @@ func checkReleaseUpdateFromEndpoint(client *http.Client, url, currentVersion str
 		return out
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "erdai-desktop")
+	req.Header.Set("User-Agent", "nisoo-desktop/"+desktopShellVersion())
 	resp, err := client.Do(req)
 	if err != nil {
 		out.Message = "检查更新失败：" + err.Error()
 		return out
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound && allowPrivate404 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return desktopUpdateStatus{
+			OK:             true,
+			CurrentVersion: cur,
+			LatestVersion:  cur,
+			HasUpdate:      false,
+			Message:        fmt.Sprintf("当前为私有构建版 v%s（云端 API 模式运行正常）。", cur),
+		}
+	}
 	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		out.Message = fmt.Sprintf("检查更新返回 HTTP %d", resp.StatusCode)
 		return out
 	}
@@ -849,7 +886,7 @@ func checkReleaseUpdateFromEndpoint(client *http.Client, url, currentVersion str
 		TagName string `json:"tag_name"`
 		HTMLURL string `json:"html_url"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&gh); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 256*1024)).Decode(&gh); err != nil {
 		out.Message = "解析发布信息失败"
 		return out
 	}
@@ -857,7 +894,7 @@ func checkReleaseUpdateFromEndpoint(client *http.Client, url, currentVersion str
 	out.OK = true
 	out.LatestVersion = latest
 	out.ReleaseURL = gh.HTMLURL
-	out.HasUpdate = latest != "" && cur != "" && latest != cur
+	out.HasUpdate = latest != "" && cur != "" && desktopSemverLessThan(cur, latest)
 	if out.HasUpdate {
 		out.Message = fmt.Sprintf("发现新版本 v%s（当前 v%s），可前往 GitHub Releases 下载更新。", latest, cur)
 	} else {
@@ -866,14 +903,16 @@ func checkReleaseUpdateFromEndpoint(client *http.Client, url, currentVersion str
 	return out
 }
 
+const defaultDesktopReleaseEndpoint = "https://api.github.com/repos/margetrp-hub/nisoo/releases/latest"
+
 func resolveDesktopUpdateStatus(client *http.Client, customEndpoint, shellVer, mode, remoteVer string, remoteConnected bool) desktopUpdateStatus {
 	cur := strings.TrimPrefix(strings.TrimSpace(shellVer), "v")
 	if cur == "" || cur == "remote" {
-		cur = desktopShellVersion
+		cur = desktopShellVersion()
 	}
 	custom := strings.TrimSpace(customEndpoint)
 	if custom != "" {
-		return checkReleaseUpdateFromEndpoint(client, custom, cur)
+		return fetchReleaseUpdate(client, custom, cur, false)
 	}
 	if normalizeDesktopMode(mode) == "remote" && remoteConnected && strings.TrimSpace(remoteVer) != "" {
 		rv := strings.TrimPrefix(strings.TrimSpace(remoteVer), "v")
@@ -881,7 +920,7 @@ func resolveDesktopUpdateStatus(client *http.Client, customEndpoint, shellVer, m
 			OK:             true,
 			CurrentVersion: cur,
 			LatestVersion:  rv,
-			HasUpdate:      rv != "" && cur != "" && rv != cur,
+			HasUpdate:      rv != "" && cur != "" && desktopSemverLessThan(cur, rv),
 		}
 		if out.HasUpdate {
 			out.Message = fmt.Sprintf("云端服务版本为 v%s（当前桌面壳 v%s）。", rv, cur)
@@ -890,36 +929,13 @@ func resolveDesktopUpdateStatus(client *http.Client, customEndpoint, shellVer, m
 		}
 		return out
 	}
-	if client == nil {
-		client = &http.Client{Timeout: 8 * time.Second}
-	}
-	defaultEndpoint := "https://api.github.com/repos/margetrp-hub/nisoo/releases/latest"
-	req, err := http.NewRequest(http.MethodGet, defaultEndpoint, nil)
-	if err == nil {
-		req.Header.Set("Accept", "application/vnd.github+json")
-		req.Header.Set("User-Agent", "nisoo-desktop")
-		resp, doErr := client.Do(req)
-		if doErr == nil {
-			if resp.StatusCode == http.StatusNotFound {
-				_ = resp.Body.Close()
-				return desktopUpdateStatus{
-					OK:             true,
-					CurrentVersion: cur,
-					LatestVersion:  cur,
-					HasUpdate:      false,
-					Message:        fmt.Sprintf("当前为私有构建版 v%s（云端 API 模式运行正常）。", cur),
-				}
-			}
-			_ = resp.Body.Close()
-		}
-	}
-	return checkReleaseUpdateFromEndpoint(client, defaultEndpoint, cur)
+	return fetchReleaseUpdate(client, defaultDesktopReleaseEndpoint, cur, true)
 }
 
 func (a *App) CheckDesktopUpdate() desktopUpdateStatus {
 	info, _ := a.kernel.info()
 	conn := a.kernel.statusSnapshot()
-	shellVer := firstNonEmpty(info.Version, desktopShellVersion)
+	shellVer := firstNonEmpty(info.Version, desktopShellVersion())
 	status := resolveDesktopUpdateStatus(
 		&http.Client{Timeout: 8 * time.Second},
 		os.Getenv("ERDAI_UPDATE_API_URL"),

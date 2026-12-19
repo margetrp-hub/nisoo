@@ -201,3 +201,38 @@ func TestDefaultRetrievalPolicyMatchesBenchmarkedWeights(t *testing.T) {
 		t.Fatalf("zero-weights fallback policy = %+v", zeroFallback)
 	}
 }
+
+func BenchmarkLocalHashVector(b *testing.B) {
+	const sample = "量子纠错可以降低量子比特噪声，分布式数据库使用一致性协议保证多副本状态同步。"
+	buf := make([]float32, 128)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		clear(buf)
+		fillLocalHashVectorFloat32(buf, sample)
+	}
+	if buf[0] == 999 {
+		b.Fatal("unreachable")
+	}
+}
+
+func BenchmarkVectorCosineFloat32(b *testing.B) {
+	const dims = 256
+	const rows = 1000
+	query := localHashVectorFloat32("量子纠错算法与分布式缓存优化", dims)
+	matrix := make([]float32, rows*dims)
+	for i := 0; i < rows; i++ {
+		fillLocalHashVectorFloat32(matrix[i*dims:(i+1)*dims], "分布式缓存一致性架构与量子计算噪声控制")
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	var sink float64
+	for i := 0; i < b.N; i++ {
+		for r := 0; r < rows; r++ {
+			sink += dotUnitFloat32(query, matrix[r*dims:(r+1)*dims])
+		}
+	}
+	if sink < -1e9 {
+		b.Fatal("unreachable")
+	}
+}

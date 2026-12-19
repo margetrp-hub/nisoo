@@ -26,7 +26,8 @@ const (
 )
 
 var (
-	avatarPackMu          sync.Mutex
+	avatarPackLockMu      sync.Mutex
+	avatarPackLocks       = map[string]*sync.RWMutex{}
 	avatarPersonaIDRegexp = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 	avatarAccentHexRegexp = regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$`)
 	validAvatarSlots      = map[string]bool{
@@ -637,14 +638,57 @@ func (a *AgentRuntime) buildAvatarPackResponse(personaID string) avatarPackRespo
 	}
 }
 
+func avatarPackLock(personaID string) *sync.RWMutex {
+	avatarPackLockMu.Lock()
+	mu := avatarPackLocks[personaID]
+	if mu == nil {
+		mu = &sync.RWMutex{}
+		avatarPackLocks[personaID] = mu
+	}
+	avatarPackLockMu.Unlock()
+	return mu
+}
+
+func writeAvatarFileAtomic(destPath string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(destPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".avatar-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
 func (a *AgentRuntime) handleCompanionAvatarPackGet(w http.ResponseWriter, r *http.Request) error {
 	pid, ok := sanitizeAvatarPersonaID(r.URL.Query().Get("personaId"))
 	if !ok {
 		return coreInvalid("invalid personaId")
 	}
-	avatarPackMu.Lock()
+	mu := avatarPackLock(pid)
+	mu.RLock()
 	resp := a.buildAvatarPackResponse(pid)
-	avatarPackMu.Unlock()
+	mu.RUnlock()
 	mgmtWriteData(w, http.StatusOK, resp)
 	return nil
 }
@@ -662,8 +706,9 @@ func (a *AgentRuntime) handleCompanionAvatarModePost(w http.ResponseWriter, r *h
 	if !ok {
 		return coreInvalid("invalid personaId")
 	}
-	avatarPackMu.Lock()
-	defer avatarPackMu.Unlock()
+	mu := avatarPackLock(pid)
+	mu.Lock()
+	defer mu.Unlock()
 
 	personaDir := filepath.Join(a.resolveAvatarRootDir(), pid)
 	manifest := loadAvatarManifest(personaDir)
@@ -725,18 +770,41 @@ func (a *AgentRuntime) handleCompanionAvatarStateUpload(w http.ResponseWriter, r
 		return coreInvalid("uploaded media header does not match extension: " + ext)
 	}
 
-	avatarPackMu.Lock()
-	defer avatarPackMu.Unlock()
-
 	personaDir := filepath.Join(a.resolveAvatarRootDir(), pid)
 	statesDir := filepath.Join(personaDir, "states")
 	if err := os.MkdirAll(statesDir, 0o700); err != nil {
 		return err
 	}
+	// Stage uploaded media to a temp file BEFORE acquiring the persona write lock.
+	tmpFile, err := os.CreateTemp(statesDir, ".state-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	_, copyErr := io.Copy(tmpFile, io.MultiReader(bytes.NewReader(head), file))
+	chmodErr := tmpFile.Chmod(0o600)
+	closeErr := tmpFile.Close()
+	if copyErr != nil {
+		_ = os.Remove(tmpPath)
+		return copyErr
+	}
+	if chmodErr != nil {
+		_ = os.Remove(tmpPath)
+		return chmodErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(tmpPath)
+		return closeErr
+	}
+
+	mu := avatarPackLock(pid)
+	mu.Lock()
+	defer mu.Unlock()
+
 	// Remove previous extensions for the same slot so only one active media asset exists per slot.
 	if entries, readErr := os.ReadDir(statesDir); readErr == nil {
 		for _, entry := range entries {
-			if entry.IsDir() {
+			if entry.IsDir() || strings.HasPrefix(entry.Name(), ".state-") {
 				continue
 			}
 			base := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
@@ -747,18 +815,9 @@ func (a *AgentRuntime) handleCompanionAvatarStateUpload(w http.ResponseWriter, r
 	}
 
 	destPath := filepath.Join(statesDir, slot+ext)
-	out, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		_ = os.Remove(tmpPath)
 		return err
-	}
-	_, copyErr := io.Copy(out, io.MultiReader(bytes.NewReader(head), file))
-	closeErr := out.Close()
-	if copyErr != nil {
-		_ = os.Remove(destPath)
-		return copyErr
-	}
-	if closeErr != nil {
-		return closeErr
 	}
 
 	manifest := loadAvatarManifest(personaDir)
@@ -781,8 +840,9 @@ func (a *AgentRuntime) handleCompanionAvatarStateDelete(w http.ResponseWriter, r
 	if !validAvatarSlots[slot] {
 		return coreInvalid("invalid state slot")
 	}
-	avatarPackMu.Lock()
-	defer avatarPackMu.Unlock()
+	mu := avatarPackLock(pid)
+	mu.Lock()
+	defer mu.Unlock()
 
 	personaDir := filepath.Join(a.resolveAvatarRootDir(), pid)
 	statesDir := filepath.Join(personaDir, "states")
@@ -822,8 +882,9 @@ func (a *AgentRuntime) handleCompanionAvatarSkinPost(w http.ResponseWriter, r *h
 	if !ok {
 		return coreInvalid("invalid personaId")
 	}
-	avatarPackMu.Lock()
-	defer avatarPackMu.Unlock()
+	mu := avatarPackLock(pid)
+	mu.Lock()
+	defer mu.Unlock()
 
 	personaDir := filepath.Join(a.resolveAvatarRootDir(), pid)
 	manifest, exists := loadAvatarManifestWithPresence(personaDir)
@@ -887,10 +948,8 @@ func (a *AgentRuntime) handleCompanionAvatarLive2DUpload(w http.ResponseWriter, 
 		pendingAssets = append(pendingAssets, pendingAsset{relPath: cleaned, headerIdx: i})
 	}
 
-	avatarPackMu.Lock()
-	defer avatarPackMu.Unlock()
-
 	rootDir := a.resolveAvatarRootDir()
+	var coreBytes []byte
 	if coreHeaderIdx >= 0 {
 		fh := fileHeaders[coreHeaderIdx]
 		if fh.Size > maxCubismCoreBytes {
@@ -900,7 +959,8 @@ func (a *AgentRuntime) handleCompanionAvatarLive2DUpload(w http.ResponseWriter, 
 		if err != nil {
 			return err
 		}
-		coreBytes, readErr := io.ReadAll(io.LimitReader(src, maxCubismCoreBytes+1))
+		var readErr error
+		coreBytes, readErr = io.ReadAll(io.LimitReader(src, maxCubismCoreBytes+1))
 		_ = src.Close()
 		if readErr != nil {
 			return readErr
@@ -912,19 +972,19 @@ func (a *AgentRuntime) handleCompanionAvatarLive2DUpload(w http.ResponseWriter, 
 		if strings.HasPrefix(trimmedHead, "<!doctype") || strings.HasPrefix(trimmedHead, "<html") || strings.Contains(trimmedHead, "<script") {
 			return coreInvalid("live2dcubismcore.min.js must be a JavaScript bundle, not HTML")
 		}
-		runtimeDir := filepath.Join(rootDir, "_runtime")
-		if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
-			return err
-		}
-		dest := filepath.Join(runtimeDir, "live2dcubismcore.min.js")
-		if err := os.WriteFile(dest, coreBytes, 0o600); err != nil {
+		dest := filepath.Join(rootDir, "_runtime", "live2dcubismcore.min.js")
+		if err := writeAvatarFileAtomic(dest, coreBytes, 0o600); err != nil {
 			return err
 		}
 	}
 
 	if len(pendingAssets) == 0 {
 		if coreHeaderIdx >= 0 {
-			mgmtWriteData(w, http.StatusOK, a.buildAvatarPackResponse(pid))
+			mu := avatarPackLock(pid)
+			mu.RLock()
+			resp := a.buildAvatarPackResponse(pid)
+			mu.RUnlock()
+			mgmtWriteData(w, http.StatusOK, resp)
 			return nil
 		}
 		return coreInvalid("no valid live2d files uploaded")
@@ -946,14 +1006,89 @@ func (a *AgentRuntime) handleCompanionAvatarLive2DUpload(w http.ResponseWriter, 
 	}
 
 	personaDir := filepath.Join(rootDir, pid)
-	live2dDir := filepath.Join(personaDir, "live2d")
-	if modelRelPath != "" {
-		_ = os.RemoveAll(live2dDir)
+	if err := os.MkdirAll(personaDir, 0o700); err != nil {
+		return err
 	}
+	live2dDir := filepath.Join(personaDir, "live2d")
+
+	if modelRelPath != "" {
+		// Stage complete Live2D upload into a sibling dir before acquiring write lock and swapping atomically.
+		stageDir, err := os.MkdirTemp(personaDir, ".live2d-stage-*")
+		if err != nil {
+			return err
+		}
+		cleanupStage := true
+		defer func() {
+			if cleanupStage {
+				_ = os.RemoveAll(stageDir)
+			}
+		}()
+		for i, item := range pendingAssets {
+			relSlash := stripped[i]
+			if _, safe := sanitizeAvatarRelPath(relSlash); !safe {
+				return coreInvalid("unsafe live2d asset path: " + relSlash)
+			}
+			destPath := filepath.Join(stageDir, filepath.FromSlash(relSlash))
+			if err := os.MkdirAll(filepath.Dir(destPath), 0o700); err != nil {
+				return err
+			}
+			src, err := fileHeaders[item.headerIdx].Open()
+			if err != nil {
+				return err
+			}
+			out, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+			if err != nil {
+				_ = src.Close()
+				return err
+			}
+			_, copyErr := io.Copy(out, src)
+			_ = src.Close()
+			closeErr := out.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+		}
+		mu := avatarPackLock(pid)
+		mu.Lock()
+		defer mu.Unlock()
+
+		backupDir := filepath.Join(personaDir, fmt.Sprintf(".live2d-old-%d", time.Now().UnixNano()))
+		hadOld := false
+		if _, err := os.Stat(live2dDir); err == nil {
+			if err := os.Rename(live2dDir, backupDir); err != nil {
+				return err
+			}
+			hadOld = true
+		}
+		if err := os.Rename(stageDir, live2dDir); err != nil {
+			if hadOld {
+				_ = os.Rename(backupDir, live2dDir)
+			}
+			return err
+		}
+		cleanupStage = false
+		if hadOld {
+			_ = os.RemoveAll(backupDir)
+		}
+		manifest := loadAvatarManifest(personaDir)
+		manifest.Live2DModel = modelRelPath
+		manifest.Mode = avatarModeLive2D
+		if err := saveAvatarManifest(personaDir, manifest); err != nil {
+			return err
+		}
+		mgmtWriteData(w, http.StatusOK, a.buildAvatarPackResponse(pid))
+		return nil
+	}
+
+	mu := avatarPackLock(pid)
+	mu.Lock()
+	defer mu.Unlock()
 	if err := os.MkdirAll(live2dDir, 0o700); err != nil {
 		return err
 	}
-
 	for i, item := range pendingAssets {
 		relSlash := stripped[i]
 		if _, safe := sanitizeAvatarRelPath(relSlash); !safe {
@@ -967,27 +1102,35 @@ func (a *AgentRuntime) handleCompanionAvatarLive2DUpload(w http.ResponseWriter, 
 		if err != nil {
 			return err
 		}
-		out, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		tmp, err := os.CreateTemp(filepath.Dir(destPath), ".l2d-*.tmp")
 		if err != nil {
 			_ = src.Close()
 			return err
 		}
-		_, copyErr := io.Copy(out, src)
+		tmpPath := tmp.Name()
+		_, copyErr := io.Copy(tmp, src)
 		_ = src.Close()
-		closeErr := out.Close()
+		chmodErr := tmp.Chmod(0o600)
+		closeErr := tmp.Close()
 		if copyErr != nil {
+			_ = os.Remove(tmpPath)
 			return copyErr
 		}
+		if chmodErr != nil {
+			_ = os.Remove(tmpPath)
+			return chmodErr
+		}
 		if closeErr != nil {
+			_ = os.Remove(tmpPath)
 			return closeErr
+		}
+		if err := os.Rename(tmpPath, destPath); err != nil {
+			_ = os.Remove(tmpPath)
+			return err
 		}
 	}
 
 	manifest := loadAvatarManifest(personaDir)
-	if modelRelPath != "" {
-		manifest.Live2DModel = modelRelPath
-		manifest.Mode = avatarModeLive2D
-	}
 	if err := saveAvatarManifest(personaDir, manifest); err != nil {
 		return err
 	}
@@ -997,9 +1140,6 @@ func (a *AgentRuntime) handleCompanionAvatarLive2DUpload(w http.ResponseWriter, 
 
 func (a *AgentRuntime) handleCompanionAvatarFileServe(w http.ResponseWriter, r *http.Request, reqPath string) error {
 	rawSub := strings.TrimPrefix(reqPath, "/api/v1/companion/avatar-files/")
-	if decoded, err := url.PathUnescape(rawSub); err == nil {
-		rawSub = decoded
-	}
 	cleaned, ok := sanitizeAvatarRelPath(rawSub)
 	if !ok {
 		return mgmtNotFound("avatar file")
@@ -1010,6 +1150,9 @@ func (a *AgentRuntime) handleCompanionAvatarFileServe(w http.ResponseWriter, r *
 		mimeType = "application/javascript; charset=utf-8"
 	} else {
 		ext := strings.ToLower(pathpkg.Ext(cleaned))
+		if ext == ".json" && !strings.Contains(cleaned, "/live2d/") {
+			return mgmtNotFound("avatar file")
+		}
 		if mt, ok := validStateMediaExts[ext]; ok {
 			mimeType = mt
 		} else if mt, ok := validLive2DFileExts[ext]; ok {
@@ -1059,7 +1202,12 @@ func (a *AgentRuntime) handleCompanionAvatarFileServe(w http.ResponseWriter, r *
 		return mgmtNotFound("avatar file")
 	}
 	w.Header().Set("Content-Type", mimeType)
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("ETag", fmt.Sprintf("\"%x-%x\"", info.Size(), info.ModTime().UnixNano()))
+	if strings.HasPrefix(cleaned, "_studio/") || strings.TrimSpace(r.URL.Query().Get("v")) != "" {
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, pathpkg.Base(cleaned), info.ModTime(), file)
 	return nil

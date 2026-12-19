@@ -13,9 +13,10 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
+	"image/draw"
 	_ "image/jpeg"
 	"image/png"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,8 +26,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"erdai-agent-core/internal/sqliteutil"
 )
 
 const (
@@ -36,9 +35,77 @@ const (
 	defaultStickerMaxDim     = 180
 	minStickerMaxDim         = 96
 	maxStickerMaxDim         = 320
+	maxStickerCacheEntries   = 256
+	maxStickerCacheBytes     = 16 << 20
 )
 
-var stickerResizeCache sync.Map
+type stickerResizeCacheEntry struct {
+	data     []byte
+	lastUsed int64
+}
+
+var (
+	stickerResizeCacheMu    sync.Mutex
+	stickerResizeCacheMap   = map[string]stickerResizeCacheEntry{}
+	stickerResizeCacheBytes int
+	stickerResizeCacheSeq   int64
+)
+
+func stickerResizeCacheGet(key string) ([]byte, bool) {
+	stickerResizeCacheMu.Lock()
+	defer stickerResizeCacheMu.Unlock()
+	if ent, ok := stickerResizeCacheMap[key]; ok && len(ent.data) > 0 {
+		stickerResizeCacheSeq++
+		ent.lastUsed = stickerResizeCacheSeq
+		stickerResizeCacheMap[key] = ent
+		return ent.data, true
+	}
+	return nil, false
+}
+
+func stickerResizeCachePut(key string, data []byte) {
+	if len(data) == 0 || len(data) > maxStickerCacheBytes/4 {
+		return
+	}
+	stickerResizeCacheMu.Lock()
+	defer stickerResizeCacheMu.Unlock()
+	if prev, ok := stickerResizeCacheMap[key]; ok {
+		stickerResizeCacheBytes -= len(prev.data)
+		delete(stickerResizeCacheMap, key)
+	}
+	for len(stickerResizeCacheMap) >= maxStickerCacheEntries || (stickerResizeCacheBytes+len(data) > maxStickerCacheBytes && len(stickerResizeCacheMap) > 0) {
+		var oldestKey string
+		var oldestSeq int64
+		first := true
+		for k, v := range stickerResizeCacheMap {
+			if first || v.lastUsed < oldestSeq {
+				oldestKey = k
+				oldestSeq = v.lastUsed
+				first = false
+			}
+		}
+		stickerResizeCacheBytes -= len(stickerResizeCacheMap[oldestKey].data)
+		delete(stickerResizeCacheMap, oldestKey)
+	}
+	stickerResizeCacheSeq++
+	stickerResizeCacheMap[key] = stickerResizeCacheEntry{data: data, lastUsed: stickerResizeCacheSeq}
+	stickerResizeCacheBytes += len(data)
+}
+
+func invalidateStickerResizeCache(storageName string) {
+	clean := filepath.Base(strings.TrimSpace(storageName))
+	if clean == "" || clean == "." {
+		return
+	}
+	stickerResizeCacheMu.Lock()
+	defer stickerResizeCacheMu.Unlock()
+	for k, v := range stickerResizeCacheMap {
+		if strings.Contains(k, clean) {
+			stickerResizeCacheBytes -= len(v.data)
+			delete(stickerResizeCacheMap, k)
+		}
+	}
+}
 
 type recentStickerUse struct {
 	ID string
@@ -110,23 +177,24 @@ func normalizeStickerEmotion(raw string) string {
 	}
 }
 
+var stickerEmotionRules = []struct {
+	emotion  string
+	keywords []string
+}{
+	{"lazy", []string{"干饭", "白米饭", "摸鱼", "好累", "好困", "不想动", "下班", "打哈欠", "躺平", "睡觉", "摆烂", "摸了", "懒得", "已老实", "求放过", "先躺为敬", "佛系", "困", "累", "饿", "吃饭", "歇会儿", "歇会", "算了", "懒", "发呆", "躺"}},
+	{"angry", []string{"炸毛", "生气", "气死", "讨厌", "算力储备", "哈气", "滚", "闭嘴", "不理你", "坏蛋", "笨蛋", "哼", "胖", "顶回去", "看你装", "记仇", "无语", "黑线", "急了", "切", "才不是", "胡说", "少来", "嘴硬", "烦", "不干", "别闹", "过分", "气", "欠揍", "闭麦"}},
+	{"love", []string{"贴贴", "摸摸头", "抱抱", "爱你", "喜欢你", "比心", "么么", "亲亲", "最喜欢", "撒娇", "可爱", "想你", "小红花", "感谢大佬", "大佬", "点赞", "好耶", "嘿嘿", "嘻嘻", "亲", "夸", "乖", "好看", "厉害", "真棒", "谢谢", "贴", "宠", "心动"}},
+	{"shocked", []string{"风控", "离谱", "震惊", "我靠", "卧槽", "救命", "圆场", "尴尬", "不是吧", "啊这", "完蛋", "坏了", "危", "吃瓜", "离大谱", "尊嘟假嘟", "绷不住", "瞳孔地震", "哎呀", "哇", "啥", "居然", "竟然", "真的假的", "懵", "挠头", "歪了", "数错", "算错", "啊？", "诶", "不会吧"}},
+	{"sad", []string{"难过", "委屈", "想哭", "受伤", "心碎", "呜呜", "安慰", "歇十分钟", "好烦", "崩溃", "emo", "失眠", "裂开", "谁懂", "救命啊", "心累", "唉", "扎心", "头疼", "脑仁疼", "没了", "寄", "完了", "呜"}},
+	{"happy", []string{"哈哈", "笑死", "包在我身上", "没问题", "搞定", "过关", "兜底", "开心", "太好了", "不错", "行，我看看", "交给我", "冲", "笑不活", "还得是你", "666", "牛啊", "绝了", "哈哈哈", "嘿", "耶", "稳", "好呀", "妙", "安排", "妥", "爽", "乐"}},
+}
+
 func detectStickerEmotion(message, replyText string) string {
 	combined := strings.ToLower(strings.TrimSpace(message + " " + replyText))
 	if combined == "" {
 		return ""
 	}
-	rules := []struct {
-		emotion  string
-		keywords []string
-	}{
-		{"lazy", []string{"干饭", "白米饭", "摸鱼", "好累", "好困", "不想动", "下班", "打哈欠", "躺平", "睡觉", "摆烂", "摸了", "懒得", "已老实", "求放过", "先躺为敬", "佛系", "困", "累", "饿", "吃饭", "歇会儿", "歇会", "算了", "懒", "发呆", "躺"}},
-		{"angry", []string{"炸毛", "生气", "气死", "讨厌", "算力储备", "哈气", "滚", "闭嘴", "不理你", "坏蛋", "笨蛋", "哼", "胖", "顶回去", "看你装", "记仇", "无语", "黑线", "急了", "切", "才不是", "胡说", "少来", "嘴硬", "烦", "不干", "别闹", "过分", "气", "欠揍", "闭麦"}},
-		{"love", []string{"贴贴", "摸摸头", "抱抱", "爱你", "喜欢你", "比心", "么么", "亲亲", "最喜欢", "撒娇", "可爱", "想你", "小红花", "感谢大佬", "大佬", "点赞", "好耶", "嘿嘿", "嘻嘻", "亲", "夸", "乖", "好看", "厉害", "真棒", "谢谢", "贴", "宠", "心动"}},
-		{"shocked", []string{"风控", "离谱", "震惊", "我靠", "卧槽", "救命", "圆场", "尴尬", "不是吧", "啊这", "完蛋", "坏了", "危", "吃瓜", "离大谱", "尊嘟假嘟", "绷不住", "瞳孔地震", "哎呀", "哇", "啥", "居然", "竟然", "真的假的", "懵", "挠头", "歪了", "数错", "算错", "啊？", "诶", "不会吧"}},
-		{"sad", []string{"难过", "委屈", "想哭", "受伤", "心碎", "呜呜", "安慰", "歇十分钟", "好烦", "崩溃", "emo", "失眠", "裂开", "谁懂", "救命啊", "心累", "唉", "扎心", "头疼", "脑仁疼", "没了", "寄", "完了", "呜"}},
-		{"happy", []string{"哈哈", "笑死", "包在我身上", "没问题", "搞定", "过关", "兜底", "开心", "太好了", "不错", "行，我看看", "交给我", "冲", "笑不活", "还得是你", "666", "牛啊", "绝了", "哈哈哈", "嘿", "耶", "稳", "好呀", "妙", "安排", "妥", "爽", "乐"}},
-	}
-	for _, rule := range rules {
+	for _, rule := range stickerEmotionRules {
 		for _, kw := range rule.keywords {
 			if strings.Contains(combined, kw) {
 				return rule.emotion
@@ -143,6 +211,40 @@ func deterministicStickerRoll(run runRecord) float64 {
 	return float64(val) / float64(^uint64(0))
 }
 
+func (a *AgentRuntime) canUseStickerCooldown(conversationRef string, now time.Time) bool {
+	key := strings.TrimSpace(conversationRef)
+	if key == "" {
+		key = "_default_sticker"
+	}
+	a.stickerMu.Lock()
+	defer a.stickerMu.Unlock()
+	if last, ok := a.stickerLastAt[key]; ok && now.Sub(last) < defaultStickerCooldown {
+		return false
+	}
+	return true
+}
+
+func (a *AgentRuntime) recordStickerCooldown(conversationRef string, now time.Time) {
+	key := strings.TrimSpace(conversationRef)
+	if key == "" {
+		key = "_default_sticker"
+	}
+	a.stickerMu.Lock()
+	defer a.stickerMu.Unlock()
+	if a.stickerLastAt == nil {
+		a.stickerLastAt = map[string]time.Time{}
+	}
+	if len(a.stickerLastAt) > 256 {
+		cutoff := now.Add(-defaultStickerCooldown * 2)
+		for k, ts := range a.stickerLastAt {
+			if ts.Before(cutoff) {
+				delete(a.stickerLastAt, k)
+			}
+		}
+	}
+	a.stickerLastAt[key] = now
+}
+
 func (a *AgentRuntime) allowStickerCooldown(conversationRef string, now time.Time) bool {
 	key := strings.TrimSpace(conversationRef)
 	if key == "" {
@@ -155,6 +257,14 @@ func (a *AgentRuntime) allowStickerCooldown(conversationRef string, now time.Tim
 	}
 	if last, ok := a.stickerLastAt[key]; ok && now.Sub(last) < defaultStickerCooldown {
 		return false
+	}
+	if len(a.stickerLastAt) > 256 {
+		cutoff := now.Add(-defaultStickerCooldown * 2)
+		for k, ts := range a.stickerLastAt {
+			if ts.Before(cutoff) {
+				delete(a.stickerLastAt, k)
+			}
+		}
 	}
 	a.stickerLastAt[key] = now
 	return true
@@ -173,6 +283,21 @@ func (a *AgentRuntime) recordRecentStickerUse(conversationRef, stickerID string,
 	defer a.stickerMu.Unlock()
 	if a.stickerRecent == nil {
 		a.stickerRecent = map[string][]recentStickerUse{}
+	}
+	if len(a.stickerRecent) > 256 {
+		for k, items := range a.stickerRecent {
+			active := items[:0]
+			for _, it := range items {
+				if !it.At.Before(cutoff) {
+					active = append(active, it)
+				}
+			}
+			if len(active) == 0 {
+				delete(a.stickerRecent, k)
+			} else {
+				a.stickerRecent[k] = active
+			}
+		}
 	}
 	kept := make([]recentStickerUse, 0, 8)
 	for _, item := range a.stickerRecent[key] {
@@ -310,8 +435,9 @@ func (s *coreConfigStore) upsertPersonaSticker(rec personaStickerRecord) (person
 	rec.ContentURL = companionMediaContentURL(storageName)
 	rec.MimeType = mimeType
 	rec.Source = source
-	rec.Enabled = true
+	rec.Enabled = enabled == 1
 	rec.CreatedAt = now
+	invalidateStickerResizeCache(storageName)
 	return rec, nil
 }
 
@@ -379,18 +505,10 @@ func (a *AgentRuntime) pickStickerAttachmentSemantic(
 	}
 
 	recentScopeKey := strings.TrimSpace(conversationRef)
-	if !strings.Contains(recentScopeKey, "|") && recentScopeKey != "" && pid != "" {
-		// Accept either a raw conversationRef (from legacy/direct callers) or an already-scoped key.
-		recentUsedRaw := a.recentlyUsedStickerSet(recentScopeKey, time.Now().UTC())
-		recentUsedScoped := a.recentlyUsedStickerSet(scopedMediaKey(runRecord{ConversationRef: recentScopeKey}, pid, "_default_sticker"), time.Now().UTC())
-		for k, v := range recentUsedScoped {
-			recentUsedRaw[k] = v
-		}
-		var _ = recentUsedRaw
-	}
-	recentUsed := a.recentlyUsedStickerSet(recentScopeKey, time.Now().UTC())
+	nowUTC := time.Now().UTC()
+	recentUsed := a.recentlyUsedStickerSet(recentScopeKey, nowUTC)
 	if !strings.Contains(recentScopeKey, "|") && pid != "" {
-		for k, v := range a.recentlyUsedStickerSet(scopedMediaKey(runRecord{ConversationRef: recentScopeKey}, pid, "_default_sticker"), time.Now().UTC()) {
+		for k, v := range a.recentlyUsedStickerSet(scopedMediaKey(runRecord{ConversationRef: recentScopeKey}, pid, "_default_sticker"), nowUTC) {
 			if v {
 				recentUsed[k] = true
 			}
@@ -571,7 +689,10 @@ func (a *AgentRuntime) maybeAttachPersonaSticker(
 		if deterministicStickerRoll(run) >= prob {
 			return reply
 		}
-		if !a.allowStickerCooldown(scopedMediaKey(run, run.PersonaID, "_default_sticker"), time.Now().UTC()) {
+	}
+	cooldownScope := scopedMediaKey(run, run.PersonaID, "_default_sticker")
+	if !forced {
+		if !a.canUseStickerCooldown(cooldownScope, time.Now().UTC()) {
 			return reply
 		}
 	}
@@ -579,6 +700,9 @@ func (a *AgentRuntime) maybeAttachPersonaSticker(
 	out, ok := a.attachPickedStickerReplyWithContext(ctx, run, message, emotion, reply, minSemanticOnlyScore)
 	if !ok {
 		return reply
+	}
+	if !forced {
+		a.recordStickerCooldown(cooldownScope, time.Now().UTC())
 	}
 	return out
 }
@@ -728,7 +852,15 @@ func (a *AgentRuntime) tryCollectInboundSticker(ctx context.Context, run runReco
 	var err error
 	cleanBase := filepath.Base(strings.TrimSpace(srcAtt.LocalPath))
 	if cleanBase != "" && cleanBase != "." && cleanBase != ".." && strings.HasPrefix(strings.TrimSpace(srcAtt.LocalPath), mediaMountRoot+"/") {
-		rawBytes, err = os.ReadFile(filepath.Join(a.mediaDir, cleanBase))
+		if root, rErr := os.OpenRoot(a.mediaDir); rErr == nil {
+			if f, oErr := root.Open(cleanBase); oErr == nil {
+				rawBytes, err = io.ReadAll(io.LimitReader(f, maxStickerBytes+1))
+				_ = f.Close()
+			} else {
+				err = oErr
+			}
+			_ = root.Close()
+		}
 	}
 	if len(rawBytes) == 0 || err != nil {
 		rawBytes, _, err = readNativeMedia(*srcAtt)
@@ -910,13 +1042,11 @@ func (a *AgentRuntime) handleStickersAPI(w http.ResponseWriter, r *http.Request,
 			_ = root.Remove(cleanName)
 			_ = root.Close()
 		}
+		invalidateStickerResizeCache(cleanName)
 	}
 	mgmtWriteData(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 	return nil
 }
-
-// Keep unused sqliteutil import check happy when building standalone helpers.
-var _ = sqliteutil.OpenReadOnly
 
 func configuredStickerMaxDim() int {
 	raw := strings.TrimSpace(os.Getenv("ERDAI_STICKER_MAX_DIM"))
@@ -949,12 +1079,27 @@ func resizeAreaNRGBA(src image.Image, dstW, dstH int) *image.NRGBA {
 	if srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0 {
 		return dst
 	}
+	nrgba, ok := src.(*image.NRGBA)
+	if !ok {
+		converted := image.NewNRGBA(image.Rect(0, 0, srcW, srcH))
+		draw.Draw(converted, converted.Bounds(), src, sb.Min, draw.Src)
+		nrgba = converted
+		sb = nrgba.Bounds()
+	}
+	srcPix := nrgba.Pix
+	srcStride := nrgba.Stride
+	dstPix := dst.Pix
+	dstStride := dst.Stride
+	baseX := sb.Min.X - nrgba.Rect.Min.X
+	baseY := sb.Min.Y - nrgba.Rect.Min.Y
+
 	for dy := range dstH {
 		sy0 := dy * srcH / dstH
 		sy1 := (dy + 1) * srcH / dstH
 		if sy1 <= sy0 {
 			sy1 = min(srcH, sy0+1)
 		}
+		dstRow := dy * dstStride
 		for dx := range dstW {
 			sx0 := dx * srcW / dstW
 			sx1 := (dx + 1) * srcW / dstW
@@ -963,27 +1108,27 @@ func resizeAreaNRGBA(src image.Image, dstW, dstH int) *image.NRGBA {
 			}
 			var sumR, sumG, sumB, sumA, count uint64
 			for sy := sy0; sy < sy1; sy++ {
+				rowOff := (baseY + sy) * srcStride
 				for sx := sx0; sx < sx1; sx++ {
-					c := color.NRGBAModel.Convert(src.At(sb.Min.X+sx, sb.Min.Y+sy)).(color.NRGBA)
-					a := uint64(c.A)
-					sumR += uint64(c.R) * a
-					sumG += uint64(c.G) * a
-					sumB += uint64(c.B) * a
+					off := rowOff + (baseX+sx)*4
+					a := uint64(srcPix[off+3])
+					sumR += uint64(srcPix[off]) * a
+					sumG += uint64(srcPix[off+1]) * a
+					sumB += uint64(srcPix[off+2]) * a
 					sumA += a
 					count++
 				}
 			}
+			do := dstRow + dx*4
 			if count == 0 || sumA == 0 {
-				dst.SetNRGBA(dx, dy, color.NRGBA{0, 0, 0, 0})
+				dstPix[do], dstPix[do+1], dstPix[do+2], dstPix[do+3] = 0, 0, 0, 0
 				continue
 			}
 			avgA := uint8(min(255, (sumA+count/2)/count))
-			dst.SetNRGBA(dx, dy, color.NRGBA{
-				R: uint8(min(255, (sumR+sumA/2)/sumA)),
-				G: uint8(min(255, (sumG+sumA/2)/sumA)),
-				B: uint8(min(255, (sumB+sumA/2)/sumA)),
-				A: avgA,
-			})
+			dstPix[do] = uint8(min(255, (sumR+sumA/2)/sumA))
+			dstPix[do+1] = uint8(min(255, (sumG+sumA/2)/sumA))
+			dstPix[do+2] = uint8(min(255, (sumB+sumA/2)/sumA))
+			dstPix[do+3] = avgA
 		}
 	}
 	return dst
@@ -1007,6 +1152,16 @@ func normalizeStickerImageBytes(data []byte, mimeType string, maxDim int) ([]byt
 	if maxDim <= 0 {
 		maxDim = defaultStickerMaxDim
 	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return data, false
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxBoundedImagePixels {
+		return data, false
+	}
+	if cfg.Width <= maxDim && cfg.Height <= maxDim {
+		return data, false
+	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return data, false
@@ -1020,7 +1175,7 @@ func normalizeStickerImageBytes(data []byte, mimeType string, maxDim int) ([]byt
 	dstW, dstH := fitDimensions(srcW, srcH, maxDim)
 	dst := resizeAreaNRGBA(src, dstW, dstH)
 	var out bytes.Buffer
-	enc := png.Encoder{CompressionLevel: png.BestCompression}
+	enc := png.Encoder{CompressionLevel: png.DefaultCompression}
 	if err := enc.Encode(&out, dst); err != nil {
 		return data, false
 	}
@@ -1037,15 +1192,13 @@ func prepareOutboundStickerImage(att agentAttachment, fileName string, data []by
 	}
 	maxDim := configuredStickerMaxDim()
 	cacheKey := fmt.Sprintf("%s|%d|%d", firstNonEmpty(att.LocalPath, fileName, att.Name), len(data), maxDim)
-	if cached, ok := stickerResizeCache.Load(cacheKey); ok {
-		if b, valid := cached.([]byte); valid && len(b) > 0 {
-			return b, true
-		}
+	if cached, ok := stickerResizeCacheGet(cacheKey); ok {
+		return cached, true
 	}
 	resized, changed := normalizeStickerImageBytes(data, att.MimeType, maxDim)
 	if !changed {
 		return data, false
 	}
-	stickerResizeCache.Store(cacheKey, resized)
+	stickerResizeCachePut(cacheKey, resized)
 	return resized, true
 }

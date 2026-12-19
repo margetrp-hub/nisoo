@@ -204,3 +204,134 @@ func TestWorkSwarmA27SingleExecutorCollapseNoStaleCollaborators(t *testing.T) {
 		t.Fatalf("expected single-executor collapse with 0 subtasks, got %d mode=%s subtasks=%d", code, cur.SwarmMode, len(cur.Subtasks))
 	}
 }
+
+func TestWorkSwarmSettlementWritesRealUsageColumns(t *testing.T) {
+	rt := newTestSwarmRuntime(t)
+	defer rt.Close()
+
+	code, w, raw := postWorkSwarmAction(t, rt, map[string]any{
+		"action": "create", "id": "swarm-usage-real", "revision": 0,
+		"project": "proj-billing", "goal": "独立复核并核对账单列写入",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("create failed: %d %s", code, raw)
+	}
+
+	// Build independent_review plan so sub2 depends on sub1.
+	code, w, raw = postWorkSwarmAction(t, rt, map[string]any{
+		"action": "swarm_evaluate", "id": w.ID, "revision": w.Revision,
+		"swarm": map[string]any{
+			"authorizedScopes":         []string{"doc-a", "doc-b"},
+			"requireIndependentReview": true,
+			"budgetLimitUsd":           2.0,
+		},
+	})
+	if code != http.StatusOK || len(w.Subtasks) != 2 {
+		t.Fatalf("swarm_evaluate failed: %d %s", code, raw)
+	}
+	sub1, sub2 := w.Subtasks[0], w.Subtasks[1]
+
+	// Enforcing DependsOn: starting sub2 before sub1 is done must return 409.
+	code, _, raw = postWorkSwarmAction(t, rt, map[string]any{
+		"action": "subtask_start", "id": w.ID, "revision": w.Revision,
+		"swarm": map[string]any{"subtaskId": sub2.ID, "estimatedUsd": 0.20},
+	})
+	if code != http.StatusConflict || !strings.Contains(raw, "subtask_dependency_incomplete") {
+		t.Fatalf("expected 409 subtask_dependency_incomplete, got %d: %s", code, raw)
+	}
+
+	// Start sub1 reserving $0.40.
+	code, w, raw = postWorkSwarmAction(t, rt, map[string]any{
+		"action": "subtask_start", "id": w.ID, "revision": w.Revision,
+		"swarm": map[string]any{"subtaskId": sub1.ID, "estimatedUsd": 0.40},
+	})
+	if code != http.StatusOK || w.TaskBudgetReserved != 0.40 {
+		t.Fatalf("sub1 start failed: %d %+v %s", code, w, raw)
+	}
+
+	// Double-starting running sub1 must fail 409 and NOT leak TaskBudgetReserved.
+	code, _, raw = postWorkSwarmAction(t, rt, map[string]any{
+		"action": "subtask_start", "id": w.ID, "revision": w.Revision,
+		"swarm": map[string]any{"subtaskId": sub1.ID, "estimatedUsd": 0.40},
+	})
+	if code != http.StatusConflict || !strings.Contains(raw, "subtask_cannot_start") {
+		t.Fatalf("expected 409 subtask_cannot_start on running subtask, got %d: %s", code, raw)
+	}
+
+	// Re-evaluating while sub1 is running must fail 409.
+	code, _, raw = postWorkSwarmAction(t, rt, map[string]any{
+		"action": "swarm_evaluate", "id": w.ID, "revision": w.Revision,
+		"swarm": map[string]any{"authorizedScopes": []string{"doc-a"}, "capableSingleExecutor": true},
+	})
+	if code != http.StatusConflict || !strings.Contains(raw, "subtask_running") {
+		t.Fatalf("expected 409 subtask_running during re-evaluate, got %d: %s", code, raw)
+	}
+
+	// Stale revision settle must return 409 and NEVER ghost-bill model_usage_events.
+	code, _, raw = postWorkSwarmAction(t, rt, map[string]any{
+		"action": "subtask_settle", "id": w.ID, "revision": w.Revision - 1,
+		"swarm": map[string]any{"subtaskId": sub1.ID, "actualUsd": 0.99, "result": "stale"},
+	})
+	if code != http.StatusConflict {
+		t.Fatalf("expected 409 on stale revision settle, got %d: %s", code, raw)
+	}
+	var count int
+	if err := rt.configStore.db.QueryRow(`SELECT COUNT(*) FROM model_usage_events WHERE task_id=?`, w.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("stale revision ghost-billed usage rows: count=%d err=%v", count, err)
+	}
+
+	// Settle sub1 with actualUsd = 0.25 -> writes real model_usage_events row atomically.
+	code, w, raw = postWorkSwarmAction(t, rt, map[string]any{
+		"action": "subtask_settle", "id": w.ID, "revision": w.Revision,
+		"swarm": map[string]any{"subtaskId": sub1.ID, "actualUsd": 0.25, "result": "初稿核查完成"},
+	})
+	if code != http.StatusOK || w.Subtasks[0].Status != "done" || w.TaskBudgetReserved != 0 || w.TaskBudgetSpentUSD != 0.25 {
+		t.Fatalf("sub1 settle failed: %d %+v %s", code, w, raw)
+	}
+
+	var endpointID, provider, model, source, usageSource, projectID string
+	var estimatedCost float64
+	if err := rt.configStore.db.QueryRow(`
+		SELECT endpoint_id, provider, model, estimated_cost, source, usage_source, project_id
+		FROM model_usage_events WHERE task_id=?`, w.ID).Scan(
+		&endpointID, &provider, &model, &estimatedCost, &source, &usageSource, &projectID,
+	); err != nil {
+		t.Fatalf("expected real model_usage_events row after subtask_settle: %v", err)
+	}
+	if endpointID != "swarm-subtask" || provider != "swarm" || model != sub1.Holder || estimatedCost != 0.25 || source != "swarm_subtask" || usageSource != "swarm_subtask" || projectID != "proj-billing" {
+		t.Fatalf("unexpected usage row values: ep=%q prov=%q model=%q cost=%v src=%q usrc=%q proj=%q",
+			endpointID, provider, model, estimatedCost, source, usageSource, projectID)
+	}
+
+	// Double-settlement of already-done sub1 must be rejected 409 and NOT add a second usage row.
+	code, _, raw = postWorkSwarmAction(t, rt, map[string]any{
+		"action": "subtask_settle", "id": w.ID, "revision": w.Revision,
+		"swarm": map[string]any{"subtaskId": sub1.ID, "actualUsd": 0.25, "result": "重复结算"},
+	})
+	if code != http.StatusConflict || !strings.Contains(raw, "subtask_not_running") {
+		t.Fatalf("expected 409 subtask_not_running on double settle, got %d: %s", code, raw)
+	}
+	if err := rt.configStore.db.QueryRow(`SELECT COUNT(*) FROM model_usage_events WHERE task_id=?`, w.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("double settle wrote extra usage rows: count=%d err=%v", count, err)
+	}
+
+	// Now that sub1 is done, sub2 can start and settle cleanly.
+	code, w, raw = postWorkSwarmAction(t, rt, map[string]any{
+		"action": "subtask_start", "id": w.ID, "revision": w.Revision,
+		"swarm": map[string]any{"subtaskId": sub2.ID, "estimatedUsd": 0.20},
+	})
+	if code != http.StatusOK || w.Subtasks[1].Status != "running" {
+		t.Fatalf("sub2 start after dependency completion failed: %d %+v %s", code, w, raw)
+	}
+	code, w, raw = postWorkSwarmAction(t, rt, map[string]any{
+		"action": "subtask_settle", "id": w.ID, "revision": w.Revision,
+		"swarm": map[string]any{"subtaskId": sub2.ID, "actualUsd": 0.15, "result": "复核通过"},
+	})
+	if code != http.StatusOK || w.Subtasks[1].Status != "done" || w.TaskBudgetSpentUSD != 0.40 {
+		t.Fatalf("sub2 settle failed: %d %+v %s", code, w, raw)
+	}
+	var totalCost float64
+	if err := rt.configStore.db.QueryRow(`SELECT COALESCE(SUM(estimated_cost),0) FROM model_usage_events WHERE task_id=?`, w.ID).Scan(&totalCost); err != nil || roundUSD(totalCost) != 0.40 {
+		t.Fatalf("expected summed estimated_cost=0.40, got %v err=%v", totalCost, err)
+	}
+}

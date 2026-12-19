@@ -35,9 +35,12 @@ with tarfile.open(archive, "r:gz") as bundle:
     members = bundle.getmembers()
     for member in members:
         path = PurePosixPath(member.name)
-        if path.is_absolute() or ".." in path.parts or member.issym() or member.islnk() or member.isdev():
+        if path.is_absolute() or ".." in path.parts or not (member.isfile() or member.isdir()):
             raise SystemExit(f"unsafe release archive entry: {member.name}")
-    bundle.extractall(target, members=members)
+    if sys.version_info >= (3, 12):
+        bundle.extractall(target, members=members, filter="data")
+    else:
+        bundle.extractall(target, members=members)
 PY
 }
 
@@ -260,7 +263,7 @@ download_and_apply() {
   release_app=$work_dir/release-app
   install -d -m 700 "$release_app"
   safe_extract_archive "$bundle/app.tar.gz" "$release_app"
-  release_script=$release_app/scripts/deploy-250.sh
+  release_script=$release_app/scripts/deploy-release.sh
   test -x "$release_script" || { echo "release deploy script is missing" >&2; return 1; }
   "$release_script" "$bundle"
 }
@@ -313,9 +316,10 @@ while :; do
     sleep "$poll_seconds"
     continue
   fi
-  request_error=/tmp/erdai-update-agent-request-error
+  request_error=$(mktemp "${TMPDIR:-/tmp}/erdai-update-agent-request-error.XXXXXX")
   request_fingerprint=$(sha256sum "$request_file" 2>/dev/null | awk '{print $1}' || true)
   if summary=$(request_summary 2>"$request_error"); then
+    rm -f "$request_error"
     current=$(last_status)
     IFS='|' read -r current_request current_state <<EOF
 $current
@@ -333,12 +337,14 @@ EOF
   else
     request_exit=$?
     if [ "$request_exit" -eq 10 ]; then
+      rm -f "$request_error"
       if [ ! -f "$status_file" ] || [ $((now_epoch - last_heartbeat_epoch)) -ge "$heartbeat_seconds" ]; then
         refresh_terminal_or_idle
         last_heartbeat_epoch=$now_epoch
       fi
     else
       error=$(tr '\n' ' ' < "$request_error")
+      rm -f "$request_error"
       write_status failed "" "" "$error" "" "" "$(timestamp)"
       last_heartbeat_epoch=$now_epoch
       current_fingerprint=$(sha256sum "$request_file" 2>/dev/null | awk '{print $1}' || true)

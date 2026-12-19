@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 var identityQuestionPattern = regexp.MustCompile(`(?i)(?:你是谁|你叫什么(?:名字)?|介绍(?:一下)?(?:你自己)?|自我介绍(?:一下)?|你(?:到底)?(?:是|是不是)(?:ai|人工智能|机器人|模型|真人|人类|chatgpt|openai|claude|gemini|deepseek)|你(?:用|使用|接入|基于|跑的|底层是)(?:的)?(?:什么|哪个|哪种)?(?:ai|人工智能|大语言模型|语言模型|模型|系统|架构)?|(?:你(?:的)?)?(?:底层模型|模型架构|具体型号|底层细节)(?:是|是什么|叫什么)?|(?:什么|哪个|哪种)(?:ai|大语言模型|语言模型|模型)(?:在和我聊|在回复)?|who\s+are\s+you|what\s+are\s+you|what\s+model\s+are\s+you|are\s+you\s+(?:chatgpt|openai|claude|an?\s+ai))[啊呀呢嘛吗\s?？!！。]*$`)
@@ -19,7 +20,7 @@ var (
 
 func isSelfInfraProbeMessage(message string) bool {
 	trimmed := strings.TrimSpace(stripMobileHistoryPrefix(message))
-	if trimmed == "" || len([]rune(trimmed)) > 40 {
+	if trimmed == "" || utf8.RuneCountInString(trimmed) > 40 {
 		return false
 	}
 	if selfInfraProbeTaskExcludePattern.MatchString(trimmed) {
@@ -84,8 +85,12 @@ func (a *AgentRuntime) matchesRecentBadPhrase(personaID, reply string) bool {
 	a.badPhrasesMu.Lock()
 	phrases := append([]string(nil), a.recentBadPhrases[pid]...)
 	a.badPhrasesMu.Unlock()
+	if len(phrases) == 0 {
+		return false
+	}
+	prepared := prepareReplyForComparison(trimmed)
 	for _, phrase := range phrases {
-		if phrase != "" && (strings.Contains(trimmed, phrase) || nearDuplicateReply(trimmed, phrase)) {
+		if phrase != "" && (strings.Contains(trimmed, phrase) || prepared.nearDuplicateOf(phrase)) {
 			return true
 		}
 	}
@@ -105,6 +110,51 @@ const (
 	naturalReplySceneClarify  naturalReplyScene = "clarify"
 )
 
+var (
+	ambiguousCorrectionMarkers = []string{"我说的是", "我刚才说的是", "你理解错了", "别猜", "不是这个意思", "我不是说"}
+	naturalReplyTaskMarkers    = []string{"帮我", "帮忙", "查一下", "搜一下", "生成", "做一个", "弄一下", "部署", "修复", "发布", "请给我建议", "给点建议", "怎么办", "怎么处理", "帮我想想"}
+	naturalReplyQuestionCues   = []string{"为什么", "怎么", "哪个", "是否", "能不能", "可不可以", "你觉得", "怎么看"}
+	compactBudgetExcludeCues   = []string{
+		"详细", "展开", "一步一步", "全过程", "推导", "证明", "列出", "完整说明",
+		"长一点", "深入分析", "为什么", "写一篇", "文章", "报告", "方案", "教程", "代码", "脚本",
+		"发生了什么", "怎么回事", "其他日期", "逐个", "完整",
+	}
+	replyConclusionMarkers  = []string{"答案", "所以", "因此", "结论", "结果", "总面积", "等于"}
+	plainChatMarkupReplacer = strings.NewReplacer(
+		"\\[", "", "\\]", "", "\\(", "", "\\)", "", "$$", "", "$", "",
+		"**", "", "__", "", "`", "", "\\Rightarrow", "→", "\\times", "×", "\\cdot", "·",
+	)
+	plainChatBraceReplacer  = strings.NewReplacer("{", "", "}", "")
+	hardProtocolLeakMarkers = []string{
+		"任务id", "任务 id",
+		"没有终端", "终端执行工具", "没有执行权限", "无法执行命令",
+		"作为ai", "作为人工智能", "作为一名ai", "我是人工智能",
+		"系统安全边界", "这个聊天窗口", "提供的 api", "提供的api",
+		"绘图提示词：", "绘图提示词:", "生图提示词：", "生图提示词:",
+		"正向提示词：", "反向提示词：", "image prompt:", "negative prompt:",
+		"未通过校验", "安全构图", "不予出图", "图像资产", "空回执", "渲染链路", "物理连贯性",
+	}
+	mechanicalReplyMarkers = []string{
+		"您好", "尊敬的用户", "很高兴为您", "感谢您的", "如有需要", "如有疑问",
+		"请耐心等待", "正在为您", "已为您", "为您精简", "回复如下", "抱歉给您带来", "希望以上内容",
+		"根据您的描述", "根据查询结果", "公开资料显示", "官方目前", "目前官方",
+		"综合来看", "以下是详细",
+		"执行工具", "无法直接执行",
+		"目标机器", "把输出贴", "输出贴来", "输出发给我", "运行后把", "把结果贴",
+		"我这里没有", "我这边无法执行",
+		"请提供更多信息", "如果你需要我帮你", "如果有其他问题", "随时告诉我", "希望能帮到你",
+		"修改系统环境", "让有权限的管理员", "我这边不执行", "我这里不执行", "这边不执行", "不执行这条", "高影响操作", "需要明确授权", "管理员在服务器上",
+		"还是想问", "你是想问", "你是问这个", "你想了解哪", "需要我帮你", "需要我为您", "有需要随时", "有什么我可以帮", "如果你需要进一步", "我可以帮你整理", "请问你具体", "欢迎随时问我",
+	}
+	incompleteReplySuffixes = []string{"但是", "所以", "因为", "然后", "以及", "或者", "不过", "而且"}
+	officialIdentityMarkers = []string{
+		"默认配置", "系统设定", "处理图片", "查资料", "查询资料", "能帮你", "可以帮你", "我的能力", "功能包括", "职责",
+		"不方便透露", "不便透露", "不方便报", "不能透露", "不便公开", "技术细节保密",
+		"住在", "我的职业", "我今年",
+		"我是真人", "我是现实中的人",
+	}
+)
+
 func isAmbiguousOrCorrectionMessage(message string) bool {
 	trimmed := strings.TrimSpace(message)
 	if trimmed == "" {
@@ -113,12 +163,12 @@ func isAmbiguousOrCorrectionMessage(message string) bool {
 	if trimmed == "不是" || strings.HasPrefix(trimmed, "不是，") || strings.HasPrefix(trimmed, "不是,") || strings.HasPrefix(trimmed, "不是啦") || strings.HasPrefix(trimmed, "不是啊") {
 		return true
 	}
-	for _, marker := range []string{"我说的是", "我刚才说的是", "你理解错了", "别猜", "不是这个意思", "我不是说"} {
+	for _, marker := range ambiguousCorrectionMarkers {
 		if strings.Contains(trimmed, marker) {
 			return true
 		}
 	}
-	if len([]rune(trimmed)) > 8 {
+	if utf8.RuneCountInString(trimmed) > 8 {
 		return false
 	}
 	lexical, symbols := 0, 0
@@ -147,10 +197,10 @@ func naturalReplySceneFor(message string) naturalReplyScene {
 	}
 	// Explicit requests take precedence over an emotion marker or a question
 	// mark: "能不能帮我部署" is still a task, while "你觉得哪个更好" is not.
-	if containsAnyText(trimmed, []string{"帮我", "帮忙", "查一下", "搜一下", "生成", "做一个", "弄一下", "部署", "修复", "发布", "请给我建议", "给点建议", "怎么办", "怎么处理", "帮我想想"}) {
+	if containsAnyText(trimmed, naturalReplyTaskMarkers) {
 		return naturalReplySceneTask
 	}
-	if strings.ContainsAny(trimmed, "？?") || containsAnyText(trimmed, []string{"为什么", "怎么", "哪个", "是否", "能不能", "可不可以", "你觉得", "怎么看"}) {
+	if strings.ContainsAny(trimmed, "？?") || containsAnyText(trimmed, naturalReplyQuestionCues) {
 		return naturalReplySceneQuestion
 	}
 	// Reuse the social parser so quoted or negated words do not set the tone.
@@ -493,8 +543,15 @@ func naturalReplyRewriteInstruction(message, reply string, recent []string, styl
 }
 
 func anyNearDuplicateReply(reply string, recent []string) bool {
+	if len(recent) == 0 {
+		return false
+	}
+	prepared := prepareReplyForComparison(reply)
+	if prepared.normalized == "" {
+		return false
+	}
 	for _, previous := range recent {
-		if nearDuplicateReply(reply, previous) {
+		if prepared.nearDuplicateOf(previous) {
 			return true
 		}
 	}
@@ -525,10 +582,8 @@ func replyNeedsRewriteWithoutSoftMechanical(message, reply string, recent []stri
 	if replyHasHardProtocolLeak(reply) || replyLooksIncomplete(reply) || repeatsSentenceWithinReply(reply) {
 		return true
 	}
-	for _, previous := range recent {
-		if nearDuplicateReply(reply, previous) {
-			return true
-		}
+	if anyNearDuplicateReply(reply, recent) {
+		return true
 	}
 	return repeatedReplySkeleton(reply, recent)
 }
@@ -622,11 +677,7 @@ func compactReplyBudgetApplies(message string, policy runtimeMessagePolicy) bool
 		return false
 	}
 	lower := strings.ToLower(strings.TrimSpace(message))
-	for _, marker := range []string{
-		"详细", "展开", "一步一步", "全过程", "推导", "证明", "列出", "完整说明",
-		"长一点", "深入分析", "为什么", "写一篇", "文章", "报告", "方案", "教程", "代码", "脚本",
-		"发生了什么", "怎么回事", "其他日期", "逐个", "完整",
-	} {
+	for _, marker := range compactBudgetExcludeCues {
 		if strings.Contains(lower, marker) {
 			return false
 		}
@@ -659,7 +710,7 @@ func compactReplyToBudget(reply string, maxChars, maxSentences int) string {
 		return plain
 	}
 	conclusionStart := -1
-	for _, marker := range []string{"答案", "所以", "因此", "结论", "结果", "总面积", "等于"} {
+	for _, marker := range replyConclusionMarkers {
 		if index := strings.LastIndex(plain, marker); index > conclusionStart {
 			conclusionStart = index
 		}
@@ -676,7 +727,7 @@ func compactReplyToBudget(reply string, maxChars, maxSentences int) string {
 	units := naturalReplyUnits(plain)
 	for index := len(units) - 1; index >= 0; index-- {
 		unit := strings.TrimSpace(units[index])
-		if containsAnyText(unit, []string{"答案", "所以", "因此", "结论", "结果", "总面积", "等于"}) &&
+		if containsAnyText(unit, replyConclusionMarkers) &&
 			!replyExceedsBudget(unit, maxChars, 1) {
 			return unit
 		}
@@ -685,33 +736,40 @@ func compactReplyToBudget(reply string, maxChars, maxSentences int) string {
 	if limitSentences <= 0 {
 		limitSentences = 1
 	}
-	selected := ""
+	var selectedBuilder strings.Builder
+	selectedRunes := 0
+	selectedUnits := 0
+	selectedIncomplete := false
 	truncatedEarly := false
 	pickedCount := 0
 	for idx, unit := range units {
-		if len(naturalReplyUnits(selected)) >= limitSentences && (selected == "" || !replyLooksIncomplete(selected)) {
+		if selectedUnits >= limitSentences && (selectedUnits == 0 || !selectedIncomplete) {
 			truncatedEarly = true
 			pickedCount = idx
 			break
 		}
-		candidate := selected + strings.TrimSpace(unit)
-		if maxChars > 0 && runeCount(candidate) > maxChars && (selected == "" || !replyLooksIncomplete(selected)) {
+		trimmedUnit := strings.TrimSpace(unit)
+		unitRunes := utf8.RuneCountInString(trimmedUnit)
+		if maxChars > 0 && selectedRunes+unitRunes > maxChars && (selectedUnits == 0 || !selectedIncomplete) {
 			truncatedEarly = true
 			pickedCount = idx
 			break
 		}
-		selected = candidate
+		selectedBuilder.WriteString(trimmedUnit)
+		selectedRunes += unitRunes
+		selectedUnits++
+		selectedIncomplete = replyLooksIncomplete(selectedBuilder.String())
 		pickedCount = idx + 1
 	}
-	if (truncatedEarly || pickedCount < len(units)) && selected != "" && replyLooksIncomplete(selected) {
+	if (truncatedEarly || pickedCount < len(units)) && selectedUnits > 0 && selectedIncomplete {
 		for idx := pickedCount; idx < len(units); idx++ {
-			selected += strings.TrimSpace(units[idx])
-			if !replyLooksIncomplete(selected) {
+			selectedBuilder.WriteString(strings.TrimSpace(units[idx]))
+			if !replyLooksIncomplete(selectedBuilder.String()) {
 				break
 			}
 		}
 	}
-	if selected != "" {
+	if selected := selectedBuilder.String(); selected != "" {
 		return selected
 	}
 	// A character cut can turn a correct answer into the dangling fragment
@@ -734,12 +792,9 @@ func plainChatReply(value string) string {
 	value = latexTextPattern.ReplaceAllString(value, "$1")
 	value = latexBoxPattern.ReplaceAllString(value, "$1")
 	value = markdownPrefixPattern.ReplaceAllString(value, "")
-	value = strings.NewReplacer(
-		"\\[", "", "\\]", "", "\\(", "", "\\)", "", "$$", "", "$", "",
-		"**", "", "__", "", "`", "", "\\Rightarrow", "→", "\\times", "×", "\\cdot", "·",
-	).Replace(value)
+	value = plainChatMarkupReplacer.Replace(value)
 	value = latexCommandPattern.ReplaceAllString(value, "")
-	value = strings.NewReplacer("{", "", "}", "").Replace(value)
+	value = plainChatBraceReplacer.Replace(value)
 	return strings.TrimSpace(replyWhitespace.ReplaceAllString(value, " "))
 }
 
@@ -748,15 +803,7 @@ func plainChatReply(value string) string {
 // trained erdai-human-guard-v1 classifier is online.
 func replyHasHardProtocolLeak(reply string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(reply))
-	for _, marker := range []string{
-		"任务id", "任务 id",
-		"没有终端", "终端执行工具", "没有执行权限", "无法执行命令",
-		"作为ai", "作为人工智能", "作为一名ai", "我是人工智能",
-		"系统安全边界", "这个聊天窗口", "提供的 api", "提供的api",
-		"绘图提示词：", "绘图提示词:", "生图提示词：", "生图提示词:",
-		"正向提示词：", "反向提示词：", "image prompt:", "negative prompt:",
-		"未通过校验", "安全构图", "不予出图", "图像资产", "空回执", "渲染链路", "物理连贯性",
-	} {
+	for _, marker := range hardProtocolLeakMarkers {
 		if strings.Contains(normalized, marker) {
 			return true
 		}
@@ -769,19 +816,8 @@ func replyLooksMechanical(reply string) bool {
 		return true
 	}
 	normalized := strings.ToLower(strings.TrimSpace(reply))
-	for _, marker := range []string{
-		"您好", "尊敬的用户", "很高兴为您", "感谢您的", "如有需要", "如有疑问",
-		"请耐心等待", "正在为您", "已为您", "为您精简", "回复如下", "抱歉给您带来", "希望以上内容",
-		"根据您的描述", "根据查询结果", "公开资料显示", "官方目前", "目前官方",
-		"综合来看", "以下是详细",
-		"执行工具", "无法直接执行",
-		"目标机器", "把输出贴", "输出贴来", "输出发给我", "运行后把", "把结果贴",
-		"我这里没有", "我这边无法执行",
-		"请提供更多信息", "如果你需要我帮你", "如果有其他问题", "随时告诉我", "希望能帮到你",
-		"修改系统环境", "让有权限的管理员", "我这边不执行", "我这里不执行", "这边不执行", "不执行这条", "高影响操作", "需要明确授权", "管理员在服务器上",
-		"还是想问", "你是想问", "你是问这个", "你想了解哪", "需要我帮你", "需要我为您", "有需要随时", "有什么我可以帮", "如果你需要进一步", "我可以帮你整理", "请问你具体", "欢迎随时问我",
-	} {
-		if strings.Contains(normalized, strings.ToLower(marker)) {
+	for _, marker := range mechanicalReplyMarkers {
+		if strings.Contains(normalized, marker) {
 			return true
 		}
 	}
@@ -821,29 +857,25 @@ func sanitizeDanglingOrLeakedReply(_ string, text string) string {
 	if leakedPromptHeadingRe.MatchString(trimmed) {
 		return ""
 	}
-	for _, pair := range [][2]string{{"(", ")"}, {"（", "）"}, {"[", "]"}, {"【", "】"}} {
+	for _, pair := range [4][2]string{{"(", ")"}, {"（", "）"}, {"[", "]"}, {"【", "】"}} {
 		if strings.Count(trimmed, pair[0]) > strings.Count(trimmed, pair[1]) {
 			if idx := strings.LastIndex(trimmed, pair[0]); idx >= 0 {
 				prefix := strings.TrimSpace(trimmed[:idx])
-				if len([]rune(prefix)) <= 2 {
+				if utf8.RuneCountInString(prefix) <= 2 {
 					return ""
 				}
 				trimmed = prefix
 			}
 		}
 	}
-	if hasDanglingEnglishTagSuffix(trimmed) {
-		loc := trailingDanglingEnglishTagRe.FindStringIndex(trimmed)
-		if loc != nil {
-			// Retain the trailing Han character matched at loc[0] and inspect remaining prefix.
-			cut := trailingDanglingEnglishTagRe.FindStringSubmatchIndex(trimmed)
-			if len(cut) >= 4 {
-				prefix := strings.TrimSpace(trimmed[:cut[2]])
-				if len([]rune(prefix)) <= 3 {
-					return ""
-				}
-				trimmed = prefix
+	if cut := trailingDanglingEnglishTagRe.FindStringSubmatchIndex(trimmed); len(cut) >= 4 {
+		tag := strings.ToLower(trimmed[cut[2]:cut[3]])
+		if leakedEnglishTagWords[tag] {
+			prefix := strings.TrimSpace(trimmed[:cut[2]])
+			if utf8.RuneCountInString(prefix) <= 3 {
+				return ""
 			}
+			trimmed = prefix
 		}
 	}
 	return strings.TrimSpace(trimmed)
@@ -857,11 +889,11 @@ func replyLooksIncomplete(reply string) bool {
 	if hasUnclosedTrailingBracket(trimmed) || hasDanglingEnglishTagSuffix(trimmed) || leakedPromptHeadingRe.MatchString(trimmed) {
 		return true
 	}
-	last := []rune(trimmed)[len([]rune(trimmed))-1]
+	last, _ := utf8.DecodeLastRuneInString(trimmed)
 	if strings.ContainsRune("，,：:；;、", last) {
 		return true
 	}
-	for _, suffix := range []string{"但是", "所以", "因为", "然后", "以及", "或者", "不过", "而且"} {
+	for _, suffix := range incompleteReplySuffixes {
 		if strings.HasSuffix(trimmed, suffix) {
 			return true
 		}
@@ -873,7 +905,7 @@ func repeatsSentenceWithinReply(reply string) bool {
 	seen := map[string]struct{}{}
 	for _, unit := range naturalReplyUnits(reply) {
 		normalized := normalizeReplyForComparison(unit)
-		if len([]rune(normalized)) < 4 {
+		if utf8.RuneCountInString(normalized) < 4 {
 			continue
 		}
 		if _, exists := seen[normalized]; exists {
@@ -886,12 +918,7 @@ func repeatsSentenceWithinReply(reply string) bool {
 
 func officialIdentityReply(reply string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(reply))
-	for _, marker := range []string{
-		"默认配置", "系统设定", "处理图片", "查资料", "查询资料", "能帮你", "可以帮你", "我的能力", "功能包括", "职责",
-		"不方便透露", "不便透露", "不方便报", "不能透露", "不便公开", "技术细节保密",
-		"住在", "我的职业", "我今年",
-		"我是真人", "我是现实中的人",
-	} {
+	for _, marker := range officialIdentityMarkers {
 		if strings.Contains(normalized, marker) {
 			return true
 		}
@@ -899,86 +926,133 @@ func officialIdentityReply(reply string) bool {
 	return false
 }
 
-func nearDuplicateReply(left, right string) bool {
-	left = normalizeReplyForComparison(left)
-	right = normalizeReplyForComparison(right)
-	if left == "" || right == "" {
+type preparedReplyComparison struct {
+	normalized  string
+	runeLen     int
+	bigrams     map[[2]rune]int
+	bigramTotal int
+	hasBigrams  bool
+}
+
+func prepareReplyForComparison(value string) preparedReplyComparison {
+	normalized := normalizeReplyForComparison(value)
+	return preparedReplyComparison{
+		normalized: normalized,
+		runeLen:    utf8.RuneCountInString(normalized),
+	}
+}
+
+func (p *preparedReplyComparison) ensureBigrams() {
+	if p.hasBigrams {
+		return
+	}
+	p.hasBigrams = true
+	p.bigrams, p.bigramTotal = replyBigramCounts(p.normalized)
+}
+
+func (p *preparedReplyComparison) nearDuplicateOf(other string) bool {
+	if p.normalized == "" {
 		return false
 	}
-	if left == right {
+	right := normalizeReplyForComparison(other)
+	if right == "" {
+		return false
+	}
+	if p.normalized == right {
 		return true
 	}
-	shorter, longer := left, right
-	if len([]rune(shorter)) > len([]rune(longer)) {
-		shorter, longer = longer, shorter
+	rightLen := utf8.RuneCountInString(right)
+	shorter, longer, shorterLen := p.normalized, right, p.runeLen
+	if rightLen < shorterLen {
+		shorter, longer, shorterLen = right, p.normalized, rightLen
 	}
-	if len([]rune(shorter)) >= 10 && strings.Contains(longer, shorter) {
+	if shorterLen >= 10 && strings.Contains(longer, shorter) {
 		return true
 	}
-	return replyBigramDice(left, right) >= 0.72
+	p.ensureBigrams()
+	if p.bigramTotal == 0 {
+		return false
+	}
+	rightPairs, rightTotal := replyBigramCounts(right)
+	if rightTotal == 0 {
+		return false
+	}
+	common := 0
+	for pair, leftCount := range p.bigrams {
+		if rightCount := rightPairs[pair]; rightCount > 0 {
+			common += min(leftCount, rightCount)
+		}
+	}
+	return float64(2*common)/float64(p.bigramTotal+rightTotal) >= 0.72
+}
+
+func nearDuplicateReply(left, right string) bool {
+	prepared := prepareReplyForComparison(left)
+	return prepared.nearDuplicateOf(right)
 }
 
 func normalizeReplyForComparison(value string) string {
 	var result strings.Builder
-	for _, character := range strings.ToLower(value) {
+	result.Grow(len(value))
+	for _, character := range value {
 		if unicode.IsLetter(character) || unicode.IsNumber(character) {
-			result.WriteRune(character)
+			result.WriteRune(unicode.ToLower(character))
 		}
 	}
 	return result.String()
 }
 
 func replyBigramDice(left, right string) float64 {
-	leftPairs := replyBigrams(left)
-	rightPairs := replyBigrams(right)
-	if len(leftPairs) == 0 || len(rightPairs) == 0 {
+	leftPairs, leftCount := replyBigramCounts(left)
+	if leftCount == 0 {
+		return 0
+	}
+	rightPairs, rightCount := replyBigramCounts(right)
+	if rightCount == 0 {
 		return 0
 	}
 	common := 0
-	for pair, leftCount := range leftPairs {
-		rightCount := rightPairs[pair]
-		common += min(leftCount, rightCount)
-	}
-	leftCount, rightCount := 0, 0
-	for _, count := range leftPairs {
-		leftCount += count
-	}
-	for _, count := range rightPairs {
-		rightCount += count
+	for pair, lCount := range leftPairs {
+		if rCount := rightPairs[pair]; rCount > 0 {
+			common += min(lCount, rCount)
+		}
 	}
 	return float64(2*common) / float64(leftCount+rightCount)
 }
 
-func replyBigrams(value string) map[string]int {
-	runes := []rune(value)
-	result := map[string]int{}
-	for index := 0; index+1 < len(runes); index++ {
-		result[string(runes[index:index+2])]++
+func replyBigramCounts(value string) (map[[2]rune]int, int) {
+	var result map[[2]rune]int
+	var prev rune
+	hasPrev := false
+	total := 0
+	for _, r := range value {
+		if hasPrev {
+			if result == nil {
+				result = make(map[[2]rune]int, max(len(value)/3, 8))
+			}
+			result[[2]rune{prev, r}]++
+			total++
+		}
+		prev = r
+		hasPrev = true
 	}
-	return result
+	return result, total
 }
 
 func identityReplyFallback(recent []string) string {
-	candidates := []string{
+	candidates := [3]string{
 		"我是线上聊天的 AI，陪你聊得来就继续。",
 		"我是虚拟聊天伙伴，不是现实中的人。",
 		"叫我这个名字就行，我是陪你聊天的 AI。",
 	}
 	available := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
-		duplicate := false
-		for _, previous := range recent {
-			if nearDuplicateReply(candidate, previous) {
-				duplicate = true
-				break
-			}
-		}
-		if !duplicate {
+		if !anyNearDuplicateReply(candidate, recent) {
 			available = append(available, candidate)
 		}
 	}
 	if len(available) == 0 {
-		available = candidates
+		return randomMessage(candidates[:])
 	}
 	return randomMessage(available)
 }

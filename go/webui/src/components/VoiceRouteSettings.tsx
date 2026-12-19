@@ -8,6 +8,7 @@ type Connection = { id: string; provider: string; enabled: boolean; protocol: st
 type Props = { slot: 'stt' | 'tts'; personaId: string; name: string };
 
 export function VoiceRouteSettings({ slot, personaId, name }: Props) {
+  const [opened, setOpened] = useState(false);
   const [scope, setScope] = useState<'default' | 'persona'>('default');
   const [data, setData] = useState<View>();
   const [choices, setChoices] = useState<Connection[]>([]);
@@ -22,6 +23,7 @@ export function VoiceRouteSettings({ slot, personaId, name }: Props) {
   const path = voiceRoutePath(slot, personal ? personaId : '');
 
   useEffect(() => {
+    if (!opened) return;
     const ctrl = new AbortController();
     setData(undefined);
     setDraft(undefined);
@@ -35,7 +37,7 @@ export function VoiceRouteSettings({ slot, personaId, name }: Props) {
         setDraft(view[scope]);
       }).catch(() => { if (!ctrl.signal.aborted) setNotice(`无法读取${label}设置。`); });
     return () => ctrl.abort();
-  }, [scope, path, label, retry]);
+  }, [opened, scope, path, label, retry]);
 
   async function save() {
     if (!draft || busy) return;
@@ -60,7 +62,7 @@ export function VoiceRouteSettings({ slot, personaId, name }: Props) {
   const status = !effective || data?.source === 'legacy' ? legacy : effective.connection === 'off' ? '已关闭'
     : `${effective.connection || legacy} · ${effective.model} · ${tts ? effective.voice : effective.language || '自动识别'}`;
   const incomplete = tts && custom && (!draft?.model.trim() || !draft.voice.trim());
-  return <details className={`muse-settings-card voice-route-settings ${slot}-settings`}>
+  return <details className={`muse-settings-card voice-route-settings ${slot}-settings`} onToggle={e => { if (e.currentTarget.open && !opened) setOpened(true); }}>
     <summary>{tts ? '角色朗读' : '录音转写'}</summary>
     <div className="muse-settings-stack">
       <small>{tts ? '用于聊天朗读，工坊试听仍使用所选预设。' : '适用于录音和静音断句，不含浏览器听写。'}</small>

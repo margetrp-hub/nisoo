@@ -291,3 +291,26 @@ func TestAgentLoopRoundTripsReasoningAndExtraContentAcrossToolTurns(t *testing.T
 		t.Fatalf("expected extra_content.google.thought_signature preserved across tool turn, got %+v", tcMap)
 	}
 }
+
+func TestStripThinkingTagsAndTelegramUnicodeIotaNoPanic(t *testing.T) {
+	t.Parallel()
+	// Turkish dotted capital I ('İ', U+0130, 2 UTF-8 bytes) expands to "i\u0307" (3 bytes)
+	// under strings.ToLower, which previously caused slice-bounds panics or index corruption.
+	cleaned, extracted := stripThinkingTags("<think>İİİİİİ inner reasoning</think>visible İ reply")
+	if cleaned != "visible İ reply" {
+		t.Fatalf("stripThinkingTags cleaned = %q, want %q", cleaned, "visible İ reply")
+	}
+	if extracted != "İİİİİİ inner reasoning" {
+		t.Fatalf("stripThinkingTags extracted = %q, want %q", extracted, "İİİİİİ inner reasoning")
+	}
+	// Multiple blocks with mixed-case closing tags and trailing Turkish I.
+	cleaned2, extracted2 := stripThinkingTags("<THINK>İ</ThInK>ok<Thought>İİ</THOUGHT>!")
+	if cleaned2 != "ok!" || extracted2 != "İ\nİİ" {
+		t.Fatalf("stripThinkingTags multi = (%q, %q), want (%q, %q)", cleaned2, extracted2, "ok!", "İ\nİİ")
+	}
+	// Telegram mention stripping with leading Turkish I characters must not panic or corrupt indices.
+	gotMention := strings.TrimSpace(replaceCaseInsensitive("İİİ@MyBot hello İ @mybot!", "@mybot", ""))
+	if gotMention != "İİİ hello İ !" {
+		t.Fatalf("replaceCaseInsensitive with Turkish I = %q, want %q", gotMention, "İİİ hello İ !")
+	}
+}

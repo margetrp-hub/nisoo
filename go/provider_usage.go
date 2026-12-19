@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,12 +71,12 @@ func ensureProviderUsageTable(db *sql.DB) error {
 	if db == nil {
 		return errors.New("provider usage database is nil")
 	}
-	if isSchemaReady(db, "provider_usage_schema") {
+	if isSchemaReady(db, "provider_usage_schema_v2") {
 		return nil
 	}
 	providerUsageSchemaMu.Lock()
 	defer providerUsageSchemaMu.Unlock()
-	if isSchemaReady(db, "provider_usage_schema") {
+	if isSchemaReady(db, "provider_usage_schema_v2") {
 		return nil
 	}
 	_, err := db.Exec(`
@@ -102,6 +103,8 @@ func ensureProviderUsageTable(db *sql.DB) error {
 			ON model_usage_events(endpoint_id, created_at);
 		CREATE INDEX IF NOT EXISTS idx_model_usage_provider_created
 			ON model_usage_events(provider, created_at);
+		CREATE INDEX IF NOT EXISTS idx_model_usage_created_cost
+			ON model_usage_events(created_at, estimated_cost);
 	`)
 	if err != nil {
 		return err
@@ -119,7 +122,7 @@ func ensureProviderUsageTable(db *sql.DB) error {
 			return err
 		}
 	}
-	markSchemaReady(db, "provider_usage_schema")
+	markSchemaReady(db, "provider_usage_schema_v2")
 	return nil
 }
 
@@ -135,7 +138,10 @@ func (s *coreConfigStore) handleUsageStats(w http.ResponseWriter, r *http.Reques
 		}
 		hours = parsed
 	}
-	value, err := providerUsageForWindow(s.db, hours, time.Now().UTC())
+	if err := ensureProviderUsageTable(s.db); err != nil {
+		return err
+	}
+	value, err := providerUsageForWindowRead(s.readOrPrimaryDB(), hours, time.Now().UTC())
 	if err != nil {
 		return err
 	}
@@ -144,6 +150,20 @@ func (s *coreConfigStore) handleUsageStats(w http.ResponseWriter, r *http.Reques
 }
 
 func providerUsageForWindow(db *sql.DB, hours int, now time.Time) (providerUsageWindowSummary, error) {
+	if err := ensureProviderUsageTable(db); err != nil {
+		return providerUsageWindowSummary{
+			WindowHours: hours,
+			Source:      "runtime_observed",
+			ByModel:     []providerUsageModelSummary{},
+			ByChannel:   []providerUsageScopeSummary{},
+			ByPersona:   []providerUsageScopeSummary{},
+			BySource:    []providerUsageScopeSummary{},
+		}, err
+	}
+	return providerUsageForWindowRead(db, hours, now)
+}
+
+func providerUsageForWindowRead(db *sql.DB, hours int, now time.Time) (providerUsageWindowSummary, error) {
 	value := providerUsageWindowSummary{
 		WindowHours: hours,
 		Source:      "runtime_observed",
@@ -152,88 +172,153 @@ func providerUsageForWindow(db *sql.DB, hours int, now time.Time) (providerUsage
 		ByPersona:   []providerUsageScopeSummary{},
 		BySource:    []providerUsageScopeSummary{},
 	}
-	if err := ensureProviderUsageTable(db); err != nil {
-		return value, err
-	}
 	since := now.Add(-time.Duration(hours) * time.Hour).Format(time.RFC3339Nano)
-	var lastUsed sql.NullString
-	var tokenData int
-	var avgFirstToken float64
-	err := db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(prompt_tokens), 0),
-		COALESCE(SUM(completion_tokens), 0), COALESCE(SUM(total_tokens), 0),
-		COALESCE(SUM(estimated_cost), 0), MAX(created_at),
-		COALESCE(MAX(CASE WHEN total_tokens > 0 THEN 1 ELSE 0 END), 0),
-		`+unpricedCallsSQL+`,
-		COALESCE(AVG(CASE WHEN first_token_ms > 0 THEN first_token_ms END), 0)
-		FROM model_usage_events WHERE created_at >= ?`, since).Scan(
-		&value.Calls, &value.PromptTokens, &value.CompletionTokens, &value.TotalTokens,
-		&value.EstimatedCost, &lastUsed, &tokenData, &value.UnpricedCalls, &avgFirstToken)
-	if err != nil {
-		return value, err
-	}
-	value.AvgFirstTokenMS = int64(avgFirstToken + 0.5)
-	value.LastUsedAt = lastUsed.String
-	value.TokenDataAvailable = tokenData == 1
-	value.PricingComplete = value.Calls == 0 || value.UnpricedCalls == 0
-
-	rows, err := db.Query(`SELECT provider, model, COUNT(*), COALESCE(SUM(prompt_tokens), 0),
-		COALESCE(SUM(completion_tokens), 0), COALESCE(SUM(total_tokens), 0),
-		COALESCE(SUM(estimated_cost), 0),
-		`+unpricedCallsSQL+`
-		FROM model_usage_events WHERE created_at >= ?
-		GROUP BY provider, model ORDER BY SUM(total_tokens) DESC, provider, model`, since)
+	rows, err := db.Query(`SELECT provider, model, prompt_tokens, completion_tokens, total_tokens,
+		input_cost_per_million, output_cost_per_million, estimated_cost,
+		first_token_ms, channel, persona_id, usage_source, created_at
+		FROM model_usage_events WHERE created_at >= ?`, since)
 	if err != nil {
 		return value, err
 	}
 	defer rows.Close()
-	for rows.Next() {
-		var item providerUsageModelSummary
-		if err := rows.Scan(&item.Provider, &item.Model, &item.Calls, &item.PromptTokens,
-			&item.CompletionTokens, &item.TotalTokens, &item.EstimatedCost, &item.UnpricedCalls); err != nil {
-			return value, err
+
+	type modelKey struct{ provider, model string }
+	modelMap := make(map[modelKey]*providerUsageModelSummary)
+	channelMap := make(map[string]*providerUsageScopeSummary)
+	personaMap := make(map[string]*providerUsageScopeSummary)
+	sourceMap := make(map[string]*providerUsageScopeSummary)
+
+	var firstTokenSum int64
+	var firstTokenCount int64
+
+	addScope := func(m map[string]*providerUsageScopeSummary, scope string, totalTokens int64, estCost float64) {
+		entry := m[scope]
+		if entry == nil {
+			entry = &providerUsageScopeSummary{Scope: scope}
+			m[scope] = entry
 		}
-		item.PricingComplete = item.UnpricedCalls == 0
-		value.ByModel = append(value.ByModel, item)
+		entry.Calls++
+		entry.TotalTokens += totalTokens
+		entry.EstimatedCost += estCost
+	}
+
+	for rows.Next() {
+		var provider, model, channel, personaID, usageSource, createdAt string
+		var promptTokens, completionTokens, totalTokens, firstTokenMS int64
+		var inputRate, outputRate, estCost float64
+		if scanErr := rows.Scan(
+			&provider, &model, &promptTokens, &completionTokens, &totalTokens,
+			&inputRate, &outputRate, &estCost,
+			&firstTokenMS, &channel, &personaID, &usageSource, &createdAt,
+		); scanErr != nil {
+			return value, scanErr
+		}
+		unpriced := totalTokens <= 0 ||
+			totalTokens > promptTokens+completionTokens ||
+			(promptTokens > 0 && inputRate <= 0) ||
+			(completionTokens > 0 && outputRate <= 0)
+
+		value.Calls++
+		value.PromptTokens += promptTokens
+		value.CompletionTokens += completionTokens
+		value.TotalTokens += totalTokens
+		value.EstimatedCost += estCost
+		if createdAt > value.LastUsedAt {
+			value.LastUsedAt = createdAt
+		}
+		if totalTokens > 0 {
+			value.TokenDataAvailable = true
+		}
+		if unpriced {
+			value.UnpricedCalls++
+		}
+		if firstTokenMS > 0 {
+			firstTokenSum += firstTokenMS
+			firstTokenCount++
+		}
+
+		mk := modelKey{provider: provider, model: model}
+		me := modelMap[mk]
+		if me == nil {
+			me = &providerUsageModelSummary{Provider: provider, Model: model}
+			modelMap[mk] = me
+		}
+		me.Calls++
+		me.PromptTokens += promptTokens
+		me.CompletionTokens += completionTokens
+		me.TotalTokens += totalTokens
+		me.EstimatedCost += estCost
+		if unpriced {
+			me.UnpricedCalls++
+		}
+
+		chScope := channel
+		if strings.TrimSpace(chScope) == "" {
+			chScope = "unknown"
+		}
+		addScope(channelMap, chScope, totalTokens, estCost)
+
+		pScope := personaID
+		if strings.TrimSpace(pScope) == "" {
+			pScope = "default"
+		}
+		addScope(personaMap, pScope, totalTokens, estCost)
+
+		sScope := usageSource
+		if strings.TrimSpace(sScope) == "" {
+			sScope = "observed"
+		}
+		addScope(sourceMap, sScope, totalTokens, estCost)
 	}
 	if err := rows.Err(); err != nil {
 		return value, err
 	}
-	if chRows, chErr := db.Query(`SELECT CASE WHEN trim(channel) = '' THEN 'unknown' ELSE channel END,
-		COUNT(*), COALESCE(SUM(total_tokens), 0), COALESCE(SUM(estimated_cost), 0)
-		FROM model_usage_events WHERE created_at >= ?
-		GROUP BY 1 ORDER BY 3 DESC, 2 DESC LIMIT 10`, since); chErr == nil {
-		defer chRows.Close()
-		for chRows.Next() {
-			var item providerUsageScopeSummary
-			if chRows.Scan(&item.Scope, &item.Calls, &item.TotalTokens, &item.EstimatedCost) == nil {
-				value.ByChannel = append(value.ByChannel, item)
-			}
-		}
+	if firstTokenCount > 0 {
+		value.AvgFirstTokenMS = int64(float64(firstTokenSum)/float64(firstTokenCount) + 0.5)
 	}
-	if pRows, pErr := db.Query(`SELECT CASE WHEN trim(persona_id) = '' THEN 'default' ELSE persona_id END,
-		COUNT(*), COALESCE(SUM(total_tokens), 0), COALESCE(SUM(estimated_cost), 0)
-		FROM model_usage_events WHERE created_at >= ?
-		GROUP BY 1 ORDER BY 3 DESC, 2 DESC LIMIT 10`, since); pErr == nil {
-		defer pRows.Close()
-		for pRows.Next() {
-			var item providerUsageScopeSummary
-			if pRows.Scan(&item.Scope, &item.Calls, &item.TotalTokens, &item.EstimatedCost) == nil {
-				value.ByPersona = append(value.ByPersona, item)
-			}
+	value.PricingComplete = value.Calls == 0 || value.UnpricedCalls == 0
+
+	if len(modelMap) > 0 {
+		value.ByModel = make([]providerUsageModelSummary, 0, len(modelMap))
+		for _, item := range modelMap {
+			item.PricingComplete = item.UnpricedCalls == 0
+			value.ByModel = append(value.ByModel, *item)
 		}
-	}
-	if sRows, sErr := db.Query(`SELECT CASE WHEN trim(usage_source) = '' THEN 'observed' ELSE usage_source END,
-		COUNT(*), COALESCE(SUM(total_tokens), 0), COALESCE(SUM(estimated_cost), 0)
-		FROM model_usage_events WHERE created_at >= ?
-		GROUP BY 1 ORDER BY 3 DESC, 2 DESC LIMIT 10`, since); sErr == nil {
-		defer sRows.Close()
-		for sRows.Next() {
-			var item providerUsageScopeSummary
-			if sRows.Scan(&item.Scope, &item.Calls, &item.TotalTokens, &item.EstimatedCost) == nil {
-				value.BySource = append(value.BySource, item)
+		sort.Slice(value.ByModel, func(i, j int) bool {
+			if value.ByModel[i].TotalTokens != value.ByModel[j].TotalTokens {
+				return value.ByModel[i].TotalTokens > value.ByModel[j].TotalTokens
 			}
-		}
+			if value.ByModel[i].Provider != value.ByModel[j].Provider {
+				return value.ByModel[i].Provider < value.ByModel[j].Provider
+			}
+			return value.ByModel[i].Model < value.ByModel[j].Model
+		})
 	}
+	topScopes := func(m map[string]*providerUsageScopeSummary) []providerUsageScopeSummary {
+		if len(m) == 0 {
+			return []providerUsageScopeSummary{}
+		}
+		out := make([]providerUsageScopeSummary, 0, len(m))
+		for _, item := range m {
+			out = append(out, *item)
+		}
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].TotalTokens != out[j].TotalTokens {
+				return out[i].TotalTokens > out[j].TotalTokens
+			}
+			if out[i].Calls != out[j].Calls {
+				return out[i].Calls > out[j].Calls
+			}
+			return out[i].Scope < out[j].Scope
+		})
+		if len(out) > 10 {
+			out = out[:10]
+		}
+		return out
+	}
+	value.ByChannel = topScopes(channelMap)
+	value.ByPersona = topScopes(personaMap)
+	value.BySource = topScopes(sourceMap)
 	return value, nil
 }
 
@@ -316,6 +401,72 @@ func providerUsageForConnection(db *sql.DB, connectionID string) (providerUsageS
 		value.PricingConfigured = value.PricingConfigured || inputRate > 0 || outputRate > 0
 	}
 	return value, nil
+}
+
+func providerUsageByConnectionMap(writeDB, readDB *sql.DB) (map[string]providerUsageSummary, error) {
+	if err := ensureProviderUsageTable(writeDB); err != nil {
+		return nil, err
+	}
+	if readDB == nil {
+		readDB = writeDB
+	}
+	result := make(map[string]providerUsageSummary)
+	rows, err := readDB.Query(`SELECT b.connection_id, COUNT(*), COALESCE(SUM(u.prompt_tokens), 0),
+		COALESCE(SUM(u.completion_tokens), 0), COALESCE(SUM(u.total_tokens), 0),
+		COALESCE(SUM(u.estimated_cost), 0), MAX(u.created_at),
+		COALESCE(MAX(CASE WHEN u.total_tokens > 0 THEN 1 ELSE 0 END), 0),
+		COALESCE(MAX(CASE WHEN u.input_cost_per_million > 0 OR u.output_cost_per_million > 0 THEN 1 ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN u.total_tokens<=0 OR u.total_tokens>u.prompt_tokens+u.completion_tokens OR (u.prompt_tokens>0 AND u.input_cost_per_million<=0) OR (u.completion_tokens>0 AND u.output_cost_per_million<=0) THEN 1 ELSE 0 END),0)
+		FROM model_usage_events u
+		JOIN (SELECT DISTINCT connection_id, endpoint_id FROM model_endpoint_connections) b
+		  ON b.endpoint_id = u.endpoint_id
+		GROUP BY b.connection_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var connID string
+		var value providerUsageSummary
+		var lastUsed sql.NullString
+		var tokenData, pricing int
+		if scanErr := rows.Scan(
+			&connID, &value.Calls, &value.PromptTokens, &value.CompletionTokens, &value.TotalTokens,
+			&value.EstimatedCost, &lastUsed, &tokenData, &pricing, &value.UnpricedCalls,
+		); scanErr != nil {
+			return nil, scanErr
+		}
+		value.LastUsedAt = lastUsed.String
+		value.Source = "runtime_observed"
+		value.TokenDataAvailable = tokenData == 1
+		value.PricingConfigured = pricing == 1
+		result[connID] = value
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	pRows, err := readDB.Query(`SELECT binding.connection_id,
+		COALESCE(MAX(endpoint.input_cost_per_million), 0),
+		COALESCE(MAX(endpoint.output_cost_per_million), 0)
+		FROM model_endpoints endpoint
+		JOIN model_endpoint_connections binding ON binding.endpoint_id = endpoint.id
+		GROUP BY binding.connection_id`)
+	if err == nil {
+		defer pRows.Close()
+		for pRows.Next() {
+			var connID string
+			var inputRate, outputRate float64
+			if pRows.Scan(&connID, &inputRate, &outputRate) == nil && (inputRate > 0 || outputRate > 0) {
+				entry := result[connID]
+				if entry.Source == "" {
+					entry.Source = "runtime_observed"
+				}
+				entry.PricingConfigured = true
+				result[connID] = entry
+			}
+		}
+	}
+	return result, nil
 }
 
 func providerUsageQuery(db *sql.DB, predicate string, arg string) (providerUsageSummary, error) {

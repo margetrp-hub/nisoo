@@ -2,8 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"math/big"
+	"math/rand/v2"
 	"strings"
 	"time"
 )
@@ -65,9 +64,7 @@ func humanTypingDelayMillis(message, firstSegment string, policy runtimeMessageP
 		desired = 900
 	}
 	// ±18% 抖动:同样长度的回复不该每次都等同样的毫秒数。
-	if jitter, err := rand.Int(rand.Reader, big.NewInt(37)); err == nil {
-		desired = desired * (100 - 18 + int(jitter.Int64())) / 100
-	}
+	desired = desired * (100 - 18 + rand.IntN(37)) / 100
 	return desired
 }
 

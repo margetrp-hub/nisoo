@@ -1,53 +1,19 @@
-import { AssistantQuestions, type AssistantTurn } from './AssistantQuestions';
+import { AssistantQuestions } from './AssistantQuestions';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check, ChevronRight, Plus, RefreshCw } from 'lucide-react';
 import { ApiError, apiRequest } from '../../lib/api';
+import {
+  workAPI,
+  workHolders as holders,
+  WorkPlan,
+  type Work,
+  type WorkHolder as Holder,
+  type WorkProps,
+  type WorkSubtask,
+} from './workShared';
 
-export const workAPI = '/api/v1/jobs/workspace';
-const holders = { manual: '本人', codex: 'Codex', dsh: 'DSH' };
-type Holder = keyof typeof holders;
-type Plan = {root:string;path:string;revision:number;expires:string;sha256:string;state:string};
+export { workAPI, WorkPlan, type Work, type WorkProps, type WorkSubtask };
 const states: Record<string,string> = {proposed:'待批准',unknown:'待核实',verified:'写入已核实',occupied:'目标已存在，未覆盖',failed:'写入失败',expired:'批准已过期',rejected:'已拒绝',unverified:'已结束核对，结果未知'};
-export type WorkSubtask = {
-  id: string;
-  title: string;
-  holder: string;
-  dependsOn?: string[];
-  inputRevision: number;
-  targetPath?: string;
-  authorizedScopes?: string[];
-  estimatedUsd?: number;
-  reservedUsd?: number;
-  spentUsd?: number;
-  missingSource?: string;
-  status: 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'paused_budget' | 'paused_permission' | 'unknown_manual';
-  result?: string;
-  updatedAt?: string;
-};
-export type Work = {
-  codex?: AssistantTurn[]; dsh?: AssistantTurn[];
-  plan?:Plan; receipts?:Plan[];
-  id: string; revision: number; project: string; goal: string; status: string; updated: string;
-  result?: string; next?: string; rule?: string; ruleConfirmed: boolean; holder: Holder;
-  stewardPersonaId?: string;
-  subtasks?: WorkSubtask[];
-  swarmMode?: 'single' | 'parallel_verify' | 'sequential_relay' | 'independent_review';
-  swarmReason?: string;
-  taskBudgetLimitUsd?: number;
-  taskBudgetReservedUsd?: number;
-  taskBudgetSpentUsd?: number;
-  missingSources?: string[];
-  submitLeaseHolder?: string;
-  offer?: { target: Holder; expires: string; includeResult: boolean };
-  files?: { path: string; sha256: string; checked: string }[];
-};
-export type WorkProps = {
-  workSeed?: { text: string; source: string };
-  onConsumeSeed: () => void;
-  onReference: (text: string,id:string) => void;
-  openWorkId?:string;
-  onTrack?: (id:string)=>void;
-};
 const primary = 'muse-goal-btn-primary';
 const ghost = 'muse-goal-btn-ghost';
 const label = (v: Work) => v.dsh?.at(-1)?.state==='pending' ? 'DSH 等待回执' : v.codex?.at(-1)?.state==='pending' ? 'Codex 等待回执' : v.plan?.state==='unknown' ? '待核实写入' : v.plan?.state==='proposed' ? '待批准' : v.offer ? '待确认交接' : v.status === 'succeeded' ? '已完成' : '待续办';
@@ -102,7 +68,10 @@ export function WorkRecords({ workSeed, onConsumeSeed, onReference,openWorkId,on
     } catch (e) { setError(e instanceof Error ? e.message : '创建失败'); }
     finally { setBusy(false); }
   }
-  const visible = items.filter(v => [v.project,v.goal,v.result,v.ruleConfirmed && v.rule,v.id].some(x => x && x.toLowerCase().includes(filter.trim().toLowerCase())));
+  const filterNeedle = filter.trim().toLowerCase();
+  const visible = filterNeedle
+    ? items.filter(v => [v.project,v.goal,v.result,v.ruleConfirmed && v.rule,v.id].some(x => x && x.toLowerCase().includes(filterNeedle)))
+    : items;
   return <section className="work-records" aria-label="我的事务">
     <div className="work-row"><strong>我的事务</strong>
       {!active && !draft && <><button type="button" className={ghost} aria-label="刷新事务" onClick={() => {setError(''); setRefresh(x => x + 1);}}><RefreshCw size={14}/></button>
@@ -206,7 +175,7 @@ function WorkDetail({item: v, updated, back, onReference,onTrack}: {onTrack?:Wor
         {dirty && !conflict.offer && conflict.status!=='succeeded' && <button className={ghost} onClick={()=>{updated(conflict);setConflict(undefined);setNotice('保留了本地草稿。请对照修改后再保存。'); if (result===(v.result||'')) setResult(conflict.result||''); if (next===(v.next||'')) setNext(conflict.next||''); if (conflict.rule!==v.rule) setRule(conflict.rule||'');}}>保留草稿并合并</button>}
       </div></div>}
     {v.receipts?.length ? <details><summary>写入记录 · {v.receipts.length}</summary>{v.receipts.map(p=><p key={p.revision}>{states[p.state]} · v{p.revision}<br/>{p.path}<br/>SHA-256 · {p.sha256}</p>)}</details> : null}
-    <AssistantQuestions key={v.revision} work={v} enabled={!dirty && !done && !conflict && !v.offer && v.holder==='manual' && !['proposed','unknown'].includes(v.plan?.state||'')}
+    <AssistantQuestions key={v.id} work={v} enabled={!dirty && !done && !conflict && !v.offer && v.holder==='manual' && !['proposed','unknown'].includes(v.plan?.state||'')}
       act={act} reuse={text=>setResult(current=>[current,text].filter(Boolean).join('\n\n'))}/>
     <WorkPlan item={v} blocked={!!conflict} act={act} />
     {v.codex?.at(-1)?.state==='pending' || v.dsh?.at(-1)?.state==='pending' || v.plan?.state==='proposed' || v.plan?.state==='unknown' ? null : v.offer ? <div className="work-inset">
@@ -290,20 +259,4 @@ function WorkDetail({item: v, updated, back, onReference,onTrack}: {onTrack?:Wor
       </div></details>}
     </>}
   </fieldset></>;
-}
-
-export function WorkPlan({item: v, blocked, act}: {
-  item: Work; blocked: boolean; act: (action: string) => Promise<void>;
-}) {
-  return v.plan && <div className="work-inset" aria-label="本地写入计划与回执"><strong>{states[v.plan.state]} · 本机个人空间 · v{v.plan.revision}</strong>
-      <details><summary>个人空间 / notes · 路径与校验摘要</summary>
-        <small>{v.plan.root}/{v.plan.path}<br/>SHA-256 · {v.plan.sha256}</small>
-      </details>
-      {v.plan.state==='proposed' && <>
-        <p>新建私人笔记，同名文件不会被覆盖。批准截止 {new Date(v.plan.expires).toLocaleTimeString()}。</p>
-        <p>成果　{v.result}<br/>下一步　{v.next || '无'}</p>
-        <div className="work-row"><button className={ghost} onClick={()=>void act('reject')}>拒绝写入</button><button className={primary} disabled={blocked || Date.parse(v.plan.expires) <= Date.now()} onClick={()=>void act('approve')}>批准本次写入</button></div>
-      </>}
-      {v.plan.state==='unknown' && <div className="work-row"><small>尚未确认文件内容。核对只会读取该文件。</small><button className={primary} onClick={()=>void act('reconcile')}>核对结果</button><button className={ghost} onClick={()=>void act('abandon')}>保留未知状态并结束核对</button></div>}
-    </div>;
 }

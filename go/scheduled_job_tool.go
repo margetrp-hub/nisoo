@@ -172,7 +172,26 @@ func (a *AgentRuntime) executeManageScheduledJobTool(
 			if newGoal == "" {
 				return toolResult{}, errors.New("goal is required for update")
 			}
-			updated, err = a.updateDurableJobGoal(ctx, targetJob.ID, newGoal, actor)
+			var schedulePlan map[string]any
+			nextRunAt := ""
+			if scheduleExpr := strings.TrimSpace(stringArgument(args, "schedule")); scheduleExpr != "" {
+				plan, nextRun, recurring := buildSchedulePlan(scheduleExpr, newGoal, time.Now().UTC())
+				if plan == nil {
+					plan = map[string]any{"kind": "once"}
+				}
+				plan["schedule"] = scheduleExpr
+				schedulePlan = plan
+				if recurring && !nextRun.IsZero() {
+					nextRunAt = formatDurableTimestamp(nextRun)
+				}
+			}
+			var notifyOverride *bool
+			if rawNotify, exists := args["notify"]; exists {
+				if b, ok := rawNotify.(bool); ok {
+					notifyOverride = &b
+				}
+			}
+			updated, err = a.updateDurableJobGoalAndPlan(ctx, targetJob.ID, newGoal, actor, schedulePlan, notifyOverride, nextRunAt)
 		} else {
 			updated, err = a.transitionDurableJob(ctx, targetJob.ID, action, actor)
 		}
@@ -286,48 +305,36 @@ func buildCronSchedulePlan(expr string, now time.Time) (map[string]any, time.Tim
 }
 
 func (a *AgentRuntime) listScheduledJobsToolResult(ctx context.Context, actor string) (toolResult, error) {
-	rows, err := a.durableJobsDatabase().QueryContext(ctx, `
-		SELECT id FROM durable_jobs
-		WHERE status != 'cancelled'
+	_ = actor
+	rows, err := a.durableJobsReadDatabase().QueryContext(ctx, `
+		SELECT id, title, status, COALESCE(next_run_at, ''), plan_json, attempts, updated_at
+		FROM durable_jobs
+		WHERE status != 'cancelled' AND source_transport <> ?
 		ORDER BY updated_at DESC LIMIT 30
-	`)
+	`, workTransport)
 	if err != nil {
 		return toolResult{}, err
 	}
-	ids := []string{}
+	defer rows.Close()
+	items := make([]map[string]any, 0, 16)
 	for rows.Next() {
-		var id string
-		if scanErr := rows.Scan(&id); scanErr != nil {
-			rows.Close()
+		var id, title, status, nextRunAt, planJSON, updatedAt string
+		var attempts int
+		if scanErr := rows.Scan(&id, &title, &status, &nextRunAt, &planJSON, &attempts, &updatedAt); scanErr != nil {
 			return toolResult{}, scanErr
 		}
-		ids = append(ids, id)
+		items = append(items, map[string]any{
+			"id":        id,
+			"title":     title,
+			"status":    status,
+			"nextRunAt": nextRunAt,
+			"plan":      decodeDurableJobPlan(planJSON),
+			"attempts":  attempts,
+			"updatedAt": updatedAt,
+		})
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
 		return toolResult{}, err
-	}
-	rows.Close()
-
-	items := make([]map[string]any, 0, len(ids))
-	for _, id := range ids {
-		rec, readErr := a.durableJobRecord(ctx, id)
-		if readErr != nil {
-			continue
-		}
-		if actor != "" && rec.OwnerID != "" && rec.OwnerID != actor {
-			// Keep administrator visibility while prioritizing own tasks first.
-			_ = actor
-		}
-		items = append(items, map[string]any{
-			"id":        rec.ID,
-			"title":     rec.Title,
-			"status":    rec.Status,
-			"nextRunAt": rec.NextRunAt,
-			"plan":      rec.Plan,
-			"attempts":  rec.Attempts,
-			"updatedAt": rec.UpdatedAt,
-		})
 	}
 	encoded, _ := json.Marshal(map[string]any{"ok": true, "action": "list", "jobs": items})
 	return toolResult{Content: string(encoded)}, nil
@@ -336,17 +343,25 @@ func (a *AgentRuntime) listScheduledJobsToolResult(ctx context.Context, actor st
 func (a *AgentRuntime) resolveManagedScheduledJob(ctx context.Context, actor, jobID, titleHint string) (durableJobRecord, error) {
 	jobID = strings.TrimSpace(jobID)
 	if jobID != "" {
-		return a.durableJobRecord(ctx, jobID)
+		rec, err := a.durableJobRecord(ctx, jobID)
+		if err != nil {
+			return durableJobRecord{}, err
+		}
+		if rec.SourceTransport == workTransport {
+			return durableJobRecord{}, mgmtNotFound("durable job")
+		}
+		return rec, nil
 	}
 	titleHint = strings.ToLower(strings.TrimSpace(titleHint))
 	if titleHint == "" {
 		return durableJobRecord{}, errors.New("jobId or title is required")
 	}
-	rows, err := a.durableJobsDatabase().QueryContext(ctx, `
+	rows, err := a.durableJobsReadDatabase().QueryContext(ctx, `
 		SELECT id, title FROM durable_jobs
 		WHERE status NOT IN ('cancelled', 'succeeded', 'dead_letter')
+		  AND source_transport <> ?
 		ORDER BY updated_at DESC LIMIT 50
-	`)
+	`, workTransport)
 	if err != nil {
 		return durableJobRecord{}, err
 	}

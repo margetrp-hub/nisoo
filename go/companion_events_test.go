@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -132,4 +133,80 @@ func TestCompanionEventsSSEAndPublishEndpoint(t *testing.T) {
 			t.Fatalf("replay stream did not include event: %s", buf.String())
 		}
 	}
+}
+
+func TestCompanionSSECRLFRejectedAndNoMapRace(t *testing.T) {
+	t.Parallel()
+	runtime := newManagementRuntime(t)
+
+	// 1. CRLF / header-injection event type MUST be rejected with HTTP 400.
+	for _, badType := range []string{
+		"proactive\r\ndata: injected",
+		"proactive\nevent: forged",
+		"bad space type",
+		strings.Repeat("a", 65),
+	} {
+		rec := managementRequest(t, runtime, http.MethodPost, "/api/v1/companion/events/publish", map[string]any{
+			"type":  badType,
+			"title": "inject",
+			"text":  "test",
+		}, "admin")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for invalid SSE event type %q, got %d %s", badType, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 2. Concurrent publishers mutating caller Data map + SSE subscribers + Recent() readers must have zero data races.
+	hub := newCompanionEventHub()
+	const subCount = 6
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+
+	for range subCount {
+		ch, _, unsub, ok := hub.subscribeSSE(true)
+		if !ok {
+			t.Fatal("subscribeSSE failed unexpectedly")
+		}
+		wg.Add(1)
+		go func(c <-chan companionEventEnvelope, u func()) {
+			defer wg.Done()
+			defer u()
+			for {
+				select {
+				case frame, open := <-c:
+					if !open {
+						return
+					}
+					if bytesLen := len(frame.frame); bytesLen == 0 {
+						t.Error("empty SSE frame")
+					}
+				case <-stop:
+					return
+				}
+			}
+		}(ch, unsub)
+	}
+
+	var pubWG sync.WaitGroup
+	for p := range 4 {
+		pubWG.Add(1)
+		go func(worker int) {
+			defer pubWG.Done()
+			for i := range 40 {
+				data := map[string]any{"worker": worker, "iter": i}
+				hub.Publish(companionEvent{
+					Type:  "proactive_message",
+					Title: fmt.Sprintf("w%d-%d", worker, i),
+					Text:  "concurrent payload",
+					Data:  data,
+				})
+				// Mutate caller's map immediately after Publish; must never race with subscribers or Recent().
+				data["mutated"] = i + 1
+				_ = hub.Recent()
+			}
+		}(p)
+	}
+	pubWG.Wait()
+	close(stop)
+	wg.Wait()
 }

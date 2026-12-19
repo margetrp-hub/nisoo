@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ type telegramConnector struct {
 	httpProxy       string
 	adminIDs        map[string]struct{}
 	client          *bot.Bot
+	httpClient      *http.Client
 	state           nativeConnectorState
 	mu              sync.Mutex
 	cancel          context.CancelFunc
@@ -85,14 +87,16 @@ func (c *telegramConnector) Start(parent context.Context) error {
 			}
 		}),
 	}
+	var proxyHTTPClient *http.Client
 	if c.httpProxy != "" {
 		if parsedProxy, err := url.Parse(c.httpProxy); err == nil {
 			transport := http.DefaultTransport.(*http.Transport).Clone()
 			transport.Proxy = http.ProxyURL(parsedProxy)
-			opts = append(opts, bot.WithHTTPClient(65*time.Second, &http.Client{
+			proxyHTTPClient = &http.Client{
 				Transport: transport,
 				Timeout:   75 * time.Second,
-			}))
+			}
+			opts = append(opts, bot.WithHTTPClient(65*time.Second, proxyHTTPClient))
 		}
 	}
 	if c.botUsername != "" {
@@ -102,12 +106,16 @@ func (c *telegramConnector) Start(parent context.Context) error {
 
 	b, err := bot.New(c.botToken, opts...)
 	if err != nil {
+		if proxyHTTPClient != nil {
+			proxyHTTPClient.CloseIdleConnections()
+		}
 		cancel()
 		c.state.setError(err)
 		return err
 	}
 	c.mu.Lock()
 	c.client = b
+	c.httpClient = proxyHTTPClient
 	c.mu.Unlock()
 
 	if c.botUsername == "" {
@@ -136,9 +144,15 @@ func (c *telegramConnector) Close() error {
 	c.mu.Lock()
 	cancel := c.cancel
 	c.cancel = nil
+	c.client = nil
+	httpClient := c.httpClient
+	c.httpClient = nil
 	c.mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+	if httpClient != nil {
+		httpClient.CloseIdleConnections()
 	}
 	c.state.setStatus("stopped")
 	return nil
@@ -190,9 +204,9 @@ func normalizeTelegramUpdate(update *models.Update, botUsername string, enableGr
 	mentionBot := false
 	if botUsername != "" {
 		mentionTag := "@" + botUsername
-		if strings.Contains(strings.ToLower(text), strings.ToLower(mentionTag)) {
+		if replaced, matched := telegramReplaceASCIICaseInsensitive(text, mentionTag, ""); matched {
 			mentionBot = true
-			text = strings.TrimSpace(replaceCaseInsensitive(text, mentionTag, ""))
+			text = strings.TrimSpace(replaced)
 		}
 	}
 	if !mentionBot && msg.ReplyToMessage != nil && msg.ReplyToMessage.From != nil && msg.ReplyToMessage.From.IsBot {
@@ -234,25 +248,117 @@ func normalizeTelegramUpdate(update *models.Update, botUsername string, enableGr
 	}, true
 }
 
-func replaceCaseInsensitive(src, oldSub, newSub string) string {
-	if oldSub == "" {
-		return src
+func telegramASCIIEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
 	}
-	lowerSrc := strings.ToLower(src)
-	lowerOld := strings.ToLower(oldSub)
-	var b strings.Builder
-	i := 0
-	for {
-		idx := strings.Index(lowerSrc[i:], lowerOld)
-		if idx < 0 {
-			b.WriteString(src[i:])
-			break
+	for i := 0; i < len(a); i++ {
+		ca, cb := a[i], b[i]
+		if ca == cb {
+			continue
 		}
-		b.WriteString(src[i : i+idx])
-		b.WriteString(newSub)
-		i += idx + len(oldSub)
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
 	}
-	return b.String()
+	return true
+}
+
+func telegramIsASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// telegramReplaceASCIICaseInsensitive performs an ASCII case-insensitive substring
+// replacement directly on src without strings.ToLower byte-offset slicing
+// (avoiding slice-bounds panics when Unicode runes like 'İ' expand under ToLower).
+func telegramReplaceASCIICaseInsensitive(src, oldSub, newSub string) (string, bool) {
+	n := len(oldSub)
+	if n == 0 || len(src) < n {
+		return src, false
+	}
+	if !telegramIsASCII(oldSub) {
+		srcRunes := []rune(src)
+		oldRunes := []rune(oldSub)
+		m := len(oldRunes)
+		if len(srcRunes) < m {
+			return src, false
+		}
+		var b strings.Builder
+		matched := false
+		for i := 0; i < len(srcRunes); {
+			if i+m <= len(srcRunes) && strings.EqualFold(string(srcRunes[i:i+m]), oldSub) {
+				b.WriteString(newSub)
+				matched = true
+				i += m
+				continue
+			}
+			b.WriteRune(srcRunes[i])
+			i++
+		}
+		if !matched {
+			return src, false
+		}
+		return b.String(), true
+	}
+	var b strings.Builder
+	matched := false
+	for i := 0; i < len(src); {
+		if i+n <= len(src) && telegramASCIIEqualFold(src[i:i+n], oldSub) {
+			if !matched {
+				b.Grow(len(src))
+				b.WriteString(src[:i])
+				matched = true
+			}
+			b.WriteString(newSub)
+			i += n
+			continue
+		}
+		if matched {
+			b.WriteByte(src[i])
+		}
+		i++
+	}
+	if !matched {
+		return src, false
+	}
+	return b.String(), true
+}
+
+func replaceCaseInsensitive(src, oldSub, newSub string) string {
+	replaced, _ := telegramReplaceASCIICaseInsensitive(src, oldSub, newSub)
+	return replaced
+}
+
+func telegramDeliveryRetryable(err error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	for _, permanent := range []string{
+		"400 bad request",
+		"403 forbidden",
+		"chat not found",
+		"bot was blocked by the user",
+		"user is deactivated",
+		"chat_write_forbidden",
+		"have no rights to send",
+	} {
+		if strings.Contains(lower, permanent) {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *telegramConnector) handleUpdate(ctx context.Context, _ *bot.Bot, update *models.Update) {
@@ -321,7 +427,7 @@ func (c *telegramConnector) Deliver(ctx context.Context, route platformReplyRout
 			}
 			if _, sendErr := client.SendMessage(ctx, params); sendErr != nil {
 				c.state.setError(sendErr)
-				return &platformDeliveryError{Retryable: true, Reason: "telegram_send_failed", Cause: sendErr}
+				return &platformDeliveryError{Retryable: telegramDeliveryRetryable(sendErr), Reason: "telegram_send_failed", Cause: sendErr}
 			}
 			if writeErr := c.runtime.markPlatformDeliveryPartSent(ctx, delivery.ID, partKey); writeErr != nil {
 				return &platformDeliveryError{Retryable: true, Reason: "telegram_receipt_write_failed", Cause: writeErr}
@@ -338,11 +444,12 @@ func (c *telegramConnector) Deliver(ctx context.Context, route platformReplyRout
 		if sent {
 			continue
 		}
-		data, name, mediaErr := readNativeMedia(attachment)
+		data, cleanPath, mediaErr := readNativeMedia(attachment)
 		if mediaErr != nil {
 			return &platformDeliveryError{Retryable: false, Reason: "telegram_media_invalid", Cause: mediaErr}
 		}
-		if name == "" {
+		name := filepath.Base(firstNonEmpty(strings.TrimSpace(attachment.Name), filepath.Base(cleanPath), "attachment.bin"))
+		if name == "" || name == "." || name == string(filepath.Separator) {
 			name = "attachment.bin"
 		}
 		if strings.EqualFold(attachment.Kind, "image") {
@@ -351,7 +458,7 @@ func (c *telegramConnector) Deliver(ctx context.Context, route platformReplyRout
 				Photo:  &models.InputFileUpload{Filename: name, Data: bytes.NewReader(data)},
 			}); sendErr != nil {
 				c.state.setError(sendErr)
-				return &platformDeliveryError{Retryable: true, Reason: "telegram_photo_send_failed", Cause: sendErr}
+				return &platformDeliveryError{Retryable: telegramDeliveryRetryable(sendErr), Reason: "telegram_photo_send_failed", Cause: sendErr}
 			}
 		} else {
 			if _, sendErr := client.SendDocument(ctx, &bot.SendDocumentParams{
@@ -359,10 +466,12 @@ func (c *telegramConnector) Deliver(ctx context.Context, route platformReplyRout
 				Document: &models.InputFileUpload{Filename: name, Data: bytes.NewReader(data)},
 			}); sendErr != nil {
 				c.state.setError(sendErr)
-				return &platformDeliveryError{Retryable: true, Reason: "telegram_document_send_failed", Cause: sendErr}
+				return &platformDeliveryError{Retryable: telegramDeliveryRetryable(sendErr), Reason: "telegram_document_send_failed", Cause: sendErr}
 			}
 		}
-		_ = c.runtime.markPlatformDeliveryPartSent(ctx, delivery.ID, partKey)
+		if writeErr := c.runtime.markPlatformDeliveryPartSent(ctx, delivery.ID, partKey); writeErr != nil {
+			return &platformDeliveryError{Retryable: true, Reason: "telegram_receipt_write_failed", Cause: writeErr}
+		}
 	}
 
 	c.state.markDelivery()
@@ -393,7 +502,7 @@ func (c *telegramConnector) SendDirect(ctx context.Context, chatID int64, text s
 			Text:   chunk,
 		}); err != nil {
 			c.state.setError(err)
-			return err
+			return errors.New(redactConnectorError(err))
 		}
 	}
 	c.state.markDelivery()

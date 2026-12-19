@@ -103,30 +103,44 @@ func syncProviderConnection(tx coreSchemaTx) error {
 }
 
 func ensureCoreSchemaColumn(tx coreSchemaTx, table, column, definition string) error {
-	rows, err := tx.Query("PRAGMA table_info(" + table + ")")
-	if err != nil {
-		return err
+	return ensureCoreSchemaColumnCached(tx, nil, table, column, definition)
+}
+
+func ensureCoreSchemaColumnCached(tx coreSchemaTx, cache map[string]map[string]bool, table, column, definition string) error {
+	var cols map[string]bool
+	if cache != nil {
+		cols = cache[table]
 	}
-	found := false
-	for rows.Next() {
-		var cid, notNull, primaryKey int
-		var name, kind string
-		var defaultValue any
-		if err = rows.Scan(&cid, &name, &kind, &notNull, &defaultValue, &primaryKey); err != nil {
-			rows.Close()
+	if cols == nil {
+		rows, err := tx.Query("PRAGMA table_info(" + table + ")")
+		if err != nil {
 			return err
 		}
-		found = found || name == column
+		cols = map[string]bool{}
+		for rows.Next() {
+			var cid, notNull, primaryKey int
+			var name, kind string
+			var defaultValue any
+			if err = rows.Scan(&cid, &name, &kind, &notNull, &defaultValue, &primaryKey); err != nil {
+				rows.Close()
+				return err
+			}
+			cols[name] = true
+		}
+		if err = rows.Close(); err != nil {
+			return err
+		}
+		if cache != nil {
+			cache[table] = cols
+		}
 	}
-	if err = rows.Close(); err != nil {
-		return err
-	}
-	if found {
+	if cols[column] {
 		return nil
 	}
-	if _, err = tx.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition); err != nil {
+	if _, err := tx.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition); err != nil {
 		return fmt.Errorf("add %s.%s: %w", table, column, err)
 	}
+	cols[column] = true
 	return nil
 }
 

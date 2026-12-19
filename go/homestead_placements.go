@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"strings"
@@ -36,8 +37,6 @@ CREATE TABLE IF NOT EXISTS companion_homestead_placements (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (persona_id, id)
 );
-CREATE INDEX IF NOT EXISTS idx_homestead_placements_persona
-  ON companion_homestead_placements(persona_id);
 CREATE TABLE IF NOT EXISTS companion_homestead_layout_state (
   persona_id TEXT PRIMARY KEY,
   initialized_at TEXT NOT NULL
@@ -48,8 +47,14 @@ func (s *coreConfigStore) ensureHomesteadPlacementSchema() error {
 	if s == nil || s.db == nil {
 		return errors.New("家园存储尚未就绪")
 	}
-	_, err := s.db.Exec(homesteadPlacementSchema)
-	return err
+	if isSchemaReady(s.db, "homestead_placements") {
+		return nil
+	}
+	if _, err := s.db.Exec(homesteadPlacementSchema); err != nil {
+		return err
+	}
+	markSchemaReady(s.db, "homestead_placements")
+	return nil
 }
 
 func (s *coreConfigStore) listHomesteadPlacements(personaID string) ([]homesteadPlacement, error) {
@@ -213,7 +218,7 @@ func (a *AgentRuntime) handleCompanionHomesteadPlacements(w http.ResponseWriter,
 		PersonaID  string               `json:"personaId"`
 		Placements []homesteadPlacement `json:"placements"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
 		return mgmtBadRequest("invalid room placements payload")
 	}
 	placements, err := a.configStore.replaceHomesteadPlacements(body.PersonaID, body.Placements, time.Now())

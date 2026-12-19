@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -120,7 +121,8 @@ func scanMgmtModel(scanner interface{ Scan(...any) error }) (mgmtModelEndpoint, 
 		&value.InputCostPerMillion, &value.OutputCostPerMillion, &value.QualityScore,
 		&value.Priority, &value.MaxContextTokens, &value.ExecutionKind, &value.AdapterRef,
 		&value.PricingSource, &value.PricingCheckedAt, &value.PricingCurrency,
-		&value.CreatedAt, &value.UpdatedAt, &healthy, &latency, &errorRate, &failures,
+		&value.CreatedAt, &value.UpdatedAt, &value.ConnectionID,
+		&healthy, &latency, &errorRate, &failures,
 		&statusMessage, &checkedAt,
 	)
 	if err != nil {
@@ -152,12 +154,87 @@ const mgmtModelSelect = `
 		e.input_cost_per_million, e.output_cost_per_million, e.quality_score,
 		e.priority, e.max_context_tokens, e.execution_kind, e.adapter_ref,
 		e.pricing_source, e.pricing_checked_at, e.pricing_currency,
-		e.created_at, e.updated_at, h.healthy, h.latency_ms, h.error_rate,
+		e.created_at, e.updated_at, COALESCE(mec.connection_id, ''),
+		h.healthy, h.latency_ms, h.error_rate,
 		h.consecutive_failures, COALESCE(h.status_message, ''), h.checked_at
-	FROM model_endpoints e LEFT JOIN model_health h ON h.endpoint_id = e.id`
+	FROM model_endpoints e
+	LEFT JOIN model_health h ON h.endpoint_id = e.id
+	LEFT JOIN model_endpoint_connections mec ON mec.endpoint_id = e.id`
+
+func (s *coreConfigStore) mgmtUsageByEndpointMap(ctx context.Context) (map[string]providerUsageSummary, error) {
+	if err := ensureProviderUsageTable(s.db); err != nil {
+		return nil, err
+	}
+	rows, err := s.readOrPrimaryDB().QueryContext(ctx, `
+		SELECT endpoint_id, COUNT(*), COALESCE(SUM(prompt_tokens), 0),
+			COALESCE(SUM(completion_tokens), 0), COALESCE(SUM(total_tokens), 0),
+			COALESCE(SUM(estimated_cost), 0), MAX(created_at),
+			COALESCE(MAX(CASE WHEN total_tokens > 0 THEN 1 ELSE 0 END), 0),
+			COALESCE(MAX(CASE WHEN input_cost_per_million > 0 OR output_cost_per_million > 0 THEN 1 ELSE 0 END), 0),`+unpricedCallsSQL+`
+		FROM model_usage_events
+		WHERE endpoint_id <> ''
+		GROUP BY endpoint_id
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	byEndpoint := make(map[string]providerUsageSummary)
+	for rows.Next() {
+		var endpointID string
+		var value providerUsageSummary
+		var lastUsed sql.NullString
+		var tokenData, pricing int
+		if err := rows.Scan(
+			&endpointID, &value.Calls, &value.PromptTokens, &value.CompletionTokens,
+			&value.TotalTokens, &value.EstimatedCost, &lastUsed, &tokenData,
+			&pricing, &value.UnpricedCalls,
+		); err != nil {
+			return nil, err
+		}
+		value.LastUsedAt = lastUsed.String
+		value.Source = "runtime_observed"
+		value.TokenDataAvailable = tokenData == 1
+		value.PricingConfigured = pricing == 1
+		byEndpoint[endpointID] = value
+	}
+	return byEndpoint, rows.Err()
+}
+
+func (s *coreConfigStore) mgmtUsageForEndpoint(ctx context.Context, endpointID string) (providerUsageSummary, error) {
+	var value providerUsageSummary
+	if err := ensureProviderUsageTable(s.db); err != nil {
+		return value, err
+	}
+	var lastUsed sql.NullString
+	var tokenData, pricing int
+	err := s.readOrPrimaryDB().QueryRowContext(ctx, `
+		SELECT COUNT(*), COALESCE(SUM(prompt_tokens), 0),
+			COALESCE(SUM(completion_tokens), 0), COALESCE(SUM(total_tokens), 0),
+			COALESCE(SUM(estimated_cost), 0), MAX(created_at),
+			COALESCE(MAX(CASE WHEN total_tokens > 0 THEN 1 ELSE 0 END), 0),
+			COALESCE(MAX(CASE WHEN input_cost_per_million > 0 OR output_cost_per_million > 0 THEN 1 ELSE 0 END), 0),`+unpricedCallsSQL+`
+		FROM model_usage_events WHERE endpoint_id = ?
+	`, endpointID).Scan(
+		&value.Calls, &value.PromptTokens, &value.CompletionTokens, &value.TotalTokens,
+		&value.EstimatedCost, &lastUsed, &tokenData, &pricing, &value.UnpricedCalls,
+	)
+	if err != nil {
+		return value, err
+	}
+	value.LastUsedAt = lastUsed.String
+	value.Source = "runtime_observed"
+	value.TokenDataAvailable = tokenData == 1
+	value.PricingConfigured = pricing == 1
+	return value, nil
+}
 
 func (s *coreConfigStore) mgmtModels() ([]mgmtModelEndpoint, error) {
-	rows, err := s.db.Query(mgmtModelSelect + " ORDER BY e.id")
+	return s.mgmtModelsContext(context.Background())
+}
+
+func (s *coreConfigStore) mgmtModelsContext(ctx context.Context) ([]mgmtModelEndpoint, error) {
+	rows, err := s.readOrPrimaryDB().QueryContext(ctx, mgmtModelSelect+" ORDER BY e.id")
 	if err != nil {
 		return nil, err
 	}
@@ -177,25 +254,35 @@ func (s *coreConfigStore) mgmtModels() ([]mgmtModelEndpoint, error) {
 	if err = rows.Close(); err != nil {
 		return nil, err
 	}
+	usageByEndpoint, err := s.mgmtUsageByEndpointMap(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for index := range values {
-		_ = s.db.QueryRow("SELECT connection_id FROM model_endpoint_connections WHERE endpoint_id = ?", values[index].ID).Scan(&values[index].ConnectionID)
-		usage, usageErr := providerUsageForEndpoint(s.db, values[index].ID)
-		if usageErr != nil {
-			return nil, usageErr
+		usage, ok := usageByEndpoint[values[index].ID]
+		if !ok {
+			usage = providerUsageSummary{Source: "runtime_observed"}
 		}
+		usage.PricingConfigured = usage.PricingConfigured || values[index].InputCostPerMillion > 0 || values[index].OutputCostPerMillion > 0
 		values[index].Usage = usage
 	}
 	return values, nil
 }
 
 func (s *coreConfigStore) mgmtModel(id string) (mgmtModelEndpoint, bool, error) {
-	value, err := scanMgmtModel(s.db.QueryRow(mgmtModelSelect+" WHERE e.id = ?", id))
+	return s.mgmtModelContext(context.Background(), id)
+}
+
+func (s *coreConfigStore) mgmtModelContext(ctx context.Context, id string) (mgmtModelEndpoint, bool, error) {
+	value, err := scanMgmtModel(s.readOrPrimaryDB().QueryRowContext(ctx, mgmtModelSelect+" WHERE e.id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return value, false, nil
 	}
 	if err == nil {
-		_ = s.db.QueryRow("SELECT connection_id FROM model_endpoint_connections WHERE endpoint_id = ?", id).Scan(&value.ConnectionID)
-		value.Usage, err = providerUsageForEndpoint(s.db, id)
+		value.Usage, err = s.mgmtUsageForEndpoint(ctx, id)
+		if err == nil {
+			value.Usage.PricingConfigured = value.Usage.PricingConfigured || value.InputCostPerMillion > 0 || value.OutputCostPerMillion > 0
+		}
 	}
 	return value, err == nil, err
 }
@@ -288,9 +375,14 @@ func (s *coreConfigStore) mgmtUpsertModel(r *http.Request, id string) (mgmtModel
 	if err != nil {
 		return mgmtModelEndpoint{}, err
 	}
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		return mgmtModelEndpoint{}, err
+	}
+	defer tx.Rollback()
 	if connectionID != "" {
 		var connectionProvider string
-		if err = s.db.QueryRow("SELECT provider FROM provider_connections WHERE id = ? AND enabled = 1", connectionID).Scan(&connectionProvider); errors.Is(err, sql.ErrNoRows) {
+		if err = tx.QueryRowContext(r.Context(), "SELECT provider FROM provider_connections WHERE id = ? AND enabled = 1", connectionID).Scan(&connectionProvider); errors.Is(err, sql.ErrNoRows) {
 			return mgmtModelEndpoint{}, coreInvalid("provider connection does not exist or is disabled")
 		} else if err != nil {
 			return mgmtModelEndpoint{}, err
@@ -301,10 +393,10 @@ func (s *coreConfigStore) mgmtUpsertModel(r *http.Request, id string) (mgmtModel
 	}
 	now := mgmtNow()
 	pricingSource, pricingCheckedAt := "", ""
-	if input.InputCostPerMillion != nil || input.OutputCostPerMillion != nil {
+	if (input.InputCostPerMillion != nil || input.OutputCostPerMillion != nil) && (inputCost > 0 || outputCost > 0) {
 		pricingSource, pricingCheckedAt = "manual", now
 	}
-	_, err = s.db.Exec(`
+	_, err = tx.ExecContext(r.Context(), `
 		INSERT INTO model_endpoints (
 			id, provider, model, enabled, capabilities_json, input_cost_per_million,
 			output_cost_per_million, quality_score, priority, max_context_tokens,
@@ -318,39 +410,43 @@ func (s *coreConfigStore) mgmtUpsertModel(r *http.Request, id string) (mgmtModel
 			quality_score = excluded.quality_score, priority = excluded.priority,
 			max_context_tokens = excluded.max_context_tokens,
 			execution_kind = excluded.execution_kind, adapter_ref = excluded.adapter_ref,
-			pricing_source = CASE WHEN excluded.pricing_source != '' AND (
-				model_endpoints.input_cost_per_million != excluded.input_cost_per_million OR
-				model_endpoints.output_cost_per_million != excluded.output_cost_per_million OR
-				model_endpoints.provider != excluded.provider OR model_endpoints.model != excluded.model OR
-				model_endpoints.pricing_source = '') THEN excluded.pricing_source ELSE model_endpoints.pricing_source END,
-			pricing_checked_at = CASE WHEN excluded.pricing_checked_at != '' AND (
-				model_endpoints.input_cost_per_million != excluded.input_cost_per_million OR
-				model_endpoints.output_cost_per_million != excluded.output_cost_per_million OR
-				model_endpoints.provider != excluded.provider OR model_endpoints.model != excluded.model OR
-				model_endpoints.pricing_source = '') THEN excluded.pricing_checked_at ELSE model_endpoints.pricing_checked_at END,
+			pricing_source = CASE
+				WHEN excluded.input_cost_per_million = 0 AND excluded.output_cost_per_million = 0 THEN ''
+				WHEN excluded.pricing_source != '' AND (
+					model_endpoints.input_cost_per_million != excluded.input_cost_per_million OR
+					model_endpoints.output_cost_per_million != excluded.output_cost_per_million OR
+					model_endpoints.provider != excluded.provider OR model_endpoints.model != excluded.model OR
+					model_endpoints.pricing_source = '') THEN excluded.pricing_source
+				ELSE model_endpoints.pricing_source END,
+			pricing_checked_at = CASE
+				WHEN excluded.input_cost_per_million = 0 AND excluded.output_cost_per_million = 0 THEN ''
+				WHEN excluded.pricing_checked_at != '' AND (
+					model_endpoints.input_cost_per_million != excluded.input_cost_per_million OR
+					model_endpoints.output_cost_per_million != excluded.output_cost_per_million OR
+					model_endpoints.provider != excluded.provider OR model_endpoints.model != excluded.model OR
+					model_endpoints.pricing_source = '') THEN excluded.pricing_checked_at
+				ELSE model_endpoints.pricing_checked_at END,
 			updated_at = excluded.updated_at
 	`, id, provider, model, boolInt(enabled), mgmtJSON(capabilities), inputCost, outputCost,
 		quality, priority, context, executionKind, adapterRef, pricingSource, pricingCheckedAt, now, now)
 	if err != nil {
 		return mgmtModelEndpoint{}, mgmtConstraintError(err, "model endpoint id or provider/model already exists")
 	}
-	if inputCost == 0 && outputCost == 0 {
-		if _, err = s.db.Exec(`UPDATE model_endpoints SET pricing_source = '', pricing_checked_at = '' WHERE id = ?`, id); err != nil {
-			return mgmtModelEndpoint{}, err
-		}
-	}
 	if connectionID != "" {
-		if _, err = s.db.Exec(`INSERT INTO model_endpoint_connections (endpoint_id, connection_id, updated_at)
+		if _, err = tx.ExecContext(r.Context(), `INSERT INTO model_endpoint_connections (endpoint_id, connection_id, updated_at)
 			VALUES (?, ?, ?) ON CONFLICT(endpoint_id) DO UPDATE SET connection_id=excluded.connection_id, updated_at=excluded.updated_at`, id, connectionID, now); err != nil {
 			return mgmtModelEndpoint{}, mgmtConstraintError(err, "provider connection does not exist")
 		}
 	} else {
-		_, err = s.db.Exec("DELETE FROM model_endpoint_connections WHERE endpoint_id = ?", id)
+		_, err = tx.ExecContext(r.Context(), "DELETE FROM model_endpoint_connections WHERE endpoint_id = ?", id)
 		if err != nil {
 			return mgmtModelEndpoint{}, err
 		}
 	}
-	value, _, err := s.mgmtModel(id)
+	if err = tx.Commit(); err != nil {
+		return mgmtModelEndpoint{}, err
+	}
+	value, _, err := s.mgmtModelContext(r.Context(), id)
 	return value, err
 }
 
@@ -359,7 +455,7 @@ func (s *coreConfigStore) handleManagementModels(w http.ResponseWriter, r *http.
 		if r.Method != http.MethodGet {
 			return mgmtMethodNotAllowed()
 		}
-		values, err := s.mgmtModels()
+		values, err := s.mgmtModelsContext(r.Context())
 		if err == nil {
 			mgmtWriteData(w, http.StatusOK, values)
 		}
@@ -371,7 +467,7 @@ func (s *coreConfigStore) handleManagementModels(w http.ResponseWriter, r *http.
 	}
 	switch r.Method {
 	case http.MethodGet:
-		value, found, err := s.mgmtModel(id)
+		value, found, err := s.mgmtModelContext(r.Context(), id)
 		if err != nil {
 			return err
 		}
@@ -424,7 +520,11 @@ func scanMgmtHealth(scanner interface{ Scan(...any) error }) (mgmtModelHealth, e
 }
 
 func (s *coreConfigStore) mgmtHealthList() ([]mgmtModelHealth, error) {
-	rows, err := s.db.Query(`
+	return s.mgmtHealthListContext(context.Background())
+}
+
+func (s *coreConfigStore) mgmtHealthListContext(ctx context.Context) ([]mgmtModelHealth, error) {
+	rows, err := s.readOrPrimaryDB().QueryContext(ctx, `
 		SELECT endpoint_id, healthy, latency_ms, error_rate, consecutive_failures,
 			status_message, checked_at
 		FROM model_health ORDER BY endpoint_id
@@ -457,7 +557,7 @@ func (s *coreConfigStore) handleManagementHealth(w http.ResponseWriter, r *http.
 		if r.Method != http.MethodGet {
 			return mgmtMethodNotAllowed()
 		}
-		values, err := s.mgmtHealthList()
+		values, err := s.mgmtHealthListContext(r.Context())
 		if err == nil {
 			mgmtWriteData(w, http.StatusOK, values)
 		}
@@ -471,7 +571,7 @@ func (s *coreConfigStore) handleManagementHealth(w http.ResponseWriter, r *http.
 		if err != nil {
 			return err
 		}
-		rows, err := s.db.Query(`SELECT id, endpoint_id, healthy, latency_ms, error_rate, status_message, checked_at
+		rows, err := s.readOrPrimaryDB().QueryContext(r.Context(), `SELECT id, endpoint_id, healthy, latency_ms, error_rate, status_message, checked_at
 			FROM model_health_samples WHERE endpoint_id = ? ORDER BY id DESC LIMIT 200`, id)
 		if err != nil {
 			return err
@@ -542,26 +642,61 @@ func (s *coreConfigStore) handleManagementHealth(w http.ResponseWriter, r *http.
 	if err != nil {
 		return coreInvalid("checkedAt must be an ISO-8601 UTC timestamp")
 	}
+	checkedAtValue := checkedAt.UTC().Format("2006-01-02T15:04:05.000Z")
+	healthy := input.Status == "healthy"
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	var exists int
-	if err = s.db.QueryRow("SELECT 1 FROM model_endpoints WHERE id = ?", id).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+	if err = tx.QueryRowContext(r.Context(), "SELECT 1 FROM model_endpoints WHERE id = ?", id).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
 		return mgmtNotFound("model endpoint")
 	} else if err != nil {
 		return err
 	}
-	checkedAtValue := checkedAt.UTC().Format("2006-01-02T15:04:05.000Z")
-	_, err = s.db.Exec(`INSERT INTO model_health_samples
+	consecutiveFailures := 0
+	if !healthy {
+		var currentFailures int
+		if qErr := tx.QueryRowContext(r.Context(), "SELECT consecutive_failures FROM model_health WHERE endpoint_id = ?", id).Scan(&currentFailures); qErr == nil {
+			consecutiveFailures = currentFailures + 1
+		} else if errors.Is(qErr, sql.ErrNoRows) {
+			consecutiveFailures = 1
+		} else {
+			return qErr
+		}
+	}
+	_, err = tx.ExecContext(r.Context(), `
+		INSERT INTO model_health (
+			endpoint_id, healthy, latency_ms, error_rate, consecutive_failures,
+			status_message, checked_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(endpoint_id) DO UPDATE SET
+			healthy = excluded.healthy,
+			latency_ms = excluded.latency_ms,
+			error_rate = excluded.error_rate,
+			consecutive_failures = excluded.consecutive_failures,
+			status_message = excluded.status_message,
+			checked_at = excluded.checked_at
+	`, id, boolInt(healthy), input.LatencyMS, *input.ErrorRate, consecutiveFailures, input.StatusMessage, checkedAtValue)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(r.Context(), `INSERT INTO model_health_samples
 		(endpoint_id, healthy, latency_ms, error_rate, status_message, checked_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, id, boolInt(input.Status == "healthy"), input.LatencyMS,
+		VALUES (?, ?, ?, ?, ?, ?)`, id, boolInt(healthy), input.LatencyMS,
 		*input.ErrorRate, input.StatusMessage, checkedAtValue)
 	if err != nil {
 		return err
 	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
 	value := mgmtModelHealth{
 		EndpointID: id, Status: input.Status, StatusMessage: input.StatusMessage,
-		LatencyMS: input.LatencyMS, ErrorRate: *input.ErrorRate, CheckedAt: checkedAtValue,
+		Healthy: &healthy, LatencyMS: input.LatencyMS, ErrorRate: *input.ErrorRate,
+		ConsecutiveFailures: consecutiveFailures, CheckedAt: checkedAtValue,
 	}
-	healthy := input.Status == "healthy"
-	value.Healthy = &healthy
 	mgmtWriteData(w, http.StatusOK, value)
 	return nil
 }
@@ -581,21 +716,37 @@ type mgmtRoutingControl struct {
 	UpdatedAt string            `json:"updatedAt"`
 }
 
+type mgmtSQLQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 func (s *coreConfigStore) mgmtRoutingControl() (mgmtRoutingControl, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return mgmtRoutingControl{}, err
+	return s.mgmtRoutingControlContext(context.Background())
+}
+
+func (s *coreConfigStore) mgmtRoutingControlContext(ctx context.Context) (mgmtRoutingControl, error) {
+	if s.readDB != nil {
+		tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return mgmtRoutingControl{}, err
+		}
+		defer tx.Rollback()
+		return readRoutingControlContext(ctx, tx)
 	}
-	defer tx.Rollback()
-	return readRoutingControl(tx)
+	return readRoutingControlContext(ctx, s.readOrPrimaryDB())
 }
 
 func readRoutingControl(tx *sql.Tx) (mgmtRoutingControl, error) {
+	return readRoutingControlContext(context.Background(), tx)
+}
+
+func readRoutingControlContext(ctx context.Context, q mgmtSQLQuerier) (mgmtRoutingControl, error) {
 	value := mgmtRoutingControl{Locks: map[string]string{}}
-	if err := tx.QueryRow("SELECT mode, updated_at FROM routing_control WHERE id = 1").Scan(&value.Mode, &value.UpdatedAt); err != nil {
+	if err := q.QueryRowContext(ctx, "SELECT mode, updated_at FROM routing_control WHERE id = 1").Scan(&value.Mode, &value.UpdatedAt); err != nil {
 		return value, err
 	}
-	rows, err := tx.Query("SELECT lane, endpoint_id FROM routing_lane_locks ORDER BY lane")
+	rows, err := q.QueryContext(ctx, "SELECT lane, endpoint_id FROM routing_lane_locks ORDER BY lane")
 	if err != nil {
 		return value, err
 	}
@@ -613,7 +764,7 @@ func readRoutingControl(tx *sql.Tx) (mgmtRoutingControl, error) {
 	// Cascading endpoint deletion can change locks without touching updated_at.
 	value.Revision = value.revision()
 	var previous string
-	err = tx.QueryRow("SELECT previous FROM routing_undo WHERE id=1 AND revision=?", value.Revision).Scan(&previous)
+	err = q.QueryRowContext(ctx, "SELECT previous FROM routing_undo WHERE id=1 AND revision=?", value.Revision).Scan(&previous)
 	if errors.Is(err, sql.ErrNoRows) {
 		return value, nil
 	}
@@ -748,7 +899,11 @@ type mgmtLaneProfile struct {
 }
 
 func (s *coreConfigStore) mgmtLaneProfiles() ([]mgmtLaneProfile, error) {
-	rows, err := s.db.Query(`
+	return s.mgmtLaneProfilesContext(context.Background())
+}
+
+func (s *coreConfigStore) mgmtLaneProfilesContext(ctx context.Context) ([]mgmtLaneProfile, error) {
+	rows, err := s.readOrPrimaryDB().QueryContext(ctx, `
 		SELECT lane, required_capabilities_json, preferred_capabilities_json, updated_at
 		FROM routing_lane_profiles ORDER BY lane
 	`)
@@ -818,10 +973,14 @@ func (s *coreConfigStore) mgmtSimulateRoute(r *http.Request) (nativeRouteDecisio
 	if err != nil {
 		return nativeRouteDecision{}, err
 	}
-	return s.mgmtSimulateRouteInput(input)
+	return s.mgmtSimulateRouteInputContext(r.Context(), input)
 }
 
 func (s *coreConfigStore) mgmtSimulateRouteInput(input mgmtRoutePayload) (nativeRouteDecision, error) {
+	return s.mgmtSimulateRouteInputContext(context.Background(), input)
+}
+
+func (s *coreConfigStore) mgmtSimulateRouteInputContext(ctx context.Context, input mgmtRoutePayload) (nativeRouteDecision, error) {
 	lane := strings.TrimSpace(input.Lane)
 	if lane == "" {
 		lane = "chat"
@@ -869,12 +1028,12 @@ func (s *coreConfigStore) mgmtSimulateRouteInput(input mgmtRoutePayload) (native
 		},
 		Fallbacks: []nativeRouteCandidate{}, Rejected: []nativeRouteRejection{},
 	}
-	control, err := s.mgmtRoutingControl()
+	control, err := s.mgmtRoutingControlContext(ctx)
 	if err != nil {
 		return decision, err
 	}
 	decision.OperatorMode = control.Mode
-	rows, err := s.db.Query(`
+	rows, err := s.readOrPrimaryDB().QueryContext(ctx, `
 		SELECT e.id, e.provider, e.model, e.capabilities_json, e.input_cost_per_million,
 			e.output_cost_per_million, e.quality_score, e.priority, e.max_context_tokens,
 			e.execution_kind, e.adapter_ref, h.healthy, h.latency_ms, h.error_rate, h.checked_at
@@ -906,7 +1065,17 @@ func (s *coreConfigStore) mgmtSimulateRouteInput(input mgmtRoutePayload) (native
 			reasons = append(reasons, "endpoint is unhealthy")
 		}
 		if endpoint.HealthCheckedAt != nil {
-			if checkedAt, parseErr := time.Parse(time.RFC3339Nano, *endpoint.HealthCheckedAt); parseErr == nil && time.Since(checkedAt) > defaultModelHealthMaxAge {
+			checkedAt, parseErr := time.Parse(time.RFC3339Nano, *endpoint.HealthCheckedAt)
+			if parseErr != nil {
+				if input.MaxHealthAgeMS != nil {
+					reasons = append(reasons, "health record has an invalid checkedAt timestamp")
+				}
+			} else if input.MaxHealthAgeMS != nil {
+				age := math.Max(0, float64(now.Sub(checkedAt)/time.Millisecond))
+				if age > *input.MaxHealthAgeMS {
+					reasons = append(reasons, fmt.Sprintf("health record is stale: %gms > %gms", age, *input.MaxHealthAgeMS))
+				}
+			} else if now.Sub(checkedAt) > defaultModelHealthMaxAge {
 				reasons = append(reasons, "health record is stale: older than 15m")
 			}
 		}
@@ -919,17 +1088,6 @@ func (s *coreConfigStore) mgmtSimulateRouteInput(input mgmtRoutePayload) (native
 		blendedCost := (endpoint.InputCostPerMillion + endpoint.OutputCostPerMillion) / 2
 		if input.MaximumBlendedCostPerMillion != nil && blendedCost > *input.MaximumBlendedCostPerMillion {
 			reasons = append(reasons, fmt.Sprintf("blended cost %g > %g", blendedCost, *input.MaximumBlendedCostPerMillion))
-		}
-		if input.MaxHealthAgeMS != nil && endpoint.HealthCheckedAt != nil {
-			checkedAt, parseErr := time.Parse(time.RFC3339Nano, *endpoint.HealthCheckedAt)
-			if parseErr != nil {
-				reasons = append(reasons, "health record has an invalid checkedAt timestamp")
-			} else {
-				age := math.Max(0, float64(now.Sub(checkedAt)/time.Millisecond))
-				if age > *input.MaxHealthAgeMS {
-					reasons = append(reasons, fmt.Sprintf("health record is stale: %gms > %gms", age, *input.MaxHealthAgeMS))
-				}
-			}
 		}
 		if len(reasons) > 0 {
 			decision.Rejected = append(decision.Rejected, nativeRouteRejection{Endpoint: endpoint, Reasons: reasons})
@@ -968,7 +1126,7 @@ func (s *coreConfigStore) mgmtSimulateRouteInput(input mgmtRoutePayload) (native
 			}
 		}
 		var enabled int
-		if err = s.db.QueryRow("SELECT enabled FROM model_endpoints WHERE id = ?", lockedID).Scan(&enabled); errors.Is(err, sql.ErrNoRows) {
+		if err = s.readOrPrimaryDB().QueryRowContext(ctx, "SELECT enabled FROM model_endpoints WHERE id = ?", lockedID).Scan(&enabled); errors.Is(err, sql.ErrNoRows) {
 			return decision, coreInvalid(fmt.Sprintf("manual endpoint %s rejected for lane %s: endpoint does not exist", lockedID, lane))
 		} else if err != nil {
 			return decision, err
@@ -993,7 +1151,7 @@ func (s *coreConfigStore) handleManagementRouting(w http.ResponseWriter, r *http
 	switch path {
 	case "/api/v1/routing/control":
 		if r.Method == http.MethodGet {
-			value, err := s.mgmtRoutingControl()
+			value, err := s.mgmtRoutingControlContext(r.Context())
 			if err == nil {
 				mgmtWriteData(w, http.StatusOK, value)
 			}
@@ -1008,7 +1166,7 @@ func (s *coreConfigStore) handleManagementRouting(w http.ResponseWriter, r *http
 		}
 	case "/api/v1/routing/lanes":
 		if r.Method == http.MethodGet {
-			values, err := s.mgmtLaneProfiles()
+			values, err := s.mgmtLaneProfilesContext(r.Context())
 			if err == nil {
 				mgmtWriteData(w, http.StatusOK, values)
 			}
