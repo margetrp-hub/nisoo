@@ -1,5 +1,7 @@
+import { useToast } from '@ai-design-system/react';
 import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../../lib/api';
+import { pushUndoableToast } from '../ui';
 import type { ChatAttachment, ChatMessage, CompanionSession } from './types';
 
 export function useCompanionSessions({
@@ -23,6 +25,7 @@ export function useCompanionSessions({
   setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
   setError: Dispatch<SetStateAction<string>>;
 }) {
+  const toast = useToast();
   const [sessions, setSessions] = useState<CompanionSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState('');
   const [sessionQuery, setSessionQuery] = useState('');
@@ -31,13 +34,29 @@ export function useCompanionSessions({
   const openAbortRef = useRef<AbortController | null>(null);
   const openSeqRef = useRef(0);
   const didMountQueryRef = useRef(false);
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const activeSessionIdRef = useRef(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
+  const pendingDeletesRef = useRef<Map<string, { commitNow: () => void }>>(new Map());
+
+  const flushPendingSessionDeletes = useCallback(() => {
+    const map = pendingDeletesRef.current;
+    if (!map.size) return;
+    const entries = Array.from(map.values());
+    map.clear();
+    for (const entry of entries) entry.commitNow();
+  }, []);
 
   useEffect(() => {
+    window.addEventListener('pagehide', flushPendingSessionDeletes);
     return () => {
+      window.removeEventListener('pagehide', flushPendingSessionDeletes);
+      flushPendingSessionDeletes();
       listAbortRef.current?.abort();
       openAbortRef.current?.abort();
     };
-  }, []);
+  }, [flushPendingSessionDeletes]);
 
   const loadSessionsList = useCallback(async (q?: string) => {
     listAbortRef.current?.abort();
@@ -133,16 +152,26 @@ export function useCompanionSessions({
   }, [activeStyleId, autoTts, bubbleMode, personaId, setError, setMessages]);
 
   const toggleSessionPin = useCallback(async (sess: CompanionSession) => {
+    const nextPinned = !sess.pinned;
+    setSessions((prev) =>
+      prev
+        .map((s) => (s.id === sess.id ? { ...s, pinned: nextPinned } : s))
+        .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))),
+    );
     try {
       await apiRequest(`/api/v1/chat/sessions/${encodeURIComponent(sess.id)}`, {
         method: 'PUT',
-        body: JSON.stringify({ pinned: !sess.pinned }),
+        body: JSON.stringify({ pinned: nextPinned }),
       });
-      await loadSessionsList(sessionQuery);
     } catch {
-      // ignore
+      setSessions((prev) =>
+        prev
+          .map((s) => (s.id === sess.id ? { ...s, pinned: sess.pinned } : s))
+          .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))),
+      );
+      setError('更新对话置顶状态失败');
     }
-  }, [loadSessionsList, sessionQuery]);
+  }, [setError]);
 
   const renameSessionItem = useCallback(async (sessId: string, nextTitle: string) => {
     const trimmed = nextTitle.trim();
@@ -161,21 +190,62 @@ export function useCompanionSessions({
   }, [setError]);
 
   const deleteSessionItem = useCallback(async (sessId: string) => {
-    try {
-      await apiRequest(`/api/v1/chat/sessions/${encodeURIComponent(sessId)}`, { method: 'DELETE' });
-      const rest = await loadSessionsList(sessionQuery);
-      if (sessId === activeSessionId) {
-        if (rest.length > 0) {
-          await openSession(rest[0].id);
-        } else {
-          setActiveSessionId('');
-          setMessages([]);
-        }
+    const snapshot = sessionsRef.current;
+    const prevIndex = snapshot.findIndex((s) => s.id === sessId);
+    const target = prevIndex >= 0 ? snapshot[prevIndex] : null;
+    if (!target) return;
+
+    const wasActive = sessId === activeSessionIdRef.current;
+    const remaining = snapshot.filter((s) => s.id !== sessId);
+    setSessions(remaining);
+
+    if (wasActive) {
+      if (remaining.length > 0) {
+        void openSession(remaining[0].id);
+      } else {
+        setActiveSessionId('');
+        setMessages([]);
       }
-    } catch {
-      // ignore
     }
-  }, [activeSessionId, loadSessionsList, openSession, sessionQuery, setMessages]);
+
+    const restore = () => {
+      setSessions((prev) => {
+        if (prev.some((s) => s.id === sessId)) return prev;
+        const restored = [...prev];
+        restored.splice(Math.min(prevIndex, restored.length), 0, target);
+        return restored;
+      });
+    };
+
+    const handle = pushUndoableToast(toast, {
+      title: '已删除对话',
+      description: target.title || '新对话',
+      duration: 5500,
+      undoLabel: '撤销',
+      onUndo: () => {
+        pendingDeletesRef.current.delete(sessId);
+        restore();
+        if (wasActive) {
+          void openSession(sessId);
+        }
+      },
+      onCommit: async () => {
+        pendingDeletesRef.current.delete(sessId);
+        await apiRequest(`/api/v1/chat/sessions/${encodeURIComponent(sessId)}`, { method: 'DELETE' });
+      },
+      onCommitError: (err) => {
+        restore();
+        setError(err instanceof Error ? err.message : '删除历史对话失败');
+      },
+    });
+
+    pendingDeletesRef.current.set(sessId, {
+      commitNow: () => {
+        handle.cancel();
+        void apiRequest(`/api/v1/chat/sessions/${encodeURIComponent(sessId)}`, { method: 'DELETE' }).catch(() => {});
+      },
+    });
+  }, [openSession, setError, setMessages, toast]);
 
   useEffect(() => {
     if (!didMountQueryRef.current) {

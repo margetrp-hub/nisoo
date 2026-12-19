@@ -1,4 +1,5 @@
-import { AlertTriangle, CheckCircle2, Download, Package, RotateCcw, ShieldCheck, Upload } from 'lucide-react';
+import { UiTabs, useToast } from '@ai-design-system/react';
+import { AlertTriangle, CheckCircle2, Package, RotateCcw, ShieldCheck, Upload } from 'lucide-react';
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { apiRequest, collectionItems, type JsonMap } from '../lib/api';
 import { Button, InfoDialog } from './ui';
@@ -55,6 +56,7 @@ export function NisooPackDialog({
   defaultPersonaId?: string;
   onChanged?: () => Promise<void> | void;
 }) {
+  const toast = useToast();
   const [mode, setMode] = useState<'export' | 'import'>(embedded ? 'import' : 'export');
   const [personaList, setPersonaList] = useState<PersonaChoice[]>(initialPersonas || []);
   const [selectedExportId, setSelectedExportId] = useState<string>(defaultPersonaId || '*');
@@ -197,7 +199,7 @@ export function NisooPackDialog({
   }, [open, mode, lastImport]);
 
   const handleRollback = async (id = lastImport?.rollbackId) => {
-    if (!id || busy || !window.confirm('撤销这次安装及其关联内容？已发生后续修改时会停止。')) return;
+    if (!id || busy) return;
     setBusy(true);
     setNotice('');
     setError('');
@@ -206,7 +208,12 @@ export function NisooPackDialog({
         method: 'POST',
         body: JSON.stringify({ rollbackId: id }),
       });
-      setNotice(`已撤销本次安装，角色与关联内容已恢复。`);
+      setNotice('已撤销本次安装，角色与关联内容已恢复。');
+      toast.notify({
+        title: '已撤销本次安装',
+        description: '角色与关联内容已恢复',
+        tone: 'success',
+      });
       setHistory(items=>items.filter(v=>v.id!==id));
       setLastImport(null);
       try { await onChanged?.(); } catch { setError('操作已保存，角色列表刷新失败，请重新打开工坊。'); }
@@ -219,14 +226,16 @@ export function NisooPackDialog({
 
   const panel = (
       <div style={{ display: 'grid', gap: 14, width: '100%' }}>
-        <div className="row-actions" role="tablist" aria-label="Nisoo Pack 操作模式">
-          <Button variant={mode === 'export' ? 'primary' : 'secondary'} icon={<Download size={14} />} onClick={() => setMode('export')}>
-            导出角色包
-          </Button>
-          <Button variant={mode === 'import' ? 'primary' : 'secondary'} icon={<Upload size={14} />} onClick={() => setMode('import')}>
-            安装角色包
-          </Button>
-        </div>
+        <UiTabs
+          label="角色包操作模式"
+          variant="segment"
+          value={mode}
+          onValueChange={(next) => setMode(next as 'export' | 'import')}
+          items={[
+            { value: 'export', label: '导出角色包' },
+            { value: 'import', label: '安装角色包' },
+          ]}
+        />
 
         {notice ? (
           <p className="module-notice" role="status" style={{ margin: 0 }}>
@@ -352,8 +361,7 @@ export function NisooPackDialog({
       onOpenChange={(next) => {
         if (!next && !busy) onOpenChange(false);
       }}
-      title="Nisoo Pack v1 角色包导入与导出"
-      description="支持 Nisoo Pack 与酒馆 CCv3 JSON。先预览，再安装。"
+      title="角色包导入与导出"
       className="dialog-md"
     >
       {panel}

@@ -845,7 +845,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       scrollRafRef.current = 0;
       const el = containerRef.current;
       if (!el) return;
-      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
       if (lastNearBottomRef.current !== nearBottom) {
         lastNearBottomRef.current = nearBottom;
         onScrollNearBottomChange(nearBottom);

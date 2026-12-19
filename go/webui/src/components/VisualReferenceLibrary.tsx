@@ -80,7 +80,6 @@ export function VisualReferenceLibrary({
     <Panel accent="rose">
       <PanelHeading
         title={`${personaName || '当前角色'}的外观参考图库`}
-        description="双轨协同：写实日常生图锁定主身份参考，点名二次元/动漫风时自动优先切换 style 风格锚图。"
         action={(
           <div className="row-actions">
             {selectedLibrary ? (

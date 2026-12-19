@@ -1,12 +1,12 @@
-import { enableAutoHideScrollbars } from '@ai-design-system/effects';
+import { enableAutoHideScrollbars, startSafeViewTransition } from '@ai-design-system/effects';
 import { UiTheme, UiToastProvider } from '@ai-design-system/react';
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react';
 import type { ViewId } from './components/AppShell';
 import { DesktopWindowControls } from './components/DesktopWindowControls';
 import { WorkspaceErrorBoundary } from './components/WorkspaceErrorBoundary';
-import { Button } from './components/ui';
+import { Button, useGlobalUndoShortcut } from './components/ui';
 import {
   ApiError,
   getSession,
@@ -177,7 +177,7 @@ function App() {
     } else if (!window.location.pathname.startsWith('/chat') || window.location.search.includes('admin=1')) {
       window.history.pushState(null, '', '/chat');
     }
-    setChatMode(true);
+    startSafeViewTransition(() => setChatMode(true));
   }, []);
 
   const openAdmin = useCallback(() => {
@@ -185,14 +185,11 @@ function App() {
     if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
       window.history.pushState(null, '', targetUrl);
     }
-    setChatMode(false);
+    startSafeViewTransition(() => setChatMode(false));
   }, [activeSection, activeView]);
 
   const navigate = useCallback((view: ViewId | string, section?: string) => {
     const resolved = resolveViewAndSection(String(view), section);
-    setActiveView(resolved.view);
-    setActiveSection(resolved.section);
-    setMigrationNotice(resolved.migratedFrom || '');
     try {
       window.sessionStorage.setItem('erdai.admin.lastView', JSON.stringify({ view: resolved.view, section: resolved.section }));
     } catch {
@@ -202,6 +199,11 @@ function App() {
     if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
       window.history.pushState(null, '', targetUrl);
     }
+    startSafeViewTransition(() => {
+      setActiveView(resolved.view);
+      setActiveSection(resolved.section);
+      setMigrationNotice(resolved.migratedFrom || '');
+    });
   }, []);
 
   const handleModuleTabChange = useCallback(
@@ -267,48 +269,33 @@ function App() {
 
   const dismissMigrationNotice = useCallback(() => setMigrationNotice(''), []);
 
+  const isChatSurface = Boolean(authenticated !== false && data && chatMode);
+  let routeContent: ReactNode;
+
   if (authenticated === false) {
-    return (
-      <UiTheme theme={dsTheme} className="admin-ui-theme-root">
-        <UiToastProvider label="系统通知">
-          <Suspense fallback={<LoadingScreen />}>
-            <LoginScreen onSuccess={() => { setAuthenticated(true); void refresh(); }} />
-          </Suspense>
-        </UiToastProvider>
-      </UiTheme>
+    routeContent = (
+      <Suspense fallback={<LoadingScreen />}>
+        <LoginScreen onSuccess={() => { setAuthenticated(true); void refresh(); }} />
+      </Suspense>
     );
-  }
-
-  if (loading && !data) {
-    return (
-      <UiTheme theme={dsTheme} className="admin-ui-theme-root">
-        <LoadingScreen />
-      </UiTheme>
+  } else if (loading && !data) {
+    routeContent = <LoadingScreen />;
+  } else if (!data) {
+    routeContent = (
+      <main className="loading-screen connection-recovery admin-loading-shell">
+        <DesktopTopDragStrip />
+        <div className="admin-recovery-card">
+          <TriangleAlert size={32} />
+          <strong>{isNativeCapacitorApp() ? '无法连接 Nisoo 服务' : '暂时无法打开控制台'}</strong>
+          <p role="alert">{error || '未能读取服务状态。'}</p>
+          <Button variant="primary" icon={<RefreshCw size={16} />} onClick={() => void checkSession()}>重新连接</Button>
+          {isNativeCapacitorApp() && <Button variant="secondary" onClick={() => setAuthenticated(false)}>更改连接</Button>}
+        </div>
+      </main>
     );
-  }
-
-  if (!data) {
-    return (
-      <UiTheme theme={dsTheme} className="admin-ui-theme-root">
-        <UiToastProvider label="系统通知">
-          <main className="loading-screen connection-recovery admin-loading-shell">
-            <DesktopTopDragStrip />
-            <div className="admin-recovery-card">
-              <TriangleAlert size={32} />
-              <strong>{isNativeCapacitorApp() ? '无法连接 Nisoo 服务' : '暂时无法打开管理后台'}</strong>
-              <p role="alert">{error || '没有读取到管理数据，请重试。'}</p>
-              <Button variant="primary" icon={<RefreshCw size={16} />} onClick={() => void checkSession()}>重新连接</Button>
-              {isNativeCapacitorApp() && <Button variant="secondary" onClick={() => setAuthenticated(false)}>更改连接</Button>}
-            </div>
-          </main>
-        </UiToastProvider>
-      </UiTheme>
-    );
-  }
-
-  if (chatMode) {
-    return (
-      <Suspense fallback={<UiTheme theme={dsTheme} className="admin-ui-theme-root"><LoadingScreen /></UiTheme>}>
+  } else if (chatMode) {
+    routeContent = (
+      <Suspense fallback={<LoadingScreen />}>
         <AssistantChatPage
           data={data}
           activeInstanceId={activeInstanceId}
@@ -318,55 +305,69 @@ function App() {
         />
       </Suspense>
     );
+  } else {
+    routeContent = (
+      <Suspense fallback={<LoadingScreen />}>
+        <AppShell
+          activeView={activeView}
+          activeSection={activeSection}
+          activeInstance={activeInstance}
+          instances={instances}
+          personas={data.personas.items || []}
+          activePersona={activePersona}
+          connected={!error}
+          refreshing={loading}
+          loggingOut={loggingOut}
+          pendingCandidatesCount={Number(data.overview.counts?.knowledge_candidates || 0)}
+          migrationNotice={migrationNotice}
+          onDismissMigrationNotice={dismissMigrationNotice}
+          onNavigate={navigate}
+          onOpenChat={openChat}
+          onInstanceChange={setActiveInstanceId}
+          onRefresh={refreshAll}
+          onLogout={handleLogout}
+        >
+          <Suspense fallback={<div className="admin-inline-loading"><LoaderCircle className="spin" size={18} /><span>切换模块…</span></div>}>
+            {activeView === 'overview' ? (
+              <OverviewPage data={data} activeInstanceId={activeInstanceId} onNavigate={navigate} onOpenChat={openChat} onRefresh={refreshAll} />
+            ) : (
+              <ModulePage
+                key={activeView}
+                view={activeView}
+                initialTab={activeSection}
+                onTabChange={handleModuleTabChange}
+                activeInstanceId={activeInstanceId}
+                activeInstanceName={activeInstance?.displayName || activeInstance?.id || ''}
+                activePersonaId={activePersona?.id || data.config.activePersonaId}
+                refreshKey={refreshNonce}
+                onRootRefresh={refreshAll}
+                onNavigate={navigate}
+              />
+            )}
+          </Suspense>
+          {error || logoutError ? <div className="toast-error" role="alert"><TriangleAlert size={16} /><span>{error ? `${error} · 显示上次缓存` : logoutError}</span>{error ? <Button onClick={refreshAll} disabled={loading}>重试</Button> : <Button onClick={() => setLogoutError('')}>知道了</Button>}</div> : null}
+        </AppShell>
+      </Suspense>
+    );
   }
 
   return (
-    <UiTheme theme={dsTheme} className="admin-ui-theme-root">
+    <UiTheme
+      theme={dsTheme}
+      className={isChatSurface ? undefined : 'admin-ui-theme-root'}
+      style={isChatSurface ? { display: 'contents' } : undefined}
+    >
       <UiToastProvider label="系统通知">
-        <Suspense fallback={<LoadingScreen />}>
-          <AppShell
-            activeView={activeView}
-            activeSection={activeSection}
-            activeInstance={activeInstance}
-            instances={instances}
-            personas={data.personas.items || []}
-            activePersona={activePersona}
-            connected={!error}
-            refreshing={loading}
-            loggingOut={loggingOut}
-            pendingCandidatesCount={Number(data.overview.counts?.knowledge_candidates || 0)}
-            migrationNotice={migrationNotice}
-            onDismissMigrationNotice={dismissMigrationNotice}
-            onNavigate={navigate}
-            onOpenChat={openChat}
-            onInstanceChange={setActiveInstanceId}
-            onRefresh={refreshAll}
-            onLogout={handleLogout}
-          >
-            <Suspense fallback={<div className="admin-inline-loading"><LoaderCircle className="spin" size={18} /><span>正在切换模块…</span></div>}>
-              {activeView === 'overview' ? (
-                <OverviewPage data={data} activeInstanceId={activeInstanceId} onNavigate={navigate} onOpenChat={openChat} onRefresh={refreshAll} />
-              ) : (
-                <ModulePage
-                  key={activeView}
-                  view={activeView}
-                  initialTab={activeSection}
-                  onTabChange={handleModuleTabChange}
-                  activeInstanceId={activeInstanceId}
-                  activeInstanceName={activeInstance?.displayName || activeInstance?.id || ''}
-                  activePersonaId={activePersona?.id || data.config.activePersonaId}
-                  refreshKey={refreshNonce}
-                  onRootRefresh={refreshAll}
-                  onNavigate={navigate}
-                />
-              )}
-            </Suspense>
-            {error || logoutError ? <div className="toast-error" role="alert"><TriangleAlert size={16} /><span>{error ? `${error} · 当前显示上次读取的数据` : logoutError}</span>{error ? <Button onClick={refreshAll} disabled={loading}>重试</Button> : <Button onClick={() => setLogoutError('')}>知道了</Button>}</div> : null}
-          </AppShell>
-        </Suspense>
+        <GlobalUndoShortcut />
+        {routeContent}
       </UiToastProvider>
     </UiTheme>
   );
+}
+
+function GlobalUndoShortcut() {
+  useGlobalUndoShortcut();
+  return null;
 }
 
 function DesktopTopDragStrip() {

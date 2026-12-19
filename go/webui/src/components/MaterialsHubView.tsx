@@ -1,3 +1,4 @@
+import { UiSkeleton } from '@ai-design-system/react';
 import { BookOpen, Check, FolderKanban, ShieldOff, Sparkles, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { apiRequest } from '../lib/api';
@@ -360,7 +361,7 @@ export function MaterialsHubView({
       ) : null}
 
       {tab === 'knowledge' ? (
-        <Suspense fallback={<p className="nisoo-muted-note">正在加载个人空间与知识文档…</p>}>
+        <Suspense fallback={<UiSkeleton lines={3} delayMs={160} minDurationMs={280} />}>
           <PersonalSpaceDrawer
             open
             inline

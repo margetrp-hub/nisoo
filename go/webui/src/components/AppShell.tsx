@@ -1,5 +1,21 @@
-import { createScrollRestoration, findZeroResultSuggestions } from '@ai-design-system/effects';
-import { UiAppearancePicker, UiBadge, UiCommand, UiDropdownMenu, UiShortcutHelpDialog, UiTooltip, type UiMenuItem } from '@ai-design-system/react';
+import {
+  createRovingTabindex,
+  createScrollRestoration,
+  findZeroResultSuggestions,
+  scoreFuzzyMatch,
+} from '@ai-design-system/effects';
+import {
+  DEFAULT_BUNDLES,
+  UiAppearancePicker,
+  UiBadge,
+  UiDialog,
+  UiDropdownMenu,
+  UiEmptyState,
+  UiShortcutHelpDialog,
+  UiShortcutKey,
+  UiTooltip,
+  type UiMenuItem,
+} from '@ai-design-system/react';
 import {
   ArrowLeft,
   Bot,
@@ -36,7 +52,7 @@ import { isDesktopQueryOrRuntime, toggleMaximiseDesktopWindow } from '../lib/des
 import { useUiTheme } from '../theme';
 import { DesktopWindowControls } from './DesktopWindowControls';
 import { NisooBrandMark } from './NisooBrandMark';
-import { StatusDot } from './ui';
+import { hasPendingUndo, isEditableKeyboardTarget, StatusDot, triggerLatestUndo } from './ui';
 import '../console-modules.css';
 import '../admin-console.css';
 
@@ -86,6 +102,14 @@ const navGroups: NavGroup[] = CONSOLE_NAV_GROUPS.map((group) => ({
   })),
 }));
 
+type CommandEntry = {
+  id: string;
+  label: string;
+  group: string;
+  keywords: string;
+  shortcut?: string[];
+};
+
 export const AppShell = memo(function AppShell({
   activeView,
   activeInstance,
@@ -127,8 +151,11 @@ export const AppShell = memo(function AppShell({
   const [search, setSearch] = useState('');
   const [proMode, setProMode] = useState<boolean>(readConsoleProMode);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [commandQuery, setCommandQuery] = useState('');
+  const [commandIndex, setCommandIndex] = useState(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [headerCondensed, setHeaderCondensed] = useState(false);
 
   const toggleProMode = (next?: boolean) => {
     setProMode((prev) => {
@@ -138,6 +165,9 @@ export const AppShell = memo(function AppShell({
     });
   };
   const workspaceRef = useRef<HTMLElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const commandInputRef = useRef<HTMLInputElement | null>(null);
+  const mobileDockRef = useRef<HTMLElement | null>(null);
   const scrollRestorerRef = useRef<ReturnType<typeof createScrollRestoration> | null>(null);
   const prevViewRef = useRef<ViewId>(activeView);
   const {
@@ -197,14 +227,31 @@ export const AppShell = memo(function AppShell({
       raf = window.requestAnimationFrame(() => {
         raf = 0;
         restorer.save(activeView, el);
+        setHeaderCondensed((prev) => {
+          const next = el.scrollTop > 24;
+          return prev === next ? prev : next;
+        });
       });
     };
+    setHeaderCondensed(el.scrollTop > 24);
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       if (raf) window.cancelAnimationFrame(raf);
       el.removeEventListener('scroll', onScroll);
     };
   }, [activeView]);
+
+  useEffect(() => {
+    const dock = mobileDockRef.current;
+    if (!dock) return undefined;
+    const roving = createRovingTabindex(dock, {
+      itemSelector: 'button',
+      orientation: 'horizontal',
+      loop: true,
+    });
+    roving.sync(0);
+    return () => roving.destroy();
+  }, []);
   const desktopMode = isDesktopQueryOrRuntime();
   const instanceMenuItems = useMemo<UiMenuItem[]>(
     () =>
@@ -217,68 +264,131 @@ export const AppShell = memo(function AppShell({
 
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.isComposing || ev.keyCode === 229) return;
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
         ev.preventDefault();
         setCommandOpen((open) => !open);
       } else if ((ev.ctrlKey || ev.metaKey) && ev.key === '/') {
         ev.preventDefault();
         setShortcutsOpen((open) => !open);
+      } else if (
+        ev.key === '/' &&
+        !ev.ctrlKey &&
+        !ev.metaKey &&
+        !ev.altKey &&
+        !commandOpen &&
+        !shortcutsOpen &&
+        !isEditableKeyboardTarget(ev.target) &&
+        !document.querySelector('[role="dialog"], dialog[open]')
+      ) {
+        const input = searchInputRef.current;
+        if (input) {
+          ev.preventDefault();
+          input.focus();
+          input.select();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [commandOpen, shortcutsOpen]);
 
   useEffect(() => {
     if (!commandOpen) return;
+    setCommandQuery('');
+    setCommandIndex(0);
     const id = window.setTimeout(() => {
-      document.querySelector<HTMLInputElement>('input[aria-label="搜索命令"]')?.focus();
+      commandInputRef.current?.focus();
     }, 35);
     return () => window.clearTimeout(id);
   }, [commandOpen]);
 
-  const commandItems = useMemo<UiMenuItem[]>(() => {
-    const list: UiMenuItem[] = [
+  const commandEntries = useMemo<CommandEntry[]>(() => {
+    const list: CommandEntry[] = [];
+    if (onOpenChat) {
+      list.push({ id: 'action:chat', group: '常用意图', label: '返回陪伴对话', keywords: 'chat companion 对话 陪聊 返回' });
+    }
+    if (activePersona?.name || activePersona?.id) {
+      const pName = activePersona.name || activePersona.id;
+      list.push(
+        { id: 'nav:roles:appearance', group: '常用意图', label: `定制「${pName}」外观与场景`, keywords: 'appearance avatar look 形象 外观 换肤 场景' },
+        { id: 'nav:roles:voice', group: '常用意图', label: `配置「${pName}」声线与试听`, keywords: 'voice tts audio 声音 音色 朗读 试听' },
+        { id: 'nav:memories:relationships', group: '常用意图', label: `查看「${pName}」关系与记忆`, keywords: 'memory relationship 记忆 关系 亲密度' },
+      );
+    }
+    list.push(
+      { id: 'action:refresh', group: '常用意图', label: '刷新控制台数据', keywords: 'refresh reload sync 刷新 重载 同步' },
+      { id: 'action:undo', group: '常用意图', label: '撤销上次操作', keywords: 'undo rollback revert 撤销 撤回 恢复', shortcut: ['Ctrl', 'Z'] },
+      { id: 'action:toggle-pro', group: '常用意图', label: proMode ? '切回精简 6 页菜单' : '展开全部 10 页专业功能', keywords: 'pro mode menu 专业 完整 精简 菜单' },
+      { id: 'action:shortcuts', group: '常用意图', label: '查看键盘快捷键', keywords: 'shortcut hotkey kbd 快捷键 键位 帮助', shortcut: ['Ctrl', '/'] },
+      { id: 'action:toggle-theme', group: '外观风格', label: isDark ? '切换为浅色主题' : '切换为暗色主题', keywords: 'theme dark light mode 明暗 浅色 暗色 深色 主题' },
+      ...DEFAULT_BUNDLES.map((bundle) => ({
+        id: `bundle:${bundle.id}`,
+        group: '外观风格',
+        label: `套用风格 · ${bundle.label}`,
+        keywords: `style bundle theme preset ${bundle.id} ${bundle.label} 风格 外观 主题 皮肤`,
+      })),
       ...CONSOLE_NAV_GROUPS.flatMap((group) =>
         group.items.flatMap((item) => [
           {
             id: `nav:${item.id}:${item.section || ''}`,
-            label: `${group.label} · ${item.label}${item.tier === 'pro' ? '（专业）' : ''}`,
+            group: group.label,
+            label: `${item.label}${item.tier === 'pro' ? ' · 专业' : ''}`,
+            keywords: `${group.label} ${item.label} ${item.keywords || ''} ${item.id}`,
           },
           ...item.tabs.map((tab) => ({
             id: `nav:${item.id}:${tab.id}`,
-            label: `${item.label} → ${tab.label}${tab.keywords ? `（${tab.keywords}）` : ''}`,
+            group: group.label,
+            label: `${item.label} → ${tab.label}`,
+            keywords: `${group.label} ${item.label} ${tab.label} ${tab.keywords || ''} ${item.id} ${tab.id}`,
           })),
         ]),
       ),
       ...personas.slice(0, 16).map((persona) => ({
         id: `persona:${persona.id}`,
-        label: `角色对象 · ${persona.name || persona.id}（${persona.id}）`,
+        group: '角色与实例',
+        label: `角色 · ${persona.name || persona.id}`,
+        keywords: `persona role character ${persona.name || ''} ${persona.id} 角色 人设`,
       })),
       ...instances.slice(0, 12).map((inst) => ({
         id: `instance:${inst.id}`,
-        label: `机器人对象 · ${inst.displayName || inst.id}（${inst.enabled === false ? '已停用' : '运行中'}）`,
+        group: '角色与实例',
+        label: `智能体 · ${inst.displayName || inst.id}（${inst.enabled === false ? '已停用' : '运行中'}）`,
+        keywords: `instance bot agent ${inst.displayName || ''} ${inst.id} 智能体 机器人 实例`,
       })),
-      {
-        id: 'action:toggle-pro',
-        label: proMode ? '切换为简单层菜单（6 个核心页）' : '显示专业功能（展开全部 10 页）',
-      },
-      { id: 'action:toggle-theme', label: isDark ? '切换为浅色主题' : '切换为暗色主题' },
-      { id: 'action:refresh', label: '立即刷新当前管理数据' },
-    ];
-    if (activePersona?.name || activePersona?.id) {
-      const pName = activePersona.name || activePersona.id;
-      list.unshift(
-        { id: 'nav:roles:appearance', label: `当前角色「${pName}」· 外观与场景` },
-        { id: 'nav:roles:voice', label: `当前角色「${pName}」· 声音与试听` },
-        { id: 'nav:memories:relationships', label: `当前角色「${pName}」· 关系与记忆` },
-      );
-    }
-    if (onOpenChat) {
-      list.unshift({ id: 'action:chat', label: '返回 Nisoo 陪伴界面' });
-    }
+    );
     return list;
   }, [activePersona?.id, activePersona?.name, instances, isDark, onOpenChat, personas, proMode]);
+
+  const filteredCommands = useMemo(() => {
+    const q = commandQuery.trim();
+    if (!q) return commandEntries.slice(0, 28);
+    const ql = q.toLowerCase();
+    return commandEntries
+      .map((entry) => {
+        const hay = `${entry.label} ${entry.keywords} ${entry.group}`;
+        const exact = hay.toLowerCase().includes(ql) ? 2 : 0;
+        const fuzzy = scoreFuzzyMatch(q, hay);
+        return { entry, score: exact + fuzzy };
+      })
+      .filter((row) => row.score > 0.25)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 24)
+      .map((row) => row.entry);
+  }, [commandEntries, commandQuery]);
+
+  const commandSuggestions = useMemo(() => {
+    if (!commandQuery.trim() || filteredCommands.length > 0) return [];
+    const fuzzy = findZeroResultSuggestions(commandQuery.trim(), commandEntries, {
+      limit: 4,
+      getText: (entry) => `${entry.label} ${entry.keywords}`,
+    });
+    return fuzzy.length ? fuzzy : commandEntries.slice(0, 4);
+  }, [commandEntries, commandQuery, filteredCommands.length]);
+
+  useEffect(() => {
+    setCommandIndex(0);
+  }, [commandQuery, commandOpen]);
 
   const handleCommandSelect = (id: string) => {
     setCommandOpen(false);
@@ -296,6 +406,20 @@ export const AppShell = memo(function AppShell({
     }
     if (id === 'action:refresh') {
       onRefresh();
+      return;
+    }
+    if (id === 'action:shortcuts') {
+      setShortcutsOpen(true);
+      return;
+    }
+    if (id === 'action:undo') {
+      if (hasPendingUndo()) triggerLatestUndo();
+      return;
+    }
+    if (id.startsWith('bundle:')) {
+      const bundleId = id.slice('bundle:'.length);
+      const bundle = DEFAULT_BUNDLES.find((b) => b.id === bundleId);
+      if (bundle) applyBundle(bundle);
       return;
     }
     if (id.startsWith('persona:')) {
@@ -357,7 +481,7 @@ export const AppShell = memo(function AppShell({
     <div className="admin-shell">
       <a className="erdai-skip-link" href="#admin-main-workspace">跳至工作区正文</a>
       <header
-        className={`admin-topbar${desktopMode ? ' is-desktop-drag' : ''}`}
+        className={`admin-topbar${desktopMode ? ' is-desktop-drag' : ''}${headerCondensed ? ' is-condensed' : ''}`}
         onDoubleClick={(event) => {
           if (!desktopMode) return;
           if ((event.target as HTMLElement)?.closest('button,select,input,a,[role="button"]')) return;
@@ -423,12 +547,12 @@ export const AppShell = memo(function AppShell({
             type="button"
             className="admin-cmd-trigger"
             onClick={() => setCommandOpen(true)}
-            title="全局快捷跳转 (Ctrl+K)"
+            title="快捷命令 (Ctrl+K)"
             aria-label="打开全局快捷命令面板"
           >
             <Search size={13} aria-hidden="true" />
-            <span>快速跳转</span>
-            <kbd>Ctrl K</kbd>
+            <span>快捷命令</span>
+            <UiShortcutKey keys={['Ctrl', 'K']} />
           </button>
 
           <UiTooltip text={isDark ? '切换为浅色主题' : '切换为暗色主题'} side="bottom">
@@ -453,6 +577,7 @@ export const AppShell = memo(function AppShell({
               fontSize={fontSize}
               density={densityId}
               adaptivePreview
+              showMoreBundles
               showReset
               align="end"
               onModeChange={setMode}
@@ -556,6 +681,7 @@ export const AppShell = memo(function AppShell({
           <label className="admin-nav-search">
             <Search size={14} aria-hidden="true" />
             <input
+              ref={searchInputRef}
               type="search"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -574,7 +700,7 @@ export const AppShell = memo(function AppShell({
                   setSearch('');
                 }
               }}
-              placeholder="筛选功能"
+              placeholder="筛选功能 (/)"
               aria-label="查找功能"
             />
             {search ? (
@@ -587,7 +713,7 @@ export const AppShell = memo(function AppShell({
                 <X size={13} />
               </button>
             ) : (
-              <kbd className="nisoo-kbd-hint" aria-hidden="true">Ctrl K</kbd>
+              <UiShortcutKey keys={['/']} />
             )}
           </label>
 
@@ -631,30 +757,36 @@ export const AppShell = memo(function AppShell({
             ))}
             {!filteredGroups.length ? (
               <div className="admin-nav-empty" role="status">
-                <p>未找到“{search}”，可直达常用入口：</p>
-                <div className="admin-nav-rescue-actions">
-                  {navSuggestions.map((item) => (
+                <UiEmptyState
+                  illustration="search"
+                  className="admin-nav-empty-state"
+                  title={`未找到“${search}”`}
+                  description="试试以下常用入口"
+                >
+                  <div className="admin-nav-rescue-actions">
+                    {navSuggestions.map((item) => (
+                      <button
+                        key={`rescue-${item.id}`}
+                        type="button"
+                        className="admin-nav-rescue-chip"
+                        onClick={() => {
+                          onNavigate(item.id, item.section);
+                          setMobileNavOpen(false);
+                          setSearch('');
+                        }}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
                     <button
-                      key={`rescue-${item.id}`}
                       type="button"
-                      className="admin-nav-rescue-chip"
-                      onClick={() => {
-                        onNavigate(item.id, item.section);
-                        setMobileNavOpen(false);
-                        setSearch('');
-                      }}
+                      className="admin-nav-rescue-chip is-clear"
+                      onClick={() => setSearch('')}
                     >
-                      {item.label}
+                      清空筛选
                     </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="admin-nav-rescue-chip is-clear"
-                    onClick={() => setSearch('')}
-                  >
-                    清空筛选
-                  </button>
-                </div>
+                  </div>
+                </UiEmptyState>
               </div>
             ) : null}
           </nav>
@@ -764,7 +896,7 @@ export const AppShell = memo(function AppShell({
         </main>
       </div>
 
-      <nav className="admin-mobile-dock" aria-label="移动端快捷导航">
+      <nav ref={mobileDockRef} className="admin-mobile-dock" aria-label="移动端快捷导航">
         {[
           { id: 'overview' as ViewId, label: '总览', icon: LayoutDashboard },
           { id: 'roles' as ViewId, section: 'cards', label: '角色', icon: Bot },
@@ -801,25 +933,106 @@ export const AppShell = memo(function AppShell({
         </button>
       </nav>
 
-      <UiCommand
+      <UiDialog
         open={commandOpen}
         onOpenChange={setCommandOpen}
-        title="控制中心快捷跳转"
-        description="输入模块、子页签或动作关键词，回车直达"
-        items={commandItems}
-        onSelect={handleCommandSelect}
-      />
+        title="快捷命令"
+        description=""
+        className="admin-command-dialog"
+      >
+        <input
+          ref={commandInputRef}
+          type="search"
+          className="ui-input"
+          aria-label="搜索命令"
+          placeholder="输入意图、模块或风格，如：路由 / 黑金 / 刷新…"
+          value={commandQuery}
+          onChange={(ev) => setCommandQuery(ev.target.value)}
+          onKeyDown={(ev) => {
+            if (ev.nativeEvent.isComposing || ev.keyCode === 229) return;
+            if (!filteredCommands.length) return;
+            if (ev.key === 'ArrowDown') {
+              ev.preventDefault();
+              setCommandIndex((prev) => (prev + 1) % filteredCommands.length);
+            } else if (ev.key === 'ArrowUp') {
+              ev.preventDefault();
+              setCommandIndex((prev) => (prev - 1 + filteredCommands.length) % filteredCommands.length);
+            } else if (ev.key === 'Enter') {
+              ev.preventDefault();
+              const picked = filteredCommands[commandIndex] || filteredCommands[0];
+              if (picked) handleCommandSelect(picked.id);
+            }
+          }}
+        />
+        {filteredCommands.length ? (
+          <div className="ui-command-list" role="listbox" aria-label="命令结果">
+            {filteredCommands.map((entry, idx) => {
+              const prevGroup = idx > 0 ? filteredCommands[idx - 1].group : '';
+              return (
+                <div key={entry.id}>
+                  {entry.group !== prevGroup ? (
+                    <div className="admin-command-group-label" aria-hidden="true">{entry.group}</div>
+                  ) : null}
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={commandIndex === idx}
+                    data-highlighted={commandIndex === idx || undefined}
+                    className="ui-menu-item"
+                    onMouseEnter={() => setCommandIndex(idx)}
+                    onClick={() => handleCommandSelect(entry.id)}
+                  >
+                    <span>{entry.label}</span>
+                    {entry.shortcut ? <UiShortcutKey keys={entry.shortcut} /> : null}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <UiEmptyState
+            illustration="search"
+            className="admin-command-empty"
+            title={`没有匹配“${commandQuery}”的命令`}
+            description="可直接执行以下推荐动作"
+          >
+            <div className="admin-nav-rescue-actions">
+              {commandSuggestions.map((entry) => (
+                <button
+                  key={`cmd-sug-${entry.id}`}
+                  type="button"
+                  className="admin-nav-rescue-chip"
+                  onClick={() => handleCommandSelect(entry.id)}
+                >
+                  {entry.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="admin-nav-rescue-chip is-clear"
+                onClick={() => {
+                  setCommandQuery('');
+                  commandInputRef.current?.focus();
+                }}
+              >
+                清空筛选
+              </button>
+            </div>
+          </UiEmptyState>
+        )}
+      </UiDialog>
 
       <UiShortcutHelpDialog
         open={shortcutsOpen}
         onOpenChange={setShortcutsOpen}
         title="控制中心快捷键"
         bindings={[
-          { action: '打开全局快捷跳转面板', keys: ['Ctrl', 'K'] },
-          { action: '在配置编辑器中立即保存', keys: ['Ctrl', 'S'] },
-          { action: '在侧栏筛选框回车直达首项', keys: ['Enter'] },
-          { action: '关闭当前弹窗或清空筛选', keys: ['Esc'] },
-          { action: '打开 / 关闭快捷键说明', keys: ['Ctrl', '/'] },
+          { action: '打开全局快捷命令中心', keys: ['Ctrl', 'K'] },
+          { action: '聚焦左侧功能筛选', keys: ['/'] },
+          { action: '撤销上次可逆操作', keys: ['Ctrl', 'Z'] },
+          { action: '在配置编辑器中保存', keys: ['Ctrl', 'S'] },
+          { action: '关闭顶层弹窗或清空筛选', keys: ['Esc'] },
+          { action: '打开 / 关闭快捷键列表', keys: ['Ctrl', '/'] },
         ]}
       />
     </div>

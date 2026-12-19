@@ -1,6 +1,7 @@
+import { createRovingTabindex, trackDualSpringIndicator } from '@ai-design-system/effects';
 import { UiTooltip } from '@ai-design-system/react';
 import { Bell, FolderOpen, History, MessageCircle, PanelLeftOpen, PawPrint, Plus, Search, Settings } from 'lucide-react';
-import { memo } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { NisooBrandMark } from '../NisooBrandMark';
 export type MuseWorkspaceTab = 'chat' | 'homestead' | 'presence' | 'space' | 'goals';
 
@@ -39,6 +40,19 @@ export const MuseIconRail = memo(function MuseIconRail({
   onOpenSettings: () => void;
   onExpandSidebar?: () => void;
 }) {
+  const railGroupRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const host = railGroupRef.current;
+    if (!host) return;
+    const stopSpring = trackDualSpringIndicator(host, { selector: '.is-active' });
+    const roving = createRovingTabindex(host, { itemSelector: 'button', orientation: 'vertical' });
+    return () => {
+      stopSpring();
+      roving.destroy();
+    };
+  }, [workspaceTab, sessionsDrawerOpen, searchOpen]);
+
   return (
     <nav className="muse-icon-rail" aria-label="主功能导航">
       <div className="muse-rail-brand" aria-label="Nisoo">
@@ -57,7 +71,7 @@ export const MuseIconRail = memo(function MuseIconRail({
           </button>
         </UiTooltip>
       ) : null}
-      <div className="muse-rail-group">
+      <div className="muse-rail-group" ref={railGroupRef}>
         <div className="muse-rail-chat-row">
           <UiTooltip text="回到对话" side="right">
             <button

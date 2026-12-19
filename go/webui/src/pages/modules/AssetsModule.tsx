@@ -5,6 +5,8 @@ import { apiRequest, collectionItems, type JsonMap, type ModuleData } from '../.
 import { MediaModule } from './MediaModule';
 import {
   EmptyState,
+  filterSuggestions,
+  handleSearchEscape,
   itemId,
   MetricRail,
   ModuleShell,
@@ -12,6 +14,7 @@ import {
   RecordRow,
   SectionTabs,
   text,
+  useSessionState,
   WorkspaceHeader,
   WorkspaceSplit,
   type RenderContext,
@@ -72,7 +75,7 @@ export function AssetsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
   const [stickerBusy, setStickerBusy] = useState(false);
   const [stickerNotice, setStickerNotice] = useState('');
   const [stickerPersonaFilter, setStickerPersonaFilter] = useState('all');
-  const [stickerQuery, setStickerQuery] = useState('');
+  const [stickerQuery, setStickerQuery] = useSessionState('nisoo:mod-stickers-q', '');
 
   // Preset photos state
   const [photoPersonaId, setPhotoPersonaId] = useState(ctx.activePersonaId || '*');
@@ -274,7 +277,6 @@ export function AssetsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
     <ModuleShell accent="cyan">
       <WorkspaceHeader
         title="素材与生成"
-        subtitle="统筹角色表情包、预置艺术照/视频/真唱歌单，以及每日生图与视频额度、安全约束与视觉生成历史。"
         actions={
           <>
             <Button variant="ghost" icon={<ArrowUpRight size={14} />} onClick={() => ctx.onNavigate('roles', 'appearance')}>
@@ -317,7 +319,7 @@ export function AssetsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
           ratio="wide"
           primary={
             <Panel accent="cyan">
-              <PanelHeading title="表情包图库" description="按归属角色、情绪或关键词筛选已入库的表情包。" />
+              <PanelHeading title="表情包图库" />
               <div className="sticker-filter-bar">
                 <select value={stickerPersonaFilter} onChange={(e) => setStickerPersonaFilter(e.target.value)} aria-label="筛选角色">
                   <option value="all">全部角色与公共（{stickers.length}）</option>
@@ -334,6 +336,7 @@ export function AssetsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
                     type="search"
                     value={stickerQuery}
                     onChange={(e) => setStickerQuery(e.target.value)}
+                    onKeyDown={(e) => handleSearchEscape(e, () => setStickerQuery(''))}
                     placeholder="按情绪 / 标题 / 关键词过滤…"
                     aria-label="过滤表情包"
                   />
@@ -371,12 +374,35 @@ export function AssetsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
                   );
                 })}
               </div>
-              {!filteredStickers.length ? <EmptyState text="没有匹配的表情包。" /> : null}
+              {!filteredStickers.length ? (
+                <EmptyState
+                  illustration={stickers.length ? 'search' : 'empty'}
+                  text={stickers.length ? '没有匹配的表情包' : '暂无表情包'}
+                  suggestions={filterSuggestions(
+                    stickerQuery,
+                    stickers,
+                    (s) => `${text(s.emotion, '')} ${text(s.label, '')} ${text(s.tags, '')}`,
+                    (s) => text(s.label, text(s.emotion, itemId(s))),
+                    (label) => {
+                      setStickerPersonaFilter('all');
+                      setStickerQuery(label);
+                    },
+                  )}
+                  onClear={
+                    stickerQuery || stickerPersonaFilter !== 'all'
+                      ? () => {
+                          setStickerPersonaFilter('all');
+                          setStickerQuery('');
+                        }
+                      : undefined
+                  }
+                />
+              ) : null}
             </Panel>
           }
           aside={
             <Panel accent="cyan">
-              <PanelHeading title="上传新表情包" description="支持 PNG / JPG / WebP / GIF，最大 5MB。" />
+              <PanelHeading title="上传新表情包" description="PNG / JPG / WebP / GIF · 最大 5MB" />
               <form className="ws-vertical-form" onSubmit={submitSticker}>
                 <label>
                   <span>归属角色</span>
@@ -458,7 +484,7 @@ export function AssetsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
           ratio="wide"
           primary={
             <Panel accent="rose">
-              <PanelHeading title="预置艺术照 / 存货库" description="精选已出好的角色照入库，命中触发词直接秒发，省算力零翻车。" />
+              <PanelHeading title="预置艺术照 / 存货库" />
               <div className="sticker-filter-bar">
                 <select value={photoFilter} onChange={(e) => setPhotoFilter(e.target.value)} aria-label="按角色筛选预置照">
                   <option value="all">全部角色（{presetPhotos.length}）</option>
@@ -508,7 +534,7 @@ export function AssetsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
           }
           aside={
             <Panel accent="rose">
-              <PanelHeading title="上传预置艺术照" description="支持 PNG / JPG / WebP，填写触发词更易精准命中。" />
+              <PanelHeading title="上传预置艺术照" description="PNG / JPG / WebP" />
               <form className="ws-vertical-form" onSubmit={submitPresetPhoto}>
                 <label>
                   <span>归属角色</span>
@@ -565,7 +591,7 @@ export function AssetsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
           ratio="wide"
           primary={
             <Panel accent="amber">
-              <PanelHeading title="预置常用视频" description="支持点播触发或上游生视频超时时快速回落发送。" />
+              <PanelHeading title="预置常用视频" />
               <div className="sticker-filter-bar">
                 <select value={videoFilter} onChange={(e) => setVideoFilter(e.target.value)} aria-label="按角色筛选预置视频">
                   <option value="all">全部角色（{presetVideos.length}）</option>
@@ -618,7 +644,7 @@ export function AssetsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
           }
           aside={
             <Panel accent="amber">
-              <PanelHeading title="上传预置视频" description="支持 MP4 / MOV / WebM 短视频素材。" />
+              <PanelHeading title="上传预置视频" description="MP4 / MOV / WebM" />
               <form className="ws-vertical-form" onSubmit={submitPresetVideo}>
                 <label>
                   <span>归属角色</span>
@@ -663,7 +689,7 @@ export function AssetsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
           ratio="wide"
           primary={
             <Panel accent="rose">
-              <PanelHeading title="角色真唱歌单" description="上传角色专属音色的唱歌音频片段（推荐 20 秒），群聊/私聊点歌秒发真唱语音条。" />
+              <PanelHeading title="角色真唱歌单" />
               <div className="sticker-filter-bar">
                 <select value={songFilter} onChange={(e) => setSongFilter(e.target.value)} aria-label="按角色筛选歌单">
                   <option value="all">全部角色（{presetSongs.length}）</option>
@@ -714,7 +740,7 @@ export function AssetsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
           }
           aside={
             <Panel accent="rose">
-              <PanelHeading title="上传角色歌曲" description="支持自动按起止秒裁剪，建议保留副歌 20 秒片段。" />
+              <PanelHeading title="上传角色歌曲" description="推荐副歌 20 秒片段" />
               <form className="ws-vertical-form" onSubmit={submitPresetSong}>
                 <label>
                   <span>演唱角色</span>

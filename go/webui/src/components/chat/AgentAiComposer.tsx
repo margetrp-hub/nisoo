@@ -155,6 +155,8 @@ export const AgentAiComposer = memo(function AgentAiComposer({
   onToggleCallMode,
   onSendMessage,
   onStopGeneration,
+  onRetryError,
+  onDismissError,
 }: {
   error: string;
   pendingImages: string[];
@@ -201,6 +203,8 @@ export const AgentAiComposer = memo(function AgentAiComposer({
   onToggleCallMode?: () => void;
   onSendMessage: (overrideText?: string) => Promise<void> | void;
   onStopGeneration: () => void;
+  onRetryError?: () => void;
+  onDismissError?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [mentionActiveIdx, setMentionActiveIdx] = useState(0);
@@ -367,7 +371,23 @@ export const AgentAiComposer = memo(function AgentAiComposer({
           />
         ) : null}
 
-        {error ? <p className="assistant-chat-error muse-chat-error" role="alert">{error}</p> : null}
+        {error ? (
+          <div className="assistant-chat-error muse-chat-error" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <span>{error}</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              {onRetryError ? (
+                <button type="button" className="muse-soft-pill-sm" disabled={sending} onClick={onRetryError}>
+                  重试
+                </button>
+              ) : null}
+              {onDismissError ? (
+                <button type="button" className="muse-icon-circle-sm" aria-label="关闭错误提示" onClick={onDismissError}>
+                  <X size={12} />
+                </button>
+              ) : null}
+            </span>
+          </div>
+        ) : null}
 
         <input
           ref={fileInputRef}
@@ -805,7 +825,23 @@ export const AgentAiComposer = memo(function AgentAiComposer({
         />
       ) : null}
 
-      {error ? <p className="assistant-chat-error" role="alert">{error}</p> : null}
+      {error ? (
+        <div className="assistant-chat-error" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <span>{error}</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            {onRetryError ? (
+              <button type="button" className="muse-soft-pill-sm" disabled={sending} onClick={onRetryError}>
+                重试
+              </button>
+            ) : null}
+            {onDismissError ? (
+              <button type="button" className="muse-icon-circle-sm" aria-label="关闭错误提示" onClick={onDismissError}>
+                <X size={12} />
+              </button>
+            ) : null}
+          </span>
+        </div>
+      ) : null}
 
       <input
         ref={fileInputRef}

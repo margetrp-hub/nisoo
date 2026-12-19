@@ -4,6 +4,7 @@ import {
   UiButton,
   UiColorSwatchPicker,
   UiSettingsSection,
+  UiShortcutKey,
   UiTabs,
   useToast,
   type SwatchOption,
@@ -35,6 +36,7 @@ import {
   type SkinPreset,
 } from '../../skin';
 import { useUiTheme } from '../../theme';
+import { pushUndoableToast } from '../ui';
 
 const CLOUD_WORKSHOP_ORIGIN = 'https://craft.ohlao.cfd';
 const CLOUD_WORKSHOP_INDEX_URL = `${CLOUD_WORKSHOP_ORIGIN}/nisoo-index.json`;
@@ -163,6 +165,11 @@ export function AvatarWardrobeDrawer({
   const [draftOpacityPct, setDraftOpacityPct] = useState<number | null>(null);
   const [draftBlurPx, setDraftBlurPx] = useState<number | null>(null);
   const [draftStartupSec, setDraftStartupSec] = useState<number | null>(null);
+  const [pendingLive2DConfirm, setPendingLive2DConfirm] = useState<{
+    kind: 'core' | 'replace-model';
+    items: Array<{ file: File; relativePath: string }>;
+    message: string;
+  } | null>(null);
 
   const mountedRef = useRef(true);
   const cloudAbortRef = useRef<AbortController | null>(null);
@@ -244,9 +251,13 @@ export function AvatarWardrobeDrawer({
   const importSkinInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPendingLive2DConfirm(null);
+      return;
+    }
     const controller = new AbortController();
     setError('');
+    setPendingLive2DConfirm(null);
     void fetchAvatarPack(personaId, controller.signal)
       .then((res) => {
         if (controller.signal.aborted || !mountedRef.current) return;
@@ -281,12 +292,22 @@ export function AvatarWardrobeDrawer({
   };
 
   const pushSuccess = (msg: string, action?: { label: string; onClick: () => void }) => {
+    if (action) {
+      pushUndoableToast(toast, {
+        tone: 'success',
+        title: '同步成功',
+        description: msg,
+        duration: 5500,
+        undoLabel: action.label,
+        onUndo: action.onClick,
+      });
+      return;
+    }
     toast.notify({
       tone: 'success',
       title: '同步成功',
       description: msg,
-      duration: action ? 5200 : 3200,
-      action,
+      duration: 3200,
     });
   };
 
@@ -351,7 +372,6 @@ export function AvatarWardrobeDrawer({
   };
 
   const handleModeSwitch = async (mode: AvatarPackMode, reset = false) => {
-    if (reset && !window.confirm('清空当前角色的自定义形象和皮肤设置？')) return;
     const prevTheme = activeThemeId;
     const prevMode: AvatarPackMode = pack?.mode || mode;
     const prevSkin: AvatarSkinConfig = { ...currentSkin };
@@ -465,10 +485,37 @@ export function AvatarWardrobeDrawer({
     }
   };
 
+  const commitLive2DUpload = async (
+    items: Array<{ file: File; relativePath: string }>,
+    coreOnly: boolean,
+  ) => {
+    setBusyMsg(`正在导入 ${items.length} 个 Live2D 文件…`);
+    setError('');
+    try {
+      const next = await uploadLive2DFolder(
+        personaId,
+        coreOnly ? items : items.filter((i) => /\.(json|moc3|png|webp|jpe?g|wav|mp3|ogg)$/i.test(i.file.name)),
+      );
+      setPack(next);
+      setPendingLive2DConfirm(null);
+      pushSuccess(
+        !next.live2d.modelJsonUrl
+          ? '已导入核心，请选择模型文件夹。'
+          : next.live2d.hasCubismCore
+            ? 'Live2D 文件已导入。'
+            : '模型已保存，请补充 Cubism Core。',
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '导入 Live2D 模型失败');
+    } finally {
+      setBusyMsg('');
+    }
+  };
+
   const handleLive2DFiles = async (fileList: FileList | null) => {
     if (!fileList || !fileList.length) return;
-    setBusyMsg(`正在导入 ${fileList.length} 个 Live2D 文件…`);
     setError('');
+    setPendingLive2DConfirm(null);
     try {
       const items = Array.from(fileList).map((file) => ({
         file,
@@ -477,27 +524,40 @@ export function AvatarWardrobeDrawer({
       const coreOnly = items.length === 1 && !items[0].file.webkitRelativePath;
       if (coreOnly) {
         if (items[0].file.name !== 'live2dcubismcore.min.js') throw Error('请选择 live2dcubismcore.min.js');
-        if (!window.confirm('Cubism Core 会在应用内运行。请确认文件来自可信的官方 SDK。')) return;
-      } else {
-        const models = items.filter(i=>i.relativePath.endsWith('.model3.json'));
-        if (models.length!==1) throw Error('请选择只含一份 .model3.json 的模型目录。');
-        const model = models[0];
-        const base = model.relativePath.slice(0, -model.file.name.length);
-        const refs = JSON.parse(await model.file.text())?.FileReferences;
-        const paths = new Set(items.filter(i=>i.file.size).map(i=>i.relativePath));
-        if (!refs?.Moc?.endsWith('.moc3') || !Array.isArray(refs.Textures) || !refs.Textures.length ||
-          ![refs.Moc,...refs.Textures].every(rel=>typeof rel==='string' && paths.has(base+rel.replace(/^\.\//,'')))) {
-          throw Error('模型缺少 .moc3 或纹理，请选择完整文件夹。');
-        }
-        if (pack?.live2d?.modelJsonUrl && !window.confirm('替换当前角色的 Live2D 模型？')) return;
+        setPendingLive2DConfirm({
+          kind: 'core',
+          items,
+          message: 'Cubism Core 将在本地运行，请确认该文件来自官方 SDK。',
+        });
+        return;
       }
-      const next = await uploadLive2DFolder(personaId, coreOnly ? items : items.filter(i=>/\.(json|moc3|png|webp|jpe?g|wav|mp3|ogg)$/i.test(i.file.name)));
-      setPack(next);
-      pushSuccess(!next.live2d.modelJsonUrl ? '已导入核心，请选择模型文件夹。' : next.live2d.hasCubismCore ? 'Live2D 文件已导入。' : '模型已保存，请补充 Cubism Core。');
+      const models = items.filter((i) => i.relativePath.endsWith('.model3.json'));
+      if (models.length !== 1) throw Error('请选择只含一份 .model3.json 的模型目录。');
+      const model = models[0];
+      const base = model.relativePath.slice(0, -model.file.name.length);
+      const refs = JSON.parse(await model.file.text())?.FileReferences;
+      const paths = new Set(items.filter((i) => i.file.size).map((i) => i.relativePath));
+      if (
+        !refs?.Moc?.endsWith('.moc3') ||
+        !Array.isArray(refs.Textures) ||
+        !refs.Textures.length ||
+        ![refs.Moc, ...refs.Textures].every(
+          (rel) => typeof rel === 'string' && paths.has(base + rel.replace(/^\.\//, '')),
+        )
+      ) {
+        throw Error('模型缺少 .moc3 或纹理，请选择完整文件夹。');
+      }
+      if (pack?.live2d?.modelJsonUrl) {
+        setPendingLive2DConfirm({
+          kind: 'replace-model',
+          items,
+          message: `将替换「${personaName}」当前的 Live2D 模型资源（共 ${items.length} 个文件）。`,
+        });
+        return;
+      }
+      await commitLive2DUpload(items, false);
     } catch (err) {
       setError(err instanceof Error ? err.message : '导入 Live2D 模型失败');
-    } finally {
-      setBusyMsg('');
     }
   };
 
@@ -680,10 +740,7 @@ export function AvatarWardrobeDrawer({
 
         {activeTab === 'skin' ? (
           <>
-            <UiSettingsSection
-              title="主题画廊"
-              description="主题在应用内生效，壁纸和动作跟随当前伙伴。"
-            >
+            <UiSettingsSection title="主题画廊">
               <div className="erdai-skin-preset-grid">
                 {SKIN_PRESETS.map((preset) => {
                   const selected =
@@ -841,10 +898,7 @@ export function AvatarWardrobeDrawer({
               ) : null}
             </UiSettingsSection>
 
-            <UiSettingsSection
-              title="社区皮肤"
-              description="实时同步社区精选皮肤，点击即可一键套用至当前伴侣工作台。"
-            >
+            <UiSettingsSection title="社区皮肤">
               <div className="nisoo-workshop-bar">
                 <span className="nisoo-workshop-hint">
                   {cloudLoading
@@ -909,7 +963,7 @@ export function AvatarWardrobeDrawer({
 
             <UiSettingsSection
               title="动态视频 / 静态壁纸"
-              description="上传 MP4 / WebM 动态壁纸或高清背景图铺满伴侣主舱底层，不影响消息阅读与文字清晰度。"
+              description="支持 MP4 / WebM / 图片。"
             >
               <div className="erdai-wallpaper-box">
                 <label className="erdai-wallpaper-drop">
@@ -985,10 +1039,7 @@ export function AvatarWardrobeDrawer({
         ) : null}
 
         {activeTab === 'states' ? (
-          <UiSettingsSection
-            title="动态形象素材包"
-            description="支持循环短视频或动图（MP4 / WebM / MOV / GIF / WebP / APNG）。至少上传「待机呼吸」与「开口说话」即可实时切换，支持按文件名批量归位或直接放入目录自动生效。"
-          >
+          <UiSettingsSection title="动态形象素材包">
             <input
               ref={batchMediaInputRef}
               type="file"
@@ -1093,13 +1144,13 @@ export function AvatarWardrobeDrawer({
         ) : null}
 
         {activeTab === 'startup' ? (
-          <UiSettingsSection
-            title="桌面启动开场动画"
-            description="每次打开伴侣工作台播放一段专属唤醒动画（参考抖音 / GitHub 伴侣开场仪式），支持上传自定义角色视频或使用内置星枢流光开场，随时 Esc 秒跳。"
-          >
+          <UiSettingsSection title="桌面启动开场动画">
             <div className="erdai-startup-settings-card">
               <label className="erdai-switch-row">
-                <span>开启启动动画</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  开启启动动画
+                  <UiShortcutKey keys={['Esc']} />
+                </span>
                 <input
                   type="checkbox"
                   checked={currentSkin.startupEnabled ?? true}
@@ -1192,7 +1243,7 @@ export function AvatarWardrobeDrawer({
           <>
             <UiSettingsSection
               title={`Live2D · ${personaName}`}
-              description="选择含 .model3.json、.moc3 和纹理的文件夹。核心需单独导入，文件保存在当前连接的服务。"
+              description="需含 .model3.json、.moc3 与纹理，核心单独导入。"
             >
               <input
                 ref={setFolderInputEl}
@@ -1238,6 +1289,37 @@ export function AvatarWardrobeDrawer({
                   <span>{pack?.live2d?.hasCubismCore ? '已就绪' : '未导入'}</span>
                 </div>
               </div>
+              {pendingLive2DConfirm ? (
+                <UiAlert
+                  tone="warning"
+                  title={pendingLive2DConfirm.kind === 'core' ? '确认导入 Cubism Core' : '确认替换 Live2D 模型'}
+                >
+                  <p style={{ margin: '0 0 8px' }}>{pendingLive2DConfirm.message}</p>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <UiButton
+                      size="sm"
+                      variant="primary"
+                      disabled={Boolean(busyMsg)}
+                      onClick={() =>
+                        void commitLive2DUpload(
+                          pendingLive2DConfirm.items,
+                          pendingLive2DConfirm.kind === 'core',
+                        )
+                      }
+                    >
+                      {pendingLive2DConfirm.kind === 'core' ? '确认导入' : '确认替换'}
+                    </UiButton>
+                    <UiButton
+                      size="sm"
+                      variant="ghost"
+                      disabled={Boolean(busyMsg)}
+                      onClick={() => setPendingLive2DConfirm(null)}
+                    >
+                      取消
+                    </UiButton>
+                  </div>
+                </UiAlert>
+              ) : null}
               <div className="erdai-wardrobe-actions">
                 <UiButton
                   variant="primary"
@@ -1246,13 +1328,15 @@ export function AvatarWardrobeDrawer({
                 >
                   <FolderOpen size={14} /> 选择 Live2D 文件夹
                 </UiButton>
-                <UiButton
-                  variant="outline"
-                  disabled={Boolean(busyMsg)}
-                  onClick={() => coreInputRef.current?.click()}
-                >
-                  <Upload size={14} /> 补充 Cubism Core
-                </UiButton>
+                {!pack?.live2d?.hasCubismCore ? (
+                  <UiButton
+                    variant="outline"
+                    disabled={Boolean(busyMsg)}
+                    onClick={() => coreInputRef.current?.click()}
+                  >
+                    <Upload size={14} /> 补充 Cubism Core
+                  </UiButton>
+                ) : null}
                 {pack?.live2d?.modelJsonUrl && pack.live2d.hasCubismCore && pack.mode!=='live2d' ? (
                   <UiButton
                     variant="secondary"
@@ -1263,12 +1347,24 @@ export function AvatarWardrobeDrawer({
                   </UiButton>
                 ) : null}
               </div>
+              {pack?.live2d?.hasCubismCore ? (
+                <details style={{ marginTop: 8 }}>
+                  <summary style={{ cursor: 'pointer', fontSize: 12, opacity: 0.78 }}>高级：替换 Cubism Core</summary>
+                  <div style={{ marginTop: 8 }}>
+                    <UiButton
+                      size="sm"
+                      variant="outline"
+                      disabled={Boolean(busyMsg)}
+                      onClick={() => coreInputRef.current?.click()}
+                    >
+                      <Upload size={13} /> 替换 live2dcubismcore.min.js
+                    </UiButton>
+                  </div>
+                </details>
+              ) : null}
             </UiSettingsSection>
 
-            <UiSettingsSection
-              title="默认形象"
-              description="使用角色原有的视频或立绘。"
-            >
+            <UiSettingsSection title="默认形象">
               <div className="erdai-wardrobe-actions">
                 <UiButton
                   variant={pack?.mode === 'builtin' ? 'secondary' : 'primary'}

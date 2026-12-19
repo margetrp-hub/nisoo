@@ -6,6 +6,8 @@ import { PolicyPanel } from './PolicyPanel';
 import {
   asRecord,
   EmptyState,
+  filterSuggestions,
+  handleSearchEscape,
   itemId,
   MetricRail,
   ModuleShell,
@@ -16,6 +18,7 @@ import {
   scoreBand,
   SectionTabs,
   text,
+  useSessionState,
   WorkspaceHeader,
   WorkspaceSplit,
   type RenderContext,
@@ -35,7 +38,7 @@ export function MemoriesModule({ data, ctx }: { data: ModuleData; ctx: RenderCon
   const [workspaceFile, setWorkspaceFile] = useState<'soulMarkdown' | 'memoryMarkdown' | 'skillsMarkdown'>('soulMarkdown');
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
   const [workspaceNotice, setWorkspaceNotice] = useState('');
-  const [factFilter, setFactFilter] = useState('');
+  const [factFilter, setFactFilter] = useSessionState('nisoo:mod-facts-q', '');
 
   const factFilterNorm = factFilter.trim().toLowerCase();
   const filteredMemories = memories.filter(
@@ -86,7 +89,6 @@ export function MemoriesModule({ data, ctx }: { data: ModuleData; ctx: RenderCon
     <ModuleShell accent="rose">
       <WorkspaceHeader
         title="记忆"
-        subtitle="管理角色与每位群友/用户的亲密度关系、长期事实记忆，以及自动整理去重与 Markdown 工作区。"
         actions={
           <>
             <PersonaSelector data={data} ctx={ctx} />
@@ -144,7 +146,7 @@ export function MemoriesModule({ data, ctx }: { data: ModuleData; ctx: RenderCon
 
       {active === 'relationships' ? (
         <Panel accent="rose">
-          <PanelHeading title="关系档案" description="互动过程中自动演化好感与阶段，也可手动锁定亲密度档位。" />
+          <PanelHeading title="关系档案" />
           <div className="relationship-modern-grid">
             {relationships.map((relationship) => {
               const state = asRecord(relationship.state);
@@ -203,7 +205,7 @@ export function MemoriesModule({ data, ctx }: { data: ModuleData; ctx: RenderCon
           ratio="wide"
           primary={
             <Panel accent="cyan">
-              <PanelHeading title="事实记忆清单" description="支持检索、纠正或清理错误记忆条目。" />
+              <PanelHeading title="事实记忆清单" />
               {memories.length > 5 ? (
                 <label className="module-filter-bar">
                   <Search size={14} aria-hidden="true" />
@@ -211,6 +213,7 @@ export function MemoriesModule({ data, ctx }: { data: ModuleData; ctx: RenderCon
                     type="search"
                     value={factFilter}
                     onChange={(e) => setFactFilter(e.target.value)}
+                    onKeyDown={(e) => handleSearchEscape(e, () => setFactFilter(''))}
                     placeholder={`筛选 ${memories.length} 条记忆（内容 / 类型 / 用户标识）…`}
                     aria-label="筛选事实记忆"
                   />
@@ -255,14 +258,24 @@ export function MemoriesModule({ data, ctx }: { data: ModuleData; ctx: RenderCon
                 ))}
               </div>
               {!filteredMemories.length ? (
-                <EmptyState text={memories.length ? `未匹配到“${factFilter}”相关记忆。` : '这个角色还没有可管理的记忆。'} />
+                <EmptyState
+                  illustration={memories.length ? 'search' : 'empty'}
+                  text={memories.length ? `未匹配到“${factFilter}”相关记忆` : '这个角色还没有可管理的记忆'}
+                  suggestions={filterSuggestions(
+                    factFilter,
+                    memories,
+                    (m) => `${text(m.content, '')} ${text(m.kind, '')} ${text(m.scopeReference, '')}`,
+                    (m) => text(m.kind, text(m.scopeReference, text(m.content, '').slice(0, 12))),
+                    (label) => setFactFilter(label),
+                  )}
+                  onClear={factFilter ? () => setFactFilter('') : undefined}
+                />
               ) : null}
             </Panel>
           }
           aside={
             <PolicyPanel
               title="记忆与关系策略"
-              description="控制事实提取频率、向量检索阈值与遗忘周期。"
               value={memoryPolicy}
               endpointPath="/api/v1/integrations/memory_policy"
               accent="rose"
@@ -277,7 +290,6 @@ export function MemoriesModule({ data, ctx }: { data: ModuleData; ctx: RenderCon
         <Panel accent="cyan">
           <PanelHeading
             title="Markdown 工作区与自动整理"
-            description="把数据库中的角色设定与记忆同步导出为可读 Markdown，或执行自动去重合并。"
             action={
               <div className="row-actions">
                 <Button variant="ghost" disabled={workspaceBusy} onClick={() => void runDream(true)}>
@@ -335,7 +347,6 @@ export function MemoriesModule({ data, ctx }: { data: ModuleData; ctx: RenderCon
       {active === 'policy' ? (
         <PolicyPanel
           title="记忆与关系策略"
-          description="全局控制长期记忆提取、去重窗口、关系亲密度演化规则。"
           value={memoryPolicy}
           endpointPath="/api/v1/integrations/memory_policy"
           accent="rose"

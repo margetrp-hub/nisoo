@@ -1,3 +1,4 @@
+import { UiEmptyState, UiShortcutKey } from '@ai-design-system/react';
 import { Check, ChevronDown, Code2, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { apiCollection, apiRequest, collectionItems, type JsonMap } from '../lib/api';
@@ -19,7 +20,7 @@ import './settings-editor.css';
 type Editor = { title: string; description: string; value: string; path: string; method: 'PUT' | 'POST'; context?: JsonMap };
 type Option = { value: string; label: string; provider?: string };
 type Choices = Record<string, Option[]>;
-type FieldContext = { path: string; method: 'PUT' | 'POST'; choices: Choices; disabled: boolean; search: string; platform?: JsonMap };
+type FieldContext = { path: string; method: 'PUT' | 'POST'; choices: Choices; disabled: boolean; search: string; onClearSearch?: () => void; platform?: JsonMap };
 const isObject = (value: unknown): value is JsonMap => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const clone = <T,>(value: T): T => structuredClone(value);
 
@@ -464,7 +465,13 @@ function ObjectFields({ value, parent = '', context, onChange }: { value: JsonMa
       onChange({ ...value, [key]: initial }); setNewKey('');
     }}>添加</Button>{typedDictionary ? <select value={newType} aria-label="新项目类型" disabled={context.disabled} onChange={(event) => setNewType(event.target.value)}><option value="text">文字</option><option value="number">数字</option><option value="boolean">是或否</option><option value="list">列表</option><option value="object">一组字段</option></select> : null}{addError ? <span role="alert">{addError}</span> : null}</div> : null}
     {!entries.length && !optional.length && !custom ? <p className="settings-help">暂无可编辑项目。</p> : null}
-    {query && !filtered.length ? <p className="settings-help">没有找到对应设置，试试更短的关键词。</p> : null}
+    {query && !filtered.length ? (
+      <UiEmptyState illustration="search" title={`未找到“${context.search}”`} description="尝试缩短关键词或清空筛选">
+        {context.onClearSearch ? (
+          <Button type="button" variant="secondary" onClick={context.onClearSearch}>清空筛选</Button>
+        ) : null}
+      </UiEmptyState>
+    ) : null}
   </div>;
 }
 
@@ -535,7 +542,7 @@ export function SettingsEditor({ editor, onClose, onSave, saving, error = '' }: 
     [options.catalog, draft.type, editor?.context?.type],
   );
   const fieldContext = useMemo<FieldContext | null>(
-    () => (editor ? { path: editor.path, method: editor.method, choices: options.choices, disabled: saving, search, platform: matchedPlatform } : null),
+    () => (editor ? { path: editor.path, method: editor.method, choices: options.choices, disabled: saving, search, onClearSearch: () => setSearch(''), platform: matchedPlatform } : null),
     [editor, options.choices, saving, search, matchedPlatform],
   );
   const close = () => { if (saving) return; if (dirty) setDiscard(true); else onClose(); };
@@ -574,7 +581,33 @@ export function SettingsEditor({ editor, onClose, onSave, saving, error = '' }: 
       {routing && !dirty && isObject(previous) ? <Button type="button" variant="secondary" onClick={() => {
         setLocalError(''); setPreview({ target: previous, undo: true });
       }}>撤销上次路由修改</Button> : null}
-      {!rawMode && (Object.keys(draft).length > 8 || Boolean(search)) ? <div className="settings-toolbar"><label className="settings-search"><Search size={15} /><input type="search" placeholder="筛选设置项" aria-label="查找设置" value={search} onChange={(event) => setSearch(event.target.value)} /></label></div> : null}
+      {!rawMode && (Object.keys(draft).length > 8 || Boolean(search)) ? (
+        <div className="settings-toolbar">
+          <label className="settings-search">
+            <Search size={15} />
+            <input
+              type="search"
+              placeholder="筛选设置项"
+              aria-label="查找设置"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.key === 'Escape' && search) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setSearch('');
+                }
+              }}
+            />
+            {search ? (
+              <button type="button" className="admin-nav-clear" aria-label="清空筛选" onClick={() => setSearch('')}>
+                <X size={13} />
+              </button>
+            ) : null}
+          </label>
+        </div>
+      ) : null}
       {options.loading ? <p className="settings-help" role="status">正在加载选项…</p> : null}
       {options.error ? <div className="settings-warning" role="status">{options.error}<Button type="button" variant="ghost" onClick={options.retry}>重试</Button></div> : null}
       {rawMode ? <label className="settings-raw"><span>开发者配置</span><textarea spellCheck={false} value={rawValue} rows={18} disabled={saving} onChange={(event) => { setRawValue(event.target.value); setLocalError(''); }} /><span className="settings-help">保存时仍按接口规则校验。原始结构中的只读字段不能修改。</span></label>
@@ -591,7 +624,10 @@ export function SettingsEditor({ editor, onClose, onSave, saving, error = '' }: 
         }}>{rawMode ? '返回表单' : '开发者配置'}</Button>}
         <span className="settings-save-state">{dirty ? '有未保存修改' : '当前设置'}</span>
         <Button type="button" variant="ghost" disabled={saving} onClick={close}>取消</Button>
-        <Button type="submit" variant="primary" disabled={saving} title={routing && !preview ? "预览修改 (Ctrl+S)" : "保存修改 (Ctrl+S)"} icon={saving ? <RefreshCw className="spin" size={15} /> : <Check size={15} />}>{saving ? '保存中…' : preview ? (preview.undo ? '确认撤销' : '确认保存') : routing ? '预览修改' : '保存 (Ctrl+S)'}</Button>
+        <Button type="submit" variant="primary" disabled={saving} title={routing && !preview ? '预览修改 (Ctrl+S)' : '保存修改 (Ctrl+S)'} icon={saving ? <RefreshCw className="spin" size={15} /> : <Check size={15} />}>
+          <span>{saving ? '保存中…' : preview ? (preview.undo ? '确认撤销' : '确认保存') : routing ? '预览修改' : '保存'}</span>
+          {!saving && !preview && !routing ? <UiShortcutKey keys={['Ctrl', 'S']} /> : null}
+        </Button>
       </footer>
     </form>
   </InfoDialog>;

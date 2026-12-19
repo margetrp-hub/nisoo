@@ -1,6 +1,7 @@
+import { createScrollRestoration } from '@ai-design-system/effects';
+import { UiEmptyState } from '@ai-design-system/react';
 import {
   Check,
-  MessagesSquare,
   PanelLeftClose,
   Pencil,
   Pin,
@@ -9,7 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { CompanionSession } from './types';
 
 export const ChatSidebar = memo(function ChatSidebar({
@@ -42,6 +43,17 @@ export const ChatSidebar = memo(function ChatSidebar({
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
   const [editingId, setEditingId] = useState('');
   const [editingTitle, setEditingTitle] = useState('');
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = listScrollRef.current;
+    if (!el) return;
+    const restorer = createScrollRestoration({ storageKey: 'nisoo:chat-sidebar-scroll:v1' });
+    restorer.restore('sessions', el);
+    return () => {
+      restorer.save('sessions', el);
+    };
+  }, [sessions.length]);
   useEffect(() => {
     if (!confirmDeleteId) return;
     const timer = window.setTimeout(() => setConfirmDeleteId(''), 3200);
@@ -67,6 +79,12 @@ export const ChatSidebar = memo(function ChatSidebar({
             type="search"
             value={sessionQuery}
             onChange={(e) => onQueryChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (!e.nativeEvent.isComposing && e.key === 'Escape' && sessionQuery) {
+                e.stopPropagation();
+                onQueryChange('');
+              }
+            }}
             placeholder="搜索历史对话"
             aria-label="搜索历史对话"
           />
@@ -80,17 +98,31 @@ export const ChatSidebar = memo(function ChatSidebar({
       <div className="sidechat-body">
         {!sessions.length ? (
           <div className="sidechat-empty">
-            <MessagesSquare size={30} strokeWidth={1.6} className="sidechat-empty-icon" aria-hidden="true" />
-            <h3>{trimmedQuery ? '未找到相关对话' : '发起对话'}</h3>
-            <p>{trimmedQuery ? '换个关键词试试，或新建一条主题对话。' : '按主题整理对话，随时切换专注上下文。'}</p>
-            <button
-              type="button"
-              className="sidechat-new-pill"
-              onClick={() => void onCreateNewSession()}
-              disabled={sending}
+            <UiEmptyState
+              illustration={trimmedQuery ? 'search' : 'empty'}
+              title={trimmedQuery ? `未找到「${trimmedQuery}」` : '发起新对话'}
+              description={trimmedQuery ? '换个关键词试试，或清空筛选。' : '按主题整理对话，随时切换专注上下文。'}
             >
-              新对话
-            </button>
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+                {trimmedQuery ? (
+                  <button
+                    type="button"
+                    className="sidechat-new-pill"
+                    onClick={() => onQueryChange('')}
+                  >
+                    清空筛选
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="sidechat-new-pill"
+                  onClick={() => void onCreateNewSession()}
+                  disabled={sending}
+                >
+                  新对话
+                </button>
+              </div>
+            </UiEmptyState>
           </div>
         ) : (
           <>
@@ -106,7 +138,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                 <span>新对话</span>
               </button>
             </div>
-            <div className="session-list-scroll sidechat-list-scroll">
+            <div className="session-list-scroll sidechat-list-scroll" ref={listScrollRef}>
               {sessions.map((sess) => {
                 const isEditing = editingId === sess.id;
                 const isConfirmingDelete = confirmDeleteId === sess.id;
@@ -129,7 +161,7 @@ export const ChatSidebar = memo(function ChatSidebar({
                           onChange={(e) => setEditingTitle(e.target.value)}
                           onBlur={() => void commitRename(sess.id)}
                           onKeyDown={(e) => {
-                            if (e.key === 'Escape') {
+                            if (!e.nativeEvent.isComposing && e.key === 'Escape') {
                               e.preventDefault();
                               setEditingId('');
                             }

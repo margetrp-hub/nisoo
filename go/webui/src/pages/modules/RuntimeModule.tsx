@@ -129,7 +129,6 @@ export function RuntimeModule({ data, ctx }: { data: ModuleData; ctx: RenderCont
     <ModuleShell accent="green">
       <WorkspaceHeader
         title="渠道"
-        subtitle="管理机器人运行实例、QQ/飞书/TG/Discord 渠道连接、群聊拟人节奏（含群梗小剧场与命令）与多渠道告警通知。"
         badge={
           <span className={`ws-header-badge ${onlinePlatforms > 0 ? 'is-ok' : ''}`}>
             在线渠道 {onlinePlatforms} / {platforms.length}
@@ -201,7 +200,7 @@ export function RuntimeModule({ data, ctx }: { data: ModuleData; ctx: RenderCont
           ratio="wide"
           primary={
             <Panel accent="green">
-              <PanelHeading title="机器人运行实例" description="每个实例绑定独立值班角色、记忆命名空间与闲置切回策略。" />
+              <PanelHeading title="机器人运行实例" />
               <div className="module-record-list">
                 {instances.map((instance) => {
                   const persona = people.find((item) => text(item.id) === text(instance.personaId));
@@ -250,7 +249,6 @@ export function RuntimeModule({ data, ctx }: { data: ModuleData; ctx: RenderCont
             <Panel accent="cyan">
               <PanelHeading
                 title="实例策略模板"
-                description="复用工具白名单、安全边界与限流配置。"
                 action={
                   <Button
                     variant="secondary"
@@ -307,7 +305,6 @@ export function RuntimeModule({ data, ctx }: { data: ModuleData; ctx: RenderCont
               <Panel accent="cyan">
                 <PanelHeading
                   title="已接入平台连接器"
-                  description="管理 QQ OneBot、飞书长连接、Telegram 与 Discord 连接状态。"
                   action={
                     <div className="row-actions">
                       <Button
@@ -419,7 +416,6 @@ export function RuntimeModule({ data, ctx }: { data: ModuleData; ctx: RenderCont
             aside={
               <PolicyPanel
                 title="消息接管模式"
-                description="控制入口队列、去重窗口与防回环规则。"
                 value={policies.channel_runtime}
                 endpointPath="/api/v1/integrations/channel_runtime"
                 accent="cyan"
@@ -446,19 +442,16 @@ export function RuntimeModule({ data, ctx }: { data: ModuleData; ctx: RenderCont
       {active === 'chat' ? (
         <>
           <div className="module-policy-grid">
-            <PolicyPanel title="群聊与主动接话" description="群聊接话频率、静默拦截、随机接话与决策模型配置。" value={policies.group_chat_policy} endpointPath="/api/v1/integrations/group_chat_policy" accent="green" maxFields={8} onEdit={ctx.openEditor} />
-            <PolicyPanel title="回复分段与拟人节奏" description="控制多气泡拆分、打字停顿和情绪标点节奏。" value={policies.message_policy} endpointPath="/api/v1/integrations/message_policy" accent="amber" maxFields={8} onEdit={ctx.openEditor} />
-            <PolicyPanel title="上下文与任务理解" description="对话上下文窗口、主动记忆唤醒与意图理解参数。" value={policies.companion_policy} endpointPath="/api/v1/integrations/companion_policy" accent="cyan" maxFields={8} onEdit={ctx.openEditor} />
+            <PolicyPanel title="群聊与主动接话" value={policies.group_chat_policy} endpointPath="/api/v1/integrations/group_chat_policy" accent="green" maxFields={8} onEdit={ctx.openEditor} />
+            <PolicyPanel title="回复分段与拟人节奏" value={policies.message_policy} endpointPath="/api/v1/integrations/message_policy" accent="amber" maxFields={8} onEdit={ctx.openEditor} />
+            <PolicyPanel title="上下文与任务理解" value={policies.companion_policy} endpointPath="/api/v1/integrations/companion_policy" accent="cyan" maxFields={8} onEdit={ctx.openEditor} />
           </div>
 
           <WorkspaceSplit
             ratio="wide"
             primary={
               <Panel accent="amber">
-                <PanelHeading
-                  title="群梗黑话词库"
-                  description="收录群里的内部黑话与口头梗，帮助角色自然听懂群友话茬，不尴尬也不强行玩梗。"
-                />
+                <PanelHeading title="群梗黑话词库" />
                 <form className="ws-inline-form" onSubmit={(e) => void submitSlang(e)}>
                   <input type="text" value={slangGroupRef} onChange={(e) => setSlangGroupRef(e.target.value)} placeholder="群号（* 为全局通用）" aria-label="适用群号" />
                   <input type="text" value={slangTerm} onChange={(e) => setSlangTerm(e.target.value)} placeholder="黑话 / 群梗词" aria-label="黑话词条" />
@@ -497,10 +490,7 @@ export function RuntimeModule({ data, ctx }: { data: ModuleData; ctx: RenderCont
             }
             aside={
               <Panel accent="rose">
-                <PanelHeading
-                  title="每日角色小剧场"
-                  description="让角色在非静默时段主动发布鲜活日常小剧场互动。"
-                />
+                <PanelHeading title="每日角色小剧场" />
                 <form className="ws-vertical-form" onSubmit={(e) => void saveTheaterPolicy(e)}>
                   <label className="nsfw-switch-item">
                     <input type="checkbox" checked={theaterEnabled} onChange={(e) => setTheaterEnabled(e.target.checked)} />
@@ -536,8 +526,8 @@ export function RuntimeModule({ data, ctx }: { data: ModuleData; ctx: RenderCont
 
           <CollapsiblePanel title="外部渠道监控命令策略" summaryMeta="配置可选的 /渠道 与 /雷达 状态命令">
             <div className="module-policy-grid">
-              <PolicyPanel title="渠道监控与 /雷达 命令" description="配置跨平台 /渠道 实时监控分组、/雷达 数据源与模型推荐映射。" value={policies.ops_policy} endpointPath="/api/v1/integrations/ops_policy" accent="cyan" maxFields={10} onEdit={ctx.openEditor} />
-              <PolicyPanel title="历史社群活动策略（已停用）" description="保留旧实例社群活动配置只读兼容，新实例默认停用积分与签到兑换。" value={policies.affiliate_policy} endpointPath="/api/v1/integrations/affiliate_policy" accent="amber" maxFields={10} onEdit={ctx.openEditor} />
+              <PolicyPanel title="渠道监控与 /雷达 命令" value={policies.ops_policy} endpointPath="/api/v1/integrations/ops_policy" accent="cyan" maxFields={10} onEdit={ctx.openEditor} />
+              <PolicyPanel title="历史社群活动策略（已停用）" description="仅旧实例只读兼容。" value={policies.affiliate_policy} endpointPath="/api/v1/integrations/affiliate_policy" accent="amber" maxFields={10} onEdit={ctx.openEditor} />
             </div>
           </CollapsiblePanel>
         </>
@@ -546,7 +536,6 @@ export function RuntimeModule({ data, ctx }: { data: ModuleData; ctx: RenderCont
       {active === 'notify' ? (
         <PolicyPanel
           title="多渠道通知路由策略"
-          description="配置异常告警、任务审批、升级状态向 Telegram / 飞书 / QQ 管理员的推送路由。"
           value={policies.notify_policy}
           endpointPath="/api/v1/integrations/notify_policy"
           accent="cyan"

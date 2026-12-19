@@ -1,4 +1,4 @@
-import { UiBadge, UiButton, UiEmptyState, UiHeartbeatDot, UiMetadataList, UiPopconfirm, UiProgress, UiStatCard, UiTabs } from '@ai-design-system/react';
+import { UiBadge, UiButton, UiEmptyState, UiHeartbeatDot, UiMetadataList, UiPopconfirm, UiProgress, UiSkeleton, UiStatCard, UiTabs } from '@ai-design-system/react';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -180,8 +180,28 @@ export function OverviewPage({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [quickSetupOpen, setQuickSetupOpen] = useState(false);
   const [checkDialog, setCheckDialog] = useState<InstallationCheck | null>(null);
-  const [activeTab, setActiveTab] = useState<OverviewTab>('signal');
-  const [sceneMode, setSceneMode] = useState<'personal' | 'community'>('personal');
+  const [activeTab, setActiveTab] = useState<OverviewTab>(() => {
+    try {
+      return window.sessionStorage.getItem('nisoo:overview-tab:v1') === 'governance' ? 'governance' : 'signal';
+    } catch {
+      return 'signal';
+    }
+  });
+  const [sceneMode, setSceneMode] = useState<'personal' | 'community'>(() => {
+    try {
+      return window.sessionStorage.getItem('nisoo:overview-scene:v1') === 'community' ? 'community' : 'personal';
+    } catch {
+      return 'personal';
+    }
+  });
+  const handleSceneChange = (next: 'personal' | 'community') => {
+    setSceneMode(next);
+    try { window.sessionStorage.setItem('nisoo:overview-scene:v1', next); } catch { /* ignore */ }
+  };
+  const handleTabChange = (next: OverviewTab) => {
+    setActiveTab(next);
+    try { window.sessionStorage.setItem('nisoo:overview-tab:v1', next); } catch { /* ignore */ }
+  };
   const [avatarPack, setAvatarPack] = useState<AvatarPackInfo | null>(null);
   const [incidentsExpanded, setIncidentsExpanded] = useState(false);
   const [update, setUpdate] = useState<StableUpdate | null>(null);
@@ -443,7 +463,7 @@ export function OverviewPage({
           label="使用场景切换"
           variant="segment"
           value={sceneMode}
-          onValueChange={(value) => setSceneMode(value as 'personal' | 'community')}
+          onValueChange={(value) => handleSceneChange(value as 'personal' | 'community')}
           items={[
             { value: 'personal', label: '个人桌面智能体' },
             {
@@ -462,8 +482,8 @@ export function OverviewPage({
               <SlidersHorizontal size={18} />
             </span>
             <div>
-              <strong>欢迎使用 Nisoo · 30 秒完成首次开聊准备</strong>
-              <p>检测到当前尚未完成默认模型或密钥配置，点击右侧「立即极简配置」，仅填 1 个 API Key 或选本地 Ollama 即可开聊。</p>
+              <strong>尚未连接默认模型</strong>
+              <p>填入 1 个 API Key 或选本机 Ollama 即可开聊。</p>
             </div>
           </div>
           <div className="bento-onboarding-actions">
@@ -810,7 +830,6 @@ export function OverviewPage({
             <div className="bento-card-head">
               <div>
                 <h2>最近任务</h2>
-                <p>全部机器人的最新 5 条记录 · 北京时间</p>
               </div>
               <UiButton size="sm" variant="ghost" onClick={() => onNavigate('operations', 'runs')}>
                 查看全部
@@ -821,17 +840,17 @@ export function OverviewPage({
               <div className="bento-empty-box" role="alert">
                 <p>{runsError}</p>
                 <UiButton size="sm" variant="secondary" onClick={() => setDetailsNonce((value) => value + 1)}>
-                  重新读取
+                  重试
                 </UiButton>
               </div>
             ) : recentRuns === null ? (
-              <p className="bento-empty-text" role="status">正在读取任务…</p>
+              <UiSkeleton lines={3} delayMs={160} minDurationMs={280} />
             ) : !recentRuns.length ? (
               <UiEmptyState
                 illustration="empty"
                 className="bento-empty-state"
-                title="还没有任务记录"
-                description="开始聊天或启用渠道后将实时显示在这里。"
+                title="暂无任务记录"
+                description="发起对话或接入渠道后自动显示"
               />
             ) : (
               <div className="bento-task-list">
@@ -864,8 +883,7 @@ export function OverviewPage({
             <article className="bento-card bento-persona-showcase">
               <div className="bento-card-head">
                 <div>
-                  <h2>个人皮肤、动态形象与启动动画</h2>
-                  <p>当前角色的伴侣呈现模式、桌面壁纸与开场唤醒设置</p>
+                  <h2>形象与开场动画</h2>
                 </div>
                 {onOpenChat ? (
                   <UiButton size="sm" variant="primary" onClick={onOpenChat}>
@@ -912,9 +930,9 @@ export function OverviewPage({
               </div>
               <div className="bento-kv-list">
                 <div className="bento-kv-row">
-                  <span>在伴侣主舱左侧轨点击「立绘 / 换肤」可随时切皮肤、导入 .erdai-skin.json 或批量拖入 8 态视频</span>
+                  <span>支持导入 .erdai-skin.json 或拖入 8 态视频</span>
                   <UiButton size="sm" variant="ghost" onClick={() => onNavigate('roles', 'cards')}>
-                    <Film size={13} /> 管理角色档案
+                    <Film size={13} /> 管理角色
                   </UiButton>
                 </div>
               </div>
@@ -924,10 +942,9 @@ export function OverviewPage({
               <div className="bento-card-head">
                 <div>
                   <h2>群内接话判断</h2>
-                  <p>最近 24 小时 · 仅统计进入模型决策的外部群消息</p>
                 </div>
                 <UiButton size="sm" variant="ghost" onClick={() => onNavigate('runtime')}>
-                  查看模型来源
+                  模型来源
                 </UiButton>
               </div>
               {!participation || !participation.attempts ? (
@@ -935,7 +952,7 @@ export function OverviewPage({
                   illustration="empty"
                   className="bento-empty-state"
                   title="暂无群聊接话判断"
-                  description="接入 QQ / 飞书等群聊渠道后将自动累积分析。"
+                  description="接入群聊渠道后自动统计"
                 />
               ) : (
                 <div className="bento-participation-body">
@@ -986,11 +1003,7 @@ export function OverviewPage({
             <div className="bento-card-head">
               <div>
                 <h2>系统就绪检查</h2>
-                <p>
-                  {data.installation.ready
-                    ? '基础配置已齐全，可结合任务记录验证功能'
-                    : `还有 ${missingChecks.length} 项必要配置待补全`}
-                </p>
+                {!data.installation.ready ? <p>还有 {missingChecks.length} 项待补全</p> : null}
               </div>
               <UiBadge tone={data.installation.ready ? 'success' : 'warning'} className="tabular-nums">
                 {data.installation.configuredCount} / {totalChecks}
@@ -1136,8 +1149,7 @@ export function OverviewPage({
           <article className="bento-card">
             <div className="bento-card-head">
               <div>
-                <h2>本地自研语义引擎</h2>
-                <p>4 头路由、双段上下文守卫、重排器与本地向量实时在线状态</p>
+                <h2>本地语义引擎</h2>
               </div>
               <UiButton size="sm" variant="ghost" onClick={() => onNavigate('models', 'routing')}>
                 查看详情
@@ -1166,7 +1178,7 @@ export function OverviewPage({
                 })}
               </div>
             ) : (
-              <p className="bento-empty-text">正在探测本地语义与质检引擎…</p>
+              <UiSkeleton lines={3} delayMs={160} minDurationMs={280} />
             )}
           </article>
 
@@ -1278,7 +1290,7 @@ export function OverviewPage({
             label="总览面板"
             variant="segment"
             value={activeTab}
-            onValueChange={(value) => setActiveTab(value as OverviewTab)}
+            onValueChange={(value) => handleTabChange(value as OverviewTab)}
             items={[
               { value: 'signal', label: '运行详情' },
               { value: 'governance', label: '管理记录' },
@@ -1360,21 +1372,20 @@ export function OverviewPage({
       <InfoDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
-        title="从常用操作开始"
-        description="先选择顶部的机器人，再进入要调整的功能。每张表单都会说明它影响的范围。"
+        title="快速上手"
       >
         <div className="dialog-contract">
           <div>
-            <span>想调整角色人设、外观与素材</span>
-            <strong>分别在「角色工坊」「外观与场景」「表情与预置素材」精准管理</strong>
+            <span>定制角色、外观与素材</span>
+            <strong>进入「角色」「素材」管理人设卡、外观参考与表情包</strong>
           </div>
           <div>
-            <span>想调整群聊接入、群黑话与小剧场</span>
-            <strong>进入「渠道与群聊分身」，可管理多实例、连接器与社群词库</strong>
+            <span>接入 QQ / 飞书群聊分身</span>
+            <strong>进入「渠道」配置多实例、群黑话与小剧场</strong>
           </div>
           <div>
-            <span>想快速跳转任意模块</span>
-            <strong>按 Ctrl + K 唤起全局命令面板，输入中文关键词回车直达</strong>
+            <span>键盘直达任意模块</span>
+            <strong>按 Ctrl + K 唤起命令中心，按 / 聚焦侧栏筛选，按 Ctrl + Z 撤销</strong>
           </div>
         </div>
       </InfoDialog>
@@ -1384,8 +1395,8 @@ export function OverviewPage({
         onOpenChange={(open) => {
           if (!open) setCheckDialog(null);
         }}
-        title={checkDialog ? checkCopy[checkDialog.id]?.label || checkDialog.label : '配置说明'}
-        description={checkDialog ? checkCopy[checkDialog.id]?.detail || '查看此项配置的要求与来源。' : undefined}
+        title={checkDialog ? checkCopy[checkDialog.id]?.label || checkDialog.label : '配置要求'}
+        description={checkDialog ? checkCopy[checkDialog.id]?.detail : undefined}
       >
         {checkDialog ? (
           <div className="installation-help">

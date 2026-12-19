@@ -1,6 +1,9 @@
-import { Blocks, Check, Download, Globe, KeyRound, Plus, RefreshCw, Shield, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { createDelayedLoading, findZeroResultSuggestions } from '@ai-design-system/effects';
+import { UiEmptyState, UiSkeleton, useToast } from '@ai-design-system/react';
+import { Blocks, Check, Download, Globe, KeyRound, Plus, RefreshCw, Search, Shield, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NativeAssistants } from './NativeAssistants';
+import { pushUndoableToast } from './ui';
 import { apiRequest, collectionItems } from '../lib/api';
 
 type PresetItem = {
@@ -44,13 +47,33 @@ export function ConnectorsSection({
   onJumpVault: () => void;
   onFeedback?: (msg: string, isError?: boolean) => void;
 }) {
+  const toast = useToast();
   const [presets, setPresets] = useState<PresetItem[]>([]);
   const [servers, setServers] = useState<McpServer[]>([]);
   const [skills, setSkills] = useState<SkillItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
+  const [presetQuery, setPresetQuery] = useState('');
   const [showTechPresets, setShowTechPresets] = useState(false);
   const [showCustomForm, setShowCustomForm] = useState(false);
   const [installingId, setInstallingId] = useState('');
+  const pendingDeletesRef = useRef<Map<string, { commitNow: () => void }>>(new Map());
+
+  useEffect(() => {
+    const delayed = createDelayedLoading({ delayMs: 160, minDurationMs: 280, onChange: setShowSkeleton });
+    delayed.setLoading(loading);
+    return () => delayed.destroy();
+  }, [loading]);
+
+  useEffect(() => {
+    return () => {
+      const map = pendingDeletesRef.current;
+      if (!map.size) return;
+      const entries = Array.from(map.values());
+      map.clear();
+      for (const entry of entries) entry.commitNow();
+    };
+  }, []);
 
   // 自定义连接器表单
   const [customName, setCustomName] = useState('');
@@ -161,26 +184,59 @@ export function ConnectorsSection({
   };
 
   const handleToggleServer = async (srv: McpServer) => {
+    const nextEnabled = srv.enabled === false;
+    setServers((prev) => prev.map((s) => (s.id === srv.id ? { ...s, enabled: nextEnabled } : s)));
     try {
       await apiRequest(`/api/v1/mcp/servers/${encodeURIComponent(srv.id)}`, {
         method: 'PUT',
-        body: JSON.stringify({ ...srv, enabled: srv.enabled === false }),
+        body: JSON.stringify({ ...srv, enabled: nextEnabled }),
       });
-      setServers((prev) => prev.map((s) => (s.id === srv.id ? { ...s, enabled: srv.enabled === false } : s)));
-      onFeedback?.(`连接器「${srv.name || srv.id}」已${srv.enabled === false ? '开启' : '暂停'}`);
+      onFeedback?.(`连接器「${srv.name || srv.id}」已${nextEnabled ? '开启' : '暂停'}`);
     } catch (err) {
+      setServers((prev) => prev.map((s) => (s.id === srv.id ? { ...s, enabled: !nextEnabled } : s)));
       onFeedback?.(err instanceof Error ? err.message : '更新连接器状态失败', true);
     }
   };
 
-  const handleDeleteServer = async (srv: McpServer) => {
-    try {
-      await apiRequest(`/api/v1/mcp/servers/${encodeURIComponent(srv.id)}`, { method: 'DELETE' });
-      onFeedback?.(`已移除连接器「${srv.name || srv.id}」`);
-      await loadAll();
-    } catch (err) {
-      onFeedback?.(err instanceof Error ? err.message : '移除连接器失败', true);
-    }
+  const handleDeleteServer = (srv: McpServer) => {
+    const prevIndex = servers.findIndex((s) => s.id === srv.id);
+    if (prevIndex < 0) return;
+    setServers((prev) => prev.filter((s) => s.id !== srv.id));
+
+    const restore = () => {
+      setServers((prev) => {
+        if (prev.some((s) => s.id === srv.id)) return prev;
+        const restored = [...prev];
+        restored.splice(Math.min(prevIndex, restored.length), 0, srv);
+        return restored;
+      });
+    };
+
+    const handle = pushUndoableToast(toast, {
+      title: '已移除连接器',
+      description: srv.name || srv.id,
+      duration: 5500,
+      undoLabel: '撤销',
+      onUndo: () => {
+        pendingDeletesRef.current.delete(srv.id);
+        restore();
+      },
+      onCommit: async () => {
+        pendingDeletesRef.current.delete(srv.id);
+        await apiRequest(`/api/v1/mcp/servers/${encodeURIComponent(srv.id)}`, { method: 'DELETE' });
+      },
+      onCommitError: (err) => {
+        restore();
+        onFeedback?.(err instanceof Error ? err.message : '移除连接器失败', true);
+      },
+    });
+
+    pendingDeletesRef.current.set(srv.id, {
+      commitNow: () => {
+        handle.cancel();
+        void apiRequest(`/api/v1/mcp/servers/${encodeURIComponent(srv.id)}`, { method: 'DELETE' }).catch(() => {});
+      },
+    });
   };
 
   const handleImportSkill = async () => {
@@ -202,8 +258,20 @@ export function ConnectorsSection({
     }
   };
 
-  const personalPresets = presets.filter((p) => p.category === 'personal');
-  const techPresets = presets.filter((p) => p.category !== 'personal');
+  const presetNeedle = presetQuery.trim().toLowerCase();
+  const filteredPersonalPresets = useMemo(() => {
+    const base = presets.filter((p) => p.category === 'personal');
+    if (!presetNeedle) return base;
+    return base.filter((p) => `${p.name} ${p.description} ${p.secretRef || ''}`.toLowerCase().includes(presetNeedle));
+  }, [presets, presetNeedle]);
+  const techPresets = useMemo(() => presets.filter((p) => p.category !== 'personal'), [presets]);
+  const zeroPresetSuggestions = useMemo(() => {
+    if (!presetNeedle || filteredPersonalPresets.length > 0) return [];
+    return findZeroResultSuggestions(presetNeedle, presets, {
+      limit: 3,
+      getText: (p) => `${p.name} ${p.description}`,
+    });
+  }, [presets, presetNeedle, filteredPersonalPresets.length]);
 
   return (
     <div className="muse-settings-stack">
@@ -214,7 +282,7 @@ export function ConnectorsSection({
             <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <Blocks size={15} /> 私人连接器与自由扩展
             </strong>
-            <small>一键接入邮箱、高德地图、日历、滴答清单、网盘与智能家居，也可随时添加你自己的私人 MCP 服务；授权码统一锁在「保险柜」。</small>
+            <small>一键接入常用服务或自定义 MCP；凭据统一存入保险柜。</small>
           </div>
           <div className="muse-inline-btn-pair">
             <button type="button" className="muse-soft-pill-sm" onClick={onJumpVault}>
@@ -311,12 +379,51 @@ export function ConnectorsSection({
         </div>
       ) : null}
 
-      <div className="muse-settings-group-label">精选私人生活模板 ({personalPresets.length})</div>
+      <div className="muse-settings-group-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <span>精选私人生活模板 ({filteredPersonalPresets.length})</span>
+        {presets.length > 4 ? (
+          <label className="module-filter-bar" style={{ maxWidth: 220, margin: 0 }}>
+            <Search size={12} aria-hidden="true" />
+            <input
+              type="search"
+              value={presetQuery}
+              onChange={(e) => setPresetQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (!e.nativeEvent.isComposing && e.key === 'Escape' && presetQuery) {
+                  e.stopPropagation();
+                  setPresetQuery('');
+                }
+              }}
+              placeholder="筛选连接器模板…"
+              aria-label="筛选连接器模板"
+            />
+          </label>
+        ) : null}
+      </div>
       <div className="muse-settings-card">
-        {loading ? (
-          <p className="muse-muted-hint">加载连接器模板中…</p>
+        {showSkeleton && !presets.length ? (
+          <UiSkeleton lines={3} />
+        ) : filteredPersonalPresets.length === 0 && !loading ? (
+          <UiEmptyState
+            illustration={presetNeedle ? 'search' : 'empty'}
+            title={presetNeedle ? `未找到「${presetQuery}」` : '暂无可用连接器模板'}
+            description={presetNeedle ? '试试相近服务名或清空筛选。' : '可通过上方「自定义连接器」添加。'}
+          >
+            {presetNeedle ? (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
+                {zeroPresetSuggestions.map((s) => (
+                  <button key={s.id} type="button" className="muse-soft-pill-sm" onClick={() => setPresetQuery(s.name)}>
+                    {s.name}
+                  </button>
+                ))}
+                <button type="button" className="muse-primary-pill-sm" onClick={() => setPresetQuery('')}>
+                  清空筛选
+                </button>
+              </div>
+            ) : null}
+          </UiEmptyState>
         ) : (
-          personalPresets.map((preset) => (
+          filteredPersonalPresets.map((preset) => (
             <div key={preset.id} className="muse-settings-list-row">
               <div style={{ minWidth: 0 }}>
                 <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -351,12 +458,14 @@ export function ConnectorsSection({
 
       <div className="muse-settings-group-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span>已接入连接器 ({servers.length})</span>
-        <button type="button" className="muse-soft-pill-sm" onClick={() => void loadAll()}>
+        <button type="button" className="muse-soft-pill-sm" aria-busy={loading} disabled={loading} onClick={() => void loadAll()}>
           <RefreshCw size={11} /> 刷新
         </button>
       </div>
       <div className="muse-settings-card">
-        {servers.length ? (
+        {showSkeleton && !servers.length ? (
+          <UiSkeleton lines={2} />
+        ) : servers.length ? (
           servers.map((srv) => (
             <div key={srv.id} className="muse-settings-list-row">
               <label style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0, cursor: 'pointer' }}>
@@ -373,17 +482,17 @@ export function ConnectorsSection({
               <button
                 type="button"
                 className="muse-icon-circle-sm"
-                title="移除连接器"
+                title="移除连接器（可 ⌘Z 撤销）"
                 aria-label={`移除 ${srv.name || srv.id}`}
-                onClick={() => void handleDeleteServer(srv)}
+                onClick={() => handleDeleteServer(srv)}
               >
                 <Trash2 size={13} />
               </button>
             </div>
           ))
-        ) : (
-          <p className="muse-muted-hint">还没有已接入的连接器，点上方私人模板或「自定义连接器」即可添加。</p>
-        )}
+        ) : !loading ? (
+          <UiEmptyState illustration="empty" title="还没有已接入的连接器" description="从上方模板一键接入或新增自定义 MCP。" />
+        ) : null}
       </div>
 
       {techPresets.length > 0 ? (

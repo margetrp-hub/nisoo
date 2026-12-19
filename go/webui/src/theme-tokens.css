@@ -147,7 +147,7 @@ html[data-erdai-theme="midnight"] .ui-panel {
   color: #e8eef7;
 }
 
-/* Unified AI-Design-System v1.21 token bridge across all 18 palettes & 12 visual languages */
+/* Unified AI-Design-System v1.24 token bridge across all palettes & visual languages */
 html.ui-theme[data-ui-palette][data-ui-mode] {
   --shell: var(--ui-canvas);
   --shell-soft: var(--ui-soft);
@@ -162,13 +162,14 @@ html.ui-theme[data-ui-palette][data-ui-mode] {
   --cyan: var(--ui-accent);
   --accent: var(--ui-accent);
   --accent-soft: var(--ui-accent-soft);
-  --theme-button-text: var(--ui-on-accent, #ffffff);
-  --theme-mark-text: var(--ui-on-accent, #ffffff);
+  --theme-button-text: var(--ui-on-accent);
+  --theme-mark-text: var(--ui-on-accent);
   --theme-mark-background: var(--ui-accent);
   --bg: var(--ui-canvas);
   --bg-elevated: var(--ui-surface);
   --surface: var(--ui-surface);
   --surface-strong: var(--ui-raised, var(--ui-surface));
+  --surface-overlay: var(--ui-raised, var(--ui-surface));
   --muse-bg: var(--ui-canvas);
   --muse-surface: var(--ui-surface);
   --muse-surface-muted: var(--ui-soft);

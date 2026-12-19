@@ -83,6 +83,12 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
   background: color-mix(in srgb, var(--ui-surface, var(--panel)) 90%, transparent);
   backdrop-filter: blur(10px) saturate(120%);
   user-select: none;
+  transition: height 180ms var(--ui-ease-out, ease-out), box-shadow 180ms var(--ui-ease-out, ease-out);
+}
+
+.admin-topbar.is-condensed {
+  height: 42px;
+  box-shadow: var(--ui-overlay-shadow, var(--surface-shadow-hover));
 }
 
 .admin-topbar.is-desktop-drag {
@@ -2272,6 +2278,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 }
 
 .admin-shell .module-tabs {
+  position: relative;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -2285,8 +2292,26 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   scrollbar-width: none;
 }
 
+.ws-tabs-spring-indicator {
+  position: absolute;
+  inset-block-start: var(--ui-tab-indicator-y, 4px);
+  inset-inline-start: 0;
+  block-size: var(--ui-tab-indicator-h, 33px);
+  inline-size: var(--ui-tab-indicator-w, 0px);
+  transform: translate3d(var(--ui-tab-indicator-x, 0px), 0, 0);
+  opacity: var(--ui-tab-indicator-opacity, 0);
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--ui-accent, var(--cyan)) 26%, transparent);
+  background: color-mix(in srgb, var(--ui-accent, var(--cyan)) 10%, var(--ui-raised, var(--panel-raised)));
+  box-shadow: inset 0 -2px 0 var(--ui-accent, var(--cyan));
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, width;
+}
+
 .admin-shell .module-tab {
   position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -2315,6 +2340,12 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   border-color: color-mix(in srgb, var(--ui-accent, var(--cyan)) 26%, transparent);
   box-shadow: inset 0 -2px 0 var(--ui-accent, var(--cyan));
   font-weight: 600;
+}
+
+.admin-shell .module-tabs[data-indicator-ready="true"] .module-tab[data-state="active"] {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .admin-shell .module-tab strong {
@@ -3285,4 +3316,63 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 
 .nisoo-fake-switch.is-on .nisoo-fake-switch-thumb {
   transform: translateX(13px);
+}
+
+/* Wave 3 v1.24.0 surface polish: intent command center, zero-result rescue & collapsible inspection */
+.admin-command-dialog {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.admin-command-group-label {
+  padding: 6px 10px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ui-muted, var(--muted));
+}
+
+.admin-command-empty,
+.admin-nav-empty-state,
+.module-empty-state {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.module-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.inspection-json-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ui-lock-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .admin-shell,
+  .admin-workspace,
+  .module-body {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  .admin-nav-rescue-chip {
+    min-height: 36px;
+    padding-inline: 12px;
+  }
 }

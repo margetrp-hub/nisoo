@@ -1,7 +1,10 @@
+import { createDelayedLoading, findZeroResultSuggestions } from '@ai-design-system/effects';
+import { UiButton, UiEmptyState, UiSkeleton, useToast } from '@ai-design-system/react';
 import { AssistantQuestions } from './AssistantQuestions';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Check, ChevronRight, Plus, RefreshCw } from 'lucide-react';
 import { ApiError, apiRequest } from '../../lib/api';
+import { pushUndoableToast } from '../ui';
 import {
   workAPI,
   workHolders as holders,
@@ -11,6 +14,13 @@ import {
   type WorkProps,
   type WorkSubtask,
 } from './workShared';
+
+type WorkDraftStash = {
+  result: string;
+  next: string;
+  rule: string;
+  paths: string;
+};
 
 export { workAPI, WorkPlan, type Work, type WorkProps, type WorkSubtask };
 const states: Record<string,string> = {proposed:'待批准',unknown:'待核实',verified:'写入已核实',occupied:'目标已存在，未覆盖',failed:'写入失败',expired:'批准已过期',rejected:'已拒绝',unverified:'已结束核对，结果未知'};
@@ -38,7 +48,10 @@ function download(v: Work, json: boolean) {
 }
 
 export function WorkRecords({ workSeed, onConsumeSeed, onReference,openWorkId,onTrack }: WorkProps) {
+  const toast = useToast();
   const [items, setItems] = useState<Work[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
   const [draft, setDraft] = useState(() => workSeed ? { ...workSeed, id: crypto.randomUUID() } : null);
   const [project, setProject] = useState('个人');
   const [selected, setSelected] = useState(openWorkId || '');
@@ -46,12 +59,22 @@ export function WorkRecords({ workSeed, onConsumeSeed, onReference,openWorkId,on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
+  const stashedDraftsRef = useRef<Map<string, WorkDraftStash>>(new Map());
   const active = items.find(v => v.id === selected);
+
+  useEffect(() => {
+    const delayed = createDelayedLoading({ delayMs: 160, minDurationMs: 280, onChange: setShowSkeleton });
+    delayed.setLoading(loading && items.length === 0);
+    return () => delayed.destroy();
+  }, [loading, items.length]);
+
   useEffect(() => {
     const abort = new AbortController();
+    setLoading(true);
     void apiRequest<Work[]>(workAPI, { signal: abort.signal }).then(data => {
       if (!abort.signal.aborted) setItems(data);
-    }).catch(() => { if (!abort.signal.aborted) setError('暂时无法读取事务，请刷新重试。'); });
+    }).catch(() => { if (!abort.signal.aborted) setError('暂时无法读取事务，请刷新重试。'); })
+      .finally(() => { if (!abort.signal.aborted) setLoading(false); });
     return () => abort.abort();
   }, [refresh]);
   function updated(v: Work) {
@@ -69,35 +92,100 @@ export function WorkRecords({ workSeed, onConsumeSeed, onReference,openWorkId,on
     finally { setBusy(false); }
   }
   const filterNeedle = filter.trim().toLowerCase();
-  const visible = filterNeedle
-    ? items.filter(v => [v.project,v.goal,v.result,v.ruleConfirmed && v.rule,v.id].some(x => x && x.toLowerCase().includes(filterNeedle)))
-    : items;
-  return <section className="work-records" aria-label="我的事务">
+  const visible = useMemo(
+    () =>
+      filterNeedle
+        ? items.filter(v => [v.project, v.goal, v.result, v.ruleConfirmed && v.rule, v.id].some(x => x && x.toLowerCase().includes(filterNeedle)))
+        : items,
+    [filterNeedle, items],
+  );
+  const zeroSuggestions = useMemo(() => {
+    if (!filterNeedle || visible.length > 0) return [];
+    return findZeroResultSuggestions(filterNeedle, items, {
+      limit: 3,
+      getText: (v) => [v.goal, v.project, v.result || ''],
+    });
+  }, [filterNeedle, items, visible.length]);
+
+  const handleBackFromDetail = (workItem: Work, dirtyDraft?: WorkDraftStash) => {
+    if (dirtyDraft) {
+      stashedDraftsRef.current.set(workItem.id, dirtyDraft);
+      pushUndoableToast(toast, {
+        title: '已暂存未保存草稿',
+        description: workItem.goal.slice(0, 36),
+        tone: 'info',
+        duration: 6000,
+        undoLabel: '恢复编辑',
+        onUndo: () => {
+          setSelected(workItem.id);
+        },
+      });
+    } else {
+      stashedDraftsRef.current.delete(workItem.id);
+    }
+    setSelected('');
+    setRefresh(x => x + 1);
+  };
+
+  return <section className="work-records" aria-label="我的事务" aria-busy={loading && items.length > 0}>
     <div className="work-row"><strong>我的事务</strong>
       {!active && !draft && <><button type="button" className={ghost} aria-label="刷新事务" onClick={() => {setError(''); setRefresh(x => x + 1);}}><RefreshCw size={14}/></button>
         <button type="button" className={primary} onClick={() => setDraft({ text: '', source: '', id: crypto.randomUUID() })}><Plus size={14}/>新建事务</button></>}
     </div>
-    {error && <p role="alert">{error}</p>}
+    {error && <div className="work-row" role="alert"><p style={{ margin: 0 }}>{error}</p><button type="button" className={ghost} onClick={() => { setError(''); setRefresh(x => x + 1); }}>重试</button></div>}
     {draft ? <form onSubmit={e => {e.preventDefault(); void create();}}>
       <label>项目<input required maxLength={80} value={project} onChange={e => setProject(e.target.value)}/></label>
       <label>目标<textarea required maxLength={8000} rows={3} placeholder="想完成什么？" value={draft.text} onChange={e => setDraft({...draft, text: e.target.value})}/></label>
       <div className="work-row"><small>只保存选中的内容，不会自动执行。</small><button type="button" className={ghost} disabled={busy} onClick={clearDraft}>取消</button><button className={primary} disabled={busy || !draft.text.trim() || !project.trim()}>创建事务</button></div>
-    </form> : active ? <WorkDetail key={active.id} item={active} onTrack={onTrack} updated={updated} onReference={onReference} back={() => {setSelected('');setRefresh(x => x+1);}}/>
-      : <>{items.length>0 && <input aria-label="查找事务" placeholder="查找项目、成果或已采纳的经验" value={filter} onChange={e=>setFilter(e.target.value)}/>}
-        {visible.length===0 && <small>{filter ? '没找到匹配的事务' : '从对话转入事务，记录成果和下一步。'}</small>}
+    </form> : active ? <WorkDetail
+      key={active.id}
+      item={active}
+      initialDraft={stashedDraftsRef.current.get(active.id)}
+      onClearStash={(id) => stashedDraftsRef.current.delete(id)}
+      onTrack={onTrack}
+      updated={updated}
+      onReference={onReference}
+      back={(dirtyDraft) => handleBackFromDetail(active, dirtyDraft)}
+    />
+      : <>{items.length>0 && <input aria-label="查找事务" placeholder="查找项目、成果或已采纳的经验" value={filter} onChange={e=>setFilter(e.target.value)} onKeyDown={e => { if (!e.nativeEvent.isComposing && e.key === 'Escape' && filter) { e.preventDefault(); setFilter(''); } }}/>}
+        {showSkeleton ? (
+          <div style={{ display: 'grid', gap: 8 }}>
+            <UiSkeleton lines={2} />
+            <UiSkeleton lines={2} />
+          </div>
+        ) : visible.length===0 ? (
+          <UiEmptyState
+            illustration={filter ? 'search' : 'empty'}
+            title={filter ? '未匹配到事务' : '暂无事务'}
+            description={filter ? '可清空筛选或查看相近条目' : '从对话转入或点击新建事务'}
+          >
+            {zeroSuggestions.length > 0 ? (
+              <div className="work-row" style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
+                {zeroSuggestions.map(s => (
+                  <UiButton key={s.id} size="sm" variant="outline" onClick={() => setSelected(s.id)}>
+                    {s.goal.slice(0, 18)}
+                  </UiButton>
+                ))}
+              </div>
+            ) : null}
+            {filter ? (
+              <UiButton size="sm" variant="secondary" onClick={() => setFilter('')}>清空筛选</UiButton>
+            ) : null}
+          </UiEmptyState>
+        ) : null}
         {visible.map(v => <button type="button" className="work-item" key={v.id} onClick={()=>setSelected(v.id)}>
-          <span><strong>{v.goal}</strong><small>{v.project} · {label(v)} · v{v.revision}</small></span><ChevronRight size={16}/>
+          <span><strong>{v.goal}</strong><small>{v.project} · {label(v)} · v{v.revision}{stashedDraftsRef.current.has(v.id) ? ' · 有草稿' : ''}</small></span><ChevronRight size={16}/>
         </button>)}</>}
   </section>;
 }
 
-function WorkDetail({item: v, updated, back, onReference,onTrack}: {onTrack?:WorkProps['onTrack'];item: Work; updated: (v:Work)=>void; back:()=>void; onReference: WorkProps['onReference']}) {
-  const [result,setResult] = useState(v.result || '');
-  const [next,setNext] = useState(v.next || '');
-  const [rule,setRule] = useState(v.rule || '');
+function WorkDetail({item: v, initialDraft, onClearStash, updated, back, onReference,onTrack}: {onTrack?:WorkProps['onTrack'];item: Work; initialDraft?: WorkDraftStash; onClearStash: (id: string) => void; updated: (v:Work)=>void; back:(dirtyDraft?: WorkDraftStash)=>void; onReference: WorkProps['onReference']}) {
+  const [result,setResult] = useState(initialDraft?.result ?? (v.result || ''));
+  const [next,setNext] = useState(initialDraft?.next ?? (v.next || ''));
+  const [rule,setRule] = useState(initialDraft?.rule ?? (v.rule || ''));
   const [target,setTarget] = useState<Holder>(v.holder==='codex' ? 'dsh':'codex');
   const [includeResult,setInclude] = useState(false);
-  const [paths,setPaths] = useState(v.files?.map(x=>x.path).join('\n') || '');
+  const [paths,setPaths] = useState(initialDraft?.paths ?? (v.files?.map(x=>x.path).join('\n') || ''));
   const [conflict,setConflict] = useState<Work>();
   const [busy,setBusy] = useState(false);
   const [notice,setNotice] = useState('');
@@ -118,6 +206,7 @@ function WorkDetail({item: v, updated, back, onReference,onTrack}: {onTrack?:Wor
   const expired = v.offer && Date.parse(v.offer.expires)<=Date.now();
   const fields = {result,next,rule};
   function load(item:Work) {
+    onClearStash(item.id);
     updated(item);setConflict(undefined);setNotice('');setInclude(false);
     setTarget(item.holder==='codex'?'dsh':'codex');
     setResult(item.result||'');setNext(item.next||'');setRule(item.rule||'');setPaths(item.files?.map(x=>x.path).join('\n')||'');
@@ -166,7 +255,7 @@ function WorkDetail({item: v, updated, back, onReference,onTrack}: {onTrack?:Wor
       <button ref={stopButton} className={ghost} disabled={stopping} onClick={()=>void stopAssistant()}>停止本轮</button>
     </div>}
     <fieldset disabled={busy}>
-    <div className="work-row"><small>{v.project} · v{v.revision} · {label(v)} · {holders[v.holder]}</small><button className={ghost} onClick={()=>{if (!dirty || window.confirm('放弃未保存的修改？')) back();}}>返回事务</button></div>
+    <div className="work-row"><small>{v.project} · v{v.revision} · {label(v)} · {holders[v.holder]}</small><button className={ghost} onClick={()=>{back(dirty ? { result, next, rule, paths } : undefined);}}>返回事务</button></div>
     <div className="work-row"><strong>{v.goal}</strong>{onTrack && <button className={ghost} disabled={dirty || !!conflict} onClick={()=>onTrack(v.id)}>在对话中跟进</button>}<button className={ghost} disabled={dirty || !!conflict} onClick={()=>void exportRecord()}>导出私人档案</button><a className={ghost} href={`/api/v1/jobs/workspace/archive?id=${encodeURIComponent(v.id)}`} download>标准归档 (.zip)</a></div>
     {notice && <p role="status">{notice}</p>}
     {conflict && <div className="work-inset"><strong>另一端已保存 v{conflict.revision} · {label(conflict)}</strong>

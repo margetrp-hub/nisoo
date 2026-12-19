@@ -1,3 +1,5 @@
+import { createRovingTabindex, trackDualSpringIndicator } from '@ai-design-system/effects';
+import { UiEmptyState, UiShortcutKey } from '@ai-design-system/react';
 import {
   Bell,
   BookOpen,
@@ -22,7 +24,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { type Persona } from '../../lib/api';
 import type { WorkspaceProject } from '../MaterialsHubView';
 import { NisooBrandMark } from '../NisooBrandMark';
@@ -120,16 +122,21 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
 }) {
   const [projectTreeOpen, setProjectTreeOpen] = useState(true);
   const [historySearchOpen, setHistorySearchOpen] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState('');
   const [editingId, setEditingId] = useState('');
   const [editingTitle, setEditingTitle] = useState('');
+  const navRef = useRef<HTMLElement | null>(null);
   const { auditioningId, toggleAudition } = useVoiceAudition();
 
   useEffect(() => {
-    if (!confirmDeleteId) return;
-    const timer = window.setTimeout(() => setConfirmDeleteId(''), 3200);
-    return () => window.clearTimeout(timer);
-  }, [confirmDeleteId]);
+    const navEl = navRef.current;
+    if (!navEl) return;
+    const stopSpring = trackDualSpringIndicator(navEl, { selector: '[aria-current="page"]' });
+    const roving = createRovingTabindex(navEl, { itemSelector: 'button', orientation: 'vertical' });
+    return () => {
+      stopSpring();
+      roving.destroy();
+    };
+  }, [workspaceTab]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) || projects[0],
@@ -210,12 +217,12 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
             <Plus size={15} strokeWidth={2.2} aria-hidden="true" />
             <span>新对话</span>
           </span>
-          <kbd className="nisoo-sb-cta-kbd" aria-hidden="true">Alt N</kbd>
+          <UiShortcutKey keys={['Alt', 'N']} />
         </button>
       </div>
 
       {/* 3. 核心三主导航（对话 / 事务 / 资料，保留精确可访问名称） */}
-      <nav className="nisoo-sb-nav" aria-label="工作区主导航">
+      <nav ref={navRef} className="nisoo-sb-nav" aria-label="工作区主导航">
         <button
           type="button"
           className={`nisoo-sb-nav-row${workspaceTab === 'chat' ? ' is-active' : ''}`}
@@ -385,6 +392,12 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
                 type="search"
                 value={sessionQuery}
                 onChange={(e) => onQueryChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (!e.nativeEvent.isComposing && e.key === 'Escape' && sessionQuery) {
+                    e.stopPropagation();
+                    onQueryChange('');
+                  }
+                }}
                 placeholder="筛选历史对话…"
                 aria-label="搜索历史对话"
               />
@@ -399,7 +412,6 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
           <div className="nisoo-sb-history-list">
             {sessions.slice(0, 14).map((sess) => {
               const isEditing = editingId === sess.id;
-              const isConfirmingDelete = confirmDeleteId === sess.id;
               const age = formatCompactAge(sess.updatedAt);
               return (
                 <div
@@ -423,7 +435,7 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
                         onChange={(e) => setEditingTitle(e.target.value)}
                         onBlur={() => void commitRename(sess.id)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Escape') {
+                          if (!e.nativeEvent.isComposing && e.key === 'Escape') {
                             e.preventDefault();
                             setEditingId('');
                           }
@@ -451,52 +463,36 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
                         </span>
                         {age ? <time className="nisoo-sb-session-age tabular-nums">{age}</time> : null}
                       </button>
-                      <div className={`session-item-ops nisoo-sb-session-ops${isConfirmingDelete ? ' is-confirming' : ''}`}>
-                        {!isConfirmingDelete ? (
-                          <>
-                            {onRenameSession ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingId(sess.id);
-                                  setEditingTitle(sess.title || '新对话');
-                                }}
-                                title="重命名对话"
-                                aria-label="重命名对话"
-                              >
-                                <Pencil size={11} />
-                              </button>
-                            ) : null}
-                            <button
-                              type="button"
-                              onClick={() => void onTogglePin(sess)}
-                              title={sess.pinned ? '取消置顶' : '置顶'}
-                              aria-label={sess.pinned ? '取消置顶' : '置顶'}
-                            >
-                              <Pin size={11} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(sess.id)}
-                              title="删除对话"
-                              aria-label="删除对话"
-                            >
-                              <Trash2 size={11} />
-                            </button>
-                          </>
-                        ) : (
+                      <div className="session-item-ops nisoo-sb-session-ops">
+                        {onRenameSession ? (
                           <button
                             type="button"
-                            className="session-delete-confirm-pill"
                             onClick={() => {
-                              setConfirmDeleteId('');
-                              void onDeleteSession(sess.id);
+                              setEditingId(sess.id);
+                              setEditingTitle(sess.title || '新对话');
                             }}
-                            title="再次点击确认永久删除"
+                            title="重命名对话"
+                            aria-label="重命名对话"
                           >
-                            确认删
+                            <Pencil size={11} />
                           </button>
-                        )}
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => void onTogglePin(sess)}
+                          title={sess.pinned ? '取消置顶' : '置顶'}
+                          aria-label={sess.pinned ? '取消置顶' : '置顶'}
+                        >
+                          <Pin size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteSession(sess.id)}
+                          title="删除对话（可 ⌘Z 撤销）"
+                          aria-label="删除对话"
+                        >
+                          <Trash2 size={11} />
+                        </button>
                       </div>
                     </>
                   )}
@@ -504,7 +500,15 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
               );
             })}
             {!sessions.length ? (
-              <p className="nisoo-sb-empty-hint">{sessionQuery ? '无匹配对话' : '暂无历史记录'}</p>
+              sessionQuery ? (
+                <UiEmptyState illustration="search" title={`未找到「${sessionQuery}」`} description="试试其他关键词或清空筛选。">
+                  <button type="button" className="muse-soft-pill-sm" onClick={() => onQueryChange('')}>
+                    清空筛选
+                  </button>
+                </UiEmptyState>
+              ) : (
+                <p className="nisoo-sb-empty-hint">暂无历史记录</p>
+              )
             ) : null}
           </div>
         </section>

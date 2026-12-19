@@ -1,5 +1,6 @@
+import { createDelayedLoading } from '@ai-design-system/effects';
 import { WorkRecords, type WorkProps } from './WorkRecords';
-import { useToast } from '@ai-design-system/react';
+import { UiEmptyState, UiSkeleton, useToast } from '@ai-design-system/react';
 import {
   Bell,
   Briefcase,
@@ -22,6 +23,7 @@ import {
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import type { CompanionReminderItem } from '../RemindersDialog';
+import { pushUndoableToast } from '../ui';
 import { DEFAULT_AVATAR_PERSONA_ID } from '../stage/avatarPackApi';
 
 type WorkbenchGoal = {
@@ -176,6 +178,7 @@ export const MuseGoalsView = memo(function MuseGoalsView({
 }) {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
@@ -200,12 +203,25 @@ export const MuseGoalsView = memo(function MuseGoalsView({
   const loadAbortRef = useRef<AbortController | null>(null);
   const focusTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
+  const pendingReminderDeletesRef = useRef<Map<string, { commitNow: () => void }>>(new Map());
+
+  useEffect(() => {
+    const delayed = createDelayedLoading({ delayMs: 160, minDurationMs: 280, onChange: setShowSkeleton });
+    delayed.setLoading(loading);
+    return () => delayed.destroy();
+  }, [loading]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       loadAbortRef.current?.abort();
+      const map = pendingReminderDeletesRef.current;
+      if (map.size) {
+        const entries = Array.from(map.values());
+        map.clear();
+        for (const entry of entries) entry.commitNow();
+      }
       if (focusTimerRef.current !== null) {
         window.clearTimeout(focusTimerRef.current);
         focusTimerRef.current = null;
@@ -306,8 +322,9 @@ export const MuseGoalsView = memo(function MuseGoalsView({
   };
 
   const toggleReminderStatus = async (id: string, currentDone: boolean) => {
-    setBusyId(id);
+    const prevStatus = currentDone ? 'done' : 'pending';
     const nextStatus = currentDone ? 'pending' : 'done';
+    setReminders((prev) => prev.map((r) => (r.id === id ? { ...r, status: nextStatus } : r)));
     try {
       await apiRequest(`/api/v1/companion/reminders/${encodeURIComponent(id)}`, {
         method: 'PUT',
@@ -316,16 +333,15 @@ export const MuseGoalsView = memo(function MuseGoalsView({
       toast.notify({
         tone: 'success',
         title: nextStatus === 'done' ? '已标为完成并暂停提醒' : '已恢复定时追踪',
+        duration: 2400,
       });
-      await loadData(true);
     } catch (err) {
+      setReminders((prev) => prev.map((r) => (r.id === id ? { ...r, status: prevStatus } : r)));
       toast.notify({
         tone: 'danger',
         title: '更新提醒状态失败',
         description: err instanceof Error ? err.message : '请稍后再试',
       });
-    } finally {
-      setBusyId('');
     }
   };
 
@@ -336,10 +352,27 @@ export const MuseGoalsView = memo(function MuseGoalsView({
   };
 
   const removeCustomGoal = (id: string) => {
+    const prevIndex = customGoals.findIndex((item) => item.id === id);
+    if (prevIndex < 0) return;
+    const removed = customGoals[prevIndex];
     const next = customGoals.filter((item) => item.id !== id);
     setCustomGoals(next);
     writeCustomGoals(next);
-    toast.notify({ tone: 'info', title: '已移除目标条目' });
+    pushUndoableToast(toast, {
+      title: '已移除目标条目',
+      description: removed.title,
+      duration: 5500,
+      undoLabel: '撤销',
+      onUndo: () => {
+        setCustomGoals((cur) => {
+          if (cur.some((item) => item.id === removed.id)) return cur;
+          const restored = [...cur];
+          restored.splice(Math.min(prevIndex, restored.length), 0, removed);
+          writeCustomGoals(restored);
+          return restored;
+        });
+      },
+    });
   };
 
   const triggerReminderNow = async (id: string) => {
@@ -359,21 +392,50 @@ export const MuseGoalsView = memo(function MuseGoalsView({
     }
   };
 
-  const deleteReminder = async (id: string) => {
-    setBusyId(id);
-    try {
-      await apiRequest(`/api/v1/companion/reminders/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      toast.notify({ tone: 'info', title: '已移除定时追踪' });
-      await loadData(true);
-    } catch (err) {
-      toast.notify({
-        tone: 'danger',
-        title: '移除失败',
-        description: err instanceof Error ? err.message : '请稍后再试',
+  const deleteReminder = (id: string) => {
+    const prevIndex = reminders.findIndex((r) => r.id === id);
+    if (prevIndex < 0) return;
+    const target = reminders[prevIndex];
+    setReminders((prev) => prev.filter((r) => r.id !== id));
+
+    const restore = () => {
+      setReminders((prev) => {
+        if (prev.some((r) => r.id === id)) return prev;
+        const restored = [...prev];
+        restored.splice(Math.min(prevIndex, restored.length), 0, target);
+        return restored;
       });
-    } finally {
-      setBusyId('');
-    }
+    };
+
+    const handle = pushUndoableToast(toast, {
+      title: '已移除定时追踪',
+      description: target.title || target.message,
+      duration: 5500,
+      undoLabel: '撤销',
+      onUndo: () => {
+        pendingReminderDeletesRef.current.delete(id);
+        restore();
+      },
+      onCommit: async () => {
+        pendingReminderDeletesRef.current.delete(id);
+        await apiRequest(`/api/v1/companion/reminders/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      },
+      onCommitError: (err) => {
+        restore();
+        toast.notify({
+          tone: 'danger',
+          title: '移除失败',
+          description: err instanceof Error ? err.message : '请稍后再试',
+        });
+      },
+    });
+
+    pendingReminderDeletesRef.current.set(id, {
+      commitNow: () => {
+        handle.cancel();
+        void apiRequest(`/api/v1/companion/reminders/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+      },
+    });
   };
 
   const handleApproveBridge = async (jobId: string, allow: boolean) => {
@@ -650,17 +712,13 @@ export const MuseGoalsView = memo(function MuseGoalsView({
           </div>
 
           {loading ? (
-            <div className="muse-goals-skeleton-list" aria-busy="true" aria-label="加载目标列表">
-              {[0, 1, 2, 3].map((idx) => (
-                <div key={idx} className="muse-goals-skeleton-row">
-                  <span className="muse-sk-box erdai-shimmer" />
-                  <div className="muse-sk-lines">
-                    <span className="muse-sk-title erdai-shimmer" />
-                    <span className="muse-sk-sub erdai-shimmer" />
-                  </div>
-                </div>
-              ))}
-            </div>
+            showSkeleton ? (
+              <div className="muse-goals-skeleton-list" aria-busy="true" aria-label="加载目标列表">
+                <UiSkeleton lines={2} />
+                <UiSkeleton lines={2} />
+                <UiSkeleton lines={2} />
+              </div>
+            ) : null
           ) : (
             <>
               {pendingBridgeJobs.length > 0 ? (
@@ -706,9 +764,11 @@ export const MuseGoalsView = memo(function MuseGoalsView({
               ) : null}
 
               {unifiedRows.length === 0 && pendingBridgeJobs.length === 0 ? (
-                <div className="muse-goals-empty-card erdai-card-breath is-breath-live">
-                  <strong>还没有正在追踪的目标</strong>
-                  <p>从下方挑一个关注方向，或让{personaName || '阿栖'}帮你拆解成每日可达的小目标。</p>
+                <UiEmptyState
+                  illustration="empty"
+                  title="还没有正在追踪的目标"
+                  description={`从下方挑一个关注方向，或让${personaName || '阿栖'}帮你拆解小目标。`}
+                >
                   <button
                     type="button"
                     className="muse-goal-btn-ghost"
@@ -716,7 +776,7 @@ export const MuseGoalsView = memo(function MuseGoalsView({
                   >
                     <MessageCircle size={13} /> 和{personaName || '阿栖'}一起定目标
                   </button>
-                </div>
+                </UiEmptyState>
               ) : (
                 <ul className="muse-tracking-list">
                   {unifiedRows.map((row, idx) => (

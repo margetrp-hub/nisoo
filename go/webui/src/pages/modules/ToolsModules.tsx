@@ -9,6 +9,8 @@ import {
   EmptyState,
   enabled,
   endpoint,
+  filterSuggestions,
+  handleSearchEscape,
   itemId,
   MetricRail,
   ModuleShell,
@@ -16,6 +18,7 @@ import {
   RecordRow,
   SectionTabs,
   text,
+  useSessionState,
   WorkspaceHeader,
   WorkspaceSplit,
   type RenderContext,
@@ -34,7 +37,7 @@ export function ToolsModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
   const policyMap = Object.fromEntries(integrations.map((item) => [text(item.id), asRecord(item.config)]));
 
   const [registryQuery, setRegistryQuery] = useState('');
-  const [listFilter, setListFilter] = useState('');
+  const [listFilter, setListFilter] = useSessionState('nisoo:mod-tools-q', '');
   const [ecosystemBusy, setEcosystemBusy] = useState(false);
   const [ecosystemNotice, setEcosystemNotice] = useState('');
 
@@ -86,7 +89,6 @@ export function ToolsModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
     <ModuleShell accent="amber">
       <WorkspaceHeader
         title="技能、工具与知识"
-        subtitle="扩展智能体的技能指令、工具适配器、外部 MCP 生态以及正式知识库与候选知识审核。"
         badge={
           pendingCandidates.length > 0 ? (
             <span className="ws-header-badge is-warn">待审候选知识 {pendingCandidates.length} 条</span>
@@ -245,7 +247,7 @@ export function ToolsModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
 
       {active === 'skills' ? (
         <Panel accent="amber">
-          <PanelHeading title="技能目录" description="支持后台编辑，或直接把 SKILL.md 放入 data/skills/ 目录即时热加载。" />
+          <PanelHeading title="技能目录" />
           {skills.length > 5 ? (
             <label className="module-filter-bar">
               <Search size={14} aria-hidden="true" />
@@ -253,6 +255,7 @@ export function ToolsModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
                 type="search"
                 value={listFilter}
                 onChange={(e) => setListFilter(e.target.value)}
+                onKeyDown={(e) => handleSearchEscape(e, () => setListFilter(''))}
                 placeholder={`筛选 ${skills.length} 个技能（名称 / 说明 / 来源）…`}
                 aria-label="筛选技能目录"
               />
@@ -299,7 +302,18 @@ export function ToolsModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
               );
             })}
             {!filteredSkills.length ? (
-              <EmptyState text={skills.length ? `未匹配到“${listFilter}”相关技能。` : '暂无技能。支持右上角新增，或直接放入 data/skills/<name>/SKILL.md 热加载。'} />
+              <EmptyState
+                illustration={skills.length ? 'search' : 'empty'}
+                text={skills.length ? `未匹配到“${listFilter}”相关技能` : '暂无技能'}
+                suggestions={filterSuggestions(
+                  listFilter,
+                  skills,
+                  (s) => `${text(s.name, '')} ${text(s.description, '')} ${text(s.source, '')}`,
+                  (s) => text(s.name, itemId(s)),
+                  (label) => setListFilter(label),
+                )}
+                onClear={listFilter ? () => setListFilter('') : undefined}
+              />
             ) : null}
           </div>
         </Panel>
@@ -307,7 +321,7 @@ export function ToolsModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
 
       {active === 'tools' ? (
         <Panel accent="amber">
-          <PanelHeading title="内置工具注册表" description="控制各工具的风险等级、调用权限和审批模式。" />
+          <PanelHeading title="内置工具注册表" />
           {tools.length > 5 ? (
             <label className="module-filter-bar">
               <Search size={14} aria-hidden="true" />
@@ -315,6 +329,7 @@ export function ToolsModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
                 type="search"
                 value={listFilter}
                 onChange={(e) => setListFilter(e.target.value)}
+                onKeyDown={(e) => handleSearchEscape(e, () => setListFilter(''))}
                 placeholder={`筛选 ${tools.length} 个内置工具（名称 / 适配器 / 能力）…`}
                 aria-label="筛选工具注册表"
               />
@@ -353,7 +368,18 @@ export function ToolsModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
               />
             ))}
             {!filteredTools.length ? (
-              <EmptyState text={tools.length ? `未匹配到“${listFilter}”相关工具。` : '暂无工具。创建后可配置适配器、权限、审批和参数 Schema。'} />
+              <EmptyState
+                illustration={tools.length ? 'search' : 'empty'}
+                text={tools.length ? `未匹配到“${listFilter}”相关工具` : '暂无工具'}
+                suggestions={filterSuggestions(
+                  listFilter,
+                  tools,
+                  (t) => `${text(t.name, '')} ${text(t.adapterRef, '')} ${text(t.capabilities, '')}`,
+                  (t) => text(t.name, itemId(t)),
+                  (label) => setListFilter(label),
+                )}
+                onClear={listFilter ? () => setListFilter('') : undefined}
+              />
             ) : null}
           </div>
         </Panel>
@@ -364,7 +390,7 @@ export function ToolsModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
           ratio="wide"
           primary={
             <Panel accent="cyan">
-              <PanelHeading title="已安装 MCP 服务" description="接入外部 HTTP / Stdio MCP 服务器，实时发现并同步工具白名单。" />
+              <PanelHeading title="已安装 MCP 服务" />
               {mcp.length > 5 ? (
                 <label className="module-filter-bar">
                   <Search size={14} aria-hidden="true" />
@@ -372,6 +398,7 @@ export function ToolsModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
                     type="search"
                     value={listFilter}
                     onChange={(e) => setListFilter(e.target.value)}
+                    onKeyDown={(e) => handleSearchEscape(e, () => setListFilter(''))}
                     placeholder={`筛选 ${mcp.length} 个 MCP 服务…`}
                     aria-label="筛选 MCP 服务"
                   />
@@ -457,20 +484,32 @@ export function ToolsModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
                   />
                 ))}
                 {!filteredMcp.length ? (
-                  <EmptyState text={mcp.length ? `未匹配到“${listFilter}”相关 MCP 服务。` : '暂无 MCP 服务，可从右侧开源预设一键预制。'} />
+                  <EmptyState
+                    illustration={mcp.length ? 'search' : 'empty'}
+                    text={mcp.length ? `未匹配到“${listFilter}”相关 MCP 服务` : '暂无 MCP 服务，可从右侧开源预设一键预制'}
+                    suggestions={filterSuggestions(
+                      listFilter,
+                      mcp,
+                      (m) => `${text(m.name, '')} ${text(m.endpoint, '')} ${text(m.toolPrefix, '')}`,
+                      (m) => text(m.name, itemId(m)),
+                      (label) => setListFilter(label),
+                    )}
+                    onClear={listFilter ? () => setListFilter('') : undefined}
+                  />
                 ) : null}
               </div>
             </Panel>
           }
           aside={
             <Panel accent="cyan">
-              <PanelHeading title="开源预设 & 官方 Registry" description="快速检索官方 MCP 生态或一键安装常用预设。" />
+              <PanelHeading title="开源预设 & 官方 Registry" />
               <div className="ws-inline-form" style={{ gridTemplateColumns: 'minmax(0, 1fr) auto' }}>
                 <input
                   type="text"
                   value={registryQuery}
                   onChange={(event) => setRegistryQuery(event.target.value)}
                   onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing) return;
                     if (event.key === 'Enter') {
                       event.preventDefault();
                       void runRegistrySearch();
@@ -540,7 +579,7 @@ export function ToolsModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
             ratio="wide"
             primary={
               <Panel accent="cyan">
-                <PanelHeading title="正式知识文档" description="已生效的正式知识库内容，供向量召回与重排检索引用。" />
+                <PanelHeading title="正式知识文档" />
                 {docs.length > 5 ? (
                   <label className="module-filter-bar">
                     <Search size={14} aria-hidden="true" />
@@ -548,6 +587,7 @@ export function ToolsModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
                       type="search"
                       value={listFilter}
                       onChange={(e) => setListFilter(e.target.value)}
+                      onKeyDown={(e) => handleSearchEscape(e, () => setListFilter(''))}
                       placeholder={`筛选 ${docs.length} 篇知识文档（标题 / 命名空间 / 来源）…`}
                       aria-label="筛选正式知识文档"
                     />
@@ -582,12 +622,25 @@ export function ToolsModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
                     );
                   })}
                 </div>
-                {!filteredDocs.length ? <EmptyState text={docs.length ? `未匹配到“${listFilter}”相关知识文档。` : '暂无正式知识文档。'} /> : null}
+                {!filteredDocs.length ? (
+                  <EmptyState
+                    illustration={docs.length ? 'search' : 'empty'}
+                    text={docs.length ? `未匹配到“${listFilter}”相关知识文档` : '暂无正式知识文档'}
+                    suggestions={filterSuggestions(
+                      listFilter,
+                      docs,
+                      (d) => `${text(d.title, '')} ${text(d.namespace, '')} ${text(d.sourceUri, '')}`,
+                      (d) => text(d.title, itemId(d)),
+                      (label) => setListFilter(label),
+                    )}
+                    onClear={listFilter ? () => setListFilter('') : undefined}
+                  />
+                ) : null}
               </Panel>
             }
             aside={
               <Panel accent="amber">
-                <PanelHeading title="候选知识待审队列" description="对话中自动提炼的候选知识，批准后写入正式知识库。" />
+                <PanelHeading title="候选知识待审队列" />
                 <div className="module-record-list">
                   {pendingCandidates.map((candidate) => (
                     <RecordRow
@@ -652,7 +705,6 @@ export function ToolsModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
               <PolicyPanel title="文档与多模态" value={policyMap.document_policy} endpointPath="/api/v1/integrations/document_policy" accent="cyan" onEdit={ctx.openEditor} />
               <PolicyPanel
                 title="默认注入策略"
-                description="控制全局知识、人设与世界书注入开关。"
                 value={Object.fromEntries(
                   Object.entries(asRecord(data.config)).filter(([k]) => !['learningEnabled', 'learningTopics', 'learningIntervalHours', 'lastCollectedAt'].includes(k)),
                 )}

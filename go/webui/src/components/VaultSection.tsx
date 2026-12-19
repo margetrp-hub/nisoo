@@ -1,5 +1,7 @@
-import { AlertTriangle, CalendarClock, KeyRound, Lock, Plus, ShieldCheck, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { createDelayedLoading, findZeroResultSuggestions } from '@ai-design-system/effects';
+import { UiEmptyState, UiPopconfirm, UiSkeleton } from '@ai-design-system/react';
+import { AlertTriangle, CalendarClock, KeyRound, Lock, Plus, Search, ShieldCheck, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest } from '../lib/api';
 
 export type VaultItem = {
@@ -44,8 +46,16 @@ export function VaultSection({
 }) {
   const [items, setItems] = useState<VaultItem[]>([]);
   const [expiringSoon, setExpiringSoon] = useState<VaultItem[]>([]);
+  const [vaultQuery, setVaultQuery] = useState('');
   const [loading, setLoading] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const delayed = createDelayedLoading({ delayMs: 160, minDurationMs: 280, onChange: setShowSkeleton });
+    delayed.setLoading(loading);
+    return () => delayed.destroy();
+  }, [loading]);
 
   const [kind, setKind] = useState<'secret' | 'important'>('secret');
   const [category, setCategory] = useState('email');
@@ -127,6 +137,22 @@ export function VaultSection({
     }
   };
 
+  const vaultNeedle = vaultQuery.trim().toLowerCase();
+  const filteredItems = useMemo(() => {
+    if (!vaultNeedle) return items;
+    return items.filter((it) =>
+      `${it.title} ${it.envKey || ''} ${it.accountHint || ''} ${it.note || ''}`.toLowerCase().includes(vaultNeedle),
+    );
+  }, [items, vaultNeedle]);
+
+  const zeroVaultSuggestions = useMemo(() => {
+    if (!vaultNeedle || filteredItems.length > 0 || !items.length) return [];
+    return findZeroResultSuggestions(vaultNeedle, items, {
+      limit: 3,
+      getText: (it) => `${it.title} ${it.envKey || ''} ${it.accountHint || ''}`,
+    });
+  }, [items, vaultNeedle, filteredItems.length]);
+
   return (
     <div className="muse-settings-stack">
       <div className="muse-settings-card">
@@ -135,9 +161,7 @@ export function VaultSection({
             <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <ShieldCheck size={15} /> 私人保险柜 · 只进不出
             </strong>
-            <small>
-              所有邮箱授权码、API Key 与重要凭据以 AES-256-GCM 加密锁入云端/本地服务端，绝不进模型提示词，外发类动作强制弹审批卡确认。
-            </small>
+            <small>凭据以 AES-256-GCM 加密存入服务端，不进入提示词。</small>
           </div>
         </div>
       </div>
@@ -223,7 +247,7 @@ export function VaultSection({
               </label>
             </div>
             <label>
-              <span>敏感密钥 / 授权码（加密锁入后不再回显明文）</span>
+              <span>敏感密钥 / 授权码</span>
               <input
                 type="password"
                 autoComplete="new-password"
@@ -274,14 +298,49 @@ export function VaultSection({
         </div>
       </div>
 
-      <div className="muse-settings-group-label">保险柜清单 ({items.length})</div>
+      <div className="muse-settings-group-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <span>保险柜清单 ({items.length})</span>
+        {items.length > 3 ? (
+          <label className="module-filter-bar" style={{ maxWidth: 220, margin: 0 }}>
+            <Search size={12} aria-hidden="true" />
+            <input
+              type="search"
+              value={vaultQuery}
+              onChange={(e) => setVaultQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (!e.nativeEvent.isComposing && e.key === 'Escape' && vaultQuery) {
+                  e.stopPropagation();
+                  setVaultQuery('');
+                }
+              }}
+              placeholder="搜索凭据或到期日…"
+              aria-label="搜索保险柜"
+            />
+          </label>
+        ) : null}
+      </div>
       <div className="muse-settings-card">
-        {loading ? (
-          <p className="muse-muted-hint">正在解锁目录…</p>
-        ) : items.length === 0 ? (
-          <p className="muse-muted-hint">保险柜还是空的，先把私人邮箱授权码或重要到期日锁进来吧。</p>
+        {showSkeleton && !items.length ? (
+          <UiSkeleton lines={3} />
+        ) : filteredItems.length === 0 && !loading ? (
+          items.length ? (
+            <UiEmptyState illustration="search" title={`未找到「${vaultQuery}」`} description="试试相近名称或清空筛选。">
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
+                {zeroVaultSuggestions.map((s) => (
+                  <button key={s.id} type="button" className="muse-soft-pill-sm" onClick={() => setVaultQuery(s.title)}>
+                    {s.title}
+                  </button>
+                ))}
+                <button type="button" className="muse-primary-pill-sm" onClick={() => setVaultQuery('')}>
+                  清空筛选
+                </button>
+              </div>
+            </UiEmptyState>
+          ) : (
+            <UiEmptyState illustration="locked" title="保险柜还是空的" description="先在上方锁入邮箱授权码或重要到期日。" />
+          )
         ) : (
-          items.map((item) => (
+          filteredItems.map((item) => (
             <div key={item.id} className="muse-settings-list-row">
               <div style={{ minWidth: 0 }}>
                 <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -298,15 +357,24 @@ export function VaultSection({
                   {item.note ? ` · ${item.note}` : ''}
                 </small>
               </div>
-              <button
-                type="button"
-                className="muse-icon-circle-sm"
-                title="移出保险柜"
-                aria-label={`删除 ${item.title}`}
-                onClick={() => void handleDelete(item)}
-              >
-                <Trash2 size={14} />
-              </button>
+              <UiPopconfirm
+                tone="danger"
+                title={`永久删除「${item.title}」？`}
+                description={item.hasSecret ? '删除后不可恢复，需重新填写密钥。' : '删除后不可恢复。'}
+                confirmLabel="永久删除"
+                cancelLabel="取消"
+                onConfirm={() => void handleDelete(item)}
+                trigger={
+                  <button
+                    type="button"
+                    className="muse-icon-circle-sm"
+                    title="移出保险柜"
+                    aria-label={`删除 ${item.title}`}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                }
+              />
             </div>
           ))
         )}

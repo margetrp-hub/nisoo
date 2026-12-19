@@ -1,3 +1,4 @@
+import { UiEmptyState, UiSkeleton } from '@ai-design-system/react';
 import { RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../lib/api';
@@ -29,11 +30,11 @@ export function VisualHistory({ libraryId }: { libraryId: string }) {
   }
   useEffect(() => { setItems([]); void reload(); return () => { sequence.current++; controllerRef.current?.abort(); }; }, [libraryId]);
   if (!libraryId) return null;
-  return <section className="visual-history">
+  return <section className="visual-history" aria-busy={loading ? 'true' : undefined}>
     <div className="task-detail-subheading"><h3>最近八次视觉记录</h3><Button variant="ghost" aria-label="刷新视觉记录" title="刷新视觉记录" icon={<RefreshCw size={15} className={loading ? 'spin' : ''} />} disabled={loading} onClick={() => void reload()} /></div>
-    {error ? <p role="alert" className="form-error">{error}</p> : null}
-    {!items.length ? <p className="task-empty">{loading ? '读取中...' : '暂无视觉记录'}</p> : <ol>{items.map((item, index) => <li key={item.createdAt + index}>
-      <div className="task-detail-subheading"><strong>{item.mediaType === 'video' ? '视频' : '图片'} · 第 {item.attempt + 1} 版</strong><time>{new Date(item.createdAt).toLocaleString()}</time></div>
+    {error ? <div className="module-notice is-error" role="alert"><span>{error}</span><Button variant="ghost" onClick={() => void reload()}>重试</Button></div> : null}
+    {loading && !items.length ? <UiSkeleton lines={3} delayMs={160} minDurationMs={280} /> : !items.length ? <UiEmptyState illustration="empty" title="暂无视觉记录" description="生成照片或视频后自动记录" /> : <ol>{items.map((item, index) => <li key={item.createdAt + index}>
+      <div className="task-detail-subheading"><strong>{item.mediaType === 'video' ? '视频' : '图片'} · 第 {item.attempt + 1} 版</strong><time className="tabular-nums">{new Date(item.createdAt).toLocaleString()}</time></div>
       <dl className="task-detail-fields">{Object.entries(item.variables).map(([key, value]) => <div key={key}><dt>{variableNames[key] || key}</dt><dd>{value}</dd></div>)}</dl>
     </li>)}</ol>}
   </section>;

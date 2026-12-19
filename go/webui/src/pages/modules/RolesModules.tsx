@@ -19,6 +19,8 @@ import {
   asRecord,
   EmptyState,
   enabled,
+  filterSuggestions,
+  handleSearchEscape,
   itemId,
   MetricRail,
   ModuleShell,
@@ -28,6 +30,7 @@ import {
   RowActions,
   SectionTabs,
   text,
+  useSessionState,
   WorkspaceHeader,
   WorkspaceSplit,
   type RenderContext,
@@ -69,11 +72,11 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
   } | null>(null);
   const [cardBusy, setCardBusy] = useState(false);
   const [cardNotice, setCardNotice] = useState('');
-  const [cardFilter, setCardFilter] = useState('');
+  const [cardFilter, setCardFilter] = useSessionState('nisoo:mod-roles-q', '');
 
   // Background (worldbook) filter state
   const [backgroundFilter, setBackgroundFilter] = useState<'all' | 'constant' | 'triggered'>('all');
-  const [backgroundSearch, setBackgroundSearch] = useState('');
+  const [backgroundSearch, setBackgroundSearch] = useSessionState('nisoo:mod-wb-q', '');
   const [selectedBookId, setSelectedBookId] = useState('');
   const [worldbookBusy, setWorldbookBusy] = useState(false);
 
@@ -374,7 +377,6 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
     <ModuleShell accent="rose">
       <WorkspaceHeader
         title="角色"
-        subtitle="一站管理角色卡、性格与世界书进阶设定、外观参考与场景库，以及全角色专属声音。"
         badge={
           <span className="ws-header-badge">
             当前值班：{activePersonaName}
@@ -441,10 +443,7 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
 
       {active === 'cards' ? (
         <Panel accent="rose">
-          <PanelHeading
-            title="全部角色卡"
-            description="点击「设为当前」立即切换当前机器人的值班角色；外观图库与音色可直接卡片内联调整。"
-          />
+          <PanelHeading title="全部角色卡" />
           {cardNotice ? <p className="module-inline-note" style={{ marginBottom: 10 }}>{cardNotice}</p> : null}
           {people.length > 6 ? (
             <label className="module-filter-bar">
@@ -453,6 +452,7 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
                 type="search"
                 value={cardFilter}
                 onChange={(e) => setCardFilter(e.target.value)}
+                onKeyDown={(e) => handleSearchEscape(e, () => setCardFilter(''))}
                 placeholder={`筛选 ${people.length} 位角色（姓名 / ID / 简介 / 标签）…`}
                 aria-label="筛选角色卡"
               />
@@ -541,7 +541,18 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
             })}
           </div>
           {!filteredPeople.length ? (
-            <EmptyState text={people.length ? `未匹配到“${cardFilter}”相关角色。` : '暂无角色卡。'} />
+            <EmptyState
+              illustration={people.length ? 'search' : 'empty'}
+              text={people.length ? `未匹配到“${cardFilter}”相关角色` : '暂无角色卡'}
+              suggestions={filterSuggestions(
+                cardFilter,
+                people,
+                (p) => `${text(p.name, '')} ${itemId(p)} ${text(p.description, '')} ${text(p.tags, '')}`,
+                (p) => text(p.name, itemId(p)),
+                (label) => setCardFilter(label),
+              )}
+              onClear={cardFilter ? () => setCardFilter('') : undefined}
+            />
           ) : null}
 
           <InfoDialog
@@ -613,7 +624,6 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
               }
             }}
             title={voiceModal ? `角色音色与试听 · ${voiceModal.name}` : '角色音色配置'}
-            description="为该角色绑定主用语音引擎与跨通道声线，可即时合成试听效果。"
             className="dialog-md"
           >
             {voiceModal ? (
@@ -696,7 +706,6 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
         <Panel accent="cyan">
           <PanelHeading
             title="角色详情与进阶配置"
-            description="按需展开调整性格样本、共享/专属世界书，以及多群会话绑定与运行档案。"
             action={
               <div className="row-actions">
                 <Button
@@ -742,7 +751,6 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
                 <Panel accent="rose">
                   <PanelHeading
                     title={`${activePersonaName} · 场景对话样本`}
-                    description="对话时按情境实时抽样参考，决定角色的真实口癖与情绪反应（推荐每位角色保持 30+ 条）。"
                     action={
                       <Button
                         variant="primary"
@@ -806,7 +814,6 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
                 <Panel accent="cyan">
                   <PanelHeading
                     title={`${activePersonaName} · 人格特质图谱`}
-                    description="按场景触发的行为偏好与互斥约束。"
                     action={
                       <Button
                         variant="secondary"
@@ -872,7 +879,6 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
               <Panel accent="amber">
                 <PanelHeading
                   title="全局常驻说话风格"
-                  description="控制全站默认回复口吻，也可自定义 Prompt。"
                   action={
                     <Button
                       variant="secondary"
@@ -927,7 +933,6 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
               <Panel accent="cyan">
                 <PanelHeading
                   title="共享世界书书架"
-                  description="多角色勾选关联即共享同一套世界观；不勾选则完全独立。"
                   action={
                     <Button
                       variant="primary"
@@ -1014,7 +1019,6 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
               <Panel accent="cyan">
                 <PanelHeading
                   title={activeBook ? `《${text(activeBook.name, activeBookId)}》词条` : '世界书词条'}
-                  description="选中左侧世界书后在此增删常驻或关键词触发设定。"
                   action={
                     activeBook ? (
                       <Button
@@ -1103,7 +1107,6 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
           <Panel accent="rose">
             <PanelHeading
               title={`${activePersonaName} · 角色专属独立背景`}
-              description="仅注入给当前角色自己的私密经历、口头禅或人物关系设定。"
               action={
                 <div className="ws-toolbar-group">
                   <PersonaSelector data={data} ctx={ctx} />
@@ -1136,6 +1139,7 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
                   type="search"
                   value={backgroundSearch}
                   onChange={(e) => setBackgroundSearch(e.target.value)}
+                  onKeyDown={(e) => handleSearchEscape(e, () => setBackgroundSearch(''))}
                   placeholder="按标题 / 触发词 / 内容过滤背景…"
                   aria-label="过滤背景设定"
                 />
@@ -1197,7 +1201,28 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
               ))}
             </div>
             {!filteredWorldbook.length ? (
-              <EmptyState text={worldbook.length ? '当前筛选条件下没有匹配条目。' : '暂无专属背景设定条目。'} />
+              <EmptyState
+                illustration={worldbook.length ? 'search' : 'empty'}
+                text={worldbook.length ? '当前筛选条件下没有匹配条目' : '暂无专属背景设定条目'}
+                suggestions={filterSuggestions(
+                  backgroundSearch,
+                  worldbook,
+                  (entry) => `${text(entry.comment, '')} ${text(entry.keys, '')} ${text(entry.content, '')}`,
+                  (entry) => text(entry.comment, itemId(entry)),
+                  (label) => {
+                    setBackgroundFilter('all');
+                    setBackgroundSearch(label);
+                  },
+                )}
+                onClear={
+                  backgroundSearch || backgroundFilter !== 'all'
+                    ? () => {
+                        setBackgroundFilter('all');
+                        setBackgroundSearch('');
+                      }
+                    : undefined
+                }
+              />
             ) : null}
           </Panel>
         </>
@@ -1208,10 +1233,7 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
           ratio="balanced"
           primary={
             <Panel accent="cyan">
-              <PanelHeading
-                title="角色运行档案"
-                description="为单个角色覆盖独立对话模型、参与频率、回复长度上限与搜索开关。"
-              />
+              <PanelHeading title="角色运行档案" />
               <div className="module-record-list">
                 {profiles.map((row) => {
                   const pid = text(row.personaId, '');
@@ -1257,7 +1279,6 @@ export function RolesModule({ data, ctx }: { data: ModuleData; ctx: RenderContex
             <Panel accent="cyan">
               <PanelHeading
                 title="会话绑定规则"
-                description="指定某些群聊或私聊会话固定由特定角色值班。"
                 action={
                   <Button
                     variant="primary"

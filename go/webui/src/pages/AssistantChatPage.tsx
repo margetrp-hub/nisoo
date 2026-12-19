@@ -1,19 +1,25 @@
 import {
+  createRovingTabindex,
+  findZeroResultSuggestions,
+  scoreFuzzyMatch,
+  startSafeViewTransition,
+  trackDualSpringIndicator,
+} from '@ai-design-system/effects';
+import {
+  DEFAULT_BUNDLES,
   UiAlert,
   UiAppearancePicker,
   UiApprovalCard,
   UiBackdrop,
   UiButton,
-  UiCommand,
+  UiDialog,
+  UiEmptyState,
   UiShortcutKey,
   UiSkeleton,
   UiTheme,
-  UiToastProvider,
   UiToolActivity,
   useToast,
   type SlashCommandItem,
-  type ToastApi,
-  type UiMenuItem,
 } from '@ai-design-system/react';
 import {
   ArrowRight,
@@ -84,6 +90,7 @@ import { useCompanionEvents } from '../components/chat/useCompanionEvents';
 import { useCompanionSessions } from '../components/chat/useCompanionSessions';
 import { useVoiceCall } from '../components/chat/useVoiceCall';
 import { DesktopWindowControls } from '../components/DesktopWindowControls';
+import { triggerLatestUndo } from '../components/ui';
 import type { SettingsSectionId } from '../components/MuseSettingsModal';
 import {
   usePrefersReducedMotion,
@@ -210,12 +217,15 @@ function buildPersonaQuickPrompts(personaName?: string): string[] {
   ];
 }
 
-function ToastBridge({ apiRef }: { apiRef: React.MutableRefObject<ToastApi | null> }) {
-  apiRef.current = useToast();
-  return null;
-}
-
 type WorkspaceTab = MuseWorkspaceTab;
+
+type ChatCommandEntry = {
+  id: string;
+  group: string;
+  label: string;
+  keywords: string;
+  shortcut?: string[];
+};
 
 function stripMoodTag(text: string): string {
   return text.replace(/\s*\[mood:(happy|shy|pout|surprised|sleepy|calm)\]\s*/gi, ' ').trim();
@@ -344,6 +354,7 @@ export function AssistantChatPage({
     bubbleAccents,
     setBubbleAccent,
   } = useUiTheme();
+  const toast = useToast();
   const prefersReducedMotion = usePrefersReducedMotion();
 
   const [personaId, setPersonaId] = useState(defaultPersonaId);
@@ -355,6 +366,11 @@ export function AssistantChatPage({
     }
   }, [defaultPersonaId]);
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('chat');
+  const switchWorkspaceTab = useCallback((next: SetStateAction<WorkspaceTab>) => {
+    startSafeViewTransition(() => {
+      setWorkspaceTab(next);
+    });
+  }, []);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [desktopSidebarExpanded, setDesktopSidebarExpanded] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1080 : true,
@@ -409,6 +425,9 @@ export function AssistantChatPage({
   const [settingsTab, setSettingsTab] = useState<SettingsSectionId>('general');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [commandQuery, setCommandQuery] = useState('');
+  const [commandIndex, setCommandIndex] = useState(0);
+  const commandInputRef = useRef<HTMLInputElement | null>(null);
   const [workshop, setWorkshop] = useState<'archetypes' | 'home' | 'wardrobe' | 'live2d' | null>(null);
   const [placement, setPlacement] = useState<{persona: string; item: string} | null>(null);
   const [homeRevision, setHomeRevision] = useState(0);
@@ -504,7 +523,7 @@ export function AssistantChatPage({
   const personaMenuWrapRef = useRef<HTMLDivElement | null>(null);
   const personaMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const shortcutsDialogRef = useRef<HTMLDialogElement | null>(null);
-  const toastRef = useRef<ToastApi | null>(null);
+  const mobileTabbarRef = useRef<HTMLElement | null>(null);
   const prevMsgCountRef = useRef(0);
   const listBottomRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -621,17 +640,46 @@ export function AssistantChatPage({
         }, 40);
       } else if ((ev.altKey && !ev.ctrlKey && !ev.metaKey && ev.key.toLowerCase() === 'n') || ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && ev.key.toLowerCase() === 'n')) {
         ev.preventDefault();
-        setWorkspaceTab('chat');
+        switchWorkspaceTab('chat');
         window.setTimeout(() => composerInputRef.current?.focus(), 60);
         composerHostRef.current?.clearQuote();
         setSearchOpen(false);
         setMsgQuery('');
         window.dispatchEvent(new CustomEvent('erdai:new-session-shortcut'));
+      } else if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.isComposing && ev.key === '/') {
+        const target = ev.target as HTMLElement | null;
+        const isEditable =
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable);
+        const hasOpenModal = Boolean(document.querySelector('dialog[open]'));
+        if (!isEditable && !hasOpenModal) {
+          ev.preventDefault();
+          switchWorkspaceTab('chat');
+          setSearchOpen(true);
+          window.setTimeout(() => {
+            searchInputRef.current?.focus();
+            searchInputRef.current?.select();
+          }, 40);
+        }
       }
     };
     window.addEventListener('keydown', onShortcut);
     return () => window.removeEventListener('keydown', onShortcut);
-  }, []);
+  }, [switchWorkspaceTab]);
+
+  useEffect(() => {
+    const bar = mobileTabbarRef.current;
+    if (!bar) return;
+    const stopSpring = trackDualSpringIndicator(bar, { selector: '[aria-current="page"]' });
+    const roving = createRovingTabindex(bar, { itemSelector: 'button', orientation: 'horizontal' });
+    return () => {
+      stopSpring();
+      roving.destroy();
+    };
+  }, [isMobileViewport, miniMode, workspaceTab]);
 
   useEffect(() => {
     if (!searchOpen) return;
@@ -672,11 +720,17 @@ export function AssistantChatPage({
 
   useEffect(() => {
     if (!commandOpen) return;
+    setCommandQuery('');
+    setCommandIndex(0);
     const id = window.setTimeout(() => {
-      document.querySelector<HTMLInputElement>('input[aria-label="搜索命令"]')?.focus();
+      commandInputRef.current?.focus();
     }, 35);
     return () => window.clearTimeout(id);
   }, [commandOpen]);
+
+  useEffect(() => {
+    setCommandIndex(0);
+  }, [commandQuery]);
 
   useEffect(() => {
     const dialog = shortcutsDialogRef.current;
@@ -1303,7 +1357,7 @@ export function AssistantChatPage({
           if (autoCaptured?.memory) {
             const memSummary = autoCaptured.memory.title || autoCaptured.memory.content;
             void notifyDesktop('阿栖记下啦', memSummary);
-            toastRef.current?.notify({
+            toast.notify({
               title: '已自动记入长期记忆',
               description: memSummary.slice(0, 64),
               tone: 'success',
@@ -1437,7 +1491,7 @@ export function AssistantChatPage({
         ...prev,
         { scope: trackingScope, id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text: trimmed, images: imagesToSend },
       ]);
-      toastRef.current?.notify({ title: '已加入待发队列，上轮回复后自动发出', tone: 'info', duration: 1800 });
+      toast.notify({ title: '已加入待发队列，上轮回复后自动发出', tone: 'info', duration: 1800 });
       return;
     }
 
@@ -1723,7 +1777,7 @@ export function AssistantChatPage({
         }),
       });
       await refreshState(personaId, activeSessionId);
-      toastRef.current?.notify({ title: '已记入长期记忆', description: title, tone: 'success', duration: 2800 });
+      toast.notify({ title: '已记入长期记忆', description: title, tone: 'success', duration: 2800 });
       return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '记入长期记忆失败');
@@ -1755,7 +1809,7 @@ export function AssistantChatPage({
         method: 'POST',
         body: JSON.stringify({ url, saveToKnowledge: true }),
       });
-      toastRef.current?.notify({ title: '已存入知识库', description: '后续对话可直接检索这篇网页内容', tone: 'success', duration: 2800 });
+      toast.notify({ title: '已存入知识库', description: '后续对话可直接检索这篇网页内容', tone: 'success', duration: 2800 });
       return res.savedDocId || 'saved';
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '保存网页到知识库失败');
@@ -1777,7 +1831,7 @@ export function AssistantChatPage({
           tags: ['对话沉淀', currentPersona?.name || personaId],
         }),
       });
-      toastRef.current?.notify({ title: '已存入个人空间笔记', description: title || '对话灵感记录', tone: 'success', duration: 2800 });
+      toast.notify({ title: '已存入个人空间笔记', description: title || '对话灵感记录', tone: 'success', duration: 2800 });
       return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '存入个人空间失败');
@@ -1894,7 +1948,7 @@ export function AssistantChatPage({
     if (nextPersonaId === '__direct__') {
       if (!stayHome) setWorkspaceTab('chat');
       setPersonaId('__direct__');
-      toastRef.current?.notify({ title: '已切换为无角色直聊模式', tone: 'info', duration: 2200 });
+      toast.notify({ title: '已切换为无角色直聊模式', tone: 'info', duration: 2200 });
       window.setTimeout(() => composerInputRef.current?.focus(), 60);
       return;
     }
@@ -1908,7 +1962,7 @@ export function AssistantChatPage({
     } else {
       await createNewSession(nextPersonaId);
     }
-    toastRef.current?.notify({ title: `已切换至 ${targetName}`, tone: 'info', duration: 2200 });
+    toast.notify({ title: `已切换至 ${targetName}`, tone: 'info', duration: 2200 });
     window.setTimeout(() => composerInputRef.current?.focus(), 60);
   }, [createNewSession, openSession, personaId, personas, sessions]);
 
@@ -1976,7 +2030,7 @@ export function AssistantChatPage({
         case 'toggle-tts':
           setAutoTts((v) => {
             const next = !v;
-            toastRef.current?.notify({ title: next ? '已开启自动语音朗读' : '已关闭自动语音朗读', tone: 'info', duration: 2200 });
+            toast.notify({ title: next ? '已开启自动语音朗读' : '已关闭自动语音朗读', tone: 'info', duration: 2200 });
             return next;
           });
           break;
@@ -2016,39 +2070,198 @@ export function AssistantChatPage({
     [createNewSession, handleQuickFillPrompt, onOpenAdmin, personas.length, regenerateLast, toggleCallMode],
   );
 
-  const commandItems = useMemo<UiMenuItem[]>(() => {
-    const list: UiMenuItem[] = [
-      { id: 'new-session', label: '开启新对话', shortcut: 'Alt+N' },
-      { id: 'search-chat', label: '在当前对话中搜索关键词', shortcut: 'Ctrl+Shift+F' },
+  const commandEntries = useMemo<ChatCommandEntry[]>(() => {
+    const list: ChatCommandEntry[] = [
+      {
+        id: 'new-session',
+        group: '常用操作',
+        label: '开启新对话',
+        keywords: 'new chat session conversation 新建 对话 聊天 开新窗口',
+        shortcut: ['Alt', 'N'],
+      },
+      {
+        id: 'search-chat',
+        group: '常用操作',
+        label: '搜索当前对话消息',
+        keywords: 'search find filter message 搜索 查找 筛选 消息',
+        shortcut: ['/'],
+      },
+      {
+        id: 'undo-last',
+        group: '常用操作',
+        label: '撤销上次操作',
+        keywords: 'undo rollback revert 撤销 撤回 恢复',
+        shortcut: ['Ctrl', 'Z'],
+      },
+      {
+        id: 'retry-last',
+        group: '常用操作',
+        label: '重新生成上一条回复',
+        keywords: 'retry regenerate redo 重说 重试 重新生成',
+      },
+      {
+        id: 'export-md',
+        group: '常用操作',
+        label: '导出当前对话为 Markdown',
+        keywords: 'export markdown md backup 导出 备份 记录',
+      },
+      {
+        id: 'tab-chat',
+        group: '工作区',
+        label: '切到协作对话',
+        keywords: 'chat dialogue conversation 对话 聊天 主舱',
+      },
+      {
+        id: 'tab-goals',
+        group: '工作区',
+        label: '打开事务与提醒',
+        keywords: 'goals tasks work todo reminders 事务 目标 待办 提醒',
+      },
+      {
+        id: 'tab-space',
+        group: '工作区',
+        label: '打开资料与项目规则',
+        keywords: 'space docs rules materials knowledge 资料 空间 知识库 规则',
+      },
+      {
+        id: 'tab-homestead',
+        group: '工作区',
+        label: '打开 3D 家园',
+        keywords: 'homestead home room 3d 家园 房间 小屋',
+      },
+      {
+        id: 'tab-presence',
+        group: '工作区',
+        label: '切到全屏陪伴舞台',
+        keywords: 'presence stage immersive 沉浸 舞台 全屏',
+      },
+      {
+        id: 'toggle-sidebar',
+        group: '工作区',
+        label: sidebarOpen ? '收起历史对话面板' : '展开历史对话面板',
+        keywords: 'sidebar drawer history 历史 对话 侧栏 面板',
+      },
+      {
+        id: 'toggle-color-scheme',
+        group: '外观风格',
+        label: isDark ? '切换为浅色模式' : '切换为暗色模式',
+        keywords: 'theme dark light mode color 明暗 浅色 暗色 深色 夜间 主题',
+      },
+      ...DEFAULT_BUNDLES.map((bundle) => ({
+        id: `bundle:${bundle.id}`,
+        group: '外观风格',
+        label: `套用风格 · ${bundle.label}`,
+        keywords: `style bundle theme preset ${bundle.id} ${bundle.label} ${bundle.description || ''} 风格 外观 主题 皮肤`,
+      })),
+      {
+        id: 'persona-gallery',
+        group: '伴侣与工具',
+        label: '打开角色库与 6 维工坊',
+        keywords: 'persona workshop gallery create 角色 创意工坊 工坊 人设',
+      },
+      {
+        id: 'wardrobe',
+        group: '伴侣与工具',
+        label: '打开皮肤与 Live2D 形象',
+        keywords: 'wardrobe skin live2d avatar wallpaper 壁纸 皮肤 形象 换装',
+      },
+      {
+        id: 'memories',
+        group: '伴侣与工具',
+        label: '打开长期记忆与日记',
+        keywords: 'memory diary relationship 记忆 日记 关系 档案',
+      },
+      {
+        id: 'reminders',
+        group: '伴侣与工具',
+        label: '管理定时提醒',
+        keywords: 'reminder alarm schedule 定时 提醒 闹钟',
+      },
+      {
+        id: 'vault',
+        group: '伴侣与工具',
+        label: '打开隐私与密钥保险柜',
+        keywords: 'vault secret key password 保险柜 密钥 凭据 隐私',
+      },
+      {
+        id: 'connectors',
+        group: '伴侣与工具',
+        label: '管理工具与 MCP 连接器',
+        keywords: 'mcp connector tools skill 工具 连接器 扩展',
+      },
+      {
+        id: 'call',
+        group: '伴侣与工具',
+        label: callMode ? '挂断语音通话' : '开启全双工语音通话',
+        keywords: 'voice call phone talk 语音 通话 电话',
+      },
+      {
+        id: 'toggle-autotts',
+        group: '伴侣与工具',
+        label: autoTts ? '关闭自动语音朗读' : '开启自动语音朗读',
+        keywords: 'tts speak audio voice 朗读 播报 语音',
+      },
       ...personas
         .filter((p) => p.id !== personaId)
         .map((p) => ({
           id: `persona:${p.id}`,
-          label: `切换角色：${p.name || p.id}`,
+          group: '角色切换',
+          label: `切换角色 · ${p.name || p.id}`,
+          keywords: `persona switch role character ${p.name || ''} ${p.id} 切换 角色 伙伴`,
         })),
-      { id: 'persona-gallery', label: '打开角色库与自建工坊' },
-      { id: 'wardrobe', label: '打开皮肤与动态形象工坊' },
-      { id: 'toggle-sidebar', label: sidebarOpen ? '收起对话面板' : '展开对话面板' },
-      { id: 'tab-presence', label: '切换到全屏陪伴舞台' },
-      { id: 'tab-chat', label: '切换到协作对话' },
-      { id: 'tab-goals', label: '打开事务与提醒' },
-      { id: 'tab-space', label: '打开动态与空间' },
-      { id: 'toggle-autotts', label: autoTts ? '关闭自动语音朗读' : '开启自动语音朗读' },
-      { id: 'retry-last', label: '重新生成上一条回复' },
-      { id: 'memories', label: '打开长期记忆与关系' },
-      { id: 'reminders', label: '打开定时提醒' },
-      { id: 'call', label: callMode ? '挂断语音通话' : '开启全双工语音通话' },
-      { id: 'export-md', label: '导出当前对话为 Markdown' },
     ];
     if (desktopMode) {
-      list.push({ id: 'pet', label: '收起为右下角桌面宠物' });
+      list.push({
+        id: 'pet',
+        group: '伴侣与工具',
+        label: '收起为右下角桌面宠物',
+        keywords: 'pet desktop mini 桌宠 桌面宠物',
+      });
     }
     list.push(
-      { id: 'prefs', label: '打开偏好与主题设置', shortcut: 'Ctrl+,' },
-      { id: 'admin', label: '打开管理控制中心' },
+      {
+        id: 'prefs',
+        group: '伴侣与工具',
+        label: '打开偏好与主题设置',
+        keywords: 'settings prefs preferences config 设置 偏好 配置 模型 声音',
+        shortcut: ['Ctrl', ','],
+      },
+      {
+        id: 'admin',
+        group: '伴侣与工具',
+        label: '打开管理控制中心',
+        keywords: 'admin console control dashboard 控制台 管理 后台',
+      },
     );
     return list;
-  }, [autoTts, callMode, desktopMode, personaId, personas, sidebarOpen]);
+  }, [autoTts, callMode, desktopMode, isDark, personaId, personas, sidebarOpen]);
+
+  const filteredCommands = useMemo(() => {
+    const q = commandQuery.trim();
+    if (!q) return commandEntries;
+    const ql = q.toLowerCase();
+    return commandEntries
+      .map((entry) => {
+        const hay = `${entry.label} ${entry.keywords} ${entry.group}`;
+        const exact = hay.toLowerCase().includes(ql) ? 2 : 0;
+        const fuzzy = scoreFuzzyMatch(q, hay);
+        return { entry, score: exact + fuzzy };
+      })
+      .filter((row) => row.score > 0.25)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 24)
+      .map((row) => row.entry);
+  }, [commandEntries, commandQuery]);
+
+  const commandSuggestions = useMemo(() => {
+    const q = commandQuery.trim();
+    if (!q || filteredCommands.length > 0) return [];
+    const fuzzy = findZeroResultSuggestions(q, commandEntries, {
+      limit: 4,
+      getText: (entry) => `${entry.label} ${entry.keywords}`,
+    });
+    return fuzzy.length ? fuzzy : commandEntries.slice(0, 4);
+  }, [commandEntries, commandQuery, filteredCommands.length]);
 
   const handleCommandSelect = useCallback(
     (id: string) => {
@@ -2057,14 +2270,33 @@ export function AssistantChatPage({
         void handleQuickSwitchPersona(id.slice('persona:'.length));
         return;
       }
+      if (id.startsWith('bundle:')) {
+        const bundleId = id.slice('bundle:'.length);
+        const found = DEFAULT_BUNDLES.find((b) => b.id === bundleId);
+        if (found) {
+          applyBundle(found);
+          toast.notify({ tone: 'success', title: `已切换风格：${found.label}`, duration: 2400 });
+        }
+        return;
+      }
       switch (id) {
         case 'new-session':
-          setWorkspaceTab('chat');
+          switchWorkspaceTab('chat');
           void createNewSession();
           break;
         case 'search-chat':
-          setWorkspaceTab('chat');
+          switchWorkspaceTab('chat');
           setSearchOpen(true);
+          break;
+        case 'undo-last': {
+          const undone = triggerLatestUndo();
+          if (!undone) {
+            toast.notify({ tone: 'info', title: '当前没有可撤销的操作', duration: 2000 });
+          }
+          break;
+        }
+        case 'toggle-color-scheme':
+          toggleColorScheme();
           break;
         case 'persona-gallery':
           setPersonaGalleryOpen(true);
@@ -2073,25 +2305,29 @@ export function AssistantChatPage({
           setWorkshop('wardrobe');
           break;
         case 'toggle-sidebar':
-          setWorkspaceTab('chat');
+          switchWorkspaceTab('chat');
           setSidebarOpen((v) => !v);
           break;
         case 'tab-presence':
-          setWorkspaceTab('presence');
+          switchWorkspaceTab('presence');
+          break;
+        case 'tab-homestead':
+          setSidebarOpen(false);
+          switchWorkspaceTab('homestead');
           break;
         case 'tab-chat':
-          setWorkspaceTab('chat');
+          switchWorkspaceTab('chat');
           break;
         case 'tab-goals':
-          setWorkspaceTab('goals');
+          switchWorkspaceTab('goals');
           break;
         case 'tab-space':
-          setWorkspaceTab('space');
+          switchWorkspaceTab('space');
           break;
         case 'toggle-autotts':
           setAutoTts((v) => {
             const next = !v;
-            toastRef.current?.notify({ title: next ? '已开启自动语音朗读' : '已关闭自动语音朗读', tone: 'info', duration: 2200 });
+            toast.notify({ title: next ? '已开启自动语音朗读' : '已关闭自动语音朗读', tone: 'info', duration: 2200 });
             return next;
           });
           break;
@@ -2103,6 +2339,14 @@ export function AssistantChatPage({
           break;
         case 'reminders':
           setRemindersOpen(true);
+          break;
+        case 'vault':
+          setSettingsTab('vault');
+          setPrefsOpen(true);
+          break;
+        case 'connectors':
+          setSettingsTab('connectors');
+          setPrefsOpen(true);
           break;
         case 'call':
           toggleCallMode();
@@ -2122,7 +2366,19 @@ export function AssistantChatPage({
           break;
       }
     },
-    [createNewSession, handleQuickSwitchPersona, handleTogglePet, onOpenAdmin, regenerateLast, toggleCallMode],
+    [
+      applyBundle,
+      createNewSession,
+      handleQuickSwitchPersona,
+      handleTogglePet,
+      onOpenAdmin,
+      regenerateLast,
+      setPersonaGalleryOpen,
+      switchWorkspaceTab,
+      toast,
+      toggleCallMode,
+      toggleColorScheme,
+    ],
   );
 
   const handleExportMarkdown = useCallback(() => {
@@ -2153,7 +2409,7 @@ export function AssistantChatPage({
     a.click();
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-    toastRef.current?.notify({ title: '已导出 Markdown 记录', description: `${title}.md`, tone: 'success', duration: 2600 });
+    toast.notify({ title: '已导出 Markdown 记录', description: `${title}.md`, tone: 'success', duration: 2600 });
   }, [activeSessionId, currentPersona?.name, partyMode, sessions]);
 
   useEffect(() => {
@@ -2301,16 +2557,16 @@ export function AssistantChatPage({
   }, []);
 
   useEffect(() => { setPlacement(null); }, [workspaceTab, personaId, homeRevision]);
-  const handleSelectChatTab = useCallback(() => setWorkspaceTab('chat'), []);
+  const handleSelectChatTab = useCallback(() => switchWorkspaceTab('chat'), [switchWorkspaceTab]);
   const handleSelectHomesteadTab = useCallback(() => {
     setSidebarOpen(false);
-    setWorkspaceTab('homestead');
-  }, []);
-  const handleSelectSpaceTab = useCallback(() => setWorkspaceTab('space'), []);
+    switchWorkspaceTab('homestead');
+  }, [switchWorkspaceTab]);
+  const handleSelectSpaceTab = useCallback(() => switchWorkspaceTab('space'), [switchWorkspaceTab]);
   const handleSelectGoalsTab = useCallback(() => {
     setSidebarOpen(false);
-    setWorkspaceTab('goals');
-  }, []);
+    switchWorkspaceTab('goals');
+  }, [switchWorkspaceTab]);
 
   const handleCreateNewSessionAndChat = useCallback(() => {
     setSidebarOpen(false);
@@ -2750,8 +3006,6 @@ export function AssistantChatPage({
         );
       })()}
 
-      <UiToastProvider label="伴侣通知">
-      <ToastBridge apiRef={toastRef} />
       <a className="erdai-skip-link" href="#muse-main-composer">跳至对话输入</a>
       <div className="muse-shell">
         {/* 1. 左侧统一工作区侧栏（宽屏默认展开，参考 Quire / Voxwell；可一键收起为 56px 图标轨） */}
@@ -3044,6 +3298,7 @@ export function AssistantChatPage({
                 fontSize={fontSize}
                 density={densityId}
                 adaptivePreview
+                showMoreBundles
                 showReset
                 align="end"
                 onModeChange={setMode}
@@ -3080,7 +3335,7 @@ export function AssistantChatPage({
               <button
                 type="button"
                 className={`muse-pill-btn${workspaceTab === 'presence' ? ' is-active' : ''}`}
-                onClick={() => setWorkspaceTab((cur) => (cur === 'presence' ? 'chat' : 'presence'))}
+                onClick={() => switchWorkspaceTab((cur) => (cur === 'presence' ? 'chat' : 'presence'))}
                 title={workspaceTab === 'presence' ? '回到对话列表' : '切换沉浸式全屏陪聊舞台'}
                 aria-label="沉浸陪聊舞台"
                 aria-pressed={workspaceTab === 'presence'}
@@ -3191,10 +3446,11 @@ export function AssistantChatPage({
                         composerInputRef.current?.focus();
                       }
                     }}
-                    placeholder="在当前对话中查找关键词…（Esc 关闭）"
+                    placeholder="在当前对话中查找关键词…"
                     aria-label="查找当前对话消息"
                   />
                   {msgQuery.trim() ? <span className="studio-badge">命中 {filteredMessages.length} 条</span> : null}
+                  <UiShortcutKey keys={['Esc']} />
                   <button type="button" onClick={() => { setMsgQuery(''); setSearchOpen(false); }} aria-label="关闭搜索">
                     <X size={14} />
                   </button>
@@ -3494,6 +3750,8 @@ export function AssistantChatPage({
                       onToggleCallMode={toggleCallMode}
                       onSubmitDraft={handleSubmitComposerDraft}
                       onStopGeneration={stopGeneration}
+                      onRetryError={messages.length > 0 ? () => { setError(''); void regenerateLast(); } : undefined}
+                      onDismissError={() => setError('')}
                     />
                   </div>
                 </div>
@@ -3561,8 +3819,8 @@ export function AssistantChatPage({
           ) : null}
 
           {isMobileViewport && !miniMode && workspaceTab !== 'homestead' ? (
-            <nav className="muse-mobile-tabbar" aria-label="移动端伴侣导航">
-              <button type="button" className={`muse-mobile-tabbar-btn${workspaceTab==='chat'?' is-active':''}`} aria-current={workspaceTab==='chat'?'page':undefined} onClick={() => setWorkspaceTab('chat')}>
+            <nav ref={mobileTabbarRef} className="muse-mobile-tabbar" aria-label="移动端伴侣导航">
+              <button type="button" className={`muse-mobile-tabbar-btn${workspaceTab==='chat'?' is-active':''}`} aria-current={workspaceTab==='chat'?'page':undefined} onClick={() => switchWorkspaceTab('chat')}>
                 <MessageCircle size={18} />
                 <span>对话</span>
               </button>
@@ -3571,7 +3829,7 @@ export function AssistantChatPage({
                 className={`muse-mobile-tabbar-btn${workspaceTab === 'goals' ? ' is-active' : ''}`}
                 aria-current={workspaceTab === 'goals' ? 'page' : undefined}
                 aria-label="事务与提醒"
-                onClick={() => setWorkspaceTab('goals')}
+                onClick={() => switchWorkspaceTab('goals')}
               >
                 <Bell size={18} />
                 <span>事务</span>
@@ -3581,7 +3839,7 @@ export function AssistantChatPage({
                 className={`muse-mobile-tabbar-btn${workspaceTab === 'space' ? ' is-active' : ''}`}
                 aria-current={workspaceTab === 'space' ? 'page' : undefined}
                 aria-label="资料"
-                onClick={() => setWorkspaceTab('space')}
+                onClick={() => switchWorkspaceTab('space')}
               >
                 <FolderOpen size={18} />
                 <span>资料</span>
@@ -3953,15 +4211,116 @@ export function AssistantChatPage({
         </Suspense>
       ) : null}
 
-      <UiCommand
+      <UiDialog
         open={commandOpen}
         onOpenChange={setCommandOpen}
-        title="阿栖快捷命令"
-        description="快速切换工作区、打开皮肤工坊、控制语音通话或跳转控制中心"
-        items={commandItems}
-        onSelect={handleCommandSelect}
-      />
-      </UiToastProvider>
+        title="快捷命令"
+        description=""
+      >
+        <div style={{ display: 'grid', gap: 10 }}>
+          <input
+            ref={commandInputRef}
+            type="search"
+            className="ui-input"
+            aria-label="搜索命令"
+            placeholder="输入意图、工作区或风格，如：设置 / 黑金 / 家园…"
+            value={commandQuery}
+            onChange={(ev) => setCommandQuery(ev.target.value)}
+            onKeyDown={(ev) => {
+              if (ev.nativeEvent.isComposing || ev.keyCode === 229) return;
+              if (ev.key === 'Escape' && commandQuery) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                setCommandQuery('');
+                return;
+              }
+              if (!filteredCommands.length) return;
+              if (ev.key === 'ArrowDown') {
+                ev.preventDefault();
+                setCommandIndex((prev) => (prev + 1) % filteredCommands.length);
+              } else if (ev.key === 'ArrowUp') {
+                ev.preventDefault();
+                setCommandIndex((prev) => (prev - 1 + filteredCommands.length) % filteredCommands.length);
+              } else if (ev.key === 'Enter') {
+                ev.preventDefault();
+                const picked = filteredCommands[commandIndex] || filteredCommands[0];
+                if (picked) handleCommandSelect(picked.id);
+              }
+            }}
+          />
+          {filteredCommands.length ? (
+            <div
+              className="ui-command-list"
+              role="listbox"
+              aria-label="命令结果"
+              style={{ maxHeight: '56vh', overflowY: 'auto' }}
+            >
+              {filteredCommands.map((entry, idx) => {
+                const prevGroup = idx > 0 ? filteredCommands[idx - 1].group : '';
+                return (
+                  <div key={entry.id}>
+                    {entry.group !== prevGroup ? (
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 600,
+                          color: 'var(--ui-muted)',
+                          padding: '8px 10px 4px',
+                          letterSpacing: '0.02em',
+                        }}
+                      >
+                        {entry.group}
+                      </div>
+                    ) : null}
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={commandIndex === idx}
+                      data-highlighted={commandIndex === idx || undefined}
+                      className="ui-menu-item"
+                      onMouseEnter={() => setCommandIndex(idx)}
+                      onClick={() => handleCommandSelect(entry.id)}
+                    >
+                      <span>{entry.label}</span>
+                      {entry.shortcut ? <UiShortcutKey keys={entry.shortcut} /> : null}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <UiEmptyState
+              illustration="search"
+              title={`没有匹配“${commandQuery}”的命令`}
+              description="可直接执行下方推荐操作或清空筛选。"
+            >
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
+                {commandSuggestions.map((entry) => (
+                  <UiButton
+                    key={`cmd-sug-${entry.id}`}
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleCommandSelect(entry.id)}
+                  >
+                    {entry.label}
+                  </UiButton>
+                ))}
+                <UiButton
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    setCommandQuery('');
+                    commandInputRef.current?.focus();
+                  }}
+                >
+                  清空筛选
+                </UiButton>
+              </div>
+            </UiEmptyState>
+          )}
+        </div>
+      </UiDialog>
     </UiTheme>
   );
 }

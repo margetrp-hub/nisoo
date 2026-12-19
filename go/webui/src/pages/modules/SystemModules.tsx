@@ -1,4 +1,4 @@
-import { UiButton, UiDialog } from '@ai-design-system/react';
+import { UiButton, UiDialog, UiSkeleton } from '@ai-design-system/react';
 import { Check, CircleAlert, Download, HardDrive, History, ListChecks, Package, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
 import { lazy, Suspense, useRef, useState, type ChangeEvent } from 'react';
 import { TaskDetailDialog } from '../../components/TaskDetailDialog';
@@ -47,10 +47,7 @@ export function OperationsModule({ data, ctx }: { data: ModuleData; ctx: RenderC
 
   return (
     <ModuleShell accent="cyan">
-      <WorkspaceHeader
-        title="运营"
-        subtitle="统筹长期任务派活、近 24 小时响应耗时与回复质量，以及后台操作审计。"
-      />
+      <WorkspaceHeader title="运营" />
 
       <MetricRail
         items={[
@@ -97,7 +94,7 @@ export function OperationsModule({ data, ctx }: { data: ModuleData; ctx: RenderC
           </div>
           {quality.sampleLimited ? <p className="module-notice" role="status">质量统计超过单次读取上限，仅展示最近 10,000 条记录。</p> : null}
           <Panel accent="cyan">
-            <PanelHeading title="最近运行记录" description="点击「任务详情」查看完整思考与工具调用，或点「时间线」排查阶段耗时。" />
+            <PanelHeading title="最近运行记录" />
             <div className="module-record-list">
               {runs.map((run) => (
                 <RecordRow
@@ -138,7 +135,7 @@ export function OperationsModule({ data, ctx }: { data: ModuleData; ctx: RenderC
 
       {active === 'audit' ? (
         <Panel accent="cyan">
-          <PanelHeading title="后台操作审计事件" description="记录全部配置变更、凭据写入与关键操作轨迹。" />
+          <PanelHeading title="后台操作审计事件" />
           <RecordTable
             items={audit}
             columns={[
@@ -153,7 +150,7 @@ export function OperationsModule({ data, ctx }: { data: ModuleData; ctx: RenderC
       ) : null}
 
       {active === 'points' ? (
-        <Suspense fallback={<div className="module-empty" role="status">正在加载积分账本…</div>}>
+        <Suspense fallback={<UiSkeleton lines={3} delayMs={160} minDurationMs={280} />}>
           <PointsPage embedded />
         </Suspense>
       ) : null}
@@ -205,7 +202,6 @@ function NSFWControlPanel({ boundary, onSaved }: { boundary: JsonMap; onSaved: (
     <Panel accent="green">
       <PanelHeading
         title="NSFW 尺度分级开关"
-        description="按群聊与私聊场景独立控制视觉与文字亲密边界，支持 QQ 群聊强制封顶锁。"
         action={
           <Button variant="primary" disabled={saving} onClick={() => void saveNSFW()}>
             {saving ? '保存中…' : '保存尺度设置'}
@@ -281,7 +277,6 @@ export function SecurityModule({ data, ctx }: { data: ModuleData; ctx: RenderCon
     <ModuleShell accent="green">
       <WorkspaceHeader
         title="安全"
-        subtitle="集中管理群聊/私聊尺度分级、管理员长期硬指令与底层受保护安全红线（多渠道通知路由已归入「渠道 → 通知」）。"
         actions={
           active === 'rules' ? (
             <Button
@@ -327,7 +322,6 @@ export function SecurityModule({ data, ctx }: { data: ModuleData; ctx: RenderCon
           aside={
             <PolicyPanel
               title="详细边界与拦截策略"
-              description="细粒度违禁拦截、敏感词策略与提示词保护。"
               value={boundary}
               endpointPath="/api/v1/integrations/content_boundary_policy"
               accent="green"
@@ -343,7 +337,7 @@ export function SecurityModule({ data, ctx }: { data: ModuleData; ctx: RenderCon
           ratio="wide"
           primary={
             <Panel accent="cyan">
-              <PanelHeading title="管理员长期指令" description="对所有对话持续生效的管理员硬要求。" />
+              <PanelHeading title="管理员长期指令" />
               <div className="module-record-list">
                 {directives.map((directive) => (
                   <RecordRow
@@ -378,7 +372,6 @@ export function SecurityModule({ data, ctx }: { data: ModuleData; ctx: RenderCon
           aside={
             <PolicyPanel
               title="系统受保护安全规则"
-              description="底层不可被群聊对话覆盖的核心安全护栏。"
               value={{ protectedRules: config.protectedRules }}
               endpointPath="/api/v1/runtime/config"
               accent="rose"
@@ -561,7 +554,6 @@ export function SystemModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
     <ModuleShell accent="green">
       <WorkspaceHeader
         title="系统、凭据与同步"
-        subtitle="集中托管加密凭据、热更新系统环境策略、零密钥整机配置同步包与媒体存储维护。"
         badge={
           <span className="ws-header-badge">
             Core {runtimeVersion} · Schema v{schemaVersion}
@@ -609,7 +601,6 @@ export function SystemModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
           <Panel accent="cyan">
             <PanelHeading
               title="系统环境变量（热更新生效）"
-              description="修改后即时作用于当前进程，无需重启容器或桌面端。"
               action={
                 <Button variant="primary" icon={<Pencil size={15} />} onClick={() => ctx.openEditor('编辑系统环境策略', systemEnvPolicy, '/api/v1/integrations/system_env_policy', 'PUT')}>
                   编辑全部参数
@@ -628,7 +619,6 @@ export function SystemModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
 
           <PolicyPanel
             title="默认回复与基础开关"
-            description="控制当前全局默认角色、注入开关和基础运行参数。"
             value={config}
             endpointPath="/api/v1/runtime/config"
             accent="cyan"
@@ -659,7 +649,6 @@ export function SystemModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
             <Panel accent="cyan">
               <PanelHeading
                 title="Pro-Sync 零密钥整机同步包"
-                description="在桌面端与远端服务器之间一键迁移全部角色、外观库、世界书、技能与策略，内置零密钥脱敏护栏。"
                 action={
                   <div className="row-actions">
                     <input ref={importInputRef} type="file" accept="application/json,.json" style={{ display: 'none' }} onChange={(e) => void handleImportBundleFile(e)} />
@@ -692,7 +681,6 @@ export function SystemModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
             <Panel accent="rose">
               <PanelHeading
                 title="Nisoo Pack v1 角色包迁移"
-                description="按单个或全部角色导出结构化角色包（含音色、外观锚点、样本、世界书与专属技能），支持导入前冲突预览、三策略切换与一键撤销回滚。"
                 action={
                   <Button variant="primary" icon={<Package size={14} />} onClick={() => ctx.onNavigate('roles', 'cards')}>
                     前往角色工坊导入 / 导出
@@ -719,7 +707,7 @@ export function SystemModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
           ratio="balanced"
           primary={
             <Panel accent="green">
-              <PanelHeading title="实例运行与版本状态" description="当前内核版本、数据库结构与升级通道。" />
+              <PanelHeading title="实例运行与版本状态" />
               <div className="policy-preview is-compact">
                 <div><span>程序版本</span><strong>{runtimeVersion}</strong></div>
                 <div><span>Schema 版本</span><strong>v{schemaVersion}</strong></div>
@@ -730,7 +718,7 @@ export function SystemModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
           }
           aside={
             <Panel accent="amber">
-              <PanelHeading title="存储维护与训练飞轮" description="按需扫描回收过期临时媒体，或导出脱敏对话用于持续微调。" />
+              <PanelHeading title="存储维护与训练飞轮" />
               {gcNotice ? <p className="module-notice" style={{ marginBottom: 10 }}>{gcNotice}</p> : null}
               {gcError ? <p className="module-notice is-error" style={{ marginBottom: 10 }}>{gcError}</p> : null}
               <div className="ws-vertical-form">
@@ -783,7 +771,7 @@ export function SystemModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
         open={gcConfirmOpen}
         onOpenChange={(open) => { if (!open && !gcBusy) setGcConfirmOpen(false); }}
         title="确认执行过期媒体磁盘清理"
-        description="将永久删除过期临时媒体文件以回收磁盘空间，操作不可撤销。建议先点击「模拟扫描媒体」确认待清理范围。"
+        description="将永久删除过期临时媒体，不可撤销。"
         footer={
           <div className="module-confirm-footer">
             <UiButton size="sm" variant="ghost" disabled={gcBusy} onClick={() => setGcConfirmOpen(false)}>取消</UiButton>

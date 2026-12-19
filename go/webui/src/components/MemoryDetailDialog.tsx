@@ -1,3 +1,5 @@
+import { createDelayedLoading } from '@ai-design-system/effects';
+import { UiPopconfirm, UiSkeleton, useToast } from '@ai-design-system/react';
 import { Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ApiError, apiRequest } from '../lib/api';
@@ -36,12 +38,29 @@ export function MemoryDetailDialog({
   onClose: () => void;
   onMutated?: () => void;
 }) {
+  const toast = useToast();
   const [record, setRecord] = useState<ManagedMemoryRecord | null>(null);
   const [content, setContent] = useState('');
   const [kind, setKind] = useState('fact');
   const [loading, setLoading] = useState(false);
+  const [showSkeleton, setShowSkeleton] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    const delayed = createDelayedLoading({ delayMs: 160, minDurationMs: 280, onChange: setShowSkeleton });
+    delayed.setLoading(loading);
+    return () => delayed.destroy();
+  }, [loading]);
+
+  useEffect(() => {
+    if (!target) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && !ev.isComposing) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [target, onClose]);
 
   useEffect(() => {
     if (!target) {
@@ -100,6 +119,7 @@ export function MemoryDetailDialog({
         },
       );
       setRecord(updated);
+      toast.notify({ tone: 'success', title: '已保存记忆修改', duration: 2600 });
       onMutated?.();
       onClose();
     } catch (err) {
@@ -127,6 +147,7 @@ export function MemoryDetailDialog({
       await apiRequest(`/api/v1/memories/${encodeURIComponent(target.id)}?${qs.toString()}`, {
         method: 'DELETE',
       });
+      toast.notify({ title: '已彻底删除该条记忆', duration: 3000 });
       onMutated?.();
       onClose();
     } catch (err) {
@@ -151,7 +172,7 @@ export function MemoryDetailDialog({
             <X size={16} />
           </button>
         </header>
-        {loading ? <p className="nisoo-muted-note">正在读取记忆记录…</p> : null}
+        {showSkeleton ? <UiSkeleton lines={3} /> : null}
         {error ? <p className="nisoo-receipt-err" role="alert">{error}</p> : null}
         <div className="nisoo-modal-meta">
           <span>编号：{target.id}</span>
@@ -169,7 +190,7 @@ export function MemoryDetailDialog({
           </select>
         </label>
         <label className="nisoo-field">
-          <span>记忆内容（修改后即时生效；删除后写入防复活墓碑且不再召回）</span>
+          <span>记忆内容</span>
           <textarea
             rows={4}
             value={content}
@@ -178,9 +199,20 @@ export function MemoryDetailDialog({
           />
         </label>
         <footer className="nisoo-modal-actions">
-          <button type="button" className="muse-goal-btn-ghost is-danger" disabled={saving} onClick={() => void handleDelete()}>
-            <Trash2 size={14} /> 彻底删除
-          </button>
+          <UiPopconfirm
+            tone="danger"
+            title="彻底删除这条记忆？"
+            description="删除后写入防复活墓碑，不再召回且不可恢复。"
+            confirmLabel="彻底删除"
+            cancelLabel="取消"
+            disabled={saving}
+            onConfirm={() => void handleDelete()}
+            trigger={
+              <button type="button" className="muse-goal-btn-ghost is-danger" disabled={saving}>
+                <Trash2 size={14} /> 彻底删除
+              </button>
+            }
+          />
           <div className="nisoo-modal-actions-right">
             <button type="button" className="muse-goal-btn-ghost" disabled={saving} onClick={onClose}>
               取消

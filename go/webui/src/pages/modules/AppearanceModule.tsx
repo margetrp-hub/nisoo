@@ -15,6 +15,8 @@ import {
   CollapsiblePanel,
   EmptyState,
   enabled,
+  filterSuggestions,
+  handleSearchEscape,
   itemId,
   MetricRail,
   ModuleShell,
@@ -23,6 +25,7 @@ import {
   RecordRow,
   SectionTabs,
   text,
+  useSessionState,
   WorkspaceHeader,
   WorkspaceSplit,
   type RenderContext,
@@ -50,7 +53,7 @@ export function AppearanceModule({
   const [uploadingReferences, setUploadingReferences] = useState(false);
   const [savingOutfitLength, setSavingOutfitLength] = useState(false);
   const [sceneCategoryFilter, setSceneCategoryFilter] = useState<'all' | 'both' | 'solo' | 'ensemble'>('all');
-  const [sceneSearch, setSceneSearch] = useState('');
+  const [sceneSearch, setSceneSearch] = useSessionState('nisoo:mod-scenes-q', '');
   const [sceneBusy, setSceneBusy] = useState(false);
 
   const activePersona = people.find((persona) => text(persona.id) === ctx.activePersonaId);
@@ -310,10 +313,7 @@ export function AppearanceModule({
           ratio="wide"
           primary={
             <Panel accent="amber">
-              <PanelHeading
-                title="独立场景清单"
-                description="生成单人生活照或多人合影时自动抽样组合，避免背景重复单一。"
-              />
+              <PanelHeading title="独立场景清单" />
               <div className="sticker-filter-bar" style={{ marginTop: 8 }}>
                 <select
                   value={sceneCategoryFilter}
@@ -331,6 +331,7 @@ export function AppearanceModule({
                     type="search"
                     value={sceneSearch}
                     onChange={(e) => setSceneSearch(e.target.value)}
+                    onKeyDown={(e) => handleSearchEscape(e, () => setSceneSearch(''))}
                     placeholder="按场景名称 / 描述 / 标签过滤…"
                     aria-label="过滤独立场景"
                   />
@@ -411,12 +412,35 @@ export function AppearanceModule({
                   );
                 })}
               </div>
-              {!filteredScenes.length ? <EmptyState text="暂无匹配的独立场景条目。" /> : null}
+              {!filteredScenes.length ? (
+                <EmptyState
+                  illustration={visualScenes.length ? 'search' : 'empty'}
+                  text={visualScenes.length ? '没有匹配的独立场景' : '暂无独立场景条目'}
+                  suggestions={filterSuggestions(
+                    sceneSearch,
+                    visualScenes,
+                    (sc) => `${text(sc.name, '')} ${text(sc.scenePrompt, '')} ${text(sc.tags, '')}`,
+                    (sc) => text(sc.name, itemId(sc)),
+                    (label) => {
+                      setSceneCategoryFilter('all');
+                      setSceneSearch(label);
+                    },
+                  )}
+                  onClear={
+                    sceneSearch || sceneCategoryFilter !== 'all'
+                      ? () => {
+                          setSceneCategoryFilter('all');
+                          setSceneSearch('');
+                        }
+                      : undefined
+                  }
+                />
+              ) : null}
             </Panel>
           }
           aside={
             <Panel accent="cyan">
-              <PanelHeading title="场景分类分布" description="按单人、合影与通用分类快速核对场景池覆盖。" />
+              <PanelHeading title="场景分类分布" />
               <div className="bento-kv-list">
                 <div className="bento-kv-row">
                   <span>单人/合影通用</span>
@@ -452,7 +476,6 @@ export function AppearanceModule({
     <ModuleShell accent="rose">
       <WorkspaceHeader
         title="外观与场景"
-        subtitle="集中维护角色的写实身份主图、2D 二次元风格锚图，以及单人与团队合影通用场景池。"
         badge={
           <span className={`ws-header-badge ${primaryRefCount > 0 && animeStyleCount > 0 ? 'is-ok' : 'is-warn'}`}>
             {primaryRefCount > 0 && animeStyleCount > 0 ? '写实 + 二次元双轨已就绪' : '建议补齐写实主图与二次元锚图'}

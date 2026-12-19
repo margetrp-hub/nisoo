@@ -321,8 +321,8 @@
 }
 
 .muse-suggestion-pill.is-voice {
-  border-color: color-mix(in srgb, #6366f1 36%, var(--muse-border, var(--line)));
-  background: linear-gradient(135deg, color-mix(in srgb, #6366f1 8%, var(--muse-surface, #ffffff)), color-mix(in srgb, #06b6d4 6%, var(--muse-surface, #ffffff)));
+  border-color: color-mix(in srgb, var(--ui-accent) 36%, var(--muse-border, var(--line)));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--ui-accent) 8%, var(--muse-surface, var(--ui-surface))), color-mix(in srgb, var(--ui-info, var(--ui-accent)) 6%, var(--muse-surface, var(--ui-surface))));
 }
 
 .muse-suggestion-icon {
@@ -472,9 +472,9 @@
   padding: 14px 18px;
   margin-bottom: 16px;
   border-radius: 24px;
-  background: linear-gradient(135deg, color-mix(in srgb, #6366f1 10%, var(--muse-surface, #ffffff)), color-mix(in srgb, #06b6d4 8%, var(--muse-surface, #ffffff)));
-  border: 1px solid color-mix(in srgb, #6366f1 28%, var(--muse-border, var(--line)));
-  box-shadow: 0 12px 32px -16px rgba(79, 70, 229, 0.28);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--ui-accent) 10%, var(--muse-surface, var(--ui-surface))), color-mix(in srgb, var(--ui-info, var(--ui-accent)) 8%, var(--muse-surface, var(--ui-surface))));
+  border: 1px solid color-mix(in srgb, var(--ui-accent) 28%, var(--muse-border, var(--line)));
+  box-shadow: 0 12px 32px -16px color-mix(in srgb, var(--ui-accent) 28%, transparent);
   position: sticky;
   top: 8px;
   z-index: 12;
@@ -492,9 +492,9 @@
   position: absolute;
   inset: -4px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(99, 102, 241, 0.35), rgba(6, 182, 212, 0.08) 70%, transparent);
+  background: radial-gradient(circle, color-mix(in srgb, var(--ui-accent) 35%, transparent), color-mix(in srgb, var(--ui-info, var(--ui-accent)) 8%, transparent) 70%, transparent);
   transform: scale(var(--voice-pulse, 1));
-  transition: transform 110ms linear;
+  transition: transform 140ms var(--ui-ease-out);
 }
 
 .muse-voice-call-media {

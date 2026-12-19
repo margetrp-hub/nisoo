@@ -1,4 +1,5 @@
-import { createRovingTabindex } from '@ai-design-system/effects';
+import { createRovingTabindex, findZeroResultSuggestions, trackDualSpringIndicator } from '@ai-design-system/effects';
+import { UiEmptyState, type EmptyIllustration } from '@ai-design-system/react';
 import {
   Activity,
   Archive,
@@ -27,7 +28,7 @@ import {
   UserRound,
   Wrench,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { ViewId } from '../../components/AppShell';
 import { Button, Panel, PanelHeading, StatusDot } from '../../components/ui';
 import { collectionItems, type JsonMap, type ModuleData } from '../../lib/api';
@@ -230,6 +231,8 @@ export function SectionTabs({
   const tabsKey = tabs.map((t) => t.id).join('|');
   const activeIndex = Math.max(0, tabs.findIndex((t) => t.id === active));
 
+  const rovingRef = useRef<ReturnType<typeof createRovingTabindex> | null>(null);
+
   useEffect(() => {
     const el = listRef.current;
     if (!el) return undefined;
@@ -238,8 +241,19 @@ export function SectionTabs({
       orientation: 'horizontal',
       loop: true,
     });
-    roving.sync(activeIndex);
-    return () => roving.destroy();
+    rovingRef.current = roving;
+    const stopSpring = trackDualSpringIndicator(el, {
+      selector: '[role="tab"][data-state="active"]',
+    });
+    return () => {
+      stopSpring();
+      roving.destroy();
+      rovingRef.current = null;
+    };
+  }, [tabsKey]);
+
+  useEffect(() => {
+    rovingRef.current?.sync(activeIndex);
   }, [activeIndex, tabsKey]);
 
   useEffect(() => {
@@ -261,6 +275,7 @@ export function SectionTabs({
         aria-label={label}
         onScroll={syncOverflow}
       >
+        <span className="ws-tabs-spring-indicator" aria-hidden="true" />
         {tabs.map((tab) => (
           <button
             className="module-tab"
@@ -316,13 +331,99 @@ export function StatusLabel({ value }: { value: unknown }) {
   );
 }
 
-export function EmptyState({ text: message, action }: { text: string; action?: ReactNode }) {
+export function useSessionState(storageKey: string, initialValue: string): [string, (next: string) => void] {
+  const [value, setValue] = useState<string>(() => {
+    try {
+      return window.sessionStorage.getItem(storageKey) ?? initialValue;
+    } catch {
+      return initialValue;
+    }
+  });
+  const setPersisted = useCallback(
+    (next: string) => {
+      setValue(next);
+      try {
+        if (next === initialValue) window.sessionStorage.removeItem(storageKey);
+        else window.sessionStorage.setItem(storageKey, next);
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    [initialValue, storageKey],
+  );
+  return [value, setPersisted];
+}
+
+export function handleSearchEscape(event: KeyboardEvent<HTMLInputElement>, onClear: () => void) {
+  if (event.nativeEvent.isComposing) return;
+  if (event.key === 'Escape' && event.currentTarget.value) {
+    event.preventDefault();
+    onClear();
+  }
+}
+
+export function filterSuggestions<T>(
+  query: string,
+  items: T[],
+  getText: (item: T) => string,
+  getLabel: (item: T) => string,
+  onSelect: (label: string) => void,
+  limit = 3,
+): Array<{ label: string; onClick: () => void }> {
+  const q = query.trim();
+  if (!q || !items.length) return [];
+  const fuzzy = findZeroResultSuggestions(q, items, { limit: limit * 2, getText });
+  const source = fuzzy.length ? fuzzy : items.slice(0, limit * 2);
+  const seen = new Set<string>();
+  const out: Array<{ label: string; onClick: () => void }> = [];
+  for (const item of source) {
+    const label = getLabel(item).trim();
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    out.push({ label, onClick: () => onSelect(label) });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+export function EmptyState({
+  text: message,
+  description = '',
+  illustration = 'empty',
+  action,
+  onClear,
+  suggestions,
+}: {
+  text: string;
+  description?: string;
+  illustration?: EmptyIllustration;
+  action?: ReactNode;
+  onClear?: () => void;
+  suggestions?: Array<{ label: string; onClick: () => void }>;
+}) {
   return (
-    <div className="module-empty">
-      <CircleAlert size={20} />
-      <strong>{message}</strong>
-      {action}
-    </div>
+    <UiEmptyState
+      illustration={illustration}
+      className="module-empty-state"
+      title={message}
+      description={description}
+    >
+      {suggestions?.length || onClear || action ? (
+        <div className="module-empty-actions">
+          {suggestions?.map((sug) => (
+            <button key={sug.label} type="button" className="admin-nav-rescue-chip" onClick={sug.onClick}>
+              {sug.label}
+            </button>
+          ))}
+          {onClear ? (
+            <button type="button" className="admin-nav-rescue-chip is-clear" onClick={onClear}>
+              清空筛选
+            </button>
+          ) : null}
+          {action}
+        </div>
+      ) : null}
+    </UiEmptyState>
   );
 }
 
@@ -400,7 +501,7 @@ export function TablePager({ page, pages, total, pageSize, onPage }: { page: num
   if (total <= pageSize) return null;
   return (
     <div className="module-table-pager">
-      <span>第 {page} / {pages} 页 · 共 {total} 条</span>
+      <span className="tabular-nums">第 {page} / {pages} 页 · 共 {total} 条</span>
       <div>
         <Button variant="ghost" icon={<ChevronLeft size={14} />} aria-label="上一页" title="上一页" disabled={page <= 1} onClick={() => onPage(page - 1)} />
         <Button variant="ghost" icon={<ChevronRight size={14} />} aria-label="下一页" title="下一页" disabled={page >= pages} onClick={() => onPage(page + 1)} />

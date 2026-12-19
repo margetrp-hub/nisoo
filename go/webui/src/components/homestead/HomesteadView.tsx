@@ -1,3 +1,5 @@
+import { createDelayedLoading } from '@ai-design-system/effects';
+import { UiEmptyState, UiSkeleton } from '@ai-design-system/react';
 import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest, type Persona } from '../../lib/api';
 import '../../styles/homestead.css';
@@ -111,7 +113,14 @@ export const HomesteadView = memo(function HomesteadView({
   const [initialPlacement] = useState(initialItem);
   const [data, setData] = useState<HomesteadPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const delayed = createDelayedLoading({ delayMs: 160, minDurationMs: 280, onChange: setShowSkeleton });
+    delayed.setLoading(loading && !data);
+    return () => delayed.destroy();
+  }, [loading, data]);
   const [notice, setNotice] = useState('');
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -314,12 +323,36 @@ export const HomesteadView = memo(function HomesteadView({
     return handleClaimWorkshop(item, slotMode || (item.slot !== 'decor' && item.slot !== 'furniture'));
   }, [handleClaimWorkshop]);
 
-  if (!data) return <section className="homestead-root" role="status">
-    <span>{loading ? '正在打开家园…' : notice || '家园暂时无法连接'}</span>
-    {!loading && <button onClick={() => void loadHomestead(personaId)}>重新连接</button>}
-    <button onClick={onBackToChat}>返回对话</button>
-  </section>;
-  return <Suspense fallback={<section className="homestead-root" role="status"><span>正在打开家园…</span></section>}>
+  if (!data) {
+    return (
+      <section className="homestead-root" role="status" style={{ padding: 24, display: 'grid', placeItems: 'center' }}>
+        {loading ? (
+          showSkeleton ? (
+            <div style={{ width: 'min(420px, 100%)', display: 'grid', gap: 12 }}>
+              <UiSkeleton lines={3} />
+              <UiSkeleton lines={2} />
+            </div>
+          ) : null
+        ) : (
+          <UiEmptyState
+            illustration="offline"
+            title="家园暂时无法连接"
+            description={notice || '请检查服务连接状态后重试。'}
+          >
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+              <button type="button" className="muse-primary-pill-sm" onClick={() => void loadHomestead(personaId)}>
+                重新连接
+              </button>
+              <button type="button" className="muse-soft-pill-sm" onClick={onBackToChat}>
+                返回对话
+              </button>
+            </div>
+          </UiEmptyState>
+        )}
+      </section>
+    );
+  }
+  return <Suspense fallback={<section className="homestead-root" role="status" style={{ padding: 24, display: 'grid', placeItems: 'center' }}><div style={{ width: 'min(420px, 100%)' }}><UiSkeleton lines={3} /></div></section>}>
     <HomesteadGameView
       onPlace={onPlace} onOpenWorkshop={onOpenWorkshop} initialItem={initialPlacement}
       personaId={personaId}

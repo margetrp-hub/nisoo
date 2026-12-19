@@ -1,7 +1,8 @@
 import { VoiceRouteSettings } from './VoiceRouteSettings';
 import { MemorySlotAndBudgetSettings } from './MemorySlotAndBudgetSettings';
 import '../styles/muse-settings.css';
-import { UiAppearancePicker } from '@ai-design-system/react';
+import { createDelayedLoading, createRovingTabindex, trackDualSpringIndicator } from '@ai-design-system/effects';
+import { UiAppearancePicker, UiEmptyState, UiSkeleton } from '@ai-design-system/react';
 import {
   Blocks,
   Bot,
@@ -180,6 +181,7 @@ export function MuseSettingsModal({
   onVisualAssetUploaded?: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const proSyncFileInputRef = useRef<HTMLInputElement | null>(null);
   const {
@@ -222,9 +224,28 @@ export function MuseSettingsModal({
   const [endpoints, setEndpoints] = useState<JsonMap[]>([]);
   const [platforms, setPlatforms] = useState<PlatformItem[]>([]);
   const [loadingTab, setLoadingTab] = useState(false);
+  const [showTabSkeleton, setShowTabSkeleton] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    const delayed = createDelayedLoading({ delayMs: 160, minDurationMs: 280, onChange: setShowTabSkeleton });
+    delayed.setLoading(loadingTab);
+    return () => delayed.destroy();
+  }, [loadingTab]);
+
+  useEffect(() => {
+    if (!open) return;
+    const navEl = navRef.current;
+    if (!navEl) return;
+    const stopSpring = trackDualSpringIndicator(navEl, { selector: '[aria-current="page"]' });
+    const roving = createRovingTabindex(navEl, { itemSelector: 'button', orientation: 'vertical' });
+    return () => {
+      stopSpring();
+      roving.destroy();
+    };
+  }, [open, section]);
 
   useEffect(() => {
     if (open) {
@@ -499,7 +520,7 @@ export function MuseSettingsModal({
         {/* 左栏导航 */}
         <aside className="muse-settings-sidebar">
           <div className="muse-settings-sidebar-title">设置</div>
-          <nav className="muse-settings-nav" aria-label="设置分类">
+          <nav ref={navRef} className="muse-settings-nav" aria-label="设置分类">
             {navItems.map((item) => {
               const Icon = item.icon;
               return (
@@ -619,6 +640,7 @@ export function MuseSettingsModal({
                       fontSize={fontSize}
                       density={densityId}
                       adaptivePreview
+                      showMoreBundles
                       showReset
                       onModeChange={setMode}
                       onBundleSelect={applyBundle}
@@ -767,8 +789,8 @@ export function MuseSettingsModal({
                   </button>
                 </div>
                 <div className="muse-settings-card">
-                  {loadingTab ? (
-                    <p className="muse-muted-hint"><LoaderCircle size={13} className="spin" /> 读取模型列表…</p>
+                  {showTabSkeleton && !endpoints.length ? (
+                    <UiSkeleton lines={3} />
                   ) : endpoints.length ? (
                     endpoints.slice(0, 6).map((ep, idx) => (
                       <div key={String(ep.id || idx)} className="muse-settings-list-row">
@@ -781,9 +803,9 @@ export function MuseSettingsModal({
                         </span>
                       </div>
                     ))
-                  ) : (
-                    <p className="muse-muted-hint">尚未连接模型</p>
-                  )}
+                  ) : !loadingTab ? (
+                    <UiEmptyState illustration="empty" title="尚未连接模型" description="点击上方连接模型或前往控制台添加。" />
+                  ) : null}
                 </div>
               </div>
             ) : null}
@@ -826,8 +848,8 @@ export function MuseSettingsModal({
 
                 <div className="muse-settings-group-label">已配置渠道实例 ({platforms.length})</div>
                 <div className="muse-settings-card">
-                  {loadingTab ? (
-                    <p className="muse-muted-hint">读取渠道运行状态…</p>
+                  {showTabSkeleton && !platforms.length ? (
+                    <UiSkeleton lines={2} />
                   ) : platforms.length ? (
                     platforms.map((p, idx) => {
                       const online = Boolean(p.connected || p.status === 'connected' || p.enabled);

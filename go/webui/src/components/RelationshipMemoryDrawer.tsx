@@ -1,7 +1,8 @@
-import { UiSkeleton } from '@ai-design-system/react';
-import { BellRing, BookHeart, HeartHandshake, History, Layers, List, LoaderCircle, Moon, Network, Pin, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { Button, InfoDialog } from './ui';
+import { createDelayedLoading, createScrollRestoration, findZeroResultSuggestions } from '@ai-design-system/effects';
+import { UiEmptyState, UiSkeleton, UiTabs, useToast } from '@ai-design-system/react';
+import { BellRing, BookHeart, History, Layers, List, LoaderCircle, Network, Pin, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, InfoDialog, pushUndoableToast } from './ui';
 import { apiRequest } from '../lib/api';
 
 export type RelationshipMemoryItem = {
@@ -118,10 +119,10 @@ export function RelationshipMemoryDrawer({
   onCountChange?: (count: number) => void;
   onProactiveSent?: (payload: { sessionId?: string; text: string; innerThought?: string; slotLabel?: string }) => void;
 }) {
+  const toast = useToast();
   const [items, setItems] = useState<RelationshipMemoryItem[]>([]);
   const [filterCat, setFilterCat] = useState('all');
   const [memoryQuery, setMemoryQuery] = useState('');
-  const [confirmDeleteId, setConfirmDeleteId] = useState('');
   const [viewMode, setViewMode] = useState<'list' | 'graph' | 'core' | 'reflection'>('list');
   const [includeHistory, setIncludeHistory] = useState(false);
   const [graphData, setGraphData] = useState<MemoryGraphPayload | null>(null);
@@ -130,6 +131,7 @@ export function RelationshipMemoryDrawer({
   const [coreDrafts, setCoreDrafts] = useState<Record<string, string>>({});
   const [reflections, setReflections] = useState<ReflectionLogItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [showSkeleton, setShowSkeleton] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [proactiveEnabled, setProactiveEnabled] = useState(false);
@@ -141,6 +143,55 @@ export function RelationshipMemoryDrawer({
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [pinned, setPinned] = useState(true);
+
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const pendingDeletesRef = useRef<Map<string, { commitNow: () => void }>>(new Map());
+  const delayLoaderRef = useRef<ReturnType<typeof createDelayedLoading> | null>(null);
+
+  useEffect(() => {
+    const loader = createDelayedLoading({
+      delayMs: 160,
+      minDurationMs: 280,
+      onChange: setShowSkeleton,
+    });
+    delayLoaderRef.current = loader;
+    return () => {
+      loader.destroy();
+      delayLoaderRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    delayLoaderRef.current?.setLoading(loading);
+  }, [loading]);
+
+  const flushPendingDeletes = useCallback(() => {
+    const map = pendingDeletesRef.current;
+    if (!map.size) return;
+    const entries = Array.from(map.values());
+    map.clear();
+    for (const entry of entries) entry.commitNow();
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      flushPendingDeletes();
+    }
+  }, [open, flushPendingDeletes]);
+
+  useEffect(() => () => flushPendingDeletes(), [flushPendingDeletes]);
+
+  useEffect(() => {
+    if (!open || viewMode !== 'list') return;
+    const el = listScrollRef.current;
+    if (!el) return;
+    const scrollKey = `list:${personaId || 'default'}`;
+    const restorer = createScrollRestoration({ storageKey: 'nisoo:rel-memory-scroll:v1' });
+    restorer.restore(scrollKey, el);
+    return () => {
+      restorer.save(scrollKey, el);
+    };
+  }, [open, viewMode, personaId]);
 
   const loadMemories = async (signal?: AbortSignal) => {
     setLoading(true);
@@ -321,24 +372,73 @@ export function RelationshipMemoryDrawer({
   };
 
   const togglePin = async (item: RelationshipMemoryItem) => {
+    const nextPinned = !item.pinned;
+    setError('');
+    setItems((prev) =>
+      prev
+        .map((it) => (it.id === item.id ? { ...it, pinned: nextPinned } : it))
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned)),
+    );
     try {
       await apiRequest(`/api/v1/relationship/memories/${encodeURIComponent(item.id)}`, {
         method: 'PUT',
-        body: JSON.stringify({ ...item, pinned: !item.pinned }),
+        body: JSON.stringify({ ...item, pinned: nextPinned }),
       });
-      await loadMemories();
     } catch (err) {
+      setItems((prev) =>
+        prev
+          .map((it) => (it.id === item.id ? { ...it, pinned: item.pinned } : it))
+          .sort((a, b) => Number(b.pinned) - Number(a.pinned)),
+      );
       setError(err instanceof Error ? err.message : '更新置顶状态失败');
     }
   };
 
-  const handleDelete = async (id: string) => {
-    try {
-      await apiRequest(`/api/v1/relationship/memories/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      await loadMemories();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '删除记忆失败');
-    }
+  const handleDelete = (item: RelationshipMemoryItem) => {
+    const prevIndex = items.findIndex((it) => it.id === item.id);
+    if (prevIndex < 0) return;
+    setError('');
+    setItems((prev) => {
+      const next = prev.filter((it) => it.id !== item.id);
+      if (filterCat === 'all' && !includeHistory) onCountChange?.(next.length);
+      return next;
+    });
+
+    const restore = () => {
+      setItems((prev) => {
+        if (prev.some((it) => it.id === item.id)) return prev;
+        const restored = [...prev];
+        restored.splice(Math.min(prevIndex, restored.length), 0, item);
+        if (filterCat === 'all' && !includeHistory) onCountChange?.(restored.length);
+        return restored;
+      });
+    };
+
+    const handle = pushUndoableToast(toast, {
+      title: '已遗忘记忆',
+      description: item.title,
+      duration: 5500,
+      undoLabel: '撤销',
+      onUndo: () => {
+        pendingDeletesRef.current.delete(item.id);
+        restore();
+      },
+      onCommit: async () => {
+        pendingDeletesRef.current.delete(item.id);
+        await apiRequest(`/api/v1/relationship/memories/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+      },
+      onCommitError: (err) => {
+        restore();
+        setError(err instanceof Error ? err.message : '删除记忆失败');
+      },
+    });
+
+    pendingDeletesRef.current.set(item.id, {
+      commitNow: () => {
+        handle.cancel();
+        void apiRequest(`/api/v1/relationship/memories/${encodeURIComponent(item.id)}`, { method: 'DELETE' }).catch(() => {});
+      },
+    });
   };
 
   const saveCoreBlock = async (blockKey: string) => {
@@ -350,6 +450,7 @@ export function RelationshipMemoryDrawer({
         body: JSON.stringify({ personaId, content: coreDrafts[blockKey] || '' }),
       });
       await loadCoreBlocks();
+      toast.notify({ tone: 'success', title: '已保存核心侧写', duration: 2600 });
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存核心侧写失败');
     } finally {
@@ -392,12 +493,6 @@ export function RelationshipMemoryDrawer({
   const graphEdges = useMemo(() => graphData?.edges || [], [graphData]);
   const positions = useMemo(() => computeGraphPositions(graphNodes), [graphNodes]);
 
-  useEffect(() => {
-    if (!confirmDeleteId) return;
-    const timer = window.setTimeout(() => setConfirmDeleteId(''), 3200);
-    return () => window.clearTimeout(timer);
-  }, [confirmDeleteId]);
-
   const filteredItems = useMemo(() => {
     const q = memoryQuery.trim().toLowerCase();
     if (!q) return items;
@@ -406,12 +501,26 @@ export function RelationshipMemoryDrawer({
     );
   }, [items, memoryQuery]);
 
+  const zeroResultSuggestions = useMemo(() => {
+    if (!memoryQuery.trim() || filteredItems.length > 0 || !items.length) return [];
+    return findZeroResultSuggestions(memoryQuery, items, {
+      limit: 3,
+      getText: (it) => `${it.title} ${it.content} ${(it.entities || []).join(' ')}`,
+    });
+  }, [items, filteredItems.length, memoryQuery]);
+
+  const reloadCurrentView = () => {
+    if (viewMode === 'graph') void loadGraph();
+    else if (viewMode === 'core') void loadCoreBlocks();
+    else if (viewMode === 'reflection') void loadReflections();
+    else void loadMemories();
+  };
+
   return (
     <InfoDialog
       open={open}
       onOpenChange={onOpenChange}
       title={`${personaName || '她'}的日记 · 记忆档案与心事`}
-      description="透明查看并手改她记住的忌口、偏好、对你的印象与每日日记，所有修改即时生效，告别黑盒失忆。"
       className="memory-drawer-dialog"
     >
       <div className="muse-proactive-care-bar">
@@ -446,26 +555,18 @@ export function RelationshipMemoryDrawer({
       {careFeedback ? <p className="muse-care-feedback">{careFeedback}</p> : null}
 
       <div className="memory-mode-bar">
-        <div className="studio-tabs">
-          <Button type="button" variant={viewMode === 'list' ? 'primary' : 'ghost'} icon={<List size={13} />} onClick={() => setViewMode('list')}>
-            她记住的事
-          </Button>
-          <Button type="button" variant={viewMode === 'core' ? 'primary' : 'ghost'} icon={<Layers size={13} />} onClick={() => setViewMode('core')}>
-            对你的印象
-          </Button>
-          <Button type="button" variant={viewMode === 'reflection' ? 'primary' : 'ghost'} icon={<BookHeart size={13} />} onClick={() => setViewMode('reflection')}>
-            她的小日记
-          </Button>
-          <Button
-            type="button"
-            variant={viewMode === 'graph' ? 'primary' : 'ghost'}
-            icon={<Network size={13} />}
-            aria-label="切换关系星图"
-            onClick={() => setViewMode('graph')}
-          >
-            记忆星图
-          </Button>
-        </div>
+        <UiTabs
+          variant="segment"
+          label="记忆档案视图"
+          value={viewMode}
+          onValueChange={(next) => setViewMode(next as 'list' | 'core' | 'reflection' | 'graph')}
+          items={[
+            { value: 'list', label: '她记住的事' },
+            { value: 'core', label: '对你的印象' },
+            { value: 'reflection', label: '她的小日记' },
+            { value: 'graph', label: '记忆星图' },
+          ]}
+        />
         {viewMode === 'list' ? (
           <label className="memory-pin-check">
             <input type="checkbox" checked={includeHistory} onChange={(e) => setIncludeHistory(e.target.checked)} />
@@ -494,6 +595,12 @@ export function RelationshipMemoryDrawer({
                 type="search"
                 value={memoryQuery}
                 onChange={(e) => setMemoryQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (!e.nativeEvent.isComposing && e.key === 'Escape' && memoryQuery) {
+                    e.stopPropagation();
+                    setMemoryQuery('');
+                  }
+                }}
                 placeholder={`搜索 ${items.length} 条记忆（标题 / 正文 / 实体标签）…`}
                 aria-label="搜索长期记忆"
               />
@@ -502,7 +609,14 @@ export function RelationshipMemoryDrawer({
         </>
       ) : null}
 
-      {error ? <p className="assistant-chat-error" role="alert">{error}</p> : null}
+      {error ? (
+        <div className="assistant-chat-error" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <span>{error}</span>
+          <Button type="button" variant="ghost" onClick={reloadCurrentView}>
+            重试
+          </Button>
+        </div>
+      ) : null}
 
       {viewMode === 'list' ? (
       <form className="studio-form memory-add-form" onSubmit={(e) => void handleAdd(e)}>
@@ -531,8 +645,11 @@ export function RelationshipMemoryDrawer({
 
       {viewMode === 'core' ? (
         <div className="memory-list">
-          {loading && !coreBlocks.length ? (
-            <p className="studio-loading"><LoaderCircle size={15} className="spin" /> 正在读取核心陪伴侧写…</p>
+          {showSkeleton && !coreBlocks.length ? (
+            <div className="erdai-skeleton-stack">
+              <UiSkeleton lines={3} />
+              <UiSkeleton lines={3} />
+            </div>
           ) : (
             coreBlocks.map((blk) => {
               const draft = coreDrafts[blk.blockKey] ?? '';
@@ -569,13 +686,13 @@ export function RelationshipMemoryDrawer({
               立即睡眠反思整理
             </Button>
           </div>
-          {loading && !reflections.length ? (
-            <p className="studio-loading"><LoaderCircle size={15} className="spin" /> 正在加载反思日志…</p>
-          ) : !reflections.length ? (
-            <div className="memory-empty">
-              <History size={22} />
-              <p>还没有睡眠反思记录。有新对话或关系记忆后，可点击上方按钮立即整理一次。</p>
+          {showSkeleton && !reflections.length ? (
+            <div className="erdai-skeleton-stack">
+              <UiSkeleton lines={2} />
+              <UiSkeleton lines={2} />
             </div>
+          ) : !reflections.length && !loading ? (
+            <UiEmptyState illustration="empty" title="还没有睡眠反思记录" description="有新对话或关系记忆后，可点击上方按钮整理。" />
           ) : (
             reflections.map((log) => (
               <article key={log.id} className="memory-card">
@@ -599,13 +716,12 @@ export function RelationshipMemoryDrawer({
         </div>
       ) : viewMode === 'graph' ? (
         <div className="memory-graph-stage">
-          {loading ? (
-            <p className="studio-loading"><LoaderCircle size={15} className="spin" /> 正在编织关系星图…</p>
-          ) : graphNodes.length <= 1 ? (
-            <div className="memory-empty">
-              <Network size={22} />
-              <p>星图里还没有记忆节点，先在上方记录一条偏好或纪念日试试看吧。</p>
+          {showSkeleton && !graphData ? (
+            <div className="erdai-skeleton-stack">
+              <UiSkeleton lines={4} />
             </div>
+          ) : graphNodes.length <= 1 && !loading ? (
+            <UiEmptyState illustration="empty" title="星图里还没有记忆节点" description="切回列表记录一条偏好或纪念日后自动生成。" />
           ) : (
             <>
               <svg viewBox="0 0 520 350" className="memory-graph-svg" role="img" aria-label="阿栖双时序关系记忆星图">
@@ -662,27 +778,46 @@ export function RelationshipMemoryDrawer({
                   </small>
                 </div>
               ) : (
-                <p className="memory-graph-hint">点击星图中的记忆或实体圆点可查看详细内容与双时序演进状态。</p>
+                <p className="memory-graph-hint">点击节点查看详情与演进状态。</p>
               )}
             </>
           )}
         </div>
       ) : (
-        <div className="memory-list">
-          {loading && !items.length ? (
+        <div className="memory-list" ref={listScrollRef}>
+          {showSkeleton && !items.length ? (
             <div className="erdai-skeleton-stack">
               <UiSkeleton lines={2} />
               <UiSkeleton lines={2} />
             </div>
-          ) : !filteredItems.length ? (
-            <div className="memory-empty">
-              <HeartHandshake size={22} />
-              <p>{items.length ? `未匹配到“${memoryQuery}”相关记忆。` : '还没有手动添加档案卡片。把你的称呼习惯或偏好填进上方表单，阿栖就会长久记在心里。'}</p>
-            </div>
+          ) : !filteredItems.length && !loading ? (
+            items.length ? (
+              <UiEmptyState
+                illustration="search"
+                title={`未找到「${memoryQuery}」`}
+                description="可试试相近词条或清空当前筛选。"
+              >
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
+                  {zeroResultSuggestions.map((s) => (
+                    <Button key={s.id} type="button" variant="ghost" onClick={() => setMemoryQuery(s.title)}>
+                      {s.title}
+                    </Button>
+                  ))}
+                  <Button type="button" variant="primary" onClick={() => setMemoryQuery('')}>
+                    清空筛选
+                  </Button>
+                </div>
+              </UiEmptyState>
+            ) : (
+              <UiEmptyState
+                illustration="empty"
+                title="还没有档案记忆"
+                description="把称呼习惯或偏好填进上方表单，就会长久记住。"
+              />
+            )
           ) : (
             filteredItems.map((item) => {
               const isSuperseded = Boolean(item.validUntil);
-              const isConfirming = confirmDeleteId === item.id;
               return (
                 <article
                   key={item.id}
@@ -704,7 +839,7 @@ export function RelationshipMemoryDrawer({
                     ) : null}
                   </div>
                   <div className="studio-card-actions">
-                    {!isSuperseded && !isConfirming ? (
+                    {!isSuperseded ? (
                       <Button
                         type="button"
                         variant={item.pinned ? 'primary' : 'ghost'}
@@ -714,27 +849,14 @@ export function RelationshipMemoryDrawer({
                         aria-label={item.pinned ? '取消置顶记忆' : '置顶这条记忆'}
                       />
                     ) : null}
-                    {isConfirming ? (
-                      <button
-                        type="button"
-                        className="session-delete-confirm-pill"
-                        onClick={() => {
-                          setConfirmDeleteId('');
-                          void handleDelete(item.id);
-                        }}
-                      >
-                        确认遗忘
-                      </button>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        icon={<Trash2 size={14} />}
-                        onClick={() => setConfirmDeleteId(item.id)}
-                        title="遗忘这条记忆"
-                        aria-label={`遗忘记忆 ${item.title}`}
-                      />
-                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      icon={<Trash2 size={14} />}
+                      onClick={() => handleDelete(item)}
+                      title="遗忘这条记忆（可 ⌘Z 撤销）"
+                      aria-label={`遗忘记忆 ${item.title}`}
+                    />
                   </div>
                 </article>
               );

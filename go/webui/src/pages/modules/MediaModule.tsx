@@ -213,14 +213,13 @@ export function MediaModule({
       ratio="wide"
       primary={
         <div className="module-policy-grid">
-          <PolicyPanel title="每日媒体额度与白名单" description="限制非管理员单日生图和生视频次数。" value={quotas} endpointPath="/api/v1/runtime/media-quotas" accent="cyan" onEdit={ctx.openEditor} />
-          <PolicyPanel title="照片、自拍与安全约束" description="控制画风审计模型、非管理员自拍锁定与画质参数。" value={policies.image_policy} endpointPath="/api/v1/integrations/image_policy" accent="rose" onEdit={ctx.openEditor} />
+          <PolicyPanel title="每日媒体额度与白名单" value={quotas} endpointPath="/api/v1/runtime/media-quotas" accent="cyan" onEdit={ctx.openEditor} />
+          <PolicyPanel title="照片、自拍与安全约束" value={policies.image_policy} endpointPath="/api/v1/integrations/image_policy" accent="rose" onEdit={ctx.openEditor} />
         </div>
       }
       aside={
         <PolicyPanel
           title="媒体生成与视频参数"
-          description="视频异步接管、分辨率、时长与重试参数。"
           value={policies.media_policy}
           endpointPath="/api/v1/integrations/media_policy"
           accent="cyan"
@@ -234,7 +233,7 @@ export function MediaModule({
 
   const historySection = (
     <Panel accent="amber">
-      <PanelHeading title="近期视觉生成记录" description="追踪生图/视频的尝试次数与当前外观库版本。" />
+      <PanelHeading title="近期视觉生成记录" />
       <RecordTable
         items={visualHistory}
         columns={[
@@ -254,7 +253,7 @@ export function MediaModule({
         ratio="wide"
         primary={
           <Panel accent="cyan">
-            <PanelHeading title="一键套用推荐 TTS 引擎方案" description="自动配置超时、字数上限与群聊 15% 偶发语音冷却策略。" />
+            <PanelHeading title="一键套用推荐 TTS 引擎方案" />
             <div className="voice-preset-bar">
               <Button variant="primary" disabled={applyingVoicePreset !== ''} onClick={() => void applyVoicePreset('fish')}>
                 {applyingVoicePreset === 'fish' ? '应用中…' : 'Fish S3-Pro 真人高拟真（首选）'}
@@ -282,7 +281,6 @@ export function MediaModule({
         aside={
           <PolicyPanel
             title="全局语音合成策略"
-            description="默认 TTS 引擎、群聊偶发概率与最长字数。"
             value={policies.voice_policy}
             endpointPath="/api/v1/integrations/voice_policy"
             accent="cyan"
@@ -293,7 +291,7 @@ export function MediaModule({
       />
 
       <Panel accent="rose">
-        <PanelHeading title="全角色专属音色矩阵" description="为每位角色绑定独立的 Fish / Gemini / Edge 声线，支持即时合成试听。" />
+        <PanelHeading title="全角色专属音色矩阵" />
         <div className="voice-persona-grid">
           {people.map((persona) => {
             const pid = itemId(persona);
@@ -420,7 +418,6 @@ export function MediaModule({
     <ModuleShell accent="rose">
       <WorkspaceHeader
         title="语音、生图与额度"
-        subtitle="统筹每日图片/视频生成额度、出图安全策略与全角色 TTS 语音引擎试听；参考图与存货素材请前往独立专页。"
         actions={
           <>
             <Button variant="ghost" icon={<ArrowUpRight size={14} />} onClick={() => ctx.onNavigate('roles', 'appearance')}>

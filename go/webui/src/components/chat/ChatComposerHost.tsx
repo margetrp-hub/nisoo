@@ -74,6 +74,8 @@ type ChatComposerHostProps = {
   onToggleCallMode?: () => void;
   onSubmitDraft: (payload: ComposerSubmitPayload) => Promise<void> | void;
   onStopGeneration: () => void;
+  onRetryError?: () => void;
+  onDismissError?: () => void;
 };
 
 function persistDraftSync(key: string, value: string): void {
@@ -145,6 +147,8 @@ export const ChatComposerHost = memo(
       onToggleCallMode,
       onSubmitDraft,
       onStopGeneration,
+      onRetryError,
+      onDismissError,
     },
     ref,
   ) {
@@ -299,6 +303,8 @@ export const ChatComposerHost = memo(
         onToggleCallMode={onToggleCallMode}
         onSendMessage={handleSendMessage}
         onStopGeneration={onStopGeneration}
+        onRetryError={onRetryError}
+        onDismissError={onDismissError}
       />
     );
   }),

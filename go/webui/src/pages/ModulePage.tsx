@@ -1,9 +1,9 @@
 import { createDelayedLoading } from '@ai-design-system/effects';
-import { UiButton, UiDialog, UiSkeleton } from '@ai-design-system/react';
+import { UiButton, UiCopyButton, UiDialog, UiEmptyState, UiSkeleton, useToast } from '@ai-design-system/react';
 import { CheckCircle2, CircleAlert, X } from 'lucide-react';
 import { lazy, Suspense, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { ViewId } from '../components/AppShell';
-import { Button, InfoDialog, Panel } from '../components/ui';
+import { Button, InfoDialog, pushUndoableToast } from '../components/ui';
 import { changedSettings, projectSettings, replacesSettings, sameSettings, settingsPayload, settingPath, submittedSettingsMatch } from '../lib/settings-contracts';
 import {
   apiRequest,
@@ -25,6 +25,63 @@ const OperationsModule = lazy(() => import('./modules/SystemModules').then((m) =
 const RuntimeModule = lazy(() => import('./modules/RuntimeModule').then((m) => ({ default: m.RuntimeModule })));
 const SecurityModule = lazy(() => import('./modules/SystemModules').then((m) => ({ default: m.SecurityModule })));
 const SystemModule = lazy(() => import('./modules/SystemModules').then((m) => ({ default: m.SystemModule })));
+
+const IRREVERSIBLE_DELETE_RE = /^\/api\/v1\/(personas|platforms|agent-instances|credentials|provider-connections|appearance-libraries)\/[^/]+$/;
+
+function targetRecordIdFromPath(path: string): string {
+  const clean = settingPath(path);
+  const parts = clean.split('/').filter(Boolean);
+  const last = parts[parts.length - 1] || '';
+  try {
+    return decodeURIComponent(last);
+  } catch {
+    return last;
+  }
+}
+
+function patchModuleDataRecords(
+  source: ModuleData,
+  targetId: string,
+  transform: (item: JsonMap) => JsonMap | null,
+): { next: ModuleData; matched: boolean } {
+  if (!targetId) return { next: source, matched: false };
+  let matched = false;
+  const next: ModuleData = { ...source };
+  for (const [key, value] of Object.entries(source)) {
+    if (Array.isArray(value)) {
+      let localHit = false;
+      const mapped: unknown[] = [];
+      for (const entry of value) {
+        if (entry && typeof entry === 'object' && !Array.isArray(entry) && itemId(entry as JsonMap) === targetId) {
+          localHit = true;
+          matched = true;
+          const result = transform(entry as JsonMap);
+          if (result !== null) mapped.push(result);
+        } else {
+          mapped.push(entry);
+        }
+      }
+      if (localHit) next[key] = mapped;
+    } else if (value && typeof value === 'object' && Array.isArray((value as JsonMap).items)) {
+      const container = value as JsonMap;
+      const items = container.items as unknown[];
+      let localHit = false;
+      const mapped: unknown[] = [];
+      for (const entry of items) {
+        if (entry && typeof entry === 'object' && !Array.isArray(entry) && itemId(entry as JsonMap) === targetId) {
+          localHit = true;
+          matched = true;
+          const result = transform(entry as JsonMap);
+          if (result !== null) mapped.push(result);
+        } else {
+          mapped.push(entry);
+        }
+      }
+      if (localHit) next[key] = { ...container, items: mapped };
+    }
+  }
+  return { next: matched ? next : source, matched };
+}
 
 function renderModule(view: Exclude<ViewId, 'overview'>, data: ModuleData, ctx: RenderContext) {
   let content: ReactNode;
@@ -63,6 +120,7 @@ export function ModulePage({
   onRootRefresh?: () => Promise<void> | void;
   onNavigate: (view: ViewId, section?: string) => void;
 }) {
+  const toast = useToast();
   const [data, setData] = useState<ModuleData | null>(null);
   const [loading, setLoading] = useState(true);
   const [showSkeleton, setShowSkeleton] = useState(false);
@@ -239,7 +297,45 @@ export function ModulePage({
     }
   };
   const remove = async (path: string, message: string) => {
-    setPendingDelete({ path, message });
+    const cleanPath = settingPath(path);
+    if (IRREVERSIBLE_DELETE_RE.test(cleanPath)) {
+      setPendingDelete({ path, message });
+      return;
+    }
+    const snapshot = data;
+    const targetId = targetRecordIdFromPath(path);
+    const patched = snapshot ? patchModuleDataRecords(snapshot, targetId, () => null) : { next: snapshot, matched: false };
+    if (patched.matched && patched.next) {
+      setData(patched.next);
+    }
+    pushUndoableToast(toast, {
+      title: '已移除记录',
+      description: '5 秒内可按 ⌘Z 撤销',
+      duration: 5500,
+      onUndo: () => {
+        if (snapshot) setData(snapshot);
+        toast.notify({ title: '已撤销移除', tone: 'info', duration: 2200 });
+      },
+      onCommit: async () => {
+        await apiRequest(path, { method: 'DELETE' });
+        if (!patched.matched) reload();
+        void onRootRefresh?.();
+      },
+      onCommitError: (cause) => {
+        if (snapshot) setData(snapshot);
+        const errMsg = cause instanceof Error ? cause.message : '删除失败';
+        toast.notify({
+          title: '删除失败，已恢复记录',
+          description: errMsg,
+          tone: 'danger',
+          duration: 6000,
+          action: {
+            label: '重试',
+            onClick: () => { void remove(path, message); },
+          },
+        });
+      },
+    });
   };
 
   const confirmRemove = async () => {
@@ -248,7 +344,7 @@ export function ModulePage({
     try {
       await apiRequest(pendingDelete.path, { method: 'DELETE' });
       setPendingDelete(null);
-      pushNotice('已删除。');
+      toast.notify({ title: '已永久删除', tone: 'success', duration: 2600 });
       reload();
       void onRootRefresh?.();
     } catch (cause) {
@@ -259,14 +355,31 @@ export function ModulePage({
     }
   };
   const toggle = async (path: string, value: boolean) => {
+    const snapshot = data;
+    const targetId = targetRecordIdFromPath(path);
+    const nextEnabled = !value;
+    if (snapshot) {
+      const { next, matched } = patchModuleDataRecords(snapshot, targetId, (item) => ({ ...item, enabled: nextEnabled }));
+      if (matched) setData(next);
+    }
     try {
       const current = settingPath(path).startsWith('/api/v1/persona-bindings/') ? projectSettings(path, 'PUT', await readSettingsRecord(path)) : {};
-      await apiRequest(path, { method: 'PUT', body: JSON.stringify({ ...current, enabled: !value }) });
-      pushNotice('状态已更新。');
-      reload();
+      await apiRequest(path, { method: 'PUT', body: JSON.stringify({ ...current, enabled: nextEnabled }) });
+      toast.notify({ title: nextEnabled ? '已启用' : '已停用', tone: 'success', duration: 2000 });
       void onRootRefresh?.();
     } catch (cause) {
-      pushNotice(cause instanceof Error ? cause.message : '更新失败', true);
+      if (snapshot) setData(snapshot);
+      const errMsg = cause instanceof Error ? cause.message : '状态更新失败';
+      toast.notify({
+        title: '状态更新失败，已回滚',
+        description: errMsg,
+        tone: 'danger',
+        duration: 5000,
+        action: {
+          label: '重试',
+          onClick: () => { void toggle(path, value); },
+        },
+      });
     }
   };
   const content = (loading && !data)
@@ -291,7 +404,7 @@ export function ModulePage({
   });
 
   return (
-    <div className="view-stage module-stage">
+    <div className="view-stage module-stage" aria-busy={loading && Boolean(data) ? 'true' : undefined}>
       {notice ? (
         <div className={`module-notice${noticeIsError ? ' is-error' : ''}`} role={noticeIsError ? 'alert' : 'status'}>
           {noticeIsError ? <CircleAlert size={15} /> : <CheckCircle2 size={15} />}
@@ -299,7 +412,7 @@ export function ModulePage({
           <button type="button" onClick={() => setNotice('')} aria-label="关闭提示"><X size={14} /></button>
         </div>
       ) : null}
-      {editorLoading ? <p role="status" className="module-notice">正在读取完整设置…</p> : null}
+      {editorLoading ? <p role="status" className="module-notice">读取设置…</p> : null}
       {content}
       {editor ? (
         <Suspense fallback={null}>
@@ -311,8 +424,8 @@ export function ModulePage({
         onOpenChange={(open) => {
           if (!open && !deleting) setPendingDelete(null);
         }}
-        title="确认删除"
-        description={pendingDelete?.message || '删除后不可直接恢复，请确认是否继续。'}
+        title="永久删除确认"
+        description={pendingDelete?.message || '删除后无法恢复，请确认继续。'}
         footer={
           <div className="module-confirm-footer">
             <UiButton size="sm" variant="ghost" disabled={deleting} onClick={() => setPendingDelete(null)}>
@@ -330,7 +443,22 @@ export function ModulePage({
           {collectionItems<JsonMap>(asRecord(inspection?.value).tools).map((tool) => (
             <RecordRow key={itemId(tool)} item={tool} title={text(tool.name)} icon="wrench" detail={text(tool.description, '无说明')} meta={[enabled(tool.allowed) ? '已授权' : '未授权']} />
           ))}
-          {!collectionItems(asRecord(inspection?.value).tools).length ? <pre className="inspection-json">{JSON.stringify(inspection?.value ?? {}, null, 2)}</pre> : null}
+          {!collectionItems(asRecord(inspection?.value).tools).length ? (
+            <details className="ws-collapsible">
+              <summary className="ws-collapsible-summary">
+                <div className="ws-collapsible-title">
+                  <strong>查看原始 JSON 载荷</strong>
+                  <span className="ws-collapsible-meta">诊断数据</span>
+                </div>
+              </summary>
+              <div className="ws-collapsible-body">
+                <div className="inspection-json-bar">
+                  <UiCopyButton text={JSON.stringify(inspection?.value ?? {}, null, 2)} label="复制 JSON" />
+                </div>
+                <pre className="inspection-json">{JSON.stringify(inspection?.value ?? {}, null, 2)}</pre>
+              </div>
+            </details>
+          ) : null}
         </div>
       </InfoDialog>
     </div>
@@ -357,5 +485,9 @@ function ModuleLoading() {
 }
 
 function ModuleError({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return <Panel accent="rose"><div className="module-error"><CircleAlert size={22} /><strong>{message}</strong><Button variant="secondary" onClick={onRetry}>重新读取</Button></div></Panel>;
+  return (
+    <UiEmptyState illustration="offline" title="模块数据读取失败" description={message}>
+      <Button variant="secondary" onClick={onRetry}>重试</Button>
+    </UiEmptyState>
+  );
 }

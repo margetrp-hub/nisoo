@@ -12,6 +12,8 @@ import {
   EmptyState,
   enabled,
   endpoint,
+  filterSuggestions,
+  handleSearchEscape,
   itemId,
   MetricRail,
   ModuleShell,
@@ -20,6 +22,7 @@ import {
   RecordTable,
   SectionTabs,
   text,
+  useSessionState,
   WorkspaceHeader,
   WorkspaceSplit,
   type RenderContext,
@@ -173,7 +176,7 @@ export function CredentialPanel({
       ratio="wide"
       primary={
         <Panel accent="cyan">
-          <PanelHeading title="业务与平台凭据" description="托管密钥默认加密落盘并在当前进程立即热生效，绝不在界面明文回显。" />
+          <PanelHeading title="业务与平台凭据" description="默认加密落盘，不回显明文。" />
           {!credentialFileConfigured ? (
             <div className="module-notice module-notice-inline">
               <HardDrive size={15} />
@@ -193,7 +196,7 @@ export function CredentialPanel({
       aside={
         <>
           <Panel accent="cyan">
-            <PanelHeading title="快速新增自定义凭据" description="点选常用槽位或输入大写环境变量名，保存即热加载。" />
+            <PanelHeading title="快速新增自定义凭据" />
             <div className="credential-quick-chips">
               {CREDENTIAL_QUICK_SLOTS.map((slot) => (
                 <button
@@ -235,7 +238,7 @@ export function CredentialPanel({
           </Panel>
           {serviceTokens.length ? (
             <Panel accent="amber">
-              <PanelHeading title="内部服务令牌" description="Core 与边车/外部连接器之间的服务鉴权令牌。" />
+              <PanelHeading title="内部服务令牌" />
               {renderRows(serviceTokens, true)}
             </Panel>
           ) : null}
@@ -304,7 +307,7 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
   const [quickKey, setQuickKey] = useState('');
   const [quickBusy, setQuickBusy] = useState<'test' | 'save' | ''>('');
   const [quickStatus, setQuickStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const [endpointFilter, setEndpointFilter] = useState('');
+  const [endpointFilter, setEndpointFilter] = useSessionState('nisoo:mod-models-q', '');
   const [endpointStateFilter, setEndpointStateFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
 
   // Routing simulator state
@@ -442,7 +445,6 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
     <ModuleShell accent="cyan">
       <WorkspaceHeader
         title="模型、引擎与路由"
-        subtitle="统筹云端大模型供应商、能力通道分工与路由模拟，同时实时监控本地语义边车、向量模型与质检引擎。"
         badge={
           <span className={`ws-header-badge ${localHealthy > 0 ? 'is-ok' : ''}`}>
             本地引擎 {localHealthy}/{localConfigured || 3} 在线
@@ -542,7 +544,7 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
           primary={
             <>
               <Panel accent="cyan">
-                <PanelHeading title="已登记供应商连接" description="统一管理上游中转站、官方 API 与本地推理服务地址。" />
+                <PanelHeading title="已登记供应商连接" />
                 <div className="module-record-list">
                   {connections.map((connection) => (
                     <RecordRow
@@ -616,7 +618,7 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
           }
           aside={
             <Panel accent="cyan">
-              <PanelHeading title="快速接入新模型" description="一键填充主流服务商预设，测试通过即可直接启用。" />
+              <PanelHeading title="快速接入新模型" />
               <div className="quick-model-card">
                 <div className="quick-model-presets">
                   {QUICK_MODEL_PRESETS.map((item) => (
@@ -682,7 +684,7 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
 
       {active === 'endpoints' ? (
         <Panel accent="cyan">
-          <PanelHeading title="模型端点清单" description="管理各通道可用的具体模型、能力标签、优先级与质量分。" />
+          <PanelHeading title="模型端点清单" />
           <div className="sticker-filter-bar" style={{ marginBottom: 10 }}>
             <select
               value={endpointStateFilter}
@@ -699,6 +701,7 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
                 type="search"
                 value={endpointFilter}
                 onChange={(e) => setEndpointFilter(e.target.value)}
+                onKeyDown={(e) => handleSearchEscape(e, () => setEndpointFilter(''))}
                 placeholder={`筛选 ${models.length} 个模型端点（供应商 / 模型名 / 能力）…`}
                 aria-label="筛选模型端点"
               />
@@ -739,7 +742,30 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
                 />
               );
             })}
-            {!filteredModels.length ? <EmptyState text={models.length ? `未匹配到“${endpointFilter}”相关模型端点。` : '暂无模型端点。'} /> : null}
+            {!filteredModels.length ? (
+              <EmptyState
+                illustration={models.length ? 'search' : 'empty'}
+                text={models.length ? `未匹配到“${endpointFilter}”相关模型端点` : '暂无模型端点'}
+                suggestions={filterSuggestions(
+                  endpointFilter,
+                  models,
+                  (m) => `${text(m.provider, '')} ${text(m.model, '')} ${text(m.capabilities, '')}`,
+                  (m) => text(m.model, text(m.provider, itemId(m))),
+                  (label) => {
+                    setEndpointStateFilter('all');
+                    setEndpointFilter(label);
+                  },
+                )}
+                onClear={
+                  endpointFilter || endpointStateFilter !== 'all'
+                    ? () => {
+                        setEndpointStateFilter('all');
+                        setEndpointFilter('');
+                      }
+                    : undefined
+                }
+              />
+            ) : null}
           </div>
         </Panel>
       ) : null}
@@ -750,7 +776,7 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
             ratio="wide"
             primary={
               <Panel accent="cyan">
-                <PanelHeading title="能力通道分工" description="聊天、生图、生视频、检索重排与任务规划分别绑定独立能力通道。" />
+                <PanelHeading title="能力通道分工" />
                 <div className="module-record-list">
                   {lanes.map((lane) => (
                     <RecordRow
@@ -776,7 +802,6 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
                 <Panel accent="cyan">
                   <PanelHeading
                     title="全局路由控制"
-                    description="控制自动优选、手动指定或通道锁定模式。"
                     action={
                       <Button variant="secondary" icon={<Pencil size={14} />} onClick={() => ctx.openEditor('编辑全局路由控制', control, '/api/v1/routing/control')}>
                         编辑控制
@@ -802,7 +827,7 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
                 </Panel>
 
                 <Panel accent="amber">
-                  <PanelHeading title="路由模拟验证" description="实时调用内核路由决策器，确认指定通道当前命中的模型端点。" />
+                  <PanelHeading title="路由模拟验证" />
                   <div className="ws-vertical-form">
                     <label>
                       <span>目标通道</span>
@@ -852,7 +877,6 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
           <Panel accent="cyan">
             <PanelHeading
               title="本地自研语义与质检引擎"
-              description="实时探测本机/容器内部署的 4 头多任务路由、双段上下文守卫、重排器、本地 Embedding 与出图质检边车。"
               action={
                 <Button variant="secondary" icon={<RefreshCw size={14} className={probingEngines ? 'spin' : ''} />} disabled={probingEngines} onClick={() => void reprobeLocalEngines()}>
                   {probingEngines ? '探活中…' : '重新探活'}
@@ -916,7 +940,6 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
         <div style={{ display: 'grid', gap: 14 }}>
           <PolicyPanel
             title="统一联网搜索策略"
-            description="控制实时检索开关、首选搜索引擎、网页正文抽取与超时策略。"
             value={searchPolicy}
             endpointPath="/api/v1/integrations/search_policy"
             accent="cyan"
@@ -924,7 +947,7 @@ export function ModelsModule({ data, ctx }: { data: ModuleData; ctx: RenderConte
             onEdit={ctx.openEditor}
           />
           <Panel accent="amber">
-            <PanelHeading title="内置协议驱动" description="内核原生支持的供应商协议与探针规范。" />
+            <PanelHeading title="内置协议驱动" />
             <RecordTable
               items={drivers}
               columns={[

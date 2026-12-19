@@ -973,7 +973,7 @@
   border-radius: 50%;
   pointer-events: none;
   filter: blur(8px);
-  transition: transform 120ms linear, opacity 180ms ease;
+  transition: transform 140ms var(--ui-ease-out), opacity 180ms var(--ui-ease-out);
 }
 
 .erdai-char-roam-layer {

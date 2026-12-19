@@ -1,3 +1,4 @@
+import { UiSkeleton } from '@ai-design-system/react';
 import { Check, RefreshCw, RotateCcw, ThumbsDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { apiRequest, type JsonMap, type TaskDetail } from '../lib/api';
@@ -85,9 +86,9 @@ export function TaskDetailDialog({ runId, onClose, onChanged }: { runId: string 
   const optimization = data?.optimization;
   return <InfoDialog className="task-detail-dialog" open={!!runId} onOpenChange={(open) => { if (!open) { onClose(); if (changed.current) onChanged(); } }} title="任务详情">
     <div className="task-detail-toolbar"><code>{runId}</code><Button variant="ghost" aria-label="刷新任务详情" title="刷新任务详情" icon={<RefreshCw size={16} className={loading ? 'spin' : ''} />} disabled={loading} onClick={() => void reload()} /></div>
-    {error ? <p role="alert" className="form-error">{error}</p> : null}
-    {loading && !data ? <p role="status">读取中...</p> : null}
-    {data ? <div className="task-detail-body">
+    {error ? <div className="module-notice is-error" role="alert"><span>{error}</span><Button variant="ghost" onClick={() => void reload()}>重试</Button></div> : null}
+    {loading && !data ? <UiSkeleton lines={4} delayMs={160} minDurationMs={280} /> : null}
+    {data ? <div className="task-detail-body" aria-busy={loading ? 'true' : undefined}>
       <section><h3>当前要求</h3>{optimization?.intent ? <Fields value={optimization.intent} names={{ goal: '目标', action: '本次动作', revision: '修订', must: '必须满足', forbidden: '排除', constraints: '约束', sourceMessageId: '来源消息', expiresAt: '有效期' }} /> : <p className="task-empty">暂无结构化要求</p>}</section>
       <section><h3>外观与本次变化</h3>{optimization?.visualPlans?.length ? optimization.visualPlans.map((plan, index) => <div className="task-detail-attempt" key={index}><Fields value={plan} names={{ attempt: '生成轮次', appearanceId: '外观库', appearanceRevision: '外观版本', referenceDigest: '参考摘要', variables: '视觉变量', prompt: '实际提示词', repetitionReason: '重复原因' }} /></div>) : <p className="task-empty">暂无视觉计划</p>}</section>
       <section><h3>成品检查</h3>{optimization?.mediaQuality?.length ? optimization.mediaQuality.map((report) => <div key={report.operationId} className="task-quality-operation">

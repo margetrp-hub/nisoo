@@ -1,4 +1,5 @@
-import { useToast } from '@ai-design-system/react';
+import { createDelayedLoading, findZeroResultSuggestions } from '@ai-design-system/effects';
+import { UiEmptyState, UiSkeleton, useToast } from '@ai-design-system/react';
 import {
   AlertTriangle,
   Blocks,
@@ -991,21 +992,46 @@ export function PersonaWorkshopPanel({
     }
 
     const noMatchBanner =
-      matchedCount === 0 && (tagSearchQuery.trim() || activeQuickTagId !== 'all') ? (
-        <div className="muse-workshop-filter-empty-note">
-          <span>该维度下暂无匹配标签的积木，已为您保留当前选中项。</span>
-          <button
-            type="button"
-            className="muse-workshop-clear-link"
-            onClick={() => {
-              setTagSearchQuery('');
-              setActiveQuickTagId('all');
-            }}
-          >
-            清除筛选
-          </button>
-        </div>
-      ) : null;
+      matchedCount === 0 && (tagSearchQuery.trim() || activeQuickTagId !== 'all')
+        ? (() => {
+            const suggestions = tagSearchQuery.trim()
+              ? findZeroResultSuggestions(tagSearchQuery, dim.items || [], {
+                  limit: 3,
+                  getText: (it) => [it.label, it.tagline || '', ...(it.tags || [])],
+                })
+              : [];
+            return (
+              <div className="muse-workshop-filter-empty-note">
+                <span>未找到匹配积木，已保留当前选中项。</span>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  {suggestions.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className="muse-workshop-clear-link"
+                      onClick={() => {
+                        setTagSearchQuery(s.label);
+                        setActiveQuickTagId('all');
+                      }}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="muse-workshop-clear-link"
+                    onClick={() => {
+                      setTagSearchQuery('');
+                      setActiveQuickTagId('all');
+                    }}
+                  >
+                    清空筛选
+                  </button>
+                </div>
+              </div>
+            );
+          })()
+        : null;
 
     // 维度 1：性格底色（主性格 + 可选反差副性格）
     if (dim.key === 'personality' || dim.selectionMode === 'single_plus_contrast') {
@@ -1317,11 +1343,23 @@ export function PersonaWorkshopPanel({
     () => presets.filter((p) => !p.archetypeId.startsWith('starter-')),
     [presets],
   );
+  const [showCatalogSkeleton, setShowCatalogSkeleton] = useState(false);
+  useEffect(() => {
+    const delayed = createDelayedLoading({ delayMs: 160, minDurationMs: 280, onChange: setShowCatalogSkeleton });
+    delayed.setLoading(loadingCatalog && !catalog);
+    return () => delayed.destroy();
+  }, [loadingCatalog, catalog]);
+
   if (loadingCatalog && !catalog) {
     return (
-      <div className="muse-gallery-empty">
-        <LoaderCircle size={22} className="muse-spin" />
-        <span>正在加载 6 维积木角色工坊目录…</span>
+      <div className="muse-gallery-pane" style={{ padding: 20 }}>
+        {showCatalogSkeleton ? (
+          <div style={{ display: 'grid', gap: 14 }}>
+            <UiSkeleton lines={3} />
+            <UiSkeleton lines={3} />
+            <UiSkeleton lines={3} />
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -1329,25 +1367,26 @@ export function PersonaWorkshopPanel({
   if (catalogError && !catalog) {
     return (
       <div className="muse-gallery-pane">
-        <div className="muse-settings-alert is-err">{catalogError}</div>
-        <div className="muse-workshop-fallback-actions">
-          <button
-            type="button"
-            className="muse-soft-pill-sm"
-            onClick={() => void loadCatalog(true)}
-          >
-            <RefreshCw size={13} />
-            <span>重试加载工坊</span>
-          </button>
-          <button
-            type="button"
-            className="muse-primary-pill-sm"
-            onClick={onSwitchToSimpleForm}
-          >
-            <SlidersHorizontal size={13} />
-            <span>切到极简文本填写</span>
-          </button>
-        </div>
+        <UiEmptyState illustration="offline" title="工坊目录暂未加载" description={catalogError}>
+          <div className="muse-workshop-fallback-actions">
+            <button
+              type="button"
+              className="muse-soft-pill-sm"
+              onClick={() => void loadCatalog(true)}
+            >
+              <RefreshCw size={13} />
+              <span>重试加载工坊</span>
+            </button>
+            <button
+              type="button"
+              className="muse-primary-pill-sm"
+              onClick={onSwitchToSimpleForm}
+            >
+              <SlidersHorizontal size={13} />
+              <span>切到极简文本填写</span>
+            </button>
+          </div>
+        </UiEmptyState>
       </div>
     );
   }
@@ -1575,6 +1614,13 @@ export function PersonaWorkshopPanel({
                 type="text"
                 value={tagSearchQuery}
                 onChange={(e) => setTagSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (!e.nativeEvent.isComposing && e.key === 'Escape' && (tagSearchQuery || activeQuickTagId !== 'all')) {
+                    e.stopPropagation();
+                    setTagSearchQuery('');
+                    setActiveQuickTagId('all');
+                  }
+                }}
                 placeholder="搜标准人物标签：御姐、萝莉、高冷、病娇、忠犬、小恶魔…"
                 aria-label="搜索标准人物标签"
               />
