@@ -1,0 +1,107 @@
+import { useEffect, useState } from 'react';
+import { apiRequest, collectionItems } from '../lib/api';
+import { voiceRoutePath } from '../lib/voiceRoute';
+
+type Route = { connection: string; model: string; language: string; voice: string; revision: number };
+type View = { default: Route; persona: Route; effective: Route; source: 'persona' | 'default' | 'legacy'; ready: boolean };
+type Connection = { id: string; provider: string; enabled: boolean; protocol: string };
+type Props = { slot: 'stt' | 'tts'; personaId: string; name: string };
+
+export function VoiceRouteSettings({ slot, personaId, name }: Props) {
+  const [scope, setScope] = useState<'default' | 'persona'>('default');
+  const [data, setData] = useState<View>();
+  const [choices, setChoices] = useState<Connection[]>([]);
+  const [draft, setDraft] = useState<Route>();
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const personal = scope === 'persona';
+  const tts = slot === 'tts';
+  const label = tts ? '朗读' : '转写';
+  const legacy = tts ? '沿用原有语音引擎' : '自动选择兼容连接';
+  const path = voiceRoutePath(slot, personal ? personaId : '');
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    setData(undefined);
+    setDraft(undefined);
+    setNotice('');
+    const options = { signal: ctrl.signal };
+    void Promise.all([apiRequest<View>(path, options), apiRequest<unknown>('/api/v1/provider-connections', options)])
+      .then(([view, connections]) => {
+        if (ctrl.signal.aborted) return;
+        setChoices(collectionItems<Connection>(connections).filter(c => c.enabled && ['openai_chat_completion', 'openai_compatible'].includes(c.protocol) && c.id !== 'off'));
+        setData(view);
+        setDraft(view[scope]);
+      }).catch(() => { if (!ctrl.signal.aborted) setNotice(`无法读取${label}设置。`); });
+    return () => ctrl.abort();
+  }, [scope, path, label, retry]);
+
+  async function save() {
+    if (!draft || busy) return;
+    setBusy(true);
+    setNotice('');
+    try {
+      const view = await apiRequest<View>(path, { method: 'PUT', body: JSON.stringify(draft) });
+      setData(view);
+      setDraft(view[scope]);
+      setNotice(`已保存，下次${label}时生效。`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : '无法确认保存结果，请重新读取。');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const custom = !!draft?.connection && draft.connection !== 'off';
+  const dirty = data && draft && (['connection', 'model', 'voice', 'language'] as const).some(k => draft[k] !== data[scope][k]);
+  const target = draft?.connection || (personal ? data?.default.connection : '');
+  const effective = data?.effective;
+  const status = !effective || data?.source === 'legacy' ? legacy : effective.connection === 'off' ? '已关闭'
+    : `${effective.connection || legacy} · ${effective.model} · ${tts ? effective.voice : effective.language || '自动识别'}`;
+  const incomplete = tts && custom && (!draft?.model.trim() || !draft.voice.trim());
+  return <details className={`muse-settings-card voice-route-settings ${slot}-settings`}>
+    <summary>{tts ? '角色朗读' : '录音转写'}</summary>
+    <div className="muse-settings-stack">
+      <small>{tts ? '用于聊天朗读，工坊试听仍使用所选预设。' : '适用于录音和静音断句，不含浏览器听写。'}</small>
+      <label>适用范围<select value={scope} className="muse-native-select" disabled={busy} onChange={e => {
+        if (dirty && !window.confirm(`放弃未保存的${label}设置？`)) return;
+        setData(undefined);
+        setDraft(undefined);
+        setScope(e.target.value === 'persona' ? 'persona' : 'default');
+      }}>
+        <option value="default">默认设置</option>
+        {personaId && <option value="persona">仅 {name || personaId}</option>}
+      </select></label>
+      {data && draft && <>
+        <small>当前{data.source === 'persona' ? '由角色指定' : personal ? '沿用默认设置' : '默认'} · {status}
+          {!data.ready && data.source !== 'legacy' && effective?.connection !== 'off' && ' · 连接或凭据不可用'}
+          {!tts && data.source === 'legacy' && !data.ready && ' · 暂无可用凭据'}</small>
+        <label>{label}连接<select value={draft.connection} className="muse-native-select" disabled={busy} onChange={e => setDraft({ ...draft, connection: e.target.value })}>
+          <option value="">{personal ? '继承默认设置' : legacy}</option>
+          <option value="off">关闭{label}</option>
+          {custom && !choices.some(c => c.id === draft.connection) && <option disabled value={draft.connection}>连接不可用</option>}
+          {choices.map(c => <option key={c.id} value={c.id}>{c.provider === c.id ? c.id : `${c.provider} · ${c.id}`}</option>)}
+        </select></label>
+        {(custom || (personal && !draft.connection && (!tts || (target && target !== 'off')))) && <>
+          <label>{tts ? '合成模型' : '识别模型'}<input className="muse-native-select" disabled={busy} maxLength={120} value={draft.model}
+            placeholder={tts && custom ? '请填写模型名' : `${personal ? '继承 ' : ''}${data.default.model || 'whisper-1'}`}
+            onChange={e => setDraft({ ...draft, model: e.target.value })}/></label>
+          {tts ? <label>音色 ID<input className="muse-native-select" disabled={busy} maxLength={120} value={draft.voice}
+            placeholder={custom ? '请填写音色 ID' : `继承 ${data.default.voice}`} onChange={e => setDraft({ ...draft, voice: e.target.value })}/></label>
+          : <label>语言代码<input className="muse-native-select" disabled={busy} maxLength={12} placeholder={personal ? `继承 ${data.default.language || '自动识别'}` : '如 zh、en，留空自动识别'} value={draft.language} onChange={e => setDraft({ ...draft, language: e.target.value })}/></label>}
+          {personal && <small>{tts ? custom ? '单独指定连接时，请填写匹配的模型和音色。' : '留空继承默认模型或音色。' : '留空继承默认值，填 auto 自动识别语言。'}</small>}
+        </>}
+        {target && target !== 'off' && <small>{tts ? '朗读文字' : '录音'}发往指定连接，失败时不会切换。</small>}
+        {!target && !tts && <small>录音将发往自动选中的兼容服务。建议指定连接。</small>}
+        {!choices.length && <small>暂无可用连接。请先添加支持{label}的兼容服务。</small>}
+      </>}
+      {notice && <small role="status">{notice}</small>}
+      <div className="muse-settings-card-row stt-actions">
+        {personal && draft && <button type="button" className="muse-soft-pill-sm" disabled={busy || !(draft.connection || draft.model || draft.language || draft.voice)} onClick={() => setDraft({connection:'', model:'', voice:'', language:'', revision:draft.revision})}>全部继承</button>}
+        <button type="button" className="muse-soft-pill-sm" disabled={busy} onClick={() => setRetry(x => x+1)}>重载</button>
+        <button type="button" className="muse-primary-pill-sm" disabled={busy || !dirty || incomplete} onClick={() => void save()} aria-label={`保存${label}设置`}>保存</button>
+      </div>
+    </div>
+  </details>;
+}

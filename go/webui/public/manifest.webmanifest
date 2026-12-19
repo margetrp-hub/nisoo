@@ -1,0 +1,12 @@
+{
+  "name": "Nisoo",
+  "short_name": "Nisoo",
+  "description": "本地优先的个人 AI 工作区，管理你的会话、角色和记忆。",
+  "start_url": "/chat",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "orientation": "any",
+  "lang": "zh-CN"
+}

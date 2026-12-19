@@ -1,0 +1,1178 @@
+import {
+  UiAlert,
+  UiBadge,
+  UiButton,
+  UiColorSwatchPicker,
+  UiSettingsSection,
+  UiTabs,
+  useToast,
+  type SwatchOption,
+} from '@ai-design-system/react';
+import {
+  Check,
+  Download,
+  ExternalLink,
+  Film,
+  FolderOpen,
+  Image,
+  Palette,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Live2DStageCanvas } from './Live2DStageCanvas';
+import {
+  SKIN_PRESETS,
+  buildExportSkinJSON,
+  parseImportedSkinJSON,
+  type ExportedSkinFile,
+  type SkinPreset,
+} from '../../skin';
+import { useUiTheme } from '../../theme';
+
+const CLOUD_WORKSHOP_ORIGIN = 'https://craft.ohlao.cfd';
+const CLOUD_WORKSHOP_INDEX_URL = `${CLOUD_WORKSHOP_ORIGIN}/nisoo-index.json`;
+const CLOUD_WORKSHOP_SUBMIT_URL = `${CLOUD_WORKSHOP_ORIGIN}/api/v1/submit`;
+
+interface CloudWorkshopSkinItem {
+  id: string;
+  kind: string;
+  name: string;
+  author: string;
+  mode: string;
+  summary: string;
+  swatches?: string[];
+  downloads?: number;
+  nisooSkin?: Partial<ExportedSkinFile>;
+}
+import {
+  AVATAR_STATE_SLOTS,
+  deleteStateAsset,
+  fetchAvatarPack,
+  inferSlotFromFilename,
+  isVideoMediaURL,
+  saveAvatarSkin,
+  setAvatarPackMode,
+  uploadLive2DFolder,
+  uploadStateAsset,
+  type AvatarPackInfo,
+  type AvatarPackMode,
+  type AvatarSkinConfig,
+  type AvatarSlotCode,
+  type SkinBackdropKind,
+} from './avatarPackApi';
+import { useStageVisibilityPaused } from './ChibiStateStageMedia';
+
+function WardrobePreviewVideo({
+  src,
+  active,
+  className,
+}: {
+  src: string;
+  active: boolean;
+  className?: string;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const isPaused = useStageVisibilityPaused(videoRef, !active);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (isPaused) {
+      if (!el.paused) el.pause();
+    } else if (el.paused) {
+      void el.play().catch(() => {});
+    }
+  }, [isPaused, src]);
+
+  return (
+    <video
+      ref={videoRef}
+      src={src}
+      autoPlay={!isPaused}
+      loop
+      muted
+      playsInline
+      className={className}
+    />
+  );
+}
+
+const ACCENT_SWATCHES: readonly SwatchOption[] = [
+  { id: '#18181b', label: '极简曜黑', hex: '#18181b' },
+  { id: '#2563eb', label: '明净钴蓝', hex: '#2563eb' },
+  { id: '#38bdf8', label: '冰蓝微光', hex: '#38bdf8' },
+  { id: '#10b981', label: '森屿松绿', hex: '#10b981' },
+  { id: '#e11d48', label: '浅樱绯红', hex: '#e11d48' },
+  { id: '#f59e0b', label: '暖金琥珀', hex: '#f59e0b' },
+  { id: '#0ea5e9', label: '晴空天青', hex: '#0ea5e9' },
+  { id: '#475569', label: '石墨冷灰', hex: '#475569' },
+];
+
+const BACKDROP_CHOICES: ReadonlyArray<{ id: SkinBackdropKind; label: string }> = [
+  { id: 'auto', label: '随主题自动' },
+  { id: 'fluid', label: '流体光影' },
+  { id: 'fluted-glass', label: '棱纹玻璃' },
+  { id: 'rays', label: '深空射线' },
+  { id: 'nebula', label: '星云流动' },
+  { id: 'particles', label: '星尘粒子' },
+  { id: 'none', label: '纯净关闭' },
+];
+
+type WardrobeTab = 'skin' | 'states' | 'startup' | 'engines';
+
+export function AvatarWardrobeDrawer({
+  initialTab='skin',
+  open,
+  onOpenChange,
+  personaId,
+  personaName,
+  onPreviewStartup,
+}: {
+  initialTab?: WardrobeTab;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  personaId: string;
+  personaName: string;
+  onPreviewStartup?: () => void;
+}) {
+  const { activeThemeId, setTheme } = useUiTheme();
+  const toast = useToast();
+  const [pack, setPack] = useState<AvatarPackInfo | null>(null);
+  const [activeTab, setActiveTab] = useState<WardrobeTab>(initialTab);
+  const [busyMsg, setBusyMsg] = useState('');
+  const [error, setError] = useState('');
+  const [cloudItems, setCloudItems] = useState<CloudWorkshopSkinItem[]>([]);
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [cloudError, setCloudError] = useState('');
+  const [submitOpen, setSubmitOpen] = useState(false);
+  const [submitName, setSubmitName] = useState('');
+  const [submitAuthor, setSubmitAuthor] = useState('');
+  const [submitSummary, setSubmitSummary] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const loadCloudWorkshop = async () => {
+    setCloudLoading(true);
+    setCloudError('');
+    try {
+      const res = await fetch(CLOUD_WORKSHOP_INDEX_URL, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(12000), credentials: 'omit', referrerPolicy: 'no-referrer' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as { items?: CloudWorkshopSkinItem[] };
+      const skins = (Array.isArray(data.items) ? data.items : []).filter(
+        (it) => it && (it.kind === 'nisoo-skin' || it.kind === 'erdai-skin') && it.nisooSkin,
+      );
+      const unique = new Map<string, CloudWorkshopSkinItem>();
+      for (const item of skins) {
+        if (!item.id || typeof item.name !== 'string') continue;
+        try {
+          const nisooSkin = parseImportedSkinJSON(JSON.stringify(item));
+          unique.set(item.id, { ...item, nisooSkin });
+        } catch { /* An invalid submission must not hide the rest of the catalog. */ }
+      }
+      setCloudItems([...unique.values()]);
+    } catch {
+      setCloudError('云端创意工坊暂不可达，仍可正常使用本地预设与皮肤包导入');
+    } finally {
+      setCloudLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!open || activeTab !== 'skin') return;
+    if (cloudItems.length > 0 || cloudLoading) return;
+    void loadCloudWorkshop();
+  }, [open, activeTab]);
+
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const coreInputRef = useRef<HTMLInputElement | null>(null);
+  const batchMediaInputRef = useRef<HTMLInputElement | null>(null);
+  const importSkinInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setError('');
+    void fetchAvatarPack(personaId)
+      .then((res) => {
+        if (!alive) return;
+        setPack(res);
+      })
+      .catch((err: unknown) => {
+        if (alive) setError(err instanceof Error ? err.message : '读取形象配置失败');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, personaId]);
+
+  const currentSkin: AvatarSkinConfig = {
+    presetId: pack?.skin?.presetId || '',
+    accentColor: pack?.skin?.accentColor || '',
+    backdropKind: pack?.skin?.backdropKind || 'auto',
+    wallpaperOpacity: pack?.skin?.wallpaperOpacity ?? 0.3,
+    wallpaperBlur: pack?.skin?.wallpaperBlur ?? 6,
+    startupEnabled: pack?.skin?.startupEnabled ?? true,
+    startupMuted: pack?.skin?.startupMuted ?? true,
+    startupMaxSec: pack?.skin?.startupMaxSec || 5,
+  };
+
+  const pushSuccess = (msg: string, action?: { label: string; onClick: () => void }) => {
+    toast.notify({
+      tone: 'success',
+      title: '同步成功',
+      description: msg,
+      duration: action ? 5200 : 3200,
+      action,
+    });
+  };
+
+  const commitSkin = async (patch: Partial<AvatarSkinConfig>, msg?: string, action?: { label: string; onClick: () => void }, theme?: typeof activeThemeId) => {
+    setBusyMsg('正在保存皮肤设置…');
+    setError('');
+    try {
+      const nextSkin: AvatarSkinConfig = { ...currentSkin, ...patch };
+      const res = await saveAvatarSkin(personaId, nextSkin);
+      setPack(res);
+      if (theme) setTheme(theme);
+      if (msg) pushSuccess(msg, action);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '保存皮肤配置失败');
+    } finally {
+      setBusyMsg('');
+    }
+  };
+
+  const handleApplyPreset = async (preset: SkinPreset) => {
+    const prevTheme = activeThemeId;
+    const prevSkin: AvatarSkinConfig = { ...currentSkin };
+    await commitSkin(
+      {
+        presetId: preset.id,
+        accentColor: preset.accentColor,
+        wallpaperOpacity: preset.wallpaperOpacity,
+        wallpaperBlur: preset.wallpaperBlur,
+      },
+      `已切换皮肤为「${preset.name}」并同步主舱与控制中心。`,
+      {
+        label: '撤销',
+        onClick: () => {
+          void commitSkin(prevSkin, '已撤销刚才的皮肤切换。', undefined, prevTheme);
+        },
+      }, preset.themeId,
+    );
+  };
+
+  const handleModeSwitch = async (mode: AvatarPackMode, reset = false) => {
+    if (reset && !window.confirm('清空当前角色的自定义形象和皮肤设置？')) return;
+    const prevTheme = activeThemeId;
+    const prevMode: AvatarPackMode = pack?.mode || mode;
+    const prevSkin: AvatarSkinConfig = { ...currentSkin };
+    setBusyMsg(reset ? '正在恢复默认形象与皮肤…' : '正在切换表现引擎…');
+    setError('');
+    try {
+      const next = await setAvatarPackMode(personaId, mode, reset);
+      setPack(next);
+      if (reset) {
+        setTheme('muse');
+      }
+      pushSuccess(
+        reset ? '已重置为默认极简纯白皮肤与默认形象。' : '当前角色形象模式已切换并同步至桌宠。',
+        reset
+          ? {
+              label: '撤销重置',
+              onClick: () => {
+                setTheme(prevTheme);
+                void (async () => {
+                  try {
+                    const restoredMode = await setAvatarPackMode(personaId, prevMode, false);
+                    setPack(restoredMode);
+                    const restoredSkin = await saveAvatarSkin(personaId, prevSkin);
+                    setPack(restoredSkin);
+                    pushSuccess('已恢复重置前的主题与形象配置。');
+                  } catch (restoreErr) {
+                    setError(restoreErr instanceof Error ? restoreErr.message : '撤销重置失败');
+                  }
+                })();
+              },
+            }
+          : undefined,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '切换失败');
+    } finally {
+      setBusyMsg('');
+    }
+  };
+
+  const handleStateFile = async (slot: AvatarSlotCode, file: File | undefined) => {
+    if (!file) return;
+    setBusyMsg(`正在上传 ${slot} 素材…`);
+    setError('');
+    try {
+      const next = await uploadStateAsset(personaId, slot, file);
+      setPack(next);
+      pushSuccess(
+        slot === 'wallpaper'
+          ? '自定义壁纸已启用并应用到伴侣主舱背景。'
+          : slot === 'startup'
+            ? '启动开场动画已上传，可点击「立即预览」测试效果。'
+            : `已上传并启用「${slot}」状态素材，主舞台与悬浮桌宠已同步。`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '上传素材失败');
+    } finally {
+      setBusyMsg('');
+    }
+  };
+
+  const handleDeleteSlot = async (slot: AvatarSlotCode) => {
+    setBusyMsg(`正在清除 ${slot} 素材…`);
+    setError('');
+    try {
+      const next = await deleteStateAsset(personaId, slot);
+      setPack(next);
+      pushSuccess(`已清除「${slot}」自定义素材。`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '清除素材失败');
+    } finally {
+      setBusyMsg('');
+    }
+  };
+
+  const handleBatchStateFiles = async (files: FileList | null) => {
+    if (!files || !files.length) return;
+    setBusyMsg(`正在批量识别并上传 ${files.length} 个动态素材…`);
+    setError('');
+    try {
+      let latestPack: AvatarPackInfo | null = null;
+      const uploadedSlots: string[] = [];
+      const skippedFiles: string[] = [];
+
+      for (const file of Array.from(files)) {
+        const matched = inferSlotFromFilename(file.name);
+        if (!matched || matched === 'startup' || matched === 'wallpaper') {
+          skippedFiles.push(file.name);
+          continue;
+        }
+        latestPack = await uploadStateAsset(personaId, matched, file);
+        uploadedSlots.push(`${matched} (${file.name})`);
+      }
+
+      if (latestPack) setPack(latestPack);
+      if (!uploadedSlots.length) {
+        setError(
+          `未能从文件名识别出状态槽位（${skippedFiles.join('、')}）。请按待机/说话/倾听/思考/干活/开心/休眠命名。`,
+        );
+      } else {
+        pushSuccess(
+          `已自动归位 ${uploadedSlots.length} 项素材${
+            skippedFiles.length ? `（跳过未识别：${skippedFiles.join('、')}）` : ''
+          }`,
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '批量上传失败');
+    } finally {
+      setBusyMsg('');
+    }
+  };
+
+  const handleLive2DFiles = async (fileList: FileList | null) => {
+    if (!fileList || !fileList.length) return;
+    setBusyMsg(`正在导入 ${fileList.length} 个 Live2D 文件…`);
+    setError('');
+    try {
+      const items = Array.from(fileList).map((file) => ({
+        file,
+        relativePath: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
+      }));
+      const coreOnly = items.length === 1 && !items[0].file.webkitRelativePath;
+      if (coreOnly) {
+        if (items[0].file.name !== 'live2dcubismcore.min.js') throw Error('请选择 live2dcubismcore.min.js');
+        if (!window.confirm('Cubism Core 会在应用内运行。请确认文件来自可信的官方 SDK。')) return;
+      } else {
+        const models = items.filter(i=>i.relativePath.endsWith('.model3.json'));
+        if (models.length!==1) throw Error('请选择只含一份 .model3.json 的模型目录。');
+        const model = models[0];
+        const base = model.relativePath.slice(0, -model.file.name.length);
+        const refs = JSON.parse(await model.file.text())?.FileReferences;
+        const paths = new Set(items.filter(i=>i.file.size).map(i=>i.relativePath));
+        if (!refs?.Moc?.endsWith('.moc3') || !Array.isArray(refs.Textures) || !refs.Textures.length ||
+          ![refs.Moc,...refs.Textures].every(rel=>typeof rel==='string' && paths.has(base+rel.replace(/^\.\//,'')))) {
+          throw Error('模型缺少 .moc3 或纹理，请选择完整文件夹。');
+        }
+        if (pack?.live2d?.modelJsonUrl && !window.confirm('替换当前角色的 Live2D 模型？')) return;
+      }
+      const next = await uploadLive2DFolder(personaId, coreOnly ? items : items.filter(i=>/\.(json|moc3|png|webp|jpe?g|wav|mp3|ogg)$/i.test(i.file.name)));
+      setPack(next);
+      pushSuccess(!next.live2d.modelJsonUrl ? '已导入核心，请选择模型文件夹。' : next.live2d.hasCubismCore ? 'Live2D 文件已导入。' : '模型已保存，请补充 Cubism Core。');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '导入 Live2D 模型失败');
+    } finally {
+      setBusyMsg('');
+    }
+  };
+
+  const handleExportSkin = () => {
+    const json = buildExportSkinJSON({
+      presetId: currentSkin.presetId || undefined,
+      themeId: activeThemeId,
+      accentColor: currentSkin.accentColor || undefined,
+      backdropKind: currentSkin.backdropKind || undefined,
+      wallpaperOpacity: currentSkin.wallpaperOpacity,
+      wallpaperBlur: currentSkin.wallpaperBlur,
+      startupEnabled: currentSkin.startupEnabled,
+      startupMuted: currentSkin.startupMuted,
+      startupMaxSec: currentSkin.startupMaxSec,
+    });
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${personaId || 'nisoo'}.nisoo-skin.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    pushSuccess('已导出当前皮肤包配置（.nisoo-skin.json）。');
+  };
+
+  const handleApplyCloudSkin = async (item: CloudWorkshopSkinItem) => {
+    try {
+      const normalized = parseImportedSkinJSON(JSON.stringify(item));
+      const prevTheme = activeThemeId;
+      const prevSkin: AvatarSkinConfig = { ...currentSkin };
+      await commitSkin(
+        {
+          presetId: normalized.presetId || item.id,
+          accentColor: normalized.accentColor || '',
+          backdropKind: normalized.backdropKind || 'auto',
+          wallpaperOpacity: normalized.wallpaperOpacity,
+          wallpaperBlur: normalized.wallpaperBlur,
+          startupEnabled: normalized.startupEnabled,
+          startupMuted: normalized.startupMuted,
+          startupMaxSec: normalized.startupMaxSec,
+        },
+        `已从创意工坊应用皮肤「${item.name}」。`,
+        {
+          label: '撤销',
+          onClick: () => {
+            void commitSkin(prevSkin, '已撤销云端皮肤切换。', undefined, prevTheme);
+          },
+        }, normalized.themeId,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '应用云端皮肤失败');
+    }
+  };
+
+  const handleSubmitCurrentSkin = async () => {
+    const cleanName = submitName.trim();
+    if (!cleanName) {
+      setError('请先填写要投稿的皮肤名称');
+      return;
+    }
+    setSubmitting(true);
+    setError('');
+    try {
+      const isDarkMode = activeThemeId === 'midnight' || activeThemeId === 'ohlao';
+      const payload = {
+        app: 'nisoo',
+        kind: 'nisoo-skin',
+        name: cleanName,
+        author: submitAuthor.trim() || 'Nisoo 创作者',
+        mode: isDarkMode ? 'dark' : 'light',
+        summary: submitSummary.trim() || '来自 Nisoo 客户端投稿的自定义皮肤方案',
+        tags: ['Nisoo', isDarkMode ? '暗色' : '浅色'],
+        nisooSkin: {
+          schema: 'erdai-skin-v1',
+          presetId: currentSkin.presetId || undefined,
+          themeId: activeThemeId,
+          accentColor: currentSkin.accentColor || '#38bdf8',
+          backdropKind: currentSkin.backdropKind || 'auto',
+          wallpaperOpacity: currentSkin.wallpaperOpacity,
+          wallpaperBlur: currentSkin.wallpaperBlur,
+          startupEnabled: currentSkin.startupEnabled,
+          startupMuted: currentSkin.startupMuted,
+          startupMaxSec: currentSkin.startupMaxSec,
+        },
+      };
+      const res = await fetch(CLOUD_WORKSHOP_SUBMIT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; id?: string; message?: string; error?: string };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.message || data.error || `HTTP ${res.status}`);
+      }
+      setSubmitOpen(false);
+      setSubmitName('');
+      setSubmitSummary('');
+      pushSuccess(`投稿已提交至创意工坊审核队列（编号：${data.id || 'pending'}）。`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '投稿提交失败');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleImportSkin = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const imported = parseImportedSkinJSON(text);
+      await commitSkin(
+        {
+          presetId: imported.presetId || '',
+          accentColor: imported.accentColor || '',
+          backdropKind: imported.backdropKind || 'auto',
+          wallpaperOpacity: imported.wallpaperOpacity,
+          wallpaperBlur: imported.wallpaperBlur,
+          startupEnabled: imported.startupEnabled,
+          startupMuted: imported.startupMuted,
+          startupMaxSec: imported.startupMaxSec,
+        },
+        `已成功导入皮肤包「${file.name}」。`, undefined, imported.themeId,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '皮肤文件导入失败');
+    }
+  };
+
+  const communitySkins = cloudItems.filter(item => !SKIN_PRESETS.some(p => p.id === item.nisooSkin?.presetId && item.id === `nisoo-${p.id}`));
+  const wallpaperUrl = pack?.states?.wallpaper;
+  const startupUrl = pack?.states?.startup;
+
+  return (
+      <div className="erdai-wardrobe-body" aria-label={`${personaName}的装扮`}>
+        <div className="erdai-wardrobe-status">
+          <span>{personaName} · 当前形象</span>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <UiBadge tone="info">
+              {pack?.mode === 'live2d'
+                ? pack.live2d?.hasCubismCore ? 'Live2D' : '等待 Cubism Core'
+                : pack?.mode === 'states'
+                  ? '动态形象'
+                  : '默认形象'}
+            </UiBadge>
+            {wallpaperUrl ? <UiBadge tone="accent">已设壁纸</UiBadge> : null}
+            {startupUrl ? <UiBadge tone="success">自定义开机动画</UiBadge> : null}
+          </div>
+        </div>
+
+        {error ? <UiAlert tone="danger" title="操作未完成" description={error} /> : null}
+
+        <UiTabs
+          label="形象与换肤分区"
+          variant="segment"
+          value={activeTab}
+          onValueChange={(v) => setActiveTab(v as WardrobeTab)}
+          items={[
+            { value: 'skin', label: '皮肤' },
+            { value: 'states', label: '动作' },
+            { value: 'startup', label: '开场' },
+            { value: 'engines', label: 'Live2D' },
+          ]}
+        />
+
+        {activeTab === 'skin' ? (
+          <>
+            <UiSettingsSection
+              title="主题画廊"
+              description="主题在应用内生效，壁纸和动作跟随当前伙伴。"
+            >
+              <div className="erdai-skin-preset-grid">
+                {SKIN_PRESETS.map((preset) => {
+                  const selected =
+                    currentSkin.presetId === preset.id ||
+                    (!currentSkin.presetId && activeThemeId === preset.themeId && (!currentSkin.accentColor || currentSkin.accentColor === preset.accentColor));
+                  const cloud = cloudItems.find(item => item.nisooSkin?.presetId === preset.id && item.id === `nisoo-${preset.id}`);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`erdai-skin-preset-card${selected ? ' is-selected' : ''}`}
+                      disabled={Boolean(busyMsg)}
+                      onClick={() => void (cloud ? handleApplyCloudSkin(cloud) : handleApplyPreset(preset))}
+                    >
+                      <span
+                        className="erdai-skin-swatch"
+                        style={{
+                          background: preset.swatchTop,
+                          borderColor: preset.accentColor,
+                        }}
+                      >
+                        <i style={{ background: preset.accentColor }} />
+                      </span>
+                      <span className="erdai-skin-copy">
+                        <strong>
+                          {preset.name}
+                          {selected ? <Check size={13} /> : null}
+                        </strong>
+                        <small>{preset.subtitle}</small>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="erdai-accent-swatches">
+                <UiColorSwatchPicker
+                  label="点缀主色色板"
+                  swatches={ACCENT_SWATCHES}
+                  value={ACCENT_SWATCHES.some((s) => s.id === currentSkin.accentColor) ? currentSkin.accentColor : undefined}
+                  onValueChange={(hex) => void commitSkin({ accentColor: hex, presetId: '' }, '已应用点缀主色')}
+                />
+              </div>
+
+              <div className="erdai-backdrop-panel">
+                <span className="erdai-backdrop-title">动态氛围着色器</span>
+                <div className="erdai-backdrop-grid">
+                  {BACKDROP_CHOICES.map((opt) => {
+                    const selected = (currentSkin.backdropKind || 'auto') === opt.id;
+                    return (
+                      <button
+                        key={opt.id || 'auto'}
+                        type="button"
+                        disabled={Boolean(busyMsg)}
+                        className={`erdai-backdrop-chip${selected ? ' is-active' : ''}`}
+                        onClick={() => void commitSkin({ backdropKind: opt.id }, `已切换氛围着色器为「${opt.label}」`)}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="erdai-skin-toolbar">
+                <label className="erdai-skin-color-picker">
+                  <Palette size={14} />
+                  <span>自定义色值</span>
+                  <input
+                    type="color"
+                    value={currentSkin.accentColor || '#38bdf8'}
+                    disabled={Boolean(busyMsg)}
+                    onChange={(e) => void commitSkin({ accentColor: e.target.value, presetId: '' }, '已更新自定义点缀色')}
+                  />
+                </label>
+
+                <input
+                  ref={importSkinInputRef}
+                  type="file"
+                  accept=".json"
+                  hidden
+                  onChange={(e) => {
+                    void handleImportSkin(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <UiButton
+                    size="sm"
+                    variant="outline"
+                    disabled={Boolean(busyMsg)}
+                    onClick={() => importSkinInputRef.current?.click()}
+                  >
+                    <Upload size={13} /> 导入皮肤包
+                  </UiButton>
+                  <UiButton size="sm" variant="outline" disabled={Boolean(busyMsg)} onClick={handleExportSkin}>
+                    <Download size={13} /> 导出皮肤
+                  </UiButton>
+                  <UiButton
+                    size="sm"
+                    variant="outline"
+                    disabled={Boolean(busyMsg)}
+                    onClick={() => setSubmitOpen((v) => !v)}
+                  >
+                    <Send size={13} /> 投稿到工坊
+                  </UiButton>
+                </div>
+              </div>
+
+              {submitOpen ? (
+                <div className="nisoo-workshop-submit-box">
+                  <div className="nisoo-workshop-submit-head">
+                    <strong>投稿当前配色方案至 Nisoo 工坊</strong>
+                    <span>审核通过后全网 Nisoo 用户均可一键应用</span>
+                  </div>
+                  <div className="nisoo-workshop-submit-fields">
+                    <input
+                      type="text"
+                      maxLength={48}
+                      placeholder="皮肤名称（例如：雾岚青灰）"
+                      value={submitName}
+                      onChange={(e) => setSubmitName(e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      maxLength={36}
+                      placeholder="作者署名（选填）"
+                      value={submitAuthor}
+                      onChange={(e) => setSubmitAuthor(e.target.value)}
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={160}
+                    placeholder="一句话简介（选填）"
+                    value={submitSummary}
+                    onChange={(e) => setSubmitSummary(e.target.value)}
+                  />
+                  <div className="nisoo-workshop-submit-acts">
+                    <UiButton size="sm" variant="outline" onClick={() => setSubmitOpen(false)}>
+                      取消
+                    </UiButton>
+                    <UiButton
+                      size="sm"
+                      disabled={submitting}
+                      onClick={() => void handleSubmitCurrentSkin()}
+                    >
+                      {submitting ? '正在提交…' : '提交审核'}
+                    </UiButton>
+                  </div>
+                </div>
+              ) : null}
+            </UiSettingsSection>
+
+            <UiSettingsSection
+              title="社区皮肤"
+              description="实时同步社区精选皮肤，点击即可一键套用至当前伴侣工作台。"
+            >
+              <div className="nisoo-workshop-bar">
+                <span className="nisoo-workshop-hint">
+                  {cloudLoading
+                    ? '正在同步云端工坊…'
+                    : cloudError
+                      ? cloudError
+                      : `已同步 ${cloudItems.length} 款，${cloudItems.length - communitySkins.length} 款已合并到上方画廊`}
+                </span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <UiButton
+                    size="sm"
+                    variant="outline"
+                    disabled={cloudLoading}
+                    onClick={() => void loadCloudWorkshop()}
+                  >
+                    <RefreshCw size={12} /> 刷新
+                  </UiButton>
+                  <a
+                    className="nisoo-workshop-ext-link"
+                    href={CLOUD_WORKSHOP_ORIGIN}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <ExternalLink size={12} /> 逛网页工坊
+                  </a>
+                </div>
+              </div>
+              {communitySkins.length > 0 ? (
+                <div className="erdai-skin-preset-grid">
+                  {communitySkins.map((item) => {
+                    const sw = item.swatches && item.swatches.length >= 3 ? item.swatches : ['#F8FAFC', '#E2E8F0', '#2563EB'];
+                    const selected =
+                      currentSkin.presetId === (item.nisooSkin?.presetId || item.id) &&
+                      (!item.nisooSkin?.accentColor || currentSkin.accentColor === item.nisooSkin.accentColor);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`erdai-skin-preset-card${selected ? ' is-selected' : ''}`}
+                        disabled={Boolean(busyMsg)}
+                        onClick={() => void handleApplyCloudSkin(item)}
+                      >
+                        <span
+                          className="erdai-skin-swatch"
+                          style={{ background: sw[0], borderColor: sw[2] }}
+                        >
+                          <i style={{ background: sw[2] }} />
+                        </span>
+                        <span className="erdai-skin-copy">
+                          <strong>
+                            {item.name.replace(/\s*·\s*Nisoo\s*皮肤$/i, '')}
+                            {selected ? <Check size={13} /> : null}
+                          </strong>
+                          <small>{item.author}</small>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </UiSettingsSection>
+
+            <UiSettingsSection
+              title="动态视频 / 静态壁纸"
+              description="上传 MP4 / WebM 动态壁纸或高清背景图铺满伴侣主舱底层，不影响消息阅读与文字清晰度。"
+            >
+              <div className="erdai-wallpaper-box">
+                <label className="erdai-wallpaper-drop">
+                  <input
+                    type="file"
+                    accept=".png,.webp,.jpg,.jpeg,.gif,.apng,.webm,.mp4,.mov"
+                    hidden
+                    disabled={Boolean(busyMsg)}
+                    onChange={(e) => {
+                      void handleStateFile('wallpaper', e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                  {wallpaperUrl ? (
+                    isVideoMediaURL(wallpaperUrl) ? (
+                      <WardrobePreviewVideo src={wallpaperUrl} active={open && activeTab === 'skin'} className="erdai-wallpaper-preview" />
+                    ) : (
+                      <img src={wallpaperUrl} alt="当前自定义壁纸" className="erdai-wallpaper-preview" />
+                    )
+                  ) : (
+                    <div className="erdai-wallpaper-placeholder">
+                      <Image size={20} />
+                      <span>点击选择 MP4 / WebM 动态视频或图片设为壁纸</span>
+                    </div>
+                  )}
+                </label>
+
+                <div className="erdai-wallpaper-controls">
+                  <label className="erdai-range-row">
+                    <span>壁纸可见度：{Math.round((currentSkin.wallpaperOpacity ?? 0.3) * 100)}%</span>
+                    <input
+                      type="range"
+                      min={5}
+                      max={85}
+                      step={5}
+                      value={Math.round((currentSkin.wallpaperOpacity ?? 0.3) * 100)}
+                      disabled={Boolean(busyMsg)}
+                      onChange={(e) =>
+                        void commitSkin({ wallpaperOpacity: Number(e.target.value) / 100 })
+                      }
+                    />
+                  </label>
+                  <label className="erdai-range-row">
+                    <span>毛玻璃柔和度：{currentSkin.wallpaperBlur ?? 6}px</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={24}
+                      step={2}
+                      value={currentSkin.wallpaperBlur ?? 6}
+                      disabled={Boolean(busyMsg)}
+                      onChange={(e) =>
+                        void commitSkin({ wallpaperBlur: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                  {wallpaperUrl ? (
+                    <UiButton
+                      size="sm"
+                      variant="ghost"
+                      disabled={Boolean(busyMsg)}
+                      onClick={() => void handleDeleteSlot('wallpaper')}
+                    >
+                      <Trash2 size={13} /> 清除自定义壁纸
+                    </UiButton>
+                  ) : null}
+                </div>
+              </div>
+            </UiSettingsSection>
+          </>
+        ) : null}
+
+        {activeTab === 'states' ? (
+          <UiSettingsSection
+            title="动态形象素材包"
+            description="支持循环短视频或动图（MP4 / WebM / MOV / GIF / WebP / APNG）。至少上传「待机呼吸」与「开口说话」即可实时切换，支持按文件名批量归位或直接放入目录自动生效。"
+          >
+            <input
+              ref={batchMediaInputRef}
+              type="file"
+              multiple
+              accept=".png,.webp,.jpg,.jpeg,.gif,.apng,.webm,.mp4,.mov"
+              hidden
+              onChange={(e) => {
+                void handleBatchStateFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <div
+              className="erdai-batch-dropzone"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                void handleBatchStateFiles(e.dataTransfer?.files || null);
+              }}
+              onClick={() => batchMediaInputRef.current?.click()}
+            >
+              <Film size={18} />
+              <div>
+                <strong>批量导入多段状态视频或动图</strong>
+                <small>文件名含待机/说话/倾听/思考/干活/开心/休眠等词自动归位</small>
+              </div>
+            </div>
+
+            <div className="erdai-slot-grid">
+              {AVATAR_STATE_SLOTS.map((item) => {
+                const url = pack?.states?.[item.slot];
+                return (
+                  <div key={item.slot} className={`erdai-slot-card${url ? ' is-filled' : ''}`}>
+                    <label
+                      className="erdai-slot-pick"
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const file = e.dataTransfer?.files?.[0];
+                        void handleStateFile(item.slot, file);
+                      }}
+                    >
+                      <input
+                        type="file"
+                        accept=".png,.webp,.jpg,.jpeg,.gif,.apng,.webm,.mp4,.mov"
+                        hidden
+                        disabled={Boolean(busyMsg)}
+                        onChange={(e) => {
+                          void handleStateFile(item.slot, e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                      <div className="erdai-slot-thumb">
+                        {url ? (
+                          isVideoMediaURL(url) ? (
+                            <WardrobePreviewVideo src={url} active={open && activeTab === 'states'} />
+                          ) : (
+                            <img src={url} alt={item.label} />
+                          )
+                        ) : (
+                          <Upload size={16} />
+                        )}
+                      </div>
+                      <div className="erdai-slot-meta">
+                        <strong>
+                          {item.label}
+                          {item.recommended ? <em>推荐</em> : null}
+                        </strong>
+                        <small>{url ? '点击或拖入替换' : item.hint}</small>
+                      </div>
+                    </label>
+                    {url ? (
+                      <button
+                        type="button"
+                        className="erdai-slot-clear"
+                        title={`移除 ${item.slot}`}
+                        disabled={Boolean(busyMsg)}
+                        onClick={() => void handleDeleteSlot(item.slot)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="erdai-wardrobe-actions">
+              <UiButton
+                variant="primary"
+                disabled={Boolean(busyMsg) || !Object.keys(pack?.states || {}).length}
+                onClick={() => void handleModeSwitch('states', false)}
+              >
+                启用动态形象素材包
+              </UiButton>
+            </div>
+          </UiSettingsSection>
+        ) : null}
+
+        {activeTab === 'startup' ? (
+          <UiSettingsSection
+            title="桌面启动开场动画"
+            description="每次打开伴侣工作台播放一段专属唤醒动画（参考抖音 / GitHub 伴侣开场仪式），支持上传自定义角色视频或使用内置星枢流光开场，随时 Esc 秒跳。"
+          >
+            <div className="erdai-startup-settings-card">
+              <label className="erdai-switch-row">
+                <span>开启启动动画</span>
+                <input
+                  type="checkbox"
+                  checked={currentSkin.startupEnabled ?? true}
+                  disabled={Boolean(busyMsg)}
+                  onChange={(e) =>
+                    void commitSkin({ startupEnabled: e.target.checked }, e.target.checked ? '已启用启动动画' : '已关闭启动动画')
+                  }
+                />
+              </label>
+
+              <label className="erdai-switch-row">
+                <span>开场视频默认静音（勾选更不打扰）</span>
+                <input
+                  type="checkbox"
+                  checked={currentSkin.startupMuted ?? true}
+                  disabled={Boolean(busyMsg)}
+                  onChange={(e) => void commitSkin({ startupMuted: e.target.checked })}
+                />
+              </label>
+
+              <label className="erdai-range-row">
+                <span>最长展示时长：{currentSkin.startupMaxSec || 5} 秒</span>
+                <input
+                  type="range"
+                  min={2}
+                  max={12}
+                  step={1}
+                  value={currentSkin.startupMaxSec || 5}
+                  disabled={Boolean(busyMsg)}
+                  onChange={(e) => void commitSkin({ startupMaxSec: Number(e.target.value) })}
+                />
+              </label>
+            </div>
+
+            <label className="erdai-wallpaper-drop" style={{ marginTop: 12 }}>
+              <input
+                type="file"
+                accept=".png,.webp,.jpg,.jpeg,.gif,.apng,.webm,.mp4,.mov"
+                hidden
+                disabled={Boolean(busyMsg)}
+                onChange={(e) => {
+                  void handleStateFile('startup', e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+              {startupUrl ? (
+                isVideoMediaURL(startupUrl) ? (
+                  <WardrobePreviewVideo src={startupUrl} active={open && activeTab === 'startup'} className="erdai-wallpaper-preview" />
+                ) : (
+                  <img src={startupUrl} alt="开场动画素材" className="erdai-wallpaper-preview" />
+                )
+              ) : (
+                <div className="erdai-wallpaper-placeholder">
+                  <Film size={20} />
+                  <span>点击上传 2–6 秒角色登场视频 / 动图（留空则使用内置「星枢唤醒」流光开场）</span>
+                </div>
+              )}
+            </label>
+
+            <div className="erdai-wardrobe-actions" style={{ marginTop: 12 }}>
+              {onPreviewStartup ? (
+                <UiButton
+                  variant="primary"
+                  disabled={Boolean(busyMsg)}
+                  onClick={() => {
+                    onOpenChange(false);
+                    onPreviewStartup();
+                  }}
+                >
+                  <Play size={14} /> 立即预览启动动画
+                </UiButton>
+              ) : null}
+              {startupUrl ? (
+                <UiButton
+                  variant="outline"
+                  disabled={Boolean(busyMsg)}
+                  onClick={() => void handleDeleteSlot('startup')}
+                >
+                  <Trash2 size={14} /> 恢复内置开场动画
+                </UiButton>
+              ) : null}
+            </div>
+          </UiSettingsSection>
+        ) : null}
+
+        {activeTab === 'engines' ? (
+          <>
+            <UiSettingsSection
+              title={`Live2D · ${personaName}`}
+              description="选择含 .model3.json、.moc3 和纹理的文件夹。核心需单独导入，文件保存在当前连接的服务。"
+            >
+              <input
+                ref={(el) => {
+                  folderInputRef.current = el;
+                  if (el) {
+                    el.setAttribute('webkitdirectory', '');
+                    el.setAttribute('directory', '');
+                  }
+                }}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  void handleLive2DFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <input
+                ref={coreInputRef}
+                type="file"
+                accept=".js"
+                hidden
+                onChange={(e) => {
+                  void handleLive2DFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              {pack?.live2d?.modelJsonUrl && pack.live2d.hasCubismCore && (
+                <div className="studio-live-preview" aria-label="Live2D 预览">
+                  <Live2DStageCanvas {...pack.live2d} compact presenceState="idle" speakingLevel={0} isSpeaking={false}/>
+                </div>
+              )}
+              <div className="erdai-l2d-card">
+                <div>
+                  <strong>模型</strong>
+                  <span>{pack?.live2d?.modelJsonUrl ? `已就绪（共 ${pack.live2d.fileCount} 个资源）` : '未导入'}</span>
+                </div>
+                <div>
+                  <strong>Cubism Core</strong>
+                  <span>{pack?.live2d?.hasCubismCore ? '已就绪' : '未导入'}</span>
+                </div>
+              </div>
+              <div className="erdai-wardrobe-actions">
+                <UiButton
+                  variant="primary"
+                  disabled={Boolean(busyMsg)}
+                  onClick={() => folderInputRef.current?.click()}
+                >
+                  <FolderOpen size={14} /> 选择 Live2D 文件夹
+                </UiButton>
+                <UiButton
+                  variant="outline"
+                  disabled={Boolean(busyMsg)}
+                  onClick={() => coreInputRef.current?.click()}
+                >
+                  <Upload size={14} /> 补充 Cubism Core
+                </UiButton>
+                {pack?.live2d?.modelJsonUrl && pack.live2d.hasCubismCore && pack.mode!=='live2d' ? (
+                  <UiButton
+                    variant="secondary"
+                    disabled={Boolean(busyMsg)}
+                    onClick={() => void handleModeSwitch('live2d', false)}
+                  >
+                    启用 Live2D
+                  </UiButton>
+                ) : null}
+              </div>
+            </UiSettingsSection>
+
+            <UiSettingsSection
+              title="默认形象"
+              description="使用角色原有的视频或立绘。"
+            >
+              <div className="erdai-wardrobe-actions">
+                <UiButton
+                  variant={pack?.mode === 'builtin' ? 'secondary' : 'primary'}
+                  disabled={Boolean(busyMsg)}
+                  onClick={() => void handleModeSwitch('builtin', false)}
+                >
+                  <RotateCcw size={14} /> {pack?.mode === 'builtin' ? '使用中' : '切回默认'}
+                </UiButton>
+                <UiButton
+                  variant="outline"
+                  disabled={Boolean(busyMsg)}
+                  onClick={() => void handleModeSwitch('builtin', true)}
+                >
+                  <RotateCcw size={14} /> 重置自定义形象
+                </UiButton>
+              </div>
+            </UiSettingsSection>
+          </>
+        ) : null}
+
+        {busyMsg ? <p className="erdai-wardrobe-busy">{busyMsg}</p> : null}
+      </div>
+  );
+}

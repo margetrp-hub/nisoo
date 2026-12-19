@@ -1,0 +1,626 @@
+/* =========================================================================
+   Muse 极简三栏伴侣工作台 & 手机 PWA 原生层样式
+   ========================================================================= */
+
+/* 沙箱画布改为右侧固定浮层，绝不挤压三栏聊天主宽度 */
+.muse-studio .artifact-stage-drawer {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: min(480px, 92dvw);
+  max-width: 100%;
+  z-index: 60;
+  border-inline-start: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  box-shadow: -12px 0 36px rgba(15, 23, 42, 0.14);
+}
+
+.muse-studio .artifact-stage-drawer.is-wide {
+  width: min(720px, 94dvw);
+}
+
+.muse-studio {
+  background: var(--muse-bg, var(--shell));
+  color: var(--muse-text, var(--text));
+}
+
+.muse-shell {
+  position: relative;
+  z-index: 5;
+  flex: 1;
+  min-height: 0;
+  min-inline-size: 0;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* 1. 左侧 56px 极窄纯白图标轨 */
+.muse-icon-rail {
+  width: 56px;
+  flex: 0 0 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 8px;
+  border-inline-end: 1px solid var(--muse-border, var(--line-soft));
+  background: var(--muse-surface, var(--panel));
+  z-index: 18;
+}
+
+.muse-rail-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.muse-rail-bottom {
+  margin-block-start: auto;
+}
+
+.muse-rail-btn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muse-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 140ms cubic-bezier(0.16, 1, 0.3, 1), color 140ms ease, transform 90ms ease;
+}
+
+.muse-rail-btn:hover:not(:disabled) {
+  background: var(--muse-surface-hover, var(--panel-hover));
+  color: var(--muse-text, var(--text));
+}
+
+.muse-rail-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.muse-rail-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--muse-surface, var(--panel)), 0 0 0 4px var(--ui-accent, var(--text));
+}
+
+.muse-rail-btn.is-active {
+  background: color-mix(in srgb, var(--ui-accent, var(--text)) 10%, var(--muse-surface-muted, var(--panel-raised)));
+  color: var(--ui-accent, var(--muse-text, var(--text)));
+}
+
+.muse-rail-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.muse-rail-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muse-status-online, var(--green));
+}
+
+.muse-rail-dot.is-warn {
+  background: var(--amber);
+}
+
+/* 2. 按需展开的桌面轻量会话次栏 */
+.muse-sessions-flyout {
+  width: 248px;
+  flex: 0 0 248px;
+  min-height: 0;
+  display: flex;
+  border-inline-end: 1px solid var(--muse-border, var(--line-soft));
+  background: var(--muse-surface, var(--panel));
+}
+
+.muse-sessions-flyout .assistant-session-sidebar {
+  width: 100%;
+  border-right: 0;
+}
+
+/* 3. 中央高留白对话面板（启用 CSS 容器查询：任意分屏/开栏宽度绝不碰撞） */
+.muse-center-pane {
+  position: relative;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--muse-bg, var(--shell));
+  container-type: inline-size;
+  container-name: muse-center;
+}
+
+@container muse-center (max-width: 620px) {
+  .muse-floating-header {
+    padding-inline: 10px;
+    gap: 6px;
+  }
+  .muse-header-left,
+  .muse-header-right {
+    gap: 6px;
+  }
+  .muse-header-right .muse-pill-btn {
+    padding: 0 10px;
+  }
+  .muse-header-right .muse-pill-btn span {
+    display: none;
+  }
+  .muse-persona-quick-pill {
+    max-width: 148px;
+    padding: 0 9px 0 5px;
+    font-size: 13px;
+  }
+}
+
+@container muse-center (max-width: 460px) {
+  .muse-header-left .muse-pill-btn span {
+    display: none;
+  }
+  .muse-header-left .muse-pill-btn {
+    padding: 0 10px;
+  }
+}
+
+.muse-floating-header {
+  position: relative;
+  z-index: 16;
+  height: 58px;
+  min-height: 58px;
+  padding: env(safe-area-inset-top, 0px) 18px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: transparent;
+}
+
+.muse-header-left,
+.muse-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.muse-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  color: var(--muse-text, var(--text));
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: var(--muse-shadow-pill, 0 1px 3px rgba(0, 0, 0, 0.06));
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.muse-pill-btn:hover {
+  background: var(--muse-surface-muted, var(--panel-raised));
+  border-color: var(--muse-border-strong, var(--line));
+}
+
+.muse-pill-btn.is-active {
+  background: var(--muse-surface-muted, var(--panel-raised));
+  border-color: var(--muse-border-strong, var(--line));
+}
+
+.muse-pill-btn.is-call-active {
+  background: color-mix(in srgb, #16a34a 14%, var(--muse-surface, var(--panel)));
+  border-color: color-mix(in srgb, #16a34a 48%, transparent);
+  color: #15803d;
+}
+
+html:is([data-erdai-theme="ohlao"], [data-erdai-theme="midnight"]) .muse-pill-btn.is-call-active {
+  color: #4ade80;
+}
+
+.muse-mobile-persona-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  max-width: 170px;
+  padding: 0 12px 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  color: var(--muse-text, var(--text));
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--muse-shadow-pill, 0 1px 3px rgba(0, 0, 0, 0.06));
+}
+
+.muse-mini-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--muse-surface-muted, #f4f4f5);
+  color: var(--muse-text, #111827);
+  font-size: 11.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.muse-mini-avatar img,
+.muse-mini-avatar video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 18%;
+  display: block;
+}
+
+.muse-mini-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.muse-mini-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muse-status-online, #16a34a);
+  flex-shrink: 0;
+}
+
+/* 中央聊天气泡与时间轴覆写（兼容浅/暗，scrollbar-gutter 消除滚动条出现时的横向跳动） */
+.muse-studio .assistant-chat-messages {
+  padding: 16px clamp(18px, 3vw, 36px) 20px;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.muse-studio .assistant-chat-stream {
+  width: 100%;
+  max-width: 820px;
+  margin-inline: auto;
+  margin-block: 0;
+  gap: 12px;
+}
+
+.muse-msg-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.muse-time-divider {
+  text-align: center;
+  font-size: 12px;
+  color: var(--muse-text-muted, var(--muted));
+  padding: 6px 0 2px;
+  user-select: none;
+}
+
+.muse-studio .assistant-msg-bubble {
+  border-radius: 18px;
+  padding: 11px 16px;
+  font-size: 14.5px;
+  line-height: 1.62;
+  width: fit-content;
+  max-width: min(78%, 640px);
+}
+
+.muse-studio .assistant-msg-assistant .assistant-msg-bubble {
+  background: var(--muse-bubble-ai, var(--panel));
+  border-color: transparent;
+  color: var(--muse-bubble-ai-text, var(--text));
+  border-bottom-left-radius: 6px;
+}
+
+.muse-studio .assistant-msg-user .assistant-msg-bubble {
+  background: var(--muse-bubble-user, var(--cyan));
+  border-color: transparent;
+  color: var(--muse-bubble-user-text, #ffffff);
+  border-bottom-right-radius: 6px;
+}
+
+.muse-studio .assistant-msg-actions {
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.muse-studio .assistant-msg-actions.is-user {
+  justify-content: flex-end;
+}
+
+.muse-studio .assistant-msg:hover .assistant-msg-actions,
+.muse-studio .assistant-msg:focus-within .assistant-msg-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .muse-studio .assistant-msg-actions {
+    opacity: 0.82;
+  }
+  .muse-studio .session-item-ops {
+    opacity: 0.88 !important;
+  }
+  .muse-img-zoom-badge {
+    opacity: 0.9 !important;
+  }
+}
+
+.muse-empty-avatar-wrap {
+  position: relative;
+  width: 124px;
+  height: 124px;
+  margin: 0 auto 16px;
+}
+
+.muse-empty-avatar {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-radius: 32px;
+  overflow: hidden;
+  border: 1.5px solid color-mix(in srgb, var(--muse-border, var(--line)) 82%, transparent);
+  background: radial-gradient(circle at 30% 20%, #eef2f8, #dde5f1);
+  color: var(--muse-text, var(--text));
+  display: block;
+  cursor: pointer;
+  box-shadow:
+    0 14px 34px -12px rgba(15, 23, 42, 0.22),
+    0 2px 8px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease;
+}
+
+.muse-empty-avatar:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.02);
+  border-color: color-mix(in srgb, var(--accent, #2563eb) 46%, var(--muse-border, var(--line)));
+  box-shadow:
+    0 18px 38px -12px rgba(15, 23, 42, 0.28),
+    0 0 0 4px color-mix(in srgb, var(--accent, #2563eb) 10%, transparent);
+}
+
+.muse-empty-avatar:focus-visible {
+  outline: 2px solid var(--accent, #2563eb);
+  outline-offset: 3px;
+}
+
+.muse-empty-avatar:disabled {
+  cursor: default;
+}
+
+.muse-empty-avatar .erdai-state-media-stack {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.muse-empty-avatar img,
+.muse-empty-avatar video,
+.muse-empty-avatar-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 16%;
+  display: block;
+}
+
+.muse-empty-presence-dot {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2.5px solid var(--muse-surface, #ffffff);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22);
+  pointer-events: none;
+}
+
+html[data-erdai-theme="ohlao"] .muse-empty-avatar,
+html[data-erdai-theme="midnight"] .muse-empty-avatar {
+  background: radial-gradient(circle at 30% 20%, #1e293b, #0f172a);
+  box-shadow:
+    0 18px 40px -12px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+html[data-erdai-theme="ohlao"] .muse-empty-presence-dot,
+html[data-erdai-theme="midnight"] .muse-empty-presence-dot {
+  border-color: var(--muse-bg, #0d1322);
+}
+
+/* 底部纯白极简大胶囊输入框 */
+.muse-composer-dock {
+  padding: 6px 20px calc(18px + env(safe-area-inset-bottom, 0px));
+  background: transparent;
+}
+
+.muse-composer-wrap {
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.muse-composer-pill {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 10px 12px 10px 14px;
+  border-radius: 22px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    var(--muse-shadow-composer, 0 6px 24px -8px rgba(15, 23, 42, 0.08));
+  transition: border-color 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html[data-erdai-theme="ohlao"] .muse-composer-pill,
+html[data-erdai-theme="midnight"] .muse-composer-pill {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 12px 32px -12px rgba(0, 0, 0, 0.55);
+}
+
+.muse-composer-pill:focus-within {
+  border-color: color-mix(in srgb, var(--ui-accent, var(--cyan)) 55%, var(--muse-border-strong, var(--line)));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 0 0 3px color-mix(in srgb, var(--ui-accent, var(--cyan)) 12%, transparent),
+    0 8px 26px -10px rgba(15, 23, 42, 0.12);
+}
+
+.muse-composer-plus-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.muse-plus-btn,
+.muse-mic-btn,
+.muse-send-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  border: 0;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 140ms cubic-bezier(0.16, 1, 0.3, 1), color 140ms ease, transform 90ms ease;
+}
+
+.muse-plus-btn:active:not(:disabled),
+.muse-mic-btn:active:not(:disabled),
+.muse-send-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.muse-plus-btn,
+.muse-mic-btn {
+  background: transparent;
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.muse-plus-btn:hover:not(:disabled),
+.muse-mic-btn:hover:not(:disabled) {
+  background: var(--muse-surface-muted, var(--panel-raised));
+  color: var(--muse-text, var(--text));
+}
+
+.muse-mic-btn.is-live {
+  background: color-mix(in srgb, #16a34a 16%, transparent);
+  color: #16a34a;
+}
+
+.muse-send-btn {
+  background: var(--muse-bubble-user, #18181b);
+  color: var(--muse-bubble-user-text, #ffffff);
+}
+
+.muse-send-btn.is-stop {
+  background: #ef4444;
+  color: #ffffff;
+}
+
+.muse-composer-pill textarea {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  max-height: 160px;
+  border: 0;
+  background: transparent;
+  color: var(--muse-text, var(--text));
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 24px;
+  padding: 5px 0;
+  resize: none;
+  outline: none;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.muse-composer-pill textarea::placeholder {
+  color: var(--muse-text-muted, var(--muted));
+}
+
+.muse-composer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.muse-attach-popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  inset-inline-start: 0;
+  min-width: 196px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 30;
+}
+
+.muse-attach-popover button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muse-text, var(--text));
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.muse-attach-popover button:hover {
+  background: var(--muse-surface-muted, var(--panel-raised));
+}
+
+.muse-pending-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-inline: 8px;
+}
+
+.muse-composer-context {
+  align-self: flex-start;
+  font-size: 12px;
+  color: var(--muse-text-secondary, var(--muted));
+  padding-inline: 12px;
+}
+

@@ -1,0 +1,414 @@
+/* 0. 主题切换零闪屏锁定 */
+:root[data-ui-theme-switching="true"] *,
+:root[data-ui-theme-switching="true"] *::before,
+:root[data-ui-theme-switching="true"] *::after {
+  transition: none !important;
+}
+
+/* 1. 克制顶部静态语义细线（去夸张霓虹闪烁光条与内发光阴影） */
+.erdai-card-breath {
+  position: relative;
+  contain: layout paint;
+  --erdai-breath-rgb: 22, 163, 74;
+  box-shadow: none;
+}
+
+.erdai-card-breath.is-breath-live {
+  --erdai-breath-rgb: 22, 163, 74;
+}
+
+.erdai-card-breath.is-breath-working {
+  --erdai-breath-rgb: 59, 130, 246;
+}
+
+.erdai-card-breath.is-breath-attention {
+  --erdai-breath-rgb: 245, 158, 11;
+}
+
+.erdai-card-breath.is-breath-alert {
+  --erdai-breath-rgb: 239, 68, 68;
+}
+
+.erdai-card-breath::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  height: 2px;
+  border-radius: 0;
+  background: rgba(var(--erdai-breath-rgb), 0.72);
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* 静态清晰状态小圆点（去无限脉冲扩散圈） */
+.erdai-breath-dot {
+  position: relative;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  contain: layout style;
+  --erdai-dot-color: #16a34a;
+  background: var(--erdai-dot-color);
+}
+
+.erdai-breath-dot.is-live {
+  --erdai-dot-color: #16a34a;
+}
+
+.erdai-breath-dot.is-working {
+  --erdai-dot-color: #3b82f6;
+}
+
+.erdai-breath-dot.is-attention {
+  --erdai-dot-color: #f59e0b;
+}
+
+.erdai-breath-dot.is-alert {
+  --erdai-dot-color: #ef4444;
+}
+
+.erdai-breath-dot::after {
+  display: none;
+}
+
+/* 2. GPU 合成层扫光骨架屏（1500ms 零重排） */
+.erdai-shimmer {
+  position: relative;
+  overflow: hidden;
+  background: var(--muse-surface-muted, #f3f4f6);
+}
+
+.erdai-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.58) 50%,
+    transparent 100%
+  );
+  animation: erdaiShimmerSweep 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
+}
+
+html[data-erdai-theme="ohlao"] .erdai-shimmer::after,
+html[data-erdai-theme="midnight"] .erdai-shimmer::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.1) 50%,
+    transparent 100%
+  );
+}
+
+@keyframes erdaiShimmerSweep {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.muse-task-skeletons {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.muse-sk-row {
+  display: block;
+  height: 36px;
+  border-radius: 10px;
+}
+
+html[data-page-hidden="true"] .erdai-card-breath::before,
+html[data-page-hidden="true"] .erdai-breath-dot::after,
+html[data-page-hidden="true"] .erdai-shimmer::after {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .erdai-card-breath::before,
+  .erdai-breath-dot::after,
+  .erdai-shimmer::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+  .erdai-card-breath::before {
+    opacity: 0.72;
+    transform: none;
+  }
+  .erdai-breath-dot::after {
+    display: none;
+  }
+}
+
+/* 3. 全站字体风格与信息密度瞬切（0 网络请求） */
+html[data-ui-font="system"] {
+  --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', sans-serif;
+  --ui-font-sans: var(--font-sans);
+}
+
+html[data-ui-font="geist"] {
+  --font-sans: 'Geist', 'Inter', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  --ui-font-sans: var(--font-sans);
+}
+
+html[data-ui-font="editorial"] {
+  --font-sans: 'Georgia', 'Songti SC', 'Source Han Serif SC', 'STSong', 'SimSun', serif;
+  --ui-font-sans: var(--font-sans);
+}
+
+html[data-ui-font="mono"] {
+  --font-sans: 'Cascadia Code', 'JetBrains Mono', 'SF Mono', Consolas, 'Microsoft YaHei UI', monospace;
+  --ui-font-sans: var(--font-sans);
+}
+
+html[data-ui-font] body,
+html[data-ui-font] .erdai-agent-studio,
+html[data-ui-font] .admin-ui-theme-root {
+  font-family: var(--font-sans);
+}
+
+html[data-ui-density="compact"] {
+  font-size: 14px;
+}
+
+html[data-ui-density="compact"] .muse-msg-group {
+  margin-bottom: 10px;
+}
+
+html[data-ui-density="compact"] .muse-tracking-item {
+  padding-block: 7px;
+}
+
+html[data-ui-density="compact"] .muse-feed-card {
+  padding: 11px 14px;
+}
+
+html[data-ui-density="compact"] .muse-action-row,
+html[data-ui-density="compact"] .muse-task-row {
+  padding-block: 6px;
+}
+
+/* 4. 双弹簧物理滑块指示器（收敛即停零常驻 RAF） */
+.muse-segmented-tabs {
+  position: relative;
+}
+
+.muse-segmented-tabs[data-indicator-ready="true"]::before {
+  content: '';
+  position: absolute;
+  inset-block: 3px;
+  inset-inline-start: 0;
+  width: var(--ui-tab-indicator-w, 0px);
+  transform: translate3d(var(--ui-tab-indicator-x, 0px), 0, 0);
+  opacity: var(--ui-tab-indicator-opacity, 0);
+  border-radius: 999px;
+  background: var(--muse-surface, #ffffff);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.muse-segmented-tabs .muse-seg-tab {
+  position: relative;
+  z-index: 1;
+}
+
+.muse-segmented-tabs[data-indicator-ready="true"] .muse-seg-tab.is-active {
+  background: transparent;
+  box-shadow: none;
+}
+
+.personal-space-tabs {
+  position: relative;
+}
+
+.personal-space-tabs[data-indicator-ready="true"]::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  inset-inline-start: 0;
+  height: 2px;
+  width: var(--ui-tab-indicator-w, 0px);
+  transform: translate3d(var(--ui-tab-indicator-x, 0px), 0, 0);
+  opacity: var(--ui-tab-indicator-opacity, 0);
+  border-radius: 999px;
+  background: var(--ui-accent, var(--cyan, #18181b));
+  pointer-events: none;
+}
+
+/* 5. 登录页四角色双栏舞台补充适配 */
+.erdai-auth-split-host {
+  padding: 24px;
+}
+
+.erdai-auth-split {
+  width: min(880px, 100%);
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.14);
+}
+
+.erdai-auth-visual-panel {
+  height: 100%;
+  min-height: 360px;
+  padding: 28px 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+  background: radial-gradient(circle at 22% 18%, color-mix(in srgb, var(--ui-accent, #38bdf8) 16%, transparent), transparent 60%),
+    var(--muse-surface-muted, var(--panel-raised));
+}
+
+.erdai-auth-visual-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.erdai-auth-visual-head h2 {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 650;
+  color: var(--muse-text, var(--text));
+}
+
+.erdai-auth-characters-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 190px;
+}
+
+.erdai-auth-highlights {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.erdai-auth-highlights span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.erdai-auth-form-card {
+  width: 100%;
+  max-width: none;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 8px 4px;
+}
+
+.erdai-secret-eye-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muse-text-secondary, var(--muted));
+  cursor: pointer;
+  flex: none;
+}
+
+.erdai-secret-eye-btn:hover {
+  color: var(--muse-text, var(--text));
+  background: var(--muse-surface-muted, rgba(0, 0, 0, 0.05));
+}
+
+@media (max-width: 760px) {
+  .erdai-auth-split-host {
+    padding: 12px !important;
+    align-items: center;
+  }
+  .erdai-auth-split {
+    border-radius: 18px;
+  }
+  .erdai-auth-split .ui-auth-layout-grid {
+    min-height: 0 !important;
+  }
+  .erdai-auth-split .ui-auth-visual {
+    min-height: 0 !important;
+    padding: 0 !important;
+    gap: 0 !important;
+  }
+  .erdai-auth-split .ui-auth-form {
+    padding: 16px 16px 14px !important;
+    gap: 12px !important;
+  }
+  .erdai-auth-visual-panel {
+    min-height: 0;
+    padding: 14px 16px;
+    gap: 0;
+  }
+  .erdai-auth-visual-head h2 {
+    font-size: 15.5px;
+  }
+  .erdai-auth-characters-wrap,
+  .erdai-auth-highlights {
+    display: none;
+  }
+  .admin-auth-shell .auth-panel,
+  .erdai-auth-form-card {
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 4px 0 !important;
+  }
+  .erdai-auth-form-card h1 {
+    font-size: 20px;
+    margin-bottom: 4px;
+  }
+}
+
+/* The native shell has just one connection form, including on tablets. */
+.erdai-auth-split.native-connect {
+  width: min(440px, 100%);
+}
+.native-connect .ui-auth-layout-grid {
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+}
+.native-connect .ui-auth-visual {
+  display: none;
+}
+.native-connect .auth-panel h1 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 24px;
+  margin: 0;
+}
+.native-connect .auth-panel > p {
+  margin: 12px 0 20px;
+  color: var(--muted);
+}
+.native-connect .auth-panel .input-wrap {
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-radius: 10px;
+}
+.native-connect .auth-panel .input-wrap:focus-within {
+  border-color: currentColor;
+}
+.native-connect .erdai-secret-eye-btn {
+  width: 44px;
+  height: 44px;
+  margin-right: -8px;
+}
+.native-connect .auth-footnote {
+  margin-top: 4px;
+}

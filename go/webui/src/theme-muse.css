@@ -1,0 +1,323 @@
+/* Muse 极简纯白默认主题：高留白纯白底 + 精细浅灰描边 + 黑白克制点缀 */
+html[data-erdai-theme="muse"] {
+  color-scheme: light;
+  color: #111827;
+  --shell: #ffffff;
+  --shell-soft: #fafafa;
+  --panel: #ffffff;
+  --panel-raised: #f4f4f5;
+  --panel-hover: #f0f0f2;
+  --line: #e5e7eb;
+  --line-soft: #f0f0f0;
+  --text: #111827;
+  --muted: #6b7280;
+  --dim: #9ca3af;
+  --cyan: #18181b;
+  --green: #16a34a;
+  --rose: #e11d48;
+  --amber: #d97706;
+  --violet: #6d28d9;
+  --danger: #dc2626;
+  --theme-button-text: #ffffff;
+  --theme-mark-text: #ffffff;
+  --theme-mark-background: #18181b;
+  --bg: #ffffff;
+  --bg-elevated: #ffffff;
+  --surface: #ffffff;
+  --surface-strong: #ffffff;
+  --accent: #18181b;
+  --accent-soft: rgba(24, 24, 27, 0.06);
+
+  /* Muse 三栏语义令牌 */
+  --muse-bg: #ffffff;
+  --muse-surface: #ffffff;
+  --muse-surface-muted: #f4f4f5;
+  --muse-surface-hover: #f0f0f2;
+  --muse-border: #ececef;
+  --muse-border-strong: #e4e4e7;
+  --muse-text: #111827;
+  --muse-text-secondary: #52525b;
+  --muse-text-muted: #9ca3af;
+  --muse-bubble-ai: #ebebed;
+  --muse-bubble-ai-text: #18181b;
+  --muse-bubble-user: #d4e6ff;
+  --muse-bubble-user-text: #111827;
+  --muse-shadow-pill: 0 2px 8px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --muse-shadow-composer: 0 4px 20px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --muse-status-online: #16a34a;
+}
+
+html[data-erdai-theme="muse"] body {
+  background: #fafafa;
+  background-image: none;
+  color: var(--text);
+}
+
+html[data-erdai-theme="muse"] body::before {
+  display: none;
+}
+
+/* 登录页干净底面与清晰黑字 */
+html[data-erdai-theme="muse"] .auth-grid {
+  display: none;
+}
+
+html[data-erdai-theme="muse"] .friendly-auth .auth-panel {
+  position: relative;
+  z-index: 3;
+}
+
+html[data-erdai-theme="muse"] :is(
+  .auth-panel h1,
+  .workspace-context strong,
+  .metric-cell strong,
+  .panel-heading h2,
+  .fact-row strong,
+  .flow-node strong,
+  .inventory-copy strong,
+  .governance-stat strong,
+  .dialog-contract strong,
+  .module-record strong,
+  .module-metric strong
+) {
+  color: var(--text);
+}
+
+/* 管理后台与登录页纯白克制适配 */
+html[data-erdai-theme="muse"] :is(
+  .topbar-inner,
+  .sidebar,
+  .ui-panel,
+  .dialog-content,
+  .auth-panel,
+  .module-editor,
+  .module-record,
+  .visual-reference-card,
+  .assistant-session-sidebar
+) {
+  background-color: var(--panel);
+  border-color: var(--line);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+}
+
+html[data-erdai-theme="muse"] .topbar {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: var(--line-soft);
+  backdrop-filter: blur(12px);
+}
+
+html[data-erdai-theme="muse"] :is(.brand-mark, .auth-mark) {
+  background: #18181b;
+  color: #ffffff;
+  border-color: transparent;
+}
+
+html[data-erdai-theme="muse"] .ui-button-primary {
+  background: #18181b;
+  border-color: #18181b;
+  color: #ffffff;
+}
+
+html[data-erdai-theme="muse"] .ui-button-primary:hover {
+  background: #27272a;
+  border-color: #27272a;
+}
+
+html[data-erdai-theme="muse"] :is(.ui-button-secondary, .ui-button-ghost) {
+  color: var(--text);
+  border-color: var(--line);
+  background: #ffffff;
+  box-shadow: none;
+}
+
+html[data-erdai-theme="muse"] :is(.ui-button-secondary, .ui-button-ghost):hover {
+  background: #f4f4f5;
+  border-color: #d4d4d8;
+  color: var(--text);
+}
+
+/* 管理后台指标轨、卡片、标签页、表格、弹窗纯白覆写 */
+html[data-erdai-theme="muse"] :is(
+  .metric-rail,
+  .module-metric-rail,
+  .flow-node,
+  .inventory-item,
+  .governance-stat,
+  .persona-modern-card,
+  .relationship-modern-card,
+  .policy-preview > div,
+  .nsfw-tier-card,
+  .sticker-card
+) {
+  background: #ffffff;
+  border-color: var(--line);
+  color: var(--text);
+  box-shadow: none;
+}
+
+html[data-erdai-theme="muse"] .persona-modern-card.is-active {
+  border-color: #18181b;
+  box-shadow: inset 0 2px 0 #18181b;
+}
+
+html[data-erdai-theme="muse"] .nsfw-tier-card.is-selected {
+  border-color: #16a34a;
+  background: rgba(22, 163, 74, 0.06);
+}
+
+html[data-erdai-theme="muse"] :is(
+  .module-tabs,
+  .module-table th,
+  .module-table-pager,
+  .relationship-meter
+) {
+  background: #f4f4f5;
+  border-color: var(--line-soft);
+  color: var(--muted);
+}
+
+html[data-erdai-theme="muse"] :is(
+  .tabs-trigger:hover,
+  .module-tab:hover,
+  .metric-cell:hover,
+  .module-metric:hover,
+  .flow-node:hover,
+  .inventory-item:hover
+) {
+  background: #f4f4f5;
+  color: var(--text);
+}
+
+html[data-erdai-theme="muse"] .module-tab[data-state="active"] {
+  background: #ffffff;
+  color: #111827;
+  border-color: var(--line);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+html[data-erdai-theme="muse"] :is(
+  .credential-input,
+  .sticker-upload-form input,
+  .sticker-upload-form select,
+  .sticker-filter-bar input,
+  .sticker-filter-bar select,
+  .credential-custom-form input
+) {
+  background: #ffffff;
+  border-color: var(--line);
+  color: var(--text);
+}
+
+html[data-erdai-theme="muse"] .inspection-json {
+  background: #f8fafc;
+  color: #1e293b;
+  border-color: var(--line);
+}
+
+html[data-erdai-theme="muse"] .visual-reference-media {
+  background: #f4f4f5;
+}
+
+html[data-erdai-theme="muse"] .dialog-overlay {
+  background: rgba(15, 23, 42, 0.32);
+  backdrop-filter: blur(4px);
+}
+
+html[data-erdai-theme="muse"] .dialog-content {
+  background: #ffffff;
+  border-color: var(--line);
+  border-radius: 16px;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.14);
+}
+
+html[data-erdai-theme="muse"] .dialog-header {
+  background: #fafafa;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+html[data-erdai-theme="muse"] .personal-space-graph-canvas {
+  background: #fafafa;
+}
+
+html[data-erdai-theme="muse"] .erdai-pet-shell {
+  background: #ffffff;
+}
+
+html[data-erdai-theme="muse"] .erdai-l2d-badge {
+  background: rgba(255, 255, 255, 0.92);
+  color: #52525b;
+}
+
+/* 无图角色柔和兜底（不再把空态主视窗压成单色圆圈） */
+html[data-erdai-theme="muse"] .muse-avatar-fallback {
+  background: #f3ece4;
+  color: #3f3a36;
+}
+
+html[data-erdai-theme="muse"] :is(.instance-switch, .input-wrap, .nav-search, .theme-select) {
+  background: #ffffff;
+  border-color: var(--line);
+  color: var(--text);
+}
+
+html[data-erdai-theme="muse"] .friendly-shell .nav-item.is-active {
+  background: #f4f4f5;
+  color: #111827;
+  font-weight: 600;
+}
+
+html[data-erdai-theme="muse"] .friendly-auth {
+  background: #fafafa;
+}
+
+html[data-erdai-theme="muse"] .friendly-auth .auth-panel {
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
+}
+
+html[data-erdai-theme="muse"] .login-modes button[aria-pressed="true"] {
+  background: #18181b;
+  color: #ffffff;
+  border-color: #18181b;
+}
+
+/* Wails 浅色下窗口控制按钮保持清晰对比 */
+html[data-erdai-theme="muse"] .desktop-win-btn {
+  color: #52525b;
+}
+
+html[data-erdai-theme="muse"] .desktop-win-btn:hover {
+  background: rgba(24, 24, 27, 0.07);
+  color: #111827;
+}
+
+html[data-erdai-theme="muse"] .desktop-win-btn.is-close:hover {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+html[data-erdai-theme="muse"] select option {
+  background: #ffffff;
+  color: #111827;
+}
+
+/* 暗色或其他主题下 Muse 三栏的回退令牌，保证切换主题时依然协调 */
+html:not([data-erdai-theme="muse"]) {
+  --muse-bg: var(--ui-bg, var(--shell));
+  --muse-surface: var(--ui-surface, var(--panel));
+  --muse-surface-muted: var(--ui-soft, var(--panel-raised));
+  --muse-surface-hover: var(--panel-hover, rgba(255, 255, 255, 0.08));
+  --muse-border: var(--ui-border, var(--line-soft));
+  --muse-border-strong: var(--line, var(--ui-border));
+  --muse-text: var(--ui-text, var(--text));
+  --muse-text-secondary: var(--ui-muted, var(--muted));
+  --muse-text-muted: var(--dim, var(--muted));
+  --muse-bubble-ai: var(--panel-raised, rgba(255, 255, 255, 0.08));
+  --muse-bubble-ai-text: var(--ui-text, var(--text));
+  --muse-bubble-user: var(--ui-accent, var(--cyan));
+  --muse-bubble-user-text: var(--theme-button-text, #ffffff);
+  --muse-shadow-pill: 0 2px 10px rgba(0, 0, 0, 0.14);
+  --muse-shadow-composer: 0 6px 24px rgba(0, 0, 0, 0.16);
+  --muse-status-online: var(--green, #22c55e);
+}

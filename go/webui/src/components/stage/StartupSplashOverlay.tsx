@@ -1,0 +1,187 @@
+import { MessageCircle, Volume2, VolumeX, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { isVideoMediaURL } from './avatarPackApi';
+import { useStageVisibilityPaused } from './ChibiStateStageMedia';
+
+const STARTUP_PLAYED_SESSION_KEY = 'erdai:startup-played:v1';
+
+function resolveTimeGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 6) return '夜深了，阿栖一直都在';
+  if (hour < 11) return '早安，今天也元气满满地开始吧';
+  if (hour < 14) return '午安，记得留一点休息时间';
+  if (hour < 18) return '下午好，随时可以跟我聊聊';
+  return '晚上好，欢迎回到属于你的桌面角落';
+}
+
+export function hasStartupPlayedInSession(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage.getItem(STARTUP_PLAYED_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markStartupPlayedInSession(): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem(STARTUP_PLAYED_SESSION_KEY, '1');
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function StartupSplashOverlay({
+  open,
+  personaName,
+  startupUrl,
+  muted,
+  maxSec,
+  accentColor,
+  onDone,
+}: {
+  open: boolean;
+  personaName: string;
+  startupUrl?: string;
+  muted: boolean;
+  maxSec: number;
+  accentColor?: string;
+  onDone: () => void;
+}) {
+  const [closing, setClosing] = useState(false);
+  const [localMuted, setLocalMuted] = useState(muted);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const remainingMsRef = useRef(0);
+  const isPaused = useStageVisibilityPaused(rootRef, !open);
+
+  useEffect(() => {
+    setLocalMuted(muted);
+  }, [muted, open]);
+
+  const finish = useCallback(() => {
+    setClosing(true);
+    markStartupPlayedInSession();
+    window.setTimeout(() => {
+      setClosing(false);
+      onDone();
+    }, 240);
+  }, [onDone]);
+
+  useEffect(() => {
+    if (!open) return;
+    setClosing(false);
+    const hasCustomMedia = Boolean(startupUrl);
+    remainingMsRef.current = hasCustomMedia ? Math.max(2000, Math.min(15000, (maxSec || 5) * 1000)) : 1900;
+  }, [open, startupUrl, maxSec]);
+
+  useEffect(() => {
+    if (!open || isPaused) return;
+    const startedAt = Date.now();
+    const waitMs = Math.max(200, remainingMsRef.current);
+    const timer = window.setTimeout(finish, waitMs);
+    return () => {
+      window.clearTimeout(timer);
+      remainingMsRef.current = Math.max(0, remainingMsRef.current - (Date.now() - startedAt));
+    };
+  }, [open, isPaused, finish]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        finish();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, finish]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (!open || isPaused) {
+      if (!el.paused) el.pause();
+    } else if (el.paused) {
+      void el.play().catch(() => {});
+    }
+  }, [open, isPaused, startupUrl]);
+
+  if (!open) return null;
+
+  const isVideo = Boolean(startupUrl && isVideoMediaURL(startupUrl));
+  const greeting = resolveTimeGreeting();
+
+  return (
+    <div
+      ref={rootRef}
+      className={`erdai-startup-splash${closing ? ' is-closing' : ''}${startupUrl ? ' has-media' : ' is-builtin'}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label="启动唤醒动画"
+      style={accentColor ? ({ '--splash-accent': accentColor } as CSSProperties) : undefined}
+    >
+      {startupUrl ? (
+        isVideo ? (
+          <video
+            ref={videoRef}
+            src={startupUrl}
+            className="erdai-startup-media"
+            autoPlay={!isPaused}
+            playsInline
+            muted={localMuted}
+            onEnded={finish}
+            onError={finish}
+          />
+        ) : (
+          <img src={startupUrl} alt={`${personaName} 开场动画`} className="erdai-startup-media" />
+        )
+      ) : (
+        <>
+          <div className="erdai-startup-aurora" aria-hidden="true" />
+          <div className="erdai-startup-core">
+            <div className="erdai-startup-ring r1" />
+            <div className="erdai-startup-ring r2" />
+            <div className="erdai-startup-emblem">
+              <MessageCircle size={24} />
+            </div>
+            <h2>{personaName || '阿栖'} · 正在唤醒</h2>
+            <p>{greeting}</p>
+          </div>
+        </>
+      )}
+
+      <div className="erdai-startup-hud">
+        {startupUrl ? (
+          <div className="erdai-startup-caption">
+            <strong>{personaName || '阿栖'}</strong>
+            <span>{greeting}</span>
+          </div>
+        ) : (
+          <span />
+        )}
+        <div className="erdai-startup-actions">
+          {isVideo ? (
+            <button
+              type="button"
+              className="erdai-startup-pill"
+              onClick={() => setLocalMuted((v) => !v)}
+              title={localMuted ? '开启开场声音' : '静音'}
+            >
+              {localMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+              <span>{localMuted ? '已静音' : '有声'}</span>
+            </button>
+          ) : null}
+          <button type="button" className="erdai-startup-pill is-skip" onClick={finish}>
+            <span>跳过开场</span>
+            <X size={13} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

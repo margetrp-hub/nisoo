@@ -1,0 +1,30 @@
+name: Feature Request
+description: Suggest a new capability, adapter manifest, or UX improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: User Problem / Scenario
+      description: What workflow is missing or painful today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design
+      description: How should Nisoo handle this while staying local-first and privacy-safe?
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Affected Surfaces
+      options:
+        - label: Go Core / API / MCP
+        - label: Native Assistants (Codex / DSH / ACP)
+        - label: React WebUI / Companion / Console
+        - label: Windows / macOS Desktop (Wails)
+        - label: Android App (Capacitor)
+        - label: 3D Homestead / Workshop / Nisoo Pack

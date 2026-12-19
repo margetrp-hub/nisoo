@@ -1,0 +1,225 @@
+﻿name: erdai-agent
+
+services:
+  erdai-agent:
+    image: ${ERDAI_RELEASE_IMAGE:?ERDAI_RELEASE_IMAGE is required}
+    platform: ${ERDAI_PLATFORM:-linux/amd64}
+    container_name: erdai-agent
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6280:6280"
+      - "127.0.0.1:6282:6282"
+      # Optional extra bind (e.g. Tailscale IP) via ERDAI_ADMIN_BIND_HOST; defaults to loopback-only.
+      - "${ERDAI_ADMIN_BIND_HOST:-127.0.0.1}:6283:6282"
+      # OneBot sidecars connect over the private network only; never expose this publicly.
+      - "${ERDAI_ONEBOT_BIND_IP:-127.0.0.1}:6209:6209"
+    networks:
+      erdai-agent:
+        aliases:
+          - erdai-core
+          - erdai-agent-core
+      grok-egress: {}
+      media-check: {}
+    env_file:
+      - path: ${ERDAI_RUNTIME_ENV_FILE:-./runtime.env}
+        required: false
+    volumes:
+      - ${ERDAI_DATA_DIR:-./data}:/app/data
+      - ${ERDAI_UPDATE_STATUS_DIR:-./update-status}:/app/update-status:ro
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      TZ: Asia/Shanghai
+      ERDAI_EDITION: ${ERDAI_EDITION:-pro}
+      ERDAI_DEPLOYMENT_MODE: ${ERDAI_DEPLOYMENT_MODE:-server_standalone}
+      ERDAI_CORE_LISTEN: 0.0.0.0:6280
+      ERDAI_ADMIN_LISTEN: 0.0.0.0:6282
+      ERDAI_DATABASE_PATH: /app/data/erdai-agent-core.sqlite3
+      ERDAI_CONFIG_DATABASE: /app/data/erdai-agent-core.sqlite3
+      ERDAI_RUNTIME_DATABASE: /app/data/erdai-agent-core.sqlite3
+      ERDAI_MEDIA_DIR: /app/data/media
+      ERDAI_MEDIA_CHECK_URL: http://erdai-media-check:8091
+      ERDAI_MEDIA_CHECK_TOKEN: ${ERDAI_MEDIA_CHECK_TOKEN:-}
+      ERDAI_MANAGED_CREDENTIALS_FILE: /app/data/managed-credentials.env
+      ERDAI_UPDATE_REQUEST_FILE: /app/data/update-request.json
+      ERDAI_UPDATE_STATUS_FILE: /app/update-status/update-status.json
+      ERDAI_ADMIN_TOKEN: ${ERDAI_ADMIN_TOKEN:?ERDAI_ADMIN_TOKEN is required}
+      ERDAI_RUN_ENCRYPTION_KEY: ${ERDAI_RUN_ENCRYPTION_KEY:?ERDAI_RUN_ENCRYPTION_KEY is required}
+      ERDAI_RUNTIME_IDENTITY_SECRET: ${ERDAI_RUNTIME_IDENTITY_SECRET:?ERDAI_RUNTIME_IDENTITY_SECRET is required}
+      ERDAI_LOCAL_SEMANTIC_KEY: ${ERDAI_LOCAL_SEMANTIC_KEY:-}
+      ERDAI_PATCH_SIDECAR_URL: ${ERDAI_PATCH_SIDECAR_URL:-}
+      ERDAI_MCP_STDIO_ALLOWLIST: /app/erdai-agent
+      GOMAXPROCS: ${ERDAI_GOMAXPROCS:-1}
+      GOMEMLIMIT: ${ERDAI_GOMEMLIMIT:-384MiB}
+    cpus: ${ERDAI_CPU_LIMIT:-1.5}
+    mem_limit: ${ERDAI_MEMORY_LIMIT:-512m}
+    memswap_limit: ${ERDAI_MEMORY_SWAP_LIMIT:-768m}
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - /app/erdai-agent
+        - --health-check
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "3"
+
+  erdai-media-check:
+    profiles: ["sidecars"]
+    image: ${ERDAI_MEDIA_CHECK_IMAGE:?ERDAI_MEDIA_CHECK_IMAGE is required}
+    platform: ${ERDAI_PLATFORM:-linux/amd64}
+    container_name: erdai-media-check
+    restart: unless-stopped
+    init: true
+    networks:
+      - media-check
+    environment:
+      ERDAI_MEDIA_CHECK_TOKEN: ${ERDAI_MEDIA_CHECK_TOKEN:?ERDAI_MEDIA_CHECK_TOKEN is required}
+    volumes:
+      - ${ERDAI_DATA_DIR:-./data}/media:/media:ro
+    cpus: 0.75
+    mem_limit: 128m
+    memswap_limit: 192m
+    pids_limit: 32
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/healthz',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+
+  erdai-embedding:
+    profiles: ["sidecars"]
+    image: ${ERDAI_EMBEDDING_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:046ad33efae5c4ec3e19be344778a80c2bb402d3f10b464514c5fe99eab94d19}
+    platform: ${ERDAI_PLATFORM:-linux/amd64}
+    container_name: erdai-embedding
+    restart: unless-stopped
+    command:
+      - --model
+      - /models/${ERDAI_EMBEDDING_MODEL_FILE:-bge-small-zh-v1.5-q4_k_m.gguf}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --embedding
+      - --pooling
+      - cls
+      - --ctx-size
+      - "2048"
+      - --parallel
+      - "1"
+      - --batch-size
+      - "2048"
+      - --ubatch-size
+      - "2048"
+      - --threads
+      - "2"
+      - --no-warmup
+      - --api-key
+      - ${ERDAI_LOCAL_SEMANTIC_KEY:?ERDAI_LOCAL_SEMANTIC_KEY is required}
+    networks:
+      erdai-agent:
+        aliases:
+          - erdai-embedding
+    volumes:
+      - ${ERDAI_MODEL_DIR:-./models}:/models:ro
+    environment:
+      TZ: Asia/Shanghai
+      ERDAI_LOCAL_SEMANTIC_KEY: ${ERDAI_LOCAL_SEMANTIC_KEY:?ERDAI_LOCAL_SEMANTIC_KEY is required}
+    cpus: 1.0
+    mem_limit: ${ERDAI_EMBEDDING_MEMORY_LIMIT:-448m}
+    memswap_limit: ${ERDAI_EMBEDDING_MEMORY_SWAP_LIMIT:-640m}
+    pids_limit: 64
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "3", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+
+  erdai-patch-sidecar:
+    profiles: ["sidecars"]
+    image: ${ERDAI_PATCH_SIDECAR_IMAGE:-erdai-patch-sidecar:v3.5}
+    platform: ${ERDAI_PLATFORM:-linux/amd64}
+    container_name: erdai-patch-sidecar
+    restart: unless-stopped
+    init: true
+    networks:
+      erdai-agent:
+        aliases:
+          - erdai-patch-sidecar
+    volumes:
+      - ${ERDAI_MODEL_DIR:-./models}/patches:/models:ro
+    environment:
+      TZ: Asia/Shanghai
+      ERDAI_LOCAL_SEMANTIC_KEY: ${ERDAI_LOCAL_SEMANTIC_KEY:-}
+      ERDAI_PATCH_MODELS_DIR: /models
+      ERDAI_PATCH_LISTEN_PORT: "8092"
+      ERDAI_PATCH_ORT_THREADS: ${ERDAI_PATCH_ORT_THREADS:-3}
+    cpus: 2.5
+    mem_limit: ${ERDAI_PATCH_SIDECAR_MEMORY_LIMIT:-2048m}
+    memswap_limit: ${ERDAI_PATCH_SIDECAR_MEMORY_SWAP_LIMIT:-3072m}
+    pids_limit: 64
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/healthz',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+
+networks:
+  media-check:
+    internal: true
+  erdai-agent:
+    external: true
+    name: erdai-agent-internal
+  grok-egress:
+    external: true
+    name: grok-egress

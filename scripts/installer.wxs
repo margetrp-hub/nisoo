@@ -1,0 +1,33 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Nisoo" Manufacturer="Nisoo" Version="$(var.AppVersion)" Language="2052" Codepage="936" Scope="perUser" UpgradeCode="6F7A1C8E-4E91-4B8F-A21D-9A55C8C7E102">
+    <SummaryInformation Codepage="936" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="已安装更新版本的 Nisoo。" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="Nisoo.ico" SourceFile="desktop\assets\nisoo.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Nisoo.ico" />
+    <Property Id="WEBVIEW2">
+      <RegistrySearch Id="WebViewMachine" Root="HKLM" Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw" Bitness="always32" />
+      <RegistrySearch Id="WebViewUser" Root="HKCU" Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw" Bitness="always32" />
+    </Property>
+    <Launch Condition='Installed OR (WEBVIEW2 AND WEBVIEW2 &lt;&gt; "0.0.0.0")' Message="请先安装 Microsoft Edge WebView2 运行时，再重新打开 Nisoo 安装包。" />
+    <StandardDirectory Id="DesktopFolder" />
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Nisoo">
+          <Component Id="NisooClient" Guid="91D54E7B-0D9E-4642-81A0-53C27F38E409">
+            <RegistryValue Root="HKCU" Key="Software\Nisoo" Name="InstallLocation" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+            <File Id="Client" Source="dist\installer-stage\nisoo-desktop.exe" />
+            <File Source="LICENSE" />
+            <File Source="NOTICE" />
+            <File Source="CONTENT_LICENSE.md" />
+            <Shortcut Id="DesktopLink" Directory="DesktopFolder" Name="Nisoo" Target="[#Client]" WorkingDirectory="INSTALLFOLDER" Icon="Nisoo.ico" />
+            <Shortcut Id="StartLink" Directory="ProgramMenuFolder" Name="Nisoo" Target="[#Client]" WorkingDirectory="INSTALLFOLDER" Icon="Nisoo.ico" />
+            <RemoveFolder Id="RemoveNisoo" Directory="INSTALLFOLDER" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Main" Title="Nisoo"><ComponentRef Id="NisooClient" /></Feature>
+  </Package>
+</Wix>

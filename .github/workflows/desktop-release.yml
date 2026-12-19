@@ -1,0 +1,146 @@
+name: Desktop Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional existing v* tag to publish desktop artifacts to'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows-desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: go/webui/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - name: Install WebUI dependencies
+        working-directory: go/webui
+        run: npm ci
+      - name: Verify Desktop Go Module
+        working-directory: desktop
+        run: go vet ./... && go test -count=1 ./...
+      - name: Install WiX CLI for Windows MSI installer
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          echo "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Build Windows Desktop Bundles & Official MSI
+        shell: pwsh
+        run: |
+          ./scripts/build-desktop.ps1 -OutDir dist/nisoo-desktop-windows-amd64
+          ./scripts/build-desktop.ps1 -CloudOnly -OutDir dist/nisoo-desktop-cloud-windows-amd64
+          ./scripts/build-desktop.ps1 -Installer
+      - name: Archive Windows Desktop Artifacts
+        shell: pwsh
+        run: |
+          $ver = (Get-Content VERSION -Raw).Trim()
+          Compress-Archive -Path dist/nisoo-desktop-windows-amd64/* -DestinationPath nisoo-desktop-windows-amd64.zip -Force
+          Compress-Archive -Path dist/nisoo-desktop-cloud-windows-amd64/* -DestinationPath nisoo-desktop-cloud-windows-amd64.zip -Force
+          Copy-Item "dist/installer/Nisoo-$ver-win-x64.msi" "Nisoo-$ver-win-x64.msi" -Force
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nisoo-desktop-windows-amd64
+          path: |
+            nisoo-desktop-windows-amd64.zip
+            nisoo-desktop-cloud-windows-amd64.zip
+            Nisoo-*-win-x64.msi
+
+  build-macos-desktop:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: go/webui/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - name: Verify Desktop Go Module
+        working-directory: desktop
+        run: go vet ./... && go test -count=1 ./...
+      - name: Build WebUI & Kernel (macOS)
+        run: |
+          cd go/webui && npm ci && npm run build:desktop
+          cd ../
+          mkdir -p ../dist/nisoo-desktop-macos/Nisoo.app/Contents/MacOS ../dist/nisoo-desktop-macos/Nisoo.app/Contents/Resources
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../dist/nisoo-desktop-macos/Nisoo.app/Contents/MacOS/nisoo-runtime .
+      - name: Build Wails Shell & Assemble Nisoo.app (macOS)
+        working-directory: desktop
+        run: |
+          VER=$(tr -d '[:space:]' < ../VERSION)
+          go test -tags desktop,production -run '^TestStandaloneRemoteUI$' -count=1 .
+          CGO_ENABLED=1 CGO_LDFLAGS="-framework UniformTypeIdentifiers" go build -tags desktop,production -trimpath -ldflags="-s -w -X main.desktopClientVersion=$VER" -o ../dist/nisoo-desktop-macos/Nisoo.app/Contents/MacOS/nisoo-desktop .
+          cat > ../dist/nisoo-desktop-macos/Nisoo.app/Contents/Info.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Nisoo</string>
+            <key>CFBundleDisplayName</key><string>Nisoo</string>
+            <key>CFBundleIdentifier</key><string>com.nisoo.desktop</string>
+            <key>CFBundleVersion</key><string>${VER}</string>
+            <key>CFBundleShortVersionString</key><string>${VER}</string>
+            <key>CFBundleExecutable</key><string>nisoo-desktop</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+          cp ../LICENSE ../NOTICE ../CONTENT_LICENSE.md ../README.md ../dist/nisoo-desktop-macos/
+      - name: Archive macOS Artifact
+        run: (cd dist/nisoo-desktop-macos && zip -ry ../../nisoo-desktop-macos.zip Nisoo.app LICENSE NOTICE CONTENT_LICENSE.md README.md)
+      - name: Upload macOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nisoo-desktop-macos
+          path: nisoo-desktop-macos.zip
+
+  release:
+    needs: [build-windows-desktop, build-macos-desktop]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if ! gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GH_REPO" --verify-tag --title "Nisoo $TAG" --generate-notes || gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1
+          fi
+          (cd release-artifacts && sha256sum *.zip *.msi > SHA256SUMS-desktop.txt)
+          gh release upload "$TAG" -R "$GH_REPO" \
+            release-artifacts/*.zip \
+            release-artifacts/*.msi \
+            release-artifacts/SHA256SUMS-desktop.txt \
+            --clobber

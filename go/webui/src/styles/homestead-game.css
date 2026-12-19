@@ -1,0 +1,172 @@
+.homestead-game-root {
+  container: home / size; box-sizing:border-box;
+  width: 100%; height: 100%; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column; color: #273b33;
+  background: radial-gradient(ellipse at 52% 38%, #fff9e9, #e2e7dc 64%, #c7d7cf);
+  --glass: #fffef7ee; --line: #304f391a; --green: #365949;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.homestead-game-root * { box-sizing: border-box; min-width: 0; }
+.homestead-game-root button {
+  display:flex; align-items:center; justify-content:center; gap:6px; cursor:pointer;
+  min-height:44px; padding:0 13px; background:transparent; color:inherit; border:0;
+  border-radius:14px; font:inherit; font-size:13px; font-weight:600; white-space:nowrap;
+  transition:background .16s ease,transform .16s ease;
+}
+.homestead-game-root button:enabled:hover {background:#304f3910}
+.homestead-game-root button:enabled:active {transform:scale(.96)}
+.homestead-game-root button:disabled {opacity:.55;cursor:default}
+.homestead-game-root button svg {flex:none}
+.homestead-game-topbar,.homestead-game-brand,.homestead-game-top-actions,.hg-room-actions,.hg-companion-card,.hg-dock,.hg-object-tools,.hg-placement-hint,.hg-drawer-head,.hg-workshop-tabs,.hg-workshop-item {display:flex;align-items:center;gap:8px}
+.homestead-game-topbar {flex:none; z-index:5; background:var(--glass); padding:6px 16px; border-bottom:1px solid var(--line)}
+.homestead-game-brand {font-weight:700; margin-right:10px; font-size:15px}
+.homestead-game-top-actions {margin-left:auto}
+.homestead-game-root .hg-icon-btn {width:44px;padding:0;flex:none}
+.homestead-role-switcher {position:relative}
+.homestead-game-root .homestead-role-current {border:1px solid var(--line);border-radius:25px;padding-left:5px;max-width:100%}
+.homestead-role-current img,.hg-companion-card img {width:32px;height:32px;border-radius:50%;object-fit:cover;flex:none}
+.homestead-role-current span,.hg-companion-card strong,.hg-companion-card small,.hg-scene-brand strong,.hg-placement-hint span,.hg-object-tools span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.homestead-role-menu {position:absolute;left:0;top:calc(100% + 6px);background:#fffef7;padding:6px;border-radius:18px;width:min(210px,65cqw);max-height:65cqh;overflow:auto;box-shadow:0 12px 44px #26392e28}
+.homestead-role-menu button {width:100%;justify-content:space-between}
+.hg-save-state,.hg-camera-hint,.hg-companion-card small,.hg-scene-brand small,.hg-workshop-item small {font-size:12px;color:#5b7064}
+.hg-save-state::before {content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#669e78;margin-right:6px}
+.hg-save-state[data-failed=true] {color:#9b4327}
+.hg-save-state[data-failed=true]::before {background:currentColor}
+.homestead-game-stage {display:flex;flex:1;min-height:0;position:relative}
+.hg-room {flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;padding:16px;gap:6px}
+.hg-scene-brand {display:flex;align-items:baseline;justify-content:center;gap:10px;max-width:100%}
+.hg-scene-brand strong {font-size:18px;letter-spacing:.03em}
+.hg-viewport {position:relative;flex:1;min-height:0;width:100%}
+.homestead-game-canvas {position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;filter:drop-shadow(0 12px 12px #3e392322)}
+.homestead-game-canvas:active {cursor:grabbing}
+.hg-camera-hint,.hg-placement-hint,.hg-object-tools {flex:none;min-height:44px;display:flex;align-items:center;justify-content:center;max-width:100%;font-size:13px}
+.hg-dock {justify-content:space-between;width:min(100%,1050px);gap:12px}
+.hg-room-actions,.hg-companion-card,.hg-object-tools,.hg-placement-hint {border-radius:20px;background:var(--glass);padding:6px;box-shadow:0 6px 20px #283e3020}
+.hg-companion-card {padding-left:12px;gap:9px}
+.hg-companion-card div {display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:4px 8px;font-size:14px}
+.hg-companion-card progress {width:100%;height:5px;grid-column:1/-1;accent-color:#699677}
+.hg-room-actions {flex:none;margin-inline:auto;gap:4px}
+.hg-companion-card + .hg-room-actions {margin:0}
+.hg-room-actions button:first-child,.hg-workshop-tabs button[aria-pressed=true] {background:var(--green);color:white}
+.hg-room-actions button:first-child:enabled:hover,.hg-workshop-tabs button[aria-pressed=true]:hover {background:#4a715e}
+.hg-object-tools,.hg-placement-hint {padding:0 4px 0 14px}
+.hg-object-tools button,.hg-placement-hint button {flex:none}
+.hg-workshop-drawer {display:flex;flex-direction:column;width:clamp(310px,34cqw,412px);min-height:0;background:#fafaf2;box-shadow:-5px 0 25px #243c2a0d;animation:hg-open .2s ease-out}
+.hg-drawer-head {justify-content:space-between;padding:12px 14px 4px 20px}
+.hg-drawer-head h2 {margin:0;font-size:19px;color:inherit}
+.hg-workshop-tabs {margin:6px 12px;gap:2px}
+.hg-workshop-tabs button {flex:1}
+.hg-workshop-list {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:4px 12px 12px}
+.hg-workshop-item {padding:12px 4px;justify-content:space-between;border-top:1px solid var(--line);font-size:14px}
+.hg-workshop-item small {display:block;line-height:1.5;margin-top:3px}
+.hg-workshop-item button {flex:none;background:#e7ede3;color:#35583e}
+.hg-view-switch {display:flex;margin-left:auto;gap:2px;align-items:center}
+.hg-view-switch button {padding:0 9px;font-size:12px;border-radius:12px}
+.hg-view-switch button[aria-pressed=true] {background:#e1e9dd;color:#365949}
+.hg-catalog {display:grid;align-content:start;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;padding:8px 12px 16px;scrollbar-width:thin}
+.hg-catalog .hg-miniature {
+  position:relative;width:100%;height:100%;flex-direction:column;gap:3px;padding:9px 3px;
+  background:linear-gradient(#efe9d9,#fffdf6 80%);border:1px solid #90775329;
+  box-shadow:inset 0 1px 0 #fff9,0 2px 3px #64532e0a;border-radius:16px;
+}
+.hg-miniature img {display:block;width:100%;aspect-ratio:4/3;object-fit:contain;filter:drop-shadow(0 5px 3px #66422428);transition:transform .2s ease}
+.hg-miniature strong {font-size:12px;line-height:1.5;font-weight:600;white-space:normal;overflow-wrap:anywhere}
+.hg-miniature small {display:flex;align-items:center;gap:3px;color:#4d705a;font-size:11px;line-height:1.55}
+.hg-count {position:absolute;right:5px;top:5px;padding:2px 5px;background:#fffdf0e6;color:#4d6557;font-size:11px;border-radius:8px;z-index:1}
+.hg-catalog .hg-miniature:focus-visible {outline:2px solid #82aa90;outline-offset:1px}
+.hg-catalog .hg-miniature:enabled:hover {background:linear-gradient(#e5efdc,#fffef7);border-color:#8da995}
+.hg-workshop-drawer.is-showcase {background:#292523;color:#fff5e1;--green:#876039}
+.is-showcase .hg-view-switch button[aria-pressed=true] {background:#594531;color:#ffdfac}
+.is-showcase .hg-workshop-tabs button:enabled:hover,.is-showcase .hg-drawer-head button:enabled:hover {background:#725337}
+.is-showcase .hg-catalog {grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 8px}
+.is-showcase .hg-miniature,.is-showcase .hg-miniature:enabled:hover {
+  background:radial-gradient(ellipse at 50% 10%,#916944 0%,#503d30 57%,#382e29 85%);
+  border:1px solid #c9955b55;border-bottom:4px solid #a7794f;box-shadow:0 5px 7px #130c0788;
+  border-radius:32px 32px 7px 7px;padding:10px 4px 7px;
+}
+.is-showcase .hg-miniature small {color:#ffd699}
+.is-showcase .hg-miniature img {filter:drop-shadow(0 6px 4px #1f130b99)}
+.is-showcase .hg-miniature:enabled:hover {border-color:#f2bd79}
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .hg-miniature:enabled:hover img {transform:translateY(-3px) scale(1.05)}
+}
+.hg-toast,.hg-loading,.hg-error {position:absolute;z-index:4;left:50%;transform:translateX(-50%);background:#304a3f;color:white;border-radius:15px;display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:13px;width:max-content;max-width:90%;top:8px}
+.hg-toast {pointer-events:none}
+.hg-loading,.hg-error {top:40%}
+@keyframes hg-open {from{transform:translateY(12px);opacity:.4}}
+@container home (width < 780px) {
+  .homestead-game-topbar {padding:4px 6px;gap:4px}
+  .homestead-game-top-actions {gap:0}
+  .homestead-game-brand {display:none}
+  .hg-save-state {font-size:11px;white-space:nowrap}
+  .hg-room {padding:14px 8px 10px}
+  .hg-dock {flex-direction:column;gap:8px}
+  .hg-companion-card,.hg-room-actions {width:min(100%,460px);gap:2px}
+  .hg-companion-card div {flex:1;margin:0 8px;display:flex;flex-direction:column;gap:1px;align-items:stretch}
+  .hg-companion-card button,.hg-room-actions button {padding:0 6px;font-size:13px;gap:4px}
+  .hg-room-actions button {flex:1}
+  .hg-camera-hint {min-height:30px;font-size:12px}
+  .hg-object-tools {gap:0}
+  .hg-object-tools button {padding:0;width:44px}
+}
+@container home ((width < 780px) and (height > 500px)) or (width < 520px) {
+  .homestead-game-stage {flex-direction:column}
+  .hg-workshop-drawer {width:100%;height:50%;border-radius:22px 22px 0 0}
+  .has-shop .hg-camera-hint {display:none}
+  .has-shop .hg-room {padding:6px}
+  .hg-drawer-head {padding:4px 10px 0 16px}
+  .hg-workshop-tabs {margin:3px 8px}
+}
+@container home (height <= 500px) and (width >= 520px) {
+  .homestead-game-topbar {padding:0 6px}
+  .hg-room {display:grid;grid-template-columns:1fr auto;grid-template-rows:1fr auto;gap:4px;padding:5px}
+  .hg-viewport {height:100%;grid-column:1;grid-row:1}
+  .hg-dock {align-self:center;flex-direction:column;grid-column:2;grid-row:1/-1;width:155px;gap:5px;justify-content:safe center;max-height:100%;overflow:auto}
+  .hg-room-actions {flex-direction:column;width:100%;gap:0}
+  .hg-room-actions button {width:100%}
+  .hg-companion-card {flex-wrap:wrap;justify-content:center;width:100%;padding:4px}
+  .hg-companion-card img,.hg-companion-card div {display:none}
+  .hg-companion-card button {padding:0 6px}
+  .hg-scene-brand,.hg-camera-hint {display:none}
+  .hg-placement-hint,.hg-object-tools {grid-column:1;grid-row:2;justify-self:center}
+  .hg-drawer-head {padding:0 8px 0 14px}
+  .hg-workshop-tabs {margin:2px 8px}
+  .hg-workshop-drawer {width:min(50%,325px)}
+}
+@container home (width < 520px) and (height <= 500px) {
+  .hg-room {padding:4px;gap:2px}
+  .hg-scene-brand,.hg-camera-hint,.hg-companion-card {display:none}
+  .hg-workshop-drawer {height:60%}
+}
+@container home (width < 360px) or ((height <= 500px) and (width < 700px)) {
+  .hg-catalog {gap:6px;padding:4px 7px 12px}
+  .hg-drawer-head {padding-left:10px;gap:2px}
+  .hg-drawer-head h2 {font-size:16px}
+  .hg-workshop-tabs button {padding:0 5px}
+  .hg-miniature strong {font-size:11px}
+}
+@container home (width < 360px) {
+  .hg-room-actions button {font-size:12px;padding:0 3px}
+  .hg-save-state::before {display:none}
+}
+@media (prefers-reduced-motion:reduce) {
+  .homestead-game-root button,.hg-workshop-drawer {transition:none;animation:none}
+}
+
+.hg-viewport { overflow:clip; }
+.hg-viewport button.hg-resident {
+  position:absolute; z-index:1; padding:0; translate:-50% -100%; transition:none;
+  background:transparent; border-radius:45%; touch-action:manipulation;
+}
+.hg-viewport .hg-resident[hidden],.hg-resident canvas[hidden] {display:none}
+.hg-viewport .hg-resident:enabled:is(:hover,:active) {transform:none;background:transparent}
+.hg-viewport .hg-resident:focus-visible {outline:2px solid var(--green);outline-offset:4px}
+.hg-resident .erdai-l2d-stage,.hg-resident .erdai-l2d-canvas {width:100%;height:100%;pointer-events:none}
+.hg-resident .erdai-l2d-canvas {filter:drop-shadow(0 4px 3px #45302233)}
+.hg-dock > :is(.hg-companion-card,.hg-room-actions),.hg-object-tools,.hg-placement-hint {
+  border:1px solid var(--line);box-shadow:0 2px 4px #283e3008,0 8px 26px #283e3010;
+}
+@media (prefers-reduced-motion:reduce) {
+  .homestead-game-root button,.homestead-game-root .hg-miniature img {transition:none;animation:none}
+}
+.homestead-game-root .hg-avatar {display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:50%;object-fit:cover;background:#e2eee7;color:#365949}

@@ -1,0 +1,354 @@
+import {
+  Bell,
+  Home,
+  MessageCircle,
+  MessageSquarePlus,
+  Pin,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { CompanionSession } from './types';
+import type { MuseWorkspaceTab } from './MuseIconRail';
+
+function useModalDialogSync(
+  dialogRef: React.RefObject<HTMLDialogElement | null>,
+  open: boolean,
+  onClose: () => void,
+) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (open) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [dialogRef, open]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const handleClose = () => {
+      onCloseRef.current();
+    };
+    const handleCancel = (ev: Event) => {
+      ev.preventDefault();
+      if (dialog.open) dialog.close();
+      onCloseRef.current();
+    };
+    dialog.addEventListener('close', handleClose);
+    dialog.addEventListener('cancel', handleCancel);
+
+    // 兜底不支持 closedby="any" 的旧浏览器：按压与抬起均落在内容框外时关闭
+    let pressedOutside = false;
+    const isOutside = (ev: PointerEvent) => {
+      const sheet = dialog.firstElementChild;
+      if (!sheet) return false;
+      const r = sheet.getBoundingClientRect();
+      return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+    };
+    const onPointerDown = (ev: PointerEvent) => {
+      pressedOutside = isOutside(ev);
+    };
+    const onPointerUp = (ev: PointerEvent) => {
+      if (pressedOutside && isOutside(ev) && dialog.open) {
+        dialog.close();
+      }
+      pressedOutside = false;
+    };
+
+    dialog.addEventListener('pointerdown', onPointerDown);
+    dialog.addEventListener('pointerup', onPointerUp);
+
+    return () => {
+      dialog.removeEventListener('close', handleClose);
+      dialog.removeEventListener('cancel', handleCancel);
+      dialog.removeEventListener('pointerdown', onPointerDown);
+      dialog.removeEventListener('pointerup', onPointerUp);
+    };
+  }, [dialogRef]);
+}
+
+export function MuseNavDrawerDialog({
+  open,
+  onOpenChange,
+  sessions,
+  activeSessionId,
+  sessionQuery,
+  workspaceTab,
+  sending = false,
+  onQueryChange,
+  onCreateNewSession,
+  onOpenSession,
+  onTogglePin,
+  onDeleteSession,
+  onSelectWorkspaceTab,
+  onPersonas,
+  onOpenPreferences,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  sessions: CompanionSession[];
+  activeSessionId: string;
+  sessionQuery: string;
+  workspaceTab: MuseWorkspaceTab;
+  sending?: boolean;
+  onQueryChange: (q: string) => void;
+  onCreateNewSession: () => Promise<string | void> | void;
+  onOpenSession: (id: string) => Promise<void> | void;
+  onTogglePin: (sess: CompanionSession) => Promise<void> | void;
+  onDeleteSession: (id: string) => Promise<void> | void;
+  onSelectWorkspaceTab: (tab: MuseWorkspaceTab) => void;
+  onPersonas: () => void;
+  onOpenPreferences: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState('');
+  useModalDialogSync(dialogRef, open, () => onOpenChange(false));
+
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const timer = window.setTimeout(() => setConfirmDeleteId(''), 3200);
+    return () => window.clearTimeout(timer);
+  }, [confirmDeleteId]);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="muse-modal-drawer"
+      id="muse-mobile-nav-dialog"
+      aria-label="对话与功能导航"
+    >
+      <div className="muse-modal-drawer-sheet">
+        <div className="muse-drawer-head">
+          <strong>会话与导航</strong>
+          <button
+            type="button"
+            className="muse-icon-circle-sm"
+            onClick={() => onOpenChange(false)}
+            aria-label="关闭导航抽屉"
+            autoFocus
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          className="muse-new-chat-pill"
+          disabled={sending}
+          onClick={() => {
+            onSelectWorkspaceTab('chat');
+            void onCreateNewSession();
+            onOpenChange(false);
+          }}
+        >
+          <MessageSquarePlus size={15} />
+          <span>开启新对话</span>
+        </button>
+
+        <div className="muse-drawer-quick-nav">
+          <button
+            type="button"
+            className={workspaceTab === 'chat' ? 'is-active' : ''}
+            onClick={() => {
+              onSelectWorkspaceTab('chat');
+              onOpenChange(false);
+            }}
+          >
+            <MessageCircle size={14} /> 对话
+          </button>
+          <button type="button" onClick={onPersonas}>
+            <Users size={14} /> 创意工坊
+          </button>
+          <button
+            type="button"
+            className={workspaceTab === 'homestead' ? 'is-active' : ''}
+            onClick={() => {
+              onSelectWorkspaceTab('homestead');
+              onOpenChange(false);
+            }}
+          >
+            <Home size={14} /> 家园
+          </button>
+          <button
+            type="button"
+            className={workspaceTab === 'goals' ? 'is-active' : ''}
+            onClick={() => {
+              onSelectWorkspaceTab('goals');
+              onOpenChange(false);
+            }}
+          >
+            <Bell size={14} /> 目标与提醒
+          </button>
+        </div>
+
+        <label className="muse-drawer-search">
+          <Search size={14} aria-hidden="true" />
+          <input
+            type="search"
+            value={sessionQuery}
+            onChange={(e) => onQueryChange(e.target.value)}
+            placeholder="搜索历史对话…"
+            aria-label="搜索历史对话"
+          />
+        </label>
+
+        <div className="muse-drawer-sessions">
+          {!sessions.length ? (
+            <p className="muse-muted-hint">还没有历史对话，开始聊第一句吧。</p>
+          ) : (
+            sessions.map((sess) => (
+              <div
+                key={sess.id}
+                className={`muse-session-row${sess.id === activeSessionId ? ' is-active' : ''}`}
+              >
+                <button
+                  type="button"
+                  className="muse-session-row-main"
+                  onClick={() => {
+                    onSelectWorkspaceTab('chat');
+                    void onOpenSession(sess.id);
+                    onOpenChange(false);
+                  }}
+                >
+                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    {sess.pinned ? <Pin size={11} /> : null}
+                    <span>{sess.title || '新对话'}</span>
+                  </strong>
+                  <small>{sess.lastMessagePreview || `${sess.messageCount} 条消息`}</small>
+                </button>
+                <div className="muse-session-row-ops">
+                  <button
+                    type="button"
+                    onClick={() => void onTogglePin(sess)}
+                    title={sess.pinned ? '取消置顶' : '置顶'}
+                    aria-label={sess.pinned ? '取消置顶' : '置顶'}
+                  >
+                    <Pin size={12} />
+                  </button>
+                  {confirmDeleteId === sess.id ? (
+                    <button
+                      type="button"
+                      className="session-delete-confirm-pill"
+                      onClick={() => {
+                        setConfirmDeleteId('');
+                        void onDeleteSession(sess.id);
+                      }}
+                    >
+                      确认删
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(sess.id)}
+                      title="删除对话"
+                      aria-label="删除对话"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="muse-drawer-footer">
+          <button
+            type="button"
+            className="muse-soft-btn"
+            style={{ width: '100%' }}
+            onClick={() => {
+              onOpenChange(false);
+              onOpenPreferences();
+            }}
+          >
+            <SlidersHorizontal size={14} /> 设置
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
+export function MuseBottomSheetDialog({
+  open,
+  onOpenChange,
+  ariaLabel = '角色形象卡与任务详情',
+  children,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  ariaLabel?: string;
+  children: ReactNode;
+}) {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const touchStartYRef = useRef<number | null>(null);
+  const [dragOffset, setDragOffset] = useState(0);
+  useModalDialogSync(dialogRef, open, () => {
+    setDragOffset(0);
+    onOpenChange(false);
+  });
+
+  const handleTouchStart = (ev: React.TouchEvent<HTMLDivElement>) => {
+    touchStartYRef.current = ev.touches[0]?.clientY ?? null;
+    setDragOffset(0);
+  };
+
+  const handleTouchMove = (ev: React.TouchEvent<HTMLDivElement>) => {
+    if (touchStartYRef.current === null) return;
+    const delta = (ev.touches[0]?.clientY ?? touchStartYRef.current) - touchStartYRef.current;
+    if (delta > 0) {
+      setDragOffset(Math.min(delta, 240));
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (dragOffset > 72) {
+      setDragOffset(0);
+      touchStartYRef.current = null;
+      onOpenChange(false);
+      return;
+    }
+    setDragOffset(0);
+    touchStartYRef.current = null;
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="muse-bottom-sheet"
+      aria-label={ariaLabel}
+    >
+      <div
+        className="muse-bottom-sheet-surface"
+        style={dragOffset > 0 ? { transform: `translateY(${dragOffset}px)`, transition: 'none' } : undefined}
+      >
+        <div
+          className="muse-sheet-grabber-bar"
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
+        >
+          <span className="muse-sheet-grabber" />
+        </div>
+        <div className="muse-bottom-sheet-scroll">
+          {children}
+        </div>
+      </div>
+    </dialog>
+  );
+}

@@ -1,0 +1,3728 @@
+import {
+  UiAlert,
+  UiAppearancePicker,
+  UiApprovalCard,
+  UiBackdrop,
+  UiButton,
+  UiCommand,
+  UiShortcutKey,
+  UiSkeleton,
+  UiTheme,
+  UiToastProvider,
+  UiToolActivity,
+  useToast,
+  type SlashCommandItem,
+  type ToastApi,
+  type UiMenuItem,
+} from '@ai-design-system/react';
+import {
+  ArrowRight,
+  Bell,
+  BookHeart,
+  BookmarkPlus,
+  Check,
+  CheckSquare,
+  ChevronDown,
+  FolderOpen,
+  Home,
+  Layers,
+  Menu,
+  MessageCircle,
+  Moon,
+  Palette,
+  PanelRight,
+  Phone,
+  PhoneOff,
+  Plus,
+  Search,
+  Smile,
+  Sparkles,
+  Sun,
+  Upload,
+  Users,
+  Volume2,
+  X,
+} from 'lucide-react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import {
+  AgentAiComposer,
+  type ComposerMentionOption,
+  type QueuedPromptPreview,
+  type ReplyToneMode,
+} from '../components/chat/AgentAiComposer';
+import { AvatarShareModal } from '../components/chat/AvatarShareModal';
+import {
+  PersonaGalleryModal,
+  type PersonaGalleryActivatedPayload,
+} from '../components/chat/PersonaGalleryModal';
+import { SideChatDrawer, type SideChatAnchor } from '../components/chat/SideChatDrawer';
+import { BUILTIN_PARTY_OPTIONS } from '../components/chat/types';
+import { WorkProgress } from '../components/chat/WorkProgress';
+import { ChatMessageList } from '../components/chat/ChatMessageList';
+import { ChatSidebar } from '../components/chat/ChatSidebar';
+import { MuseGoalsView } from '../components/chat/MuseGoalsView';
+import { MuseIconRail, type MuseWorkspaceTab } from '../components/chat/MuseIconRail';
+import { MuseUnifiedSidebar } from '../components/chat/MuseUnifiedSidebar';
+import { MuseBottomSheetDialog, MuseNavDrawerDialog } from '../components/chat/MuseMobileDialogs';
+import { PersonaInspectorPanel, type InspectorTabId } from '../components/chat/PersonaInspectorPanel';
+import { type ExecutionReceiptItem } from '../components/chat/ExecutionReceiptCards';
+import { MaterialsHubView, type WorkspaceProject } from '../components/MaterialsHubView';
+import { MemoryDetailDialog, type MemoryDetailTarget } from '../components/MemoryDetailDialog';
+import type { UsedMemoryRef } from '../components/chat/types';
+import { usePersonaVisualCard } from '../components/chat/usePersonaVisualCard';
+import { useCompanionEvents } from '../components/chat/useCompanionEvents';
+import { useCompanionSessions } from '../components/chat/useCompanionSessions';
+import { useVoiceCall } from '../components/chat/useVoiceCall';
+import { DesktopWindowControls } from '../components/DesktopWindowControls';
+import type { SettingsSectionId } from '../components/MuseSettingsModal';
+import { PresenceCharacterStage } from '../components/stage/PresenceCharacterStage';
+import { StartupSplashOverlay, hasStartupPlayedInSession } from '../components/stage/StartupSplashOverlay';
+import {
+  AVATAR_PACK_UPDATED_EVENT,
+  emitAvatarPackUpdated,
+  applyAvatarMedia,
+  fetchAvatarPack,
+  isVideoMediaURL,
+  resolvePresenceState,
+  resolveStateMediaURL,
+  type AvatarPackInfo,
+} from '../components/stage/avatarPackApi';
+
+const DEFAULT_COMPANION_PERSONA_ID = 'aqi';
+const DEFAULT_COMPANION_NAME = '阿栖';
+const DEFAULT_COMPANION_VIDEO_URL = '/avatars/default-idle.mp4';
+const DEFAULT_COMPANION_POSTER_URL = '/avatars/default-poster.jpg';
+
+const MuseSettingsModal = lazy(() =>
+  import('../components/MuseSettingsModal').then((m) => ({ default: m.MuseSettingsModal })),
+);
+const AvatarWardrobeDrawer = lazy(() =>
+  import('../components/stage/AvatarWardrobeDrawer').then((m) => ({ default: m.AvatarWardrobeDrawer })),
+);
+const FirstLaunchSetupPage = lazy(() =>
+  import('../components/FirstLaunchSetupPage').then((m) => ({ default: m.FirstLaunchSetupPage })),
+);
+const RelationshipMemoryDrawer = lazy(() =>
+  import('../components/RelationshipMemoryDrawer').then((m) => ({ default: m.RelationshipMemoryDrawer })),
+);
+const RemindersDialog = lazy(() =>
+  import('../components/RemindersDialog').then((m) => ({ default: m.RemindersDialog })),
+);
+const ArtifactStageDrawer = lazy(() =>
+  import('../components/ArtifactStageDrawer').then((m) => ({ default: m.ArtifactStageDrawer })),
+);
+const PersonalSpaceDrawer = lazy(() =>
+  import('../components/PersonalSpaceDrawer').then((m) => ({ default: m.PersonalSpaceDrawer })),
+);
+const HomesteadView = lazy(() =>
+  import('../components/homestead/HomesteadView').then((m) => ({ default: m.HomesteadView })),
+);
+const PetModeOverlay = lazy(() =>
+  import('../components/PetModeOverlay').then((m) => ({ default: m.PetModeOverlay })),
+);
+import type {
+  ArtifactPreviewItem,
+  ChatAttachment,
+  ChatAutoCapture,
+  ChatMessage,
+  CompanionStateInfo,
+  PartyTurnReply,
+  StylePreset,
+  WebReadMeta,
+} from '../components/chat/types';
+import { apiRequest, buildClientAuthHeaders, resolveApiUrl, type DashboardData, type Persona } from '../lib/api';
+import {
+  captureDesktopScreen,
+  getDesktopInfo,
+  isDesktopQueryOrRuntime,
+  notifyDesktop,
+  readDesktopClipboardImage,
+  readDesktopClipboardText,
+  setDesktopMiniMode,
+  setDesktopPetMode,
+  setDesktopStartInPetMode,
+  subscribeDesktopCareNudge,
+  subscribeDesktopPetMode,
+  subscribeDesktopQuickFocus,
+  subscribeDesktopQuickScreenshot,
+  toggleDesktopAlwaysOnTop,
+  toggleMaximiseDesktopWindow,
+} from '../lib/desktopBridge';
+import { useUiTheme } from '../theme';
+import '../assistant-chat.css';
+import '../styles/muse-layout.css';
+import '../styles/avatar-stage.css';
+import '../styles/muse-goals-feed.css';
+import '../styles/chat-motion.css';
+
+function buildPersonaQuickPrompts(personaName?: string): string[] {
+  const name = (personaName || '阿栖').trim();
+  const hour = new Date().getHours();
+  const greetPrompt =
+    hour < 11
+      ? `早安${name}，陪我理理今天的安排`
+      : hour < 18
+        ? `今天有点忙，陪我聊几句`
+        : `晚上好${name}，陪我聊几句`;
+  return [
+    greetPrompt,
+    `看看你今天的穿搭`,
+    `今天 AI 圈有什么新鲜事？`,
+    `记住我喜欢的称呼`,
+  ];
+}
+
+function ToastBridge({ apiRef }: { apiRef: React.MutableRefObject<ToastApi | null> }) {
+  apiRef.current = useToast();
+  return null;
+}
+
+type WorkspaceTab = MuseWorkspaceTab;
+
+function moodBadgeTone(mood: string): string {
+  if (mood.includes('开心') || mood.includes('不错')) return 'cheerful';
+  if (mood.includes('不服') || mood.includes('傲娇')) return 'teased';
+  if (mood.includes('蔫')) return 'deflated';
+  return 'calm';
+}
+
+function stripMoodTag(text: string): string {
+  return text.replace(/\s*\[mood:(happy|shy|pout|surprised|sleepy|calm)\]\s*/gi, ' ').trim();
+}
+
+export function AssistantChatPage({
+  data,
+  activeInstanceId,
+  onOpenAdmin,
+  onLogout,
+  onRefresh,
+}: {
+  data: DashboardData;
+  activeInstanceId: string;
+  onOpenAdmin: () => void;
+  onLogout: () => Promise<void>;
+  onRefresh?: () => Promise<void> | void;
+}) {
+  const [extraPersonas, setExtraPersonas] = useState<Persona[]>([]);
+  const personas = useMemo(() => {
+    const base = data.personas.items || [];
+    if (extraPersonas.length === 0) return base;
+    const seen = new Set(base.map((p) => p.id));
+    const appended = extraPersonas.filter((p) => p.id && !seen.has(p.id));
+    return appended.length > 0 ? [...base, ...appended] : base;
+  }, [data.personas.items, extraPersonas]);
+  const defaultPersonaId = useMemo(() => {
+    const instance = data.agentInstances.items?.find((item) => item.id === activeInstanceId);
+    const activeInstancePersona = instance?.enabled === true ? instance.personaId : '';
+    return data.config.activePersonaId || activeInstancePersona || personas[0]?.id || DEFAULT_COMPANION_PERSONA_ID;
+  }, [activeInstanceId, data.agentInstances.items, data.config.activePersonaId, personas]);
+
+  const {
+    activeThemeId,
+    designSystemTheme: designTheme,
+    isDark,
+    mode,
+    design,
+    palette,
+    pack,
+    fontId,
+    fontSize,
+    densityId,
+    setTheme,
+    setMode,
+    setDesign,
+    setPalette,
+    setFont,
+    setFontSize,
+    setDensity,
+    applyBundle,
+    resetAppearance,
+    toggleColorScheme,
+    bubbleAccentId,
+    bubbleAccents,
+    setBubbleAccent,
+  } = useUiTheme();
+  const prefersReducedMotion =
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+  const [personaId, setPersonaId] = useState(defaultPersonaId);
+  const prevDefaultPersonaIdRef = useRef(defaultPersonaId);
+  useEffect(() => {
+    if (defaultPersonaId && defaultPersonaId !== prevDefaultPersonaIdRef.current) {
+      prevDefaultPersonaIdRef.current = defaultPersonaId;
+      setPersonaId(defaultPersonaId);
+    }
+  }, [defaultPersonaId]);
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('chat');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [desktopSidebarExpanded, setDesktopSidebarExpanded] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1080 : true,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onResize = () => {
+      if (window.innerWidth < 1040) {
+        setDesktopSidebarExpanded(false);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const [inspectorOpen, setInspectorOpen] = useState(() =>
+    false,
+  );
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTabId>('tasks');
+  const [inspectorRefreshKey, setInspectorRefreshKey] = useState(0);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false,
+  );
+  const [isCompactInspectorViewport, setIsCompactInspectorViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1080 : false,
+  );
+
+  const [privateMessages, setPrivateMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState('');
+  const [openWorkId,setOpenWorkId]=useState('');
+  const [tracked,setTracked]=useState<{scope:string;id:string}>();
+  const [workSeed, setWorkSeed] = useState<{ text: string; source: string }>();
+  const inputRef = useRef(input);
+  inputRef.current = input;
+  const [pendingImages, setPendingImages] = useState<string[]>([]);
+  const [queuedMessages, setQueuedMessages] = useState<Array<{ id: string; scope:string; text: string; images: string[] }>>([]);
+  const [replyToneMode, setReplyToneMode] = useState<ReplyToneMode>('natural');
+  const [projects, setProjects] = useState<WorkspaceProject[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState('default');
+  const [nativeAssistant, setNativeAssistant] = useState<string>('default');
+  const [includeProjectRules, setIncludeProjectRules] = useState(true);
+  const [nativeThreads, setNativeThreads] = useState<Record<string, string>>({});
+  const [sessionReceipts, setSessionReceipts] = useState<ExecutionReceiptItem[]>([]);
+  const [activeMemoryDetail, setActiveMemoryDetail] = useState<MemoryDetailTarget | null>(null);
+  const [sideChatAnchor, setSideChatAnchor] = useState<SideChatAnchor | null>(null);
+  const [chatDragOver, setChatDragOver] = useState(false);
+  const chatDragCounterRef = useRef(0);
+  const [quotedSnippet, setQuotedSnippet] = useState('');
+  const [personaMenuOpen, setPersonaMenuOpen] = useState(false);
+  const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+
+  const [stylePresets, setStylePresets] = useState<StylePreset[]>([]);
+  const [activeStyleId, setActiveStyleId] = useState('');
+  const [switchingStyle, setSwitchingStyle] = useState(false);
+  const [bubbleMode, setBubbleMode] = useState(true);
+  const [autoTts, setAutoTts] = useState(false);
+  const [companionState, setCompanionState] = useState<CompanionStateInfo>({
+    mood: '',
+    moodLabel: '平静在线',
+    timeOfDay: '',
+    memoryCount: 0,
+  });
+
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsSectionId>('general');
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [workshop, setWorkshop] = useState<'archetypes' | 'home' | 'wardrobe' | 'live2d' | null>(null);
+  const [placement, setPlacement] = useState<{persona: string; item: string} | null>(null);
+  const [homeRevision, setHomeRevision] = useState(0);
+  const setPersonaGalleryOpen = useCallback((value: boolean) => setWorkshop(value ? 'archetypes' : null), []);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [shareFocusMediaUrl, setShareFocusMediaUrl] = useState('');
+  const [avatarPack, setAvatarPack] = useState<AvatarPackInfo | null>(null);
+  const [startupOpen, setStartupOpen] = useState(false);
+  const startupAutoCheckedRef = useRef(false);
+  const [memoryDrawerOpen, setMemoryDrawerOpen] = useState(false);
+  const [remindersOpen, setRemindersOpen] = useState(false);
+  const [quickSetupOpen, setQuickSetupOpen] = useState(false);
+  const [firstLaunchOpen, setFirstLaunchOpen] = useState(false);
+  const [firstLaunchDismissed, setFirstLaunchDismissed] = useState(() => {
+    try {
+      return window.localStorage.getItem('nisoo.firstLaunch.dismissed.v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [copiedMsgId, setCopiedMsgId] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [msgQuery, setMsgQuery] = useState('');
+  const [partyMode, setPartyMode] = useState(false);
+  const [partyPersonaIds, setPartyPersonaIds] = useState<string[]>(() => {
+    const others = (data.personas.items || []).filter((p) => p.id !== defaultPersonaId).slice(0, 2).map((p) => p.id);
+    return others.length > 0 ? [defaultPersonaId, ...others] : [defaultPersonaId, 'party_rational'];
+  });
+  const [spaceNotesCount, setSpaceNotesCount] = useState(0);
+  const [pendingApprovalCount, setPendingApprovalCount] = useState(0);
+  const [approvingQuick, setApprovingQuick] = useState(false);
+  const [activeArtifact, setActiveArtifact] = useState<ArtifactPreviewItem | null>(null);
+
+  const [desktopMode, setDesktopMode] = useState(isDesktopQueryOrRuntime);
+  const [miniMode, setMiniMode] = useState(false);
+  const [petMode, setPetMode] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const p = new URLSearchParams(window.location.search).get('pet');
+    return p === 'medallion' || p === 'head' || p === 'expanded' || p === '1';
+  });
+  const [petDisplayMode, setPetDisplayMode] = useState<'medallion' | 'head' | 'expanded'>(() => {
+    if (typeof window === 'undefined') return 'medallion';
+    const p = new URLSearchParams(window.location.search).get('pet');
+    if (p === 'head') return 'head';
+    if (p === 'expanded') return 'expanded';
+    return 'medallion';
+  });
+  const [startInPetMode, setStartInPetMode] = useState(false);
+  const [foregroundSenseEnabled, setForegroundSenseEnabled] = useState(false);
+  const [alwaysOnTop, setAlwaysOnTop] = useState(false);
+  const [nearBottom, setNearBottom] = useState(true);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const [voiceOptions, setVoiceOptions] = useState<Array<{ id: string; name: string }>>([]);
+  const [fishVoiceOptions, setFishVoiceOptions] = useState<Array<{ id: string; name: string }>>([]);
+  const [fishTtsConfigured, setFishTtsConfigured] = useState(false);
+  const [grokVoiceOptions, setGrokVoiceOptions] = useState<Array<{ id: string; name: string }>>([]);
+  const [grokTtsConfigured, setGrokTtsConfigured] = useState(false);
+  const [geminiVoiceOptions, setGeminiVoiceOptions] = useState<Array<{ id: string; name: string }>>([]);
+  const [geminiTtsConfigured, setGeminiTtsConfigured] = useState(false);
+  const [selectedVoiceId, setSelectedVoiceId] = useState('zh-CN-XiaoyiNeural');
+  const [selectedVoiceEngine, setSelectedVoiceEngine] = useState('edge');
+  const [dragActive, setDragActive] = useState(false);
+  const [setupBannerDismissed, setSetupBannerDismissed] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const personaMenuWrapRef = useRef<HTMLDivElement | null>(null);
+  const personaMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const shortcutsDialogRef = useRef<HTMLDialogElement | null>(null);
+  const toastRef = useRef<ToastApi | null>(null);
+  const prevMsgCountRef = useRef(0);
+  const listBottomRef = useRef<HTMLDivElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const sendingRef = useRef(false);
+  const sendMessageRef = useRef<(overrideText?: string) => Promise<void> | void>(() => {});
+  const visualCardRefreshRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    let alive = true;
+    void fetchAvatarPack(personaId)
+      .then((res) => {
+        if (!alive) return;
+        setAvatarPack(res);
+        if (!startupAutoCheckedRef.current) {
+          startupAutoCheckedRef.current = true;
+          const enabled = res.skin?.startupEnabled ?? true;
+          if (enabled && !hasStartupPlayedInSession() && !petMode && !miniMode) {
+            setStartupOpen(true);
+          }
+        }
+      })
+      .catch(() => {});
+    const onUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<AvatarPackInfo>).detail;
+      if (detail && detail.personaId === (personaId || 'erdai')) {
+        setAvatarPack(detail);
+      }
+    };
+    window.addEventListener(AVATAR_PACK_UPDATED_EVENT, onUpdated);
+    return () => {
+      alive = false;
+      window.removeEventListener(AVATAR_PACK_UPDATED_EVENT, onUpdated);
+    };
+  }, [personaId, petMode, miniMode]);
+
+  const currentPersona = useMemo(
+    () => personas.find((item) => item.id === personaId),
+    [personaId, personas],
+  );
+  const customWallpaperUrl = avatarPack?.states?.wallpaper;
+  const customAccentColor = avatarPack?.skin?.accentColor || '';
+  const wallpaperOpacity = avatarPack?.skin?.wallpaperOpacity ?? 0.3;
+  const wallpaperBlur = avatarPack?.skin?.wallpaperBlur ?? 6;
+  const needsSetupBanner = data.installation?.lifecycle === 'setup_required' && !setupBannerDismissed;
+
+  useEffect(() => {
+    const onShortcut = (ev: KeyboardEvent) => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
+        ev.preventDefault();
+        setCommandOpen((v) => !v);
+      } else if ((ev.ctrlKey || ev.metaKey) && ev.key === ',') {
+        ev.preventDefault();
+        setSettingsTab('general');
+        setPrefsOpen(true);
+      } else if ((ev.ctrlKey || ev.metaKey) && ev.key === '/') {
+        ev.preventDefault();
+        setShortcutsOpen((v) => !v);
+      } else if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && ev.key.toLowerCase() === 'f') {
+        ev.preventDefault();
+        setWorkspaceTab('chat');
+        setSearchOpen(true);
+        window.setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 40);
+      } else if ((ev.altKey && !ev.ctrlKey && !ev.metaKey && ev.key.toLowerCase() === 'n') || ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && ev.key.toLowerCase() === 'n')) {
+        ev.preventDefault();
+        setWorkspaceTab('chat');
+        window.setTimeout(() => composerInputRef.current?.focus(), 60);
+        setQuotedSnippet('');
+        setSearchOpen(false);
+        setMsgQuery('');
+        window.dispatchEvent(new CustomEvent('erdai:new-session-shortcut'));
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, []);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const id = window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 30);
+    return () => window.clearTimeout(id);
+  }, [searchOpen]);
+
+  useEffect(() => {
+    if (!personaMenuOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      personaMenuWrapRef.current?.querySelector<HTMLElement>('[role="menuitemradio"]')?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [personaMenuOpen]);
+
+  useEffect(() => {
+    if (!personaMenuOpen) return;
+    const onOutside = (ev: PointerEvent) => {
+      if (personaMenuWrapRef.current && !personaMenuWrapRef.current.contains(ev.target as Node)) {
+        setPersonaMenuOpen(false);
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setPersonaMenuOpen(false);
+        personaMenuTriggerRef.current?.focus();
+      }
+    };
+    window.addEventListener('pointerdown', onOutside, { passive: true });
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [personaMenuOpen]);
+
+  useEffect(() => {
+    if (!commandOpen) return;
+    const id = window.setTimeout(() => {
+      document.querySelector<HTMLInputElement>('input[aria-label="搜索命令"]')?.focus();
+    }, 35);
+    return () => window.clearTimeout(id);
+  }, [commandOpen]);
+
+  useEffect(() => {
+    const dialog = shortcutsDialogRef.current;
+    if (!dialog) return;
+    if (shortcutsOpen) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [shortcutsOpen]);
+
+  useEffect(() => {
+    const dialog = shortcutsDialogRef.current;
+    if (!dialog) return;
+    const onClose = () => setShortcutsOpen(false);
+    let pressedOutside = false;
+    const isOutside = (ev: PointerEvent) => {
+      const sheet = dialog.firstElementChild;
+      if (!sheet) return false;
+      const r = sheet.getBoundingClientRect();
+      return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+    };
+    const onDown = (ev: PointerEvent) => {
+      pressedOutside = isOutside(ev);
+    };
+    const onUp = (ev: PointerEvent) => {
+      if (pressedOutside && isOutside(ev) && dialog.open) dialog.close();
+      pressedOutside = false;
+    };
+    dialog.addEventListener('close', onClose);
+    dialog.addEventListener('pointerdown', onDown);
+    dialog.addEventListener('pointerup', onUp);
+    return () => {
+      dialog.removeEventListener('close', onClose);
+      dialog.removeEventListener('pointerdown', onDown);
+      dialog.removeEventListener('pointerup', onUp);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.removeItem('erdai:chat-floating-avatar:v1');
+    } catch {
+      // 忽略本地存储清理异常
+    }
+    const mqMobile = window.matchMedia('(max-width: 767px)');
+    const mqCompact = window.matchMedia('(max-width: 1079px)');
+    const syncViewport = () => {
+      setIsMobileViewport(mqMobile.matches);
+      setIsCompactInspectorViewport(mqCompact.matches);
+    };
+    syncViewport();
+    mqMobile.addEventListener('change', syncViewport);
+    mqCompact.addEventListener('change', syncViewport);
+    return () => {
+      mqMobile.removeEventListener('change', syncViewport);
+      mqCompact.removeEventListener('change', syncViewport);
+    };
+  }, []);
+
+  useEffect(() => {
+    void getDesktopInfo().then((info) => {
+      setDesktopMode(info.desktop);
+      setMiniMode(info.miniMode);
+      if (info.petMode) {
+        setPetMode(true);
+        if (info.petDisplayMode === 'head' || info.petDisplayMode === 'expanded' || info.petDisplayMode === 'medallion') {
+          setPetDisplayMode(info.petDisplayMode);
+        }
+      }
+      setStartInPetMode(Boolean(info.startInPetMode));
+      setForegroundSenseEnabled(Boolean(info.foregroundSenseEnabled));
+      setAlwaysOnTop(info.alwaysOnTop);
+    });
+    const offFocus = subscribeDesktopQuickFocus(() => {
+      setPetMode(false);
+      setMiniMode(true);
+      setAlwaysOnTop(true);
+      setSidebarOpen(false);
+      window.setTimeout(() => composerInputRef.current?.focus(), 60);
+    });
+    const offScreenshot = subscribeDesktopQuickScreenshot((imgUri) => {
+      setPetMode(false);
+      setMiniMode(true);
+      setAlwaysOnTop(true);
+      setSidebarOpen(false);
+      setPendingImages((prev) => (prev.length >= 4 ? prev : [...prev, imgUri]));
+      window.setTimeout(() => composerInputRef.current?.focus(), 80);
+    });
+    const offPet = subscribeDesktopPetMode((nextPet, nextDisplay) => {
+      setPetMode(nextPet);
+      if (nextPet) {
+        if (nextDisplay === 'head' || nextDisplay === 'expanded' || nextDisplay === 'medallion') {
+          setPetDisplayMode(nextDisplay);
+        } else {
+          setPetDisplayMode('medallion');
+        }
+        setMiniMode(false);
+        setSidebarOpen(false);
+      }
+    });
+    const offCare = subscribeDesktopCareNudge((nudge) => {
+      setPrivateMessages((prev) => [
+        ...prev,
+        {
+          id: `care_${Date.now()}`,
+          role: 'assistant',
+          text: `**${nudge.title}**\n${nudge.body}`,
+          createdAt: Date.now(),
+        },
+      ]);
+    });
+    return () => {
+      offFocus();
+      offScreenshot();
+      offPet();
+      offCare();
+    };
+  }, []);
+
+  const refreshStyles = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ activePresetId?: string; presets?: StylePreset[] }>('/api/v1/runtime/style-presets');
+      setStylePresets(Array.isArray(res.presets) ? res.presets : []);
+      if (res.activePresetId) setActiveStyleId(res.activePresetId);
+    } catch {
+      // Optional during initial load.
+    }
+  }, []);
+
+  const refreshVoices = useCallback(async (pid: string) => {
+    try {
+      const res = await apiRequest<{
+        voices?: Array<{ id: string; name: string }>;
+        fishVoices?: Array<{ id: string; name: string }>;
+        fishConfigured?: boolean;
+        grokVoices?: Array<{ id: string; name: string }>;
+        grokConfigured?: boolean;
+        geminiVoices?: Array<{ id: string; name: string }>;
+        geminiConfigured?: boolean;
+        active?: { voiceId?: string; engine?: string };
+      }>(`/api/v1/voice/voices?personaId=${encodeURIComponent(pid || 'erdai')}`);
+      if (Array.isArray(res.voices)) setVoiceOptions(res.voices);
+      if (Array.isArray(res.fishVoices)) setFishVoiceOptions(res.fishVoices);
+      setFishTtsConfigured(Boolean(res.fishConfigured));
+      if (Array.isArray(res.grokVoices)) setGrokVoiceOptions(res.grokVoices);
+      setGrokTtsConfigured(Boolean(res.grokConfigured));
+      if (Array.isArray(res.geminiVoices)) setGeminiVoiceOptions(res.geminiVoices);
+      setGeminiTtsConfigured(Boolean(res.geminiConfigured));
+      if (res.active?.voiceId) setSelectedVoiceId(res.active.voiceId);
+      if (res.active?.engine) setSelectedVoiceEngine(res.active.engine);
+    } catch {
+      // Non-blocking.
+    }
+  }, []);
+
+  const refreshState = useCallback(async (pid: string, sid: string) => {
+    try {
+      const qs = new URLSearchParams();
+      if (pid) qs.set('personaId', pid);
+      if (sid) qs.set('sessionId', sid);
+      const st = await apiRequest<CompanionStateInfo>(`/api/v1/companion/state?${qs.toString()}`);
+      setCompanionState({
+        mood: st.mood || '',
+        moodLabel: st.moodLabel || '平静在线',
+        timeOfDay: st.timeOfDay || '',
+        memoryCount: typeof st.memoryCount === 'number' ? st.memoryCount : 0,
+      });
+    } catch {
+      // Non-blocking.
+    }
+  }, []);
+
+  const {
+    sessions,
+    activeSessionId,
+    sessionQuery,
+    setSessionQuery,
+    loadSessionsList,
+    openSession,
+    createNewSession,
+    toggleSessionPin,
+    renameSessionItem,
+    deleteSessionItem,
+  } = useCompanionSessions({
+    personaId,
+    activeStyleId,
+    bubbleMode,
+    autoTts,
+    setPersonaId,
+    setBubbleMode,
+    setAutoTts,
+    setMessages: setPrivateMessages,
+    setError,
+  });
+
+  useEffect(() => {
+    void refreshStyles();
+    void loadSessionsList().then((list) => {
+      if (list.length > 0 && !activeSessionId) {
+        void openSession(list[0].id);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    void refreshState(personaId, activeSessionId);
+    void refreshVoices(personaId);
+  }, [personaId, activeSessionId, refreshState, refreshVoices]);
+
+  useEffect(() => {
+    const onNewSess = () => {
+      void createNewSession();
+    };
+    window.addEventListener('erdai:new-session-shortcut', onNewSess);
+    return () => window.removeEventListener('erdai:new-session-shortcut', onNewSess);
+  }, [createNewSession]);
+
+  // 会话级草稿自动防丢（sessionStorage）
+  const partyKey = partyMode ? [...partyPersonaIds].sort() : null;
+  const trackingScope = JSON.stringify([activeSessionId, personaId, partyKey]);
+  const [room, setRoom] = useState<{ scope: string; messages: ChatMessage[] }>({ scope: '', messages: [] });
+  const messages = partyMode ? (room.scope === trackingScope ? room.messages : []) : privateMessages;
+  const setMessages = useCallback<typeof setPrivateMessages>((update) => {
+    if (!partyMode) { setPrivateMessages(update); return; }
+    setRoom(prev => prev.scope !== trackingScope ? prev : {
+      scope: trackingScope, messages: typeof update === 'function' ? update(prev.messages) : update,
+    });
+  }, [partyMode, trackingScope]);
+  const roomQuery = new URLSearchParams({ personaId });
+  partyKey?.forEach(id => roomQuery.append('party', id));
+  const roomPath = partyMode && activeSessionId ? `/api/v1/chat/sessions/${encodeURIComponent(activeSessionId)}?${roomQuery}` : '';
+  useLayoutEffect(() => {
+    setRoom({ scope: trackingScope, messages: [] });
+    if (!roomPath) return;
+    let active = true;
+    type Stored = Pick<ChatMessage, 'id' | 'role' | 'images' | 'partyReplies'> & { content: string; createdAt: string };
+    void apiRequest<{ messages: Stored[] }>(roomPath).then(({ messages: rows }) => {
+      if (!active) return;
+      const history = rows.map(({ content, createdAt, ...rest }) => ({ ...rest, text: content, createdAt: Date.parse(createdAt) }));
+      setRoom(prev => prev.scope === trackingScope ? { scope: trackingScope, messages: [...history, ...prev.messages] } : prev);
+    }).catch(() => { if (active) setError('加载圆桌记录失败，请重新打开圆桌。'); });
+    return () => { active = false; };
+  }, [roomPath, trackingScope]);
+  useEffect(()=>{setTracked(current=>current?.scope===trackingScope?current:undefined);setOpenWorkId('');},[trackingScope]);
+  const trackWork=(id:string)=>{
+    setTracked({scope:trackingScope,id});setOpenWorkId('');setWorkspaceTab('chat');
+  };
+  const privateDraftKey = `erdai:chat-draft:v1:${activeSessionId || personaId || 'new'}`;
+  const draftStorageKey = partyMode ? `nisoo:party-draft:${trackingScope}` : privateDraftKey;
+  const [loadedDraftKey, setLoadedDraftKey] = useState('');
+  const currentScope = useRef(trackingScope);
+  useLayoutEffect(() => {
+    currentScope.current = trackingScope;
+    let saved = '';
+    try { saved = window.sessionStorage.getItem(draftStorageKey) || ''; } catch { /* storage unavailable */ }
+    setInput(saved);
+    setLoadedDraftKey(draftStorageKey);
+    setQuotedSnippet('');
+    setPendingImages([]);
+  }, [draftStorageKey, trackingScope]);
+
+  useEffect(() => {
+    if (loadedDraftKey !== draftStorageKey) return;
+    try {
+      if (input.trim()) window.sessionStorage.setItem(draftStorageKey, input);
+      else window.sessionStorage.removeItem(draftStorageKey);
+    } catch { /* storage unavailable */ }
+  }, [draftStorageKey, loadedDraftKey, input]);
+
+  useEffect(() => {
+    const grew = messages.length > prevMsgCountRef.current;
+    prevMsgCountRef.current = messages.length;
+    if (nearBottom) {
+      listBottomRef.current?.scrollIntoView({ behavior: sending || prefersReducedMotion ? 'auto' : 'smooth', block: 'end' });
+      setShowJumpToLatest(false);
+      setHasUnreadBelow(false);
+    } else if (messages.length > 0) {
+      setShowJumpToLatest(true);
+      if (grew) setHasUnreadBelow(true);
+    }
+  }, [messages, nearBottom, prefersReducedMotion, sending]);
+
+  useEffect(() => {
+    sendingRef.current = sending;
+  }, [sending]);
+
+  const handleSessionsRefresh = useCallback(() => {
+    void loadSessionsList(sessionQuery);
+  }, [loadSessionsList, sessionQuery]);
+
+  const handleAvatarUpdated = useCallback(
+    (payload: { personaId?: string }) => {
+      if (!payload.personaId || payload.personaId === personaId) {
+        visualCardRefreshRef.current();
+        setInspectorRefreshKey((k) => k + 1);
+      }
+    },
+    [personaId],
+  );
+
+  const handleVoiceModeChanged = useCallback(
+    (payload: { sessionId?: string; personaId?: string; enabled?: boolean }) => {
+      if (typeof payload.enabled === 'boolean') {
+        const matchesSession = !payload.sessionId || !activeSessionId || payload.sessionId === activeSessionId;
+        const matchesPersona = !payload.personaId || payload.personaId === personaId;
+        if (matchesSession && matchesPersona) {
+          setAutoTts(payload.enabled);
+        }
+      }
+      void loadSessionsList(sessionQuery);
+    },
+    [activeSessionId, loadSessionsList, personaId, sessionQuery],
+  );
+
+  const {
+    upstreamNotice,
+    dismissUpstreamNotice,
+    pendingApproval,
+    dismissPendingApproval,
+    latestBubble,
+    dismissLatestBubble,
+  } = useCompanionEvents({
+    personaId,
+    personaName: currentPersona?.name,
+    activeSessionId,
+    setMessages: setPrivateMessages,
+    onSessionsChanged: handleSessionsRefresh,
+    onAvatarUpdated: handleAvatarUpdated,
+    onVoiceModeChanged: handleVoiceModeChanged,
+  });
+
+  useEffect(() => {
+    void apiRequest<{ totalNotes?: number }>('/api/v1/workbench/overview')
+      .then((ov) => {
+        if (typeof ov.totalNotes === 'number') setSpaceNotesCount(ov.totalNotes);
+      })
+      .catch(() => {});
+  }, [personaId]);
+
+  const {
+    listening,
+    recordingAudio,
+    speakingMsgId,
+    speakingLevel,
+    callMode,
+    callModeRef,
+    vadHint,
+    speechSupported,
+    recorderSupported,
+    enqueueTtsText,
+    stopAudioPlayback,
+    speakMessage,
+    toggleVoiceInput,
+    toggleAudioRecording,
+    toggleCallMode,
+    resumeCallAfterRound,
+  } = useVoiceCall({
+    personaId,
+    selectedVoiceId,
+    selectedVoiceEngine,
+    sendingRef,
+    setInput,
+    setError,
+    setAutoTts,
+    onSendTranscript: (txt) => sendMessageRef.current(txt),
+  });
+
+  const handleStyleChange = useCallback(async (presetId: string) => {
+    if (!presetId || switchingStyle) return;
+    setSwitchingStyle(true);
+    setError('');
+    try {
+      const res = await apiRequest<{ activePresetId?: string }>('/api/v1/runtime/style-presets/apply', {
+        method: 'POST',
+        body: JSON.stringify({ presetId }),
+      });
+      setActiveStyleId(res.activePresetId || presetId);
+      if (activeSessionId) {
+        await apiRequest(`/api/v1/chat/sessions/${encodeURIComponent(activeSessionId)}`, {
+          method: 'PUT',
+          body: JSON.stringify({ styleId: presetId }),
+        });
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '说话风格切换失败');
+    } finally {
+      setSwitchingStyle(false);
+    }
+  }, [activeSessionId, switchingStyle]);
+
+  const handleFileChange = useCallback((files: FileList | null) => {
+    if (!files || !files.length) return;
+    Array.from(files).slice(0, 4).forEach((file) => {
+      if (file.type.startsWith('image/')) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            setPendingImages((prev) => (prev.length >= 4 ? prev : [...prev, reader.result as string]));
+          }
+        };
+        reader.readAsDataURL(file);
+        return;
+      }
+      const textExt = /\.(txt|md|markdown|json|csv|ts|tsx|js|jsx|py|go|yml|yaml|log|sql|xml|html|css)$/i;
+      if ((file.type.startsWith('text/') || textExt.test(file.name)) && file.size <= 128 * 1024) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            const snippet = reader.result.trim().slice(0, 6000);
+            if (snippet) {
+              setInput((prev) => `${prev ? `${prev}\n\n` : ''}[文件 ${file.name}]\n\`\`\`\n${snippet}\n\`\`\``);
+            }
+          }
+        };
+        reader.readAsText(file);
+      }
+    });
+  }, []);
+
+  const handleVoiceChange = useCallback(async (nextValue: string) => {
+    let engine = 'edge';
+    let voiceId = nextValue;
+    if (nextValue === 'browser') {
+      engine = 'browser';
+      voiceId = selectedVoiceId;
+    } else if (nextValue.startsWith('fish:')) {
+      engine = 'fish';
+      voiceId = nextValue.slice('fish:'.length);
+    } else if (nextValue.startsWith('gemini:')) {
+      engine = 'gemini';
+      voiceId = nextValue.slice('gemini:'.length);
+    } else if (nextValue.startsWith('grok:')) {
+      engine = 'grok';
+      voiceId = nextValue.slice('grok:'.length);
+    } else if (nextValue.startsWith('auto:')) {
+      engine = 'auto';
+      voiceId = nextValue.slice('auto:'.length);
+    }
+    setSelectedVoiceEngine(engine);
+    if (engine !== 'browser') setSelectedVoiceId(voiceId);
+    try {
+      await apiRequest('/api/v1/voice/voices', {
+        method: 'PUT',
+        body: JSON.stringify({
+          personaId,
+          engine,
+          voiceId,
+        }),
+      });
+    } catch {
+      // Non-blocking.
+    }
+  }, [personaId, selectedVoiceId]);
+
+  const stopGeneration = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    stopAudioPlayback();
+    setSending(false);
+    setMessages((prev) => prev.map((m) => (m.statusText ? { ...m, statusText: undefined } : m)));
+  }, [stopAudioPlayback]);
+
+  const streamRound = useCallback(async (
+    nextHistory: ChatMessage[],
+    imagesForLastUser: string[],
+    ensuredSessionId: string,
+    draftBackup?: { text: string; images: string[] },
+  ) => {
+    const assistantMsgId = `a_${Date.now()}`;
+    const placeholder: ChatMessage = {
+      id: assistantMsgId,
+      role: 'assistant',
+      text: '',
+      statusText: '正在思考…',
+      createdAt: Date.now(),
+    };
+    setMessages([...nextHistory, placeholder]);
+    setSending(true);
+    setError('');
+    if (callModeRef.current || autoTts) {
+      stopAudioPlayback();
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let completedAssistantMsg: ChatMessage | null = null;
+    let accumulatedText = '';
+    let spokenOffset = 0;
+    let receivedTerminalEvent = false;
+
+    const flushTtsSentences = (flushTail: boolean) => {
+      if (!autoTts && !callModeRef.current) return;
+      const pendingSlice = accumulatedText.slice(spokenOffset);
+      if (!pendingSlice) return;
+      if (flushTail) {
+        spokenOffset = accumulatedText.length;
+        enqueueTtsText(pendingSlice, assistantMsgId);
+        return;
+      }
+      const match = pendingSlice.match(/^([\s\S]*?[。！？!?；;\n])/);
+      if (match && match[1]) {
+        const sentence = match[1];
+        spokenOffset += sentence.length;
+        if (sentence.trim().length >= 2) {
+          enqueueTtsText(sentence, assistantMsgId);
+        }
+      }
+    };
+
+    try {
+      const lastUserId = nextHistory[nextHistory.length - 1]?.id;
+      const recentForAPI = nextHistory.slice(partyMode ? -1 : -8).map((item) => {
+        const tonePrefix =
+          item.id === lastUserId && replyToneMode === 'concise'
+            ? '（请用1~2句简短直给重点回答）\n'
+            : item.id === lastUserId && replyToneMode === 'deep'
+              ? '（请展开细节、思路和具体建议详细聊）\n'
+              : '';
+        if (item.id === lastUserId && item.images && item.images.length > 0) {
+          const parts: Array<Record<string, unknown>> = [];
+          if (item.text) parts.push({ type: 'text', text: tonePrefix + item.text });
+          item.images.forEach((url) => parts.push({ type: 'image_url', image_url: { url } }));
+          return { role: item.role, content: parts };
+        }
+        return { role: item.role, content: tonePrefix + (item.text || '（图片消息）') };
+      });
+
+      const response = await fetch(resolveApiUrl('/api/v1/mobile/chat/stream'), {
+        method: 'POST',
+        signal: controller.signal,
+        headers: buildClientAuthHeaders({
+          accept: 'text/event-stream',
+          'content-type': 'application/json',
+        }),
+        body: JSON.stringify({
+          personaId,
+          styleId: activeStyleId || undefined,
+          sessionId: ensuredSessionId,
+          bubbleMode,
+          partyPersonaIds: partyMode ? partyPersonaIds : undefined,
+          messages: recentForAPI,
+          images: imagesForLastUser,
+        }),
+      });
+
+      if (!response.ok || !response.body) {
+        const errPayload = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
+        throw new Error(errPayload?.error?.message || `发送失败 (${response.status})`);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      const handleEvent = (eventName: string, rawData: string) => {
+        let parsed: Record<string, unknown> = {};
+        try {
+          parsed = JSON.parse(rawData) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        if (eventName === 'status') {
+          const msg = typeof parsed.message === 'string'
+            ? parsed.message
+            : typeof parsed.status === 'string'
+              ? parsed.status
+              : '思考中…';
+          setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, statusText: msg } : m)));
+        } else if (eventName === 'delta') {
+          const delta = typeof parsed.delta === 'string' ? parsed.delta : '';
+          if (delta) {
+            accumulatedText += delta;
+            flushTtsSentences(false);
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantMsgId ? { ...m, statusText: undefined, text: m.text + delta } : m)),
+            );
+          }
+        } else if (eventName === 'done') {
+          receivedTerminalEvent = true;
+          const finalText = typeof parsed.reply === 'string' ? parsed.reply : '';
+          const finalInnerThought = typeof parsed.innerThought === 'string' ? parsed.innerThought.trim() : '';
+          const finalSegments = Array.isArray(parsed.segments) ? (parsed.segments as string[]) : undefined;
+          const finalAttachments = Array.isArray(parsed.attachments)
+            ? (parsed.attachments as ChatAttachment[])
+            : undefined;
+          const partyReplies = Array.isArray(parsed.partyReplies)
+            ? (parsed.partyReplies as PartyTurnReply[])
+            : undefined;
+          const autoCaptured = parsed.autoCaptured && typeof parsed.autoCaptured === 'object'
+            ? (parsed.autoCaptured as ChatAutoCapture)
+            : undefined;
+          const webRead = parsed.webRead && typeof parsed.webRead === 'object'
+            ? (parsed.webRead as WebReadMeta)
+            : undefined;
+          const moodLabel = typeof parsed.moodLabel === 'string' ? parsed.moodLabel : '';
+          if (autoCaptured?.memory) {
+            const memSummary = autoCaptured.memory.title || autoCaptured.memory.content;
+            void notifyDesktop('阿栖记下啦', memSummary);
+            toastRef.current?.notify({
+              title: '已自动记入长期记忆',
+              description: memSummary.slice(0, 64),
+              tone: 'success',
+              duration: 3600,
+            });
+          }
+          const nextAssistant: ChatMessage = {
+            id: assistantMsgId,
+            role: 'assistant',
+            text: finalText || accumulatedText || '（已收到）',
+            mood: moodLabel || undefined,
+            innerThought: finalInnerThought || undefined,
+            segments: finalSegments,
+            attachments: finalAttachments,
+            autoCaptured,
+            partyReplies,
+            webRead,
+            createdAt: Date.now(),
+          };
+          completedAssistantMsg = nextAssistant;
+          setMessages((prev) => prev.map((m) => (
+            m.id === assistantMsgId
+              ? {
+                  ...m,
+                  text: finalText || m.text || nextAssistant.text,
+                  mood: nextAssistant.mood,
+                  innerThought: finalInnerThought || m.innerThought,
+                  segments: finalSegments,
+                  attachments: finalAttachments,
+                  autoCaptured,
+                  partyReplies: partyReplies || m.partyReplies,
+                  webRead,
+                  usedMemories: Array.isArray(parsed.usedMemories) ? (parsed.usedMemories as UsedMemoryRef[]) : m.usedMemories,
+                  statusText: undefined,
+                }
+              : m
+          )));
+          if (moodLabel) {
+            setCompanionState((prev) => ({ ...prev, moodLabel }));
+          }
+          if (finalText.length > accumulatedText.length) {
+            accumulatedText = finalText;
+          }
+          if (partyReplies && partyReplies.length > 0 && (autoTts || callModeRef.current)) {
+            partyReplies.forEach((turn) => {
+              enqueueTtsText(turn.text, assistantMsgId, { personaId: turn.personaId, voiceId: turn.voiceId });
+            });
+          } else {
+            flushTtsSentences(true);
+          }
+          void refreshState(personaId, ensuredSessionId);
+          void loadSessionsList(sessionQuery);
+          if (finalAttachments?.some((att) => att.avatarApplied)) {
+            visualCardRefreshRef.current();
+            setInspectorRefreshKey((k) => k + 1);
+          }
+        } else if (eventName === 'error') {
+          receivedTerminalEvent = true;
+          const msg = typeof parsed.message === 'string' ? parsed.message : '生成异常';
+          throw new Error(msg);
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split(/\r?\n\r?\n/);
+        buffer = blocks.pop() || '';
+        for (const block of blocks) {
+          let evName = 'message';
+          const dataLines: string[] = [];
+          for (const line of block.split(/\r?\n/)) {
+            if (line.startsWith('event:')) evName = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+          }
+          if (dataLines.length) handleEvent(evName, dataLines.join('\n'));
+        }
+      }
+
+      if (!receivedTerminalEvent && !controller.signal.aborted) {
+        const partial = accumulatedText.trim();
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId
+              ? {
+                  ...m,
+                  statusText: undefined,
+                  text: partial
+                    ? `${partial}\n\n> 连接提前中断，你可以点击下方「重说」继续。`
+                    : '连接意外中断，未能收到完整回复，请重试。',
+                }
+              : m,
+          ),
+        );
+        setError('流式传输在完成前断开，请重试或继续。');
+      }
+
+      if (completedAssistantMsg) {
+        void notifyDesktop(currentPersona?.name || '阿栖回复了你', (completedAssistantMsg as ChatMessage).text.slice(0, 72));
+      }
+    } catch (cause) {
+      if ((cause as { name?: string })?.name === 'AbortError') {
+        setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, statusText: undefined } : m)));
+      } else {
+        setError(cause instanceof Error ? cause.message : '对话请求失败，请检查模型配置后重试。');
+        if (draftBackup && currentScope.current === JSON.stringify([ensuredSessionId, personaId, partyMode ? [...partyPersonaIds].sort() : null])) {
+          if (draftBackup.text) setInput((cur) => (cur.trim() ? cur : draftBackup.text));
+          if (draftBackup.images.length) setPendingImages((cur) => (cur.length ? cur : draftBackup.images));
+        }
+        setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId || Boolean(m.text)));
+      }
+    } finally {
+      abortRef.current = null;
+      setSending(false);
+      resumeCallAfterRound();
+    }
+  }, [activeStyleId, autoTts, bubbleMode, callModeRef, currentPersona?.name, enqueueTtsText, loadSessionsList, partyMode, partyPersonaIds, setMessages, personaId, refreshState, replyToneMode, resumeCallAfterRound, sessionQuery, stopAudioPlayback]);
+
+  const sendMessage = useCallback(async (overrideText?: string, overrideImages?: string[]) => {
+    const rawTrimmed = (overrideText ?? inputRef.current).trim();
+    const activeQuote = overrideText ? '' : quotedSnippet.trim();
+    const trimmed = activeQuote && rawTrimmed
+      ? `> 引用：${activeQuote}\n\n${rawTrimmed}`
+      : rawTrimmed;
+    const imagesToSend = overrideImages ?? (overrideText ? [] : pendingImages);
+    if (!trimmed && !imagesToSend.length) return;
+
+    // Meta Muse 非阻塞连续对话：正在回复时直接压入待发队列，不锁死思维流
+    if (sending) {
+      setQueuedMessages((prev) => [
+        ...prev,
+        { scope:trackingScope, id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, text: trimmed, images: imagesToSend },
+      ]);
+      if (!overrideText) {
+        setInput('');
+        setPendingImages([]);
+        setQuotedSnippet('');
+      }
+      toastRef.current?.notify({ title: '已加入待发队列，上轮回复后自动发出', tone: 'info', duration: 1800 });
+      return;
+    }
+
+    if (partyMode && !activeSessionId) { setError('请先选择一个会话再开启圆桌。'); return; }
+    let sid = activeSessionId;
+    if (!sid) {
+      sid = await createNewSession(personaId);
+    }
+
+    const userMsg: ChatMessage = {
+      id: `u_${Date.now()}`,
+      role: 'user',
+      text: trimmed,
+      images: imagesToSend.length ? imagesToSend : undefined,
+      createdAt: Date.now(),
+    };
+    const nextHistory = [...messages, userMsg];
+    if (!overrideText) {
+      setInput('');
+      setPendingImages([]);
+      setQuotedSnippet('');
+      try {
+        window.sessionStorage.removeItem(draftStorageKey);
+      } catch {
+        // Ignore.
+      }
+    }
+    if (nativeAssistant !== 'default') {
+      setSending(true);
+      setError('');
+      setMessages(nextHistory);
+      try {
+        const prevThread = nativeThreads[nativeAssistant] || '';
+        const otherAgent = nativeAssistant === 'codex' ? 'dsh' : 'codex';
+        const handoffFrom = !prevThread ? (nativeThreads[otherAgent] || '') : '';
+        const assistantMsgId = `native_${Date.now()}`;
+        const resp = await fetch(resolveApiUrl('/api/v1/chat/native-turn'), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: buildClientAuthHeaders({
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream, application/json',
+          }),
+          body: JSON.stringify({
+            sessionId: sid,
+            agent: nativeAssistant,
+            question: trimmed,
+            projectId: activeProjectId,
+            includeProjectRules,
+            includeConfirmedResults: includeProjectRules,
+            threadId: prevThread,
+            handoffFromThread: handoffFrom,
+          }),
+        });
+        const ct = resp.headers.get('content-type') || '';
+        if (!resp.ok) {
+          let errMsg = `原生助手请求失败（HTTP ${resp.status}）`;
+          try {
+            const payload = await resp.json() as { error?: { message?: string } };
+            if (payload?.error?.message) errMsg = payload.error.message;
+          } catch {
+            // ignore non-json error body
+          }
+          throw new Error(errMsg);
+        }
+        if (ct.includes('text/event-stream') && resp.body) {
+          let streamedText = '';
+          let doneRes: {
+            agent?: string;
+            state?: string;
+            thread?: string;
+            reply?: string;
+            receipt?: ExecutionReceiptItem;
+          } | null = null;
+          setMessages((prev) => [
+            ...prev,
+            { id: assistantMsgId, role: 'assistant', text: '', createdAt: Date.now() },
+          ]);
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = '';
+          const processFrame = (rawFrame: string) => {
+            let evName = 'message';
+            const dataLines: string[] = [];
+            for (const line of rawFrame.split(/\r?\n/)) {
+              if (line.startsWith('event:')) evName = line.slice(6).trim();
+              else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+            }
+            if (!dataLines.length) return;
+            const parsed = JSON.parse(dataLines.join('\n')) as Record<string, unknown>;
+            if (evName === 'delta') {
+              const chunk = String(parsed.text || '');
+              if (chunk) {
+                streamedText += chunk;
+                setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, text: streamedText } : m)));
+              }
+            } else if (evName === 'receipt' && parsed.id) {
+              const item = parsed as unknown as ExecutionReceiptItem;
+              setSessionReceipts((prev) => [item, ...prev.filter((x) => x.id !== item.id)]);
+            } else if (evName === 'done') {
+              doneRes = parsed as unknown as typeof doneRes;
+            } else if (evName === 'error') {
+              throw new Error(String(parsed.message || '原生助手调用失败，已保留原草稿'));
+            }
+          };
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            let sep = buf.indexOf('\n\n');
+            while (sep >= 0) {
+              const chunk = buf.slice(0, sep).trim();
+              buf = buf.slice(sep + 2);
+              if (chunk) processFrame(chunk);
+              sep = buf.indexOf('\n\n');
+            }
+          }
+          if (buf.trim()) processFrame(buf.trim());
+          const finalRes = doneRes as { thread?: string; reply?: string; state?: string; receipt?: ExecutionReceiptItem } | null;
+          if (finalRes?.thread) {
+            setNativeThreads((prev) => ({ ...prev, [nativeAssistant]: finalRes.thread! }));
+          }
+          if (finalRes?.receipt) {
+            setSessionReceipts((prev) => [finalRes.receipt!, ...prev.filter((x) => x.id !== finalRes.receipt!.id)]);
+          }
+          const finalText = finalRes?.reply || streamedText || `[${nativeAssistant.toUpperCase()} 状态：${finalRes?.state || 'completed'}]`;
+          setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, text: finalText } : m)));
+        } else {
+          const envelope = await resp.json() as {
+            data?: {
+              agent: string;
+              state: string;
+              thread: string;
+              turn: string;
+              reply: string;
+              receipt?: ExecutionReceiptItem;
+            };
+          };
+          const res = envelope.data;
+          if (res?.thread) {
+            setNativeThreads((prev) => ({ ...prev, [nativeAssistant]: res.thread }));
+          }
+          if (res?.receipt) {
+            setSessionReceipts((prev) => [res.receipt!, ...prev.filter((x) => x.id !== res.receipt!.id)]);
+          }
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: assistantMsgId,
+              role: 'assistant',
+              text: res?.reply || `[${nativeAssistant.toUpperCase()} 状态：${res?.state || 'unknown'}]`,
+              createdAt: Date.now(),
+            },
+          ]);
+        }
+      } catch (err) {
+        if (!overrideText) {
+          setInput((prev) => prev || rawTrimmed);
+        }
+        setError(err instanceof Error ? err.message : '原生助手调用失败，已保留原草稿');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+    await streamRound(nextHistory, imagesToSend, sid, overrideText ? undefined : { text: rawTrimmed, images: imagesToSend });
+  }, [activeProjectId, activeSessionId, createNewSession, draftStorageKey, includeProjectRules, nativeAssistant, nativeThreads, trackingScope, partyMode, messages, pendingImages, personaId, quotedSnippet, sending, setMessages, streamRound]);
+
+  useEffect(() => {
+    if (sending || queuedMessages.length === 0) return;
+    const nextItem = queuedMessages.find(q => q.scope === trackingScope);
+    if (nextItem) {
+      setQueuedMessages(prev => prev.filter(q => q.id !== nextItem.id));
+      void sendMessage(nextItem.text || '请帮我看一下这张图片', nextItem.images);
+    }
+  }, [queuedMessages, trackingScope, sendMessage, sending]);
+
+  const queuedPromptPreviews = useMemo<QueuedPromptPreview[]>(
+    () => queuedMessages.filter(q => q.scope === trackingScope).map((q) => ({ id: q.id, text: q.text, imageCount: q.images.length || undefined })),
+    [queuedMessages, trackingScope],
+  );
+
+  const handleRemoveQueued = useCallback((id: string) => {
+    setQueuedMessages((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const handleEditQueued = useCallback((id: string) => {
+    setQueuedMessages((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) {
+        setInput((cur) => (cur.trim() ? `${cur}\n${target.text}` : target.text));
+        if (target.images.length) {
+          setPendingImages((cur) => [...cur, ...target.images].slice(0, 4));
+        }
+        window.setTimeout(() => composerInputRef.current?.focus(), 40);
+      }
+      return prev.filter((item) => item.id !== id);
+    });
+  }, []);
+
+  const handleOpenSideChat = useCallback((msg: ChatMessage) => {
+    const clean = stripMoodTag(msg.text || '');
+    if (!clean) return;
+    setSideChatAnchor({ id: msg.id, role: msg.role, text: clean });
+  }, []);
+
+  const handleBringSideChatToMain = useCallback((summary: string) => {
+    setQuotedSnippet(summary);
+    window.setTimeout(() => composerInputRef.current?.focus(), 60);
+  }, []);
+
+  const regenerateLast = useCallback(async () => {
+    if (sending || !messages.length) return;
+    let trimIdx = messages.length - 1;
+    while (trimIdx >= 0 && messages[trimIdx].role === 'assistant') {
+      trimIdx -= 1;
+    }
+    if (trimIdx < 0) return;
+    const baseHistory = messages.slice(0, trimIdx + 1);
+    const lastUserImages = baseHistory[baseHistory.length - 1]?.images || [];
+    await streamRound(baseHistory, lastUserImages, activeSessionId);
+  }, [activeSessionId, messages, sending, streamRound]);
+
+  const copyMessage = useCallback((msg: ChatMessage) => {
+    const finish = () => {
+      setCopiedMsgId(msg.id);
+      window.setTimeout(() => setCopiedMsgId(''), 1500);
+    };
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(msg.text).then(finish).catch(() => {
+        try {
+          const area = document.createElement('textarea');
+          area.value = msg.text;
+          area.setAttribute('readonly', 'true');
+          area.style.position = 'fixed';
+          area.style.opacity = '0';
+          document.body.appendChild(area);
+          area.select();
+          if (document.execCommand('copy')) finish();
+          area.remove();
+        } catch {
+          // Ignore.
+        }
+      });
+      return;
+    }
+    try {
+      const area = document.createElement('textarea');
+      area.value = msg.text;
+      area.setAttribute('readonly', 'true');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      if (document.execCommand('copy')) finish();
+      area.remove();
+    } catch {
+      // Ignore.
+    }
+  }, []);
+
+  const saveMessageToMemory = useCallback(async (msg: ChatMessage): Promise<boolean> => {
+    const cleanLine = msg.text.replace(/\s+/g, ' ').trim();
+    if (!cleanLine) return false;
+    const title = cleanLine.slice(0, 22) + (cleanLine.length > 22 ? '…' : '');
+    try {
+      await apiRequest('/api/v1/relationship/memories', {
+        method: 'POST',
+        body: JSON.stringify({
+          personaId,
+          category: 'shared_moment',
+          title,
+          content: cleanLine.slice(0, 600),
+          importance: 4,
+          pinned: false,
+        }),
+      });
+      await refreshState(personaId, activeSessionId);
+      toastRef.current?.notify({ title: '已记入长期记忆', description: title, tone: 'success', duration: 2800 });
+      return true;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '记入长期记忆失败');
+      return false;
+    }
+  }, [activeSessionId, personaId, refreshState]);
+
+  const togglePartyPersona = useCallback((id: string) => {
+    setPartyPersonaIds((prev) => {
+      if (prev.includes(id)) {
+        if (prev.length <= 2) return prev;
+        return prev.filter((item) => item !== id);
+      }
+      if (prev.length >= 4) {
+        return [...prev.slice(1), id];
+      }
+      return [...prev, id];
+    });
+  }, []);
+
+  const insertPartyMention = useCallback((name: string) => {
+    setInput((prev) => `${prev ? `${prev} ` : ''}@${name} `);
+    window.setTimeout(() => composerInputRef.current?.focus(), 40);
+  }, []);
+
+  const saveWebToKnowledge = useCallback(async (url: string): Promise<string | null> => {
+    try {
+      const res = await apiRequest<{ savedDocId?: string }>('/api/v1/reader/extract', {
+        method: 'POST',
+        body: JSON.stringify({ url, saveToKnowledge: true }),
+      });
+      toastRef.current?.notify({ title: '已存入知识库', description: '后续对话可直接检索这篇网页内容', tone: 'success', duration: 2800 });
+      return res.savedDocId || 'saved';
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '保存网页到知识库失败');
+      return null;
+    }
+  }, []);
+
+  const saveMessageToSpace = useCallback(async (msg: ChatMessage): Promise<boolean> => {
+    const cleanText = msg.text.trim();
+    if (!cleanText) return false;
+    const firstLine = cleanText.split('\n')[0].replace(/[#*`>]/g, '').trim();
+    const title = firstLine.slice(0, 28) + (firstLine.length > 28 ? '…' : '');
+    try {
+      await apiRequest('/api/v1/workbench/notes', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: title || '对话灵感记录',
+          content: cleanText,
+          tags: ['对话沉淀', currentPersona?.name || personaId],
+        }),
+      });
+      setSpaceNotesCount((n) => n + 1);
+      toastRef.current?.notify({ title: '已存入个人空间笔记', description: title || '对话灵感记录', tone: 'success', duration: 2800 });
+      return true;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '存入个人空间失败');
+      return false;
+    }
+  }, [currentPersona?.name, personaId]);
+
+  const handleToggleMini = useCallback(async () => {
+    const next = await setDesktopMiniMode(!miniMode);
+    setMiniMode(next);
+    if (next) {
+      setPetMode(false);
+      setSidebarOpen(false);
+    }
+  }, [miniMode]);
+
+  const handleTogglePet = useCallback(async () => {
+    const next = await setDesktopPetMode(!petMode);
+    setPetMode(next);
+    if (next) {
+      setMiniMode(false);
+      setSidebarOpen(false);
+    }
+  }, [petMode]);
+
+  const handleTogglePinWindow = useCallback(async () => {
+    const next = await toggleDesktopAlwaysOnTop();
+    setAlwaysOnTop(next);
+  }, []);
+
+  const handleToggleStartInPetMode = useCallback(async (enabled: boolean) => {
+    const next = await setDesktopStartInPetMode(enabled);
+    setStartInPetMode(Boolean(next.startInPetMode));
+  }, []);
+
+  const handlePasteClipboard = useCallback(async () => {
+    const imgUri = await readDesktopClipboardImage();
+    if (imgUri) {
+      setPendingImages((prev) => (prev.length >= 4 ? prev : [...prev, imgUri]));
+      return;
+    }
+    const text = await readDesktopClipboardText();
+    if (text.trim()) {
+      setInput((prev) => (prev ? `${prev}\n${text.trim()}` : text.trim()));
+    } else {
+      setError('剪贴板里还没有截图或文字内容');
+    }
+  }, []);
+
+  const handleCaptureScreen = useCallback(async () => {
+    const imgUri = await captureDesktopScreen();
+    if (imgUri) {
+      setPendingImages((prev) => (prev.length >= 4 ? prev : [...prev, imgUri]));
+      window.setTimeout(() => composerInputRef.current?.focus(), 60);
+    } else {
+      setError('未能截取桌面画面，可在桌面端使用截屏直问');
+    }
+  }, []);
+
+  useEffect(() => {
+    sendMessageRef.current = sendMessage;
+  });
+
+  const handleQuickFillPrompt = useCallback((prefix: string, selectPrefix = true) => {
+    setWorkspaceTab('chat');
+    setInput(prefix);
+    window.setTimeout(() => {
+      const el = composerInputRef.current;
+      if (!el) return;
+      el.focus();
+      if (selectPrefix) {
+        el.setSelectionRange(0, prefix.length);
+      } else {
+        el.setSelectionRange(prefix.length, prefix.length);
+      }
+    }, 50);
+  }, []);
+
+  useEffect(() => {
+    void apiRequest<{ items: WorkspaceProject[] }>('/api/v1/projects')
+      .then((res) => setProjects(res.items || []))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!activeSessionId) {
+      setSessionReceipts([]);
+      return;
+    }
+    void apiRequest<{ items: ExecutionReceiptItem[] }>(
+      `/api/v1/execution-receipts?sessionId=${encodeURIComponent(activeSessionId)}`,
+    )
+      .then((res) => setSessionReceipts(res.items || []))
+      .catch(() => {});
+  }, [activeSessionId]);
+
+  const handleQuickSwitchPersona = useCallback(async (nextPersonaId: string, stayHome = false) => {
+    setPersonaMenuOpen(false);
+    if (nextPersonaId === '__direct__') {
+      if (!stayHome) setWorkspaceTab('chat');
+      setPersonaId('__direct__');
+      toastRef.current?.notify({ title: '已切换为无角色直聊模式', tone: 'info', duration: 2200 });
+      window.setTimeout(() => composerInputRef.current?.focus(), 60);
+      return;
+    }
+    if (!nextPersonaId || nextPersonaId === personaId) return;
+    if (!stayHome) setWorkspaceTab('chat');
+    setPersonaId(nextPersonaId);
+    const targetName = personas.find((p) => p.id === nextPersonaId)?.name || nextPersonaId;
+    const existingSession = sessions.find((s) => s.personaId === nextPersonaId);
+    if (existingSession) {
+      await openSession(existingSession.id);
+    } else {
+      await createNewSession(nextPersonaId);
+    }
+    toastRef.current?.notify({ title: `已切换至 ${targetName}`, tone: 'info', duration: 2200 });
+    window.setTimeout(() => composerInputRef.current?.focus(), 60);
+  }, [createNewSession, openSession, personaId, personas, sessions]);
+
+  const handleCreateWork = useCallback((msg: ChatMessage) => {
+    setOpenWorkId('');
+    setWorkSeed({ text: stripMoodTag(msg.text).trim(), source: msg.id });
+    setWorkspaceTab('goals');
+  }, []);
+
+  const handleQuoteMessage = useCallback((msg: ChatMessage) => {
+    const clean = stripMoodTag(msg.text).replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    setQuotedSnippet(clean.length > 110 ? `${clean.slice(0, 110)}…` : clean);
+    window.setTimeout(() => composerInputRef.current?.focus(), 40);
+  }, []);
+
+  const handleEditUserMessage = useCallback((msg: ChatMessage) => {
+    if (!msg.text) return;
+    setInput(msg.text);
+    window.setTimeout(() => {
+      const el = composerInputRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(msg.text.length, msg.text.length);
+    }, 40);
+  }, []);
+
+  const handleRecallLastUserMessage = useCallback((): string | null => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].role === 'user' && messages[i].text.trim()) {
+        return messages[i].text;
+      }
+    }
+    return null;
+  }, [messages]);
+
+  const slashCommands = useMemo<SlashCommandItem[]>(
+    () => [
+      { id: 'switch-persona', trigger: '/switch', label: '快速切换伴侣角色', description: '一键切换其他角色或打开角色库', group: '角色' },
+      { id: 'call', trigger: '/call', label: '全双工语音通话', description: '立即接通或挂断实时语音通话', group: '语音' },
+      { id: 'toggle-tts', trigger: '/tts', label: '开关自动语音朗读', description: '让每条新回复自动用角色声线播报', group: '语音' },
+      { id: 'retry', trigger: '/retry', label: '重新生成上一条回复', description: '不满意上一句回答？让伴侣重说一次', group: '对话' },
+      { id: 'wardrobe', trigger: '/skin', label: '换肤与动态形象工坊', description: '切换皮肤预设、动态着色器、壁纸与 8 态视频', group: '外观' },
+      { id: 'rename', trigger: '/name', label: '修改伴侣名称', description: '预填对话指令，直接输入新名字', group: '角色' },
+      { id: 'avatar', trigger: '/avatar', label: '更改虚拟形象', description: '用一句话描述或调整当前伴侣形象', group: '角色' },
+      { id: 'voice', trigger: '/voice', label: '更换语音音色', description: '快速切换声线或微调语音风格', group: '角色' },
+      { id: 'new-chat', trigger: '/new', label: '开启新对话', description: '创建一个干净的主题对话会话', group: '工作区' },
+      { id: 'goals', trigger: '/goals', label: '打开事务与提醒', description: '查看正在追踪的目标、待办与定期提醒', group: '工作区' },
+      { id: 'space', trigger: '/space', label: '打开动态与空间', description: '查看最近动态、个人空间笔记与沉淀知识', group: '工作区' },
+      { id: 'memories', trigger: '/memory', label: '查看长期记忆', description: '查阅和编辑伴侣记忆与关系图谱', group: '工作区' },
+      { id: 'admin', trigger: '/admin', label: '打开控制中心', description: '进入模型路由、渠道接入与系统设置', group: '系统' },
+    ],
+    [],
+  );
+
+  const handleSlashCommand = useCallback(
+    (id: string) => {
+      switch (id) {
+        case 'switch-persona':
+          if (personas.length > 1) {
+            setPersonaMenuOpen(true);
+          } else {
+            setPersonaGalleryOpen(true);
+          }
+          break;
+        case 'call':
+          toggleCallMode();
+          break;
+        case 'toggle-tts':
+          setAutoTts((v) => {
+            const next = !v;
+            toastRef.current?.notify({ title: next ? '已开启自动语音朗读' : '已关闭自动语音朗读', tone: 'info', duration: 2200 });
+            return next;
+          });
+          break;
+        case 'retry':
+          void regenerateLast();
+          break;
+        case 'wardrobe':
+          setWorkshop('wardrobe');
+          break;
+        case 'rename':
+          handleQuickFillPrompt('把你的名称改为 ');
+          break;
+        case 'avatar':
+          handleQuickFillPrompt('把虚拟形象改成 ');
+          break;
+        case 'voice':
+          handleQuickFillPrompt('把你的语音换成 ');
+          break;
+        case 'new-chat':
+          setWorkspaceTab('chat');
+          void createNewSession();
+          break;
+        case 'goals':
+          setWorkspaceTab('goals');
+          break;
+        case 'space':
+          setWorkspaceTab('space');
+          break;
+        case 'memories':
+          setMemoryDrawerOpen(true);
+          break;
+        case 'admin':
+          onOpenAdmin();
+          break;
+      }
+    },
+    [createNewSession, handleQuickFillPrompt, onOpenAdmin, personas.length, regenerateLast, toggleCallMode],
+  );
+
+  const commandItems = useMemo<UiMenuItem[]>(() => {
+    const list: UiMenuItem[] = [
+      { id: 'new-session', label: '开启新对话', shortcut: 'Alt+N' },
+      { id: 'search-chat', label: '在当前对话中搜索关键词', shortcut: 'Ctrl+Shift+F' },
+      ...personas
+        .filter((p) => p.id !== personaId)
+        .map((p) => ({
+          id: `persona:${p.id}`,
+          label: `切换角色：${p.name || p.id}`,
+        })),
+      { id: 'persona-gallery', label: '打开角色库与自建工坊' },
+      { id: 'wardrobe', label: '打开皮肤与动态形象工坊' },
+      { id: 'toggle-sidebar', label: sidebarOpen ? '收起对话面板' : '展开对话面板' },
+      { id: 'tab-presence', label: '切换到全屏陪伴舞台' },
+      { id: 'tab-chat', label: '切换到协作对话' },
+      { id: 'tab-goals', label: '打开事务与提醒' },
+      { id: 'tab-space', label: '打开动态与空间' },
+      { id: 'toggle-autotts', label: autoTts ? '关闭自动语音朗读' : '开启自动语音朗读' },
+      { id: 'retry-last', label: '重新生成上一条回复' },
+      { id: 'memories', label: '打开长期记忆与关系' },
+      { id: 'reminders', label: '打开定时提醒' },
+      { id: 'call', label: callMode ? '挂断语音通话' : '开启全双工语音通话' },
+      { id: 'export-md', label: '导出当前对话为 Markdown' },
+    ];
+    if (desktopMode) {
+      list.push({ id: 'pet', label: '收起为右下角桌面宠物' });
+    }
+    list.push(
+      { id: 'prefs', label: '打开偏好与主题设置', shortcut: 'Ctrl+,' },
+      { id: 'admin', label: '打开管理控制中心' },
+    );
+    return list;
+  }, [autoTts, callMode, desktopMode, personaId, personas, sidebarOpen]);
+
+  const handleCommandSelect = useCallback(
+    (id: string) => {
+      setCommandOpen(false);
+      if (id.startsWith('persona:')) {
+        void handleQuickSwitchPersona(id.slice('persona:'.length));
+        return;
+      }
+      switch (id) {
+        case 'new-session':
+          setWorkspaceTab('chat');
+          void createNewSession();
+          break;
+        case 'search-chat':
+          setWorkspaceTab('chat');
+          setSearchOpen(true);
+          break;
+        case 'persona-gallery':
+          setPersonaGalleryOpen(true);
+          break;
+        case 'wardrobe':
+          setWorkshop('wardrobe');
+          break;
+        case 'toggle-sidebar':
+          setWorkspaceTab('chat');
+          setSidebarOpen((v) => !v);
+          break;
+        case 'tab-presence':
+          setWorkspaceTab('presence');
+          break;
+        case 'tab-chat':
+          setWorkspaceTab('chat');
+          break;
+        case 'tab-goals':
+          setWorkspaceTab('goals');
+          break;
+        case 'tab-space':
+          setWorkspaceTab('space');
+          break;
+        case 'toggle-autotts':
+          setAutoTts((v) => {
+            const next = !v;
+            toastRef.current?.notify({ title: next ? '已开启自动语音朗读' : '已关闭自动语音朗读', tone: 'info', duration: 2200 });
+            return next;
+          });
+          break;
+        case 'retry-last':
+          void regenerateLast();
+          break;
+        case 'memories':
+          setMemoryDrawerOpen(true);
+          break;
+        case 'reminders':
+          setRemindersOpen(true);
+          break;
+        case 'call':
+          toggleCallMode();
+          break;
+        case 'export-md':
+          window.dispatchEvent(new CustomEvent('erdai:export-md-shortcut'));
+          break;
+        case 'pet':
+          void handleTogglePet();
+          break;
+        case 'prefs':
+          setSettingsTab('general');
+          setPrefsOpen(true);
+          break;
+        case 'admin':
+          onOpenAdmin();
+          break;
+      }
+    },
+    [createNewSession, handleQuickSwitchPersona, handleTogglePet, onOpenAdmin, regenerateLast, toggleCallMode],
+  );
+
+  const handleExportMarkdown = useCallback(() => {
+    if (!messages.length) {
+      setError('当前对话还没有消息可以导出');
+      return;
+    }
+    const activeSess = sessions.find((s) => s.id === activeSessionId);
+    const title = partyMode ? '圆桌讨论记录' : activeSess?.title?.trim() || currentPersona?.name || '对话记录';
+    const lines = [
+      `# ${title}`,
+      '',
+      `> 导出时间：${new Date().toLocaleString('zh-CN')} · 共 ${messages.length} 条消息`,
+      '',
+    ];
+    for (const msg of messages) {
+      const who = msg.role === 'user' ? '我' : partyMode ? '圆桌' : (currentPersona?.name || '助手');
+      const when = new Date(msg.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+      lines.push(`### ${who} · ${when}`, '', msg.text || '（图片/附件消息）', '');
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${title.replace(/[\\/:*?"<>|]/g, '_')}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toastRef.current?.notify({ title: '已导出 Markdown 记录', description: `${title}.md`, tone: 'success', duration: 2600 });
+  }, [activeSessionId, currentPersona?.name, messages, partyMode, sessions]);
+
+  useEffect(() => {
+    const onExport = () => handleExportMarkdown();
+    window.addEventListener('erdai:export-md-shortcut', onExport);
+    return () => window.removeEventListener('erdai:export-md-shortcut', onExport);
+  }, [handleExportMarkdown]);
+
+  const personaQuickPrompts = useMemo(
+    () => buildPersonaQuickPrompts(currentPersona?.name),
+    [currentPersona?.name],
+  );
+
+  const handleQuickApproval = useCallback(async (allow: boolean) => {
+    if (!pendingApproval?.jobId) {
+      dismissPendingApproval();
+      return;
+    }
+    setApprovingQuick(true);
+    try {
+      await apiRequest('/api/v1/workbench/bridge-approve', {
+        method: 'POST',
+        body: JSON.stringify({
+          jobId: pendingApproval.jobId,
+          allow,
+          note: allow ? '在场舞台批准执行' : '在场舞台驳回',
+        }),
+      });
+      dismissPendingApproval();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '审批操作失败');
+    } finally {
+      setApprovingQuick(false);
+    }
+  }, [dismissPendingApproval, pendingApproval?.jobId]);
+
+  const filteredMessages = useMemo(() => {
+    const q = msgQuery.trim().toLowerCase();
+    if (!q) return messages;
+    return messages.filter((m) => (m.text || '').toLowerCase().includes(q));
+  }, [messages, msgQuery]);
+
+  const avatarTone = moodBadgeTone(companionState.moodLabel);
+  const lastAssistant = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'assistant') return messages[i];
+    }
+    return null;
+  }, [messages]);
+  const livePresence = useMemo(
+    () =>
+      resolvePresenceState({
+        hasPendingApproval: Boolean(pendingApproval),
+        isSpeaking: Boolean(speakingMsgId),
+        isListening: listening || recordingAudio,
+        statusText: lastAssistant?.statusText,
+        sending,
+        moodLabel: companionState.moodLabel,
+        moodCode: companionState.mood,
+      }),
+    [companionState.mood, companionState.moodLabel, lastAssistant?.statusText, listening, pendingApproval, recordingAudio, sending, speakingMsgId],
+  );
+
+  const visualCard = usePersonaVisualCard(personaId, currentPersona, livePresence.state);
+  visualCardRefreshRef.current = visualCard.refresh;
+  const isDefaultCompanion = !personaId || personaId === DEFAULT_COMPANION_PERSONA_ID;
+  const resolvedAvatarVideoUrl = useMemo(() => {
+    if (visualCard.liveMediaIsVideo && visualCard.liveMediaUrl) {
+      return visualCard.liveMediaUrl;
+    }
+    const packStates = visualCard.pack?.mode === 'states' ? visualCard.pack.states : undefined;
+    const stateCandidate = resolveStateMediaURL(packStates, livePresence.state);
+    if (stateCandidate && isVideoMediaURL(stateCandidate)) {
+      return stateCandidate;
+    }
+    if (visualCard.videoReferences[0]?.contentUrl) {
+      return visualCard.videoReferences[0].contentUrl;
+    }
+    if (
+      isDefaultCompanion ||
+      (!visualCard.primaryImageUrl && !currentPersona?.avatarDataUri && !visualCard.liveMediaUrl)
+    ) {
+      return DEFAULT_COMPANION_VIDEO_URL;
+    }
+    return '';
+  }, [
+    currentPersona?.avatarDataUri,
+    isDefaultCompanion,
+    livePresence.state,
+    visualCard.liveMediaIsVideo,
+    visualCard.liveMediaUrl,
+    visualCard.pack,
+    visualCard.primaryImageUrl,
+    visualCard.videoReferences,
+  ]);
+  const resolvedAvatarImageUrl =
+    visualCard.primaryImageUrl ||
+    (!visualCard.liveMediaIsVideo && visualCard.liveMediaUrl) ||
+    currentPersona?.avatarDataUri ||
+    (isDefaultCompanion || !resolvedAvatarVideoUrl ? DEFAULT_COMPANION_POSTER_URL : '');
+
+  const activeStyleName = useMemo(
+    () => stylePresets.find((s) => s.id === activeStyleId)?.name || '默认口吻',
+    [activeStyleId, stylePresets],
+  );
+
+  const voiceName = useMemo(() => {
+    const found =
+      fishVoiceOptions.find((v) => v.id === selectedVoiceId) ||
+      voiceOptions.find((v) => v.id === selectedVoiceId) ||
+      grokVoiceOptions.find((v) => v.id === selectedVoiceId) ||
+      geminiVoiceOptions.find((v) => v.id === selectedVoiceId);
+    return found?.name || selectedVoiceId;
+  }, [fishVoiceOptions, geminiVoiceOptions, grokVoiceOptions, selectedVoiceId, voiceOptions]);
+
+  const headerWorkspaceTitle =
+    workspaceTab === 'homestead'
+      ? '家园 · 创意工坊'
+      : workspaceTab === 'goals'
+        ? '事务与提醒'
+        : workspaceTab === 'space'
+          ? '动态与空间'
+          : workspaceTab === 'presence'
+            ? '陪伴舞台'
+            : '对话';
+
+  const openInspectorTab = useCallback(
+    (tab: InspectorTabId) => {
+      setInspectorTab(tab);
+      if (isCompactInspectorViewport) {
+        setMobileSheetOpen(true);
+      } else {
+        setInspectorOpen(true);
+      }
+    },
+    [isCompactInspectorViewport],
+  );
+
+  const handleOverviewSynced = useCallback((count: number, approvals: number) => {
+    setSpaceNotesCount(count);
+    setPendingApprovalCount(approvals);
+  }, []);
+
+  // 稳定化传给 React.memo 子组件的回调，防止输入打字触发整页重渲染
+  const handleRailSelectChat = useCallback(() => {
+    setSidebarOpen(false);
+    setWorkspaceTab('chat');
+  }, []);
+
+  const handleOpenRoleLibrary = useCallback(() => {
+    setSidebarOpen(false);
+    setPersonaGalleryOpen(true);
+  }, []);
+
+  const handleRailToggleSearch = useCallback(() => {
+    setSidebarOpen(false);
+    setWorkspaceTab('chat');
+    setSearchOpen((v) => !v);
+  }, []);
+
+  useEffect(() => { setPlacement(null); }, [workspaceTab, personaId, homeRevision]);
+  const handleSelectChatTab = useCallback(() => setWorkspaceTab('chat'), []);
+  const handleSelectHomesteadTab = useCallback(() => {
+    setSidebarOpen(false);
+    setWorkspaceTab('homestead');
+  }, []);
+  const handleSelectSpaceTab = useCallback(() => setWorkspaceTab('space'), []);
+  const handleSelectGoalsTab = useCallback(() => {
+    setSidebarOpen(false);
+    setWorkspaceTab('goals');
+  }, []);
+
+  const handleCreateNewSessionAndChat = useCallback(() => {
+    setSidebarOpen(false);
+    setWorkspaceTab('chat');
+    void createNewSession();
+  }, [createNewSession]);
+
+  const handleTogglePetSafe = useCallback(() => {
+    void handleTogglePet();
+  }, [handleTogglePet]);
+
+  const handleOpenSettingsTab = useCallback((tab: SettingsSectionId = 'general') => {
+    setSidebarOpen(false);
+    setSettingsTab(tab);
+    setPrefsOpen(true);
+  }, []);
+
+  const handleOpenShortcuts = useCallback(() => setShortcutsOpen(true), []);
+
+  const handleScrollNearBottomChange = useCallback((nb: boolean) => {
+    setNearBottom(nb);
+    if (nb) {
+      setShowJumpToLatest(false);
+      setHasUnreadBelow(false);
+    }
+  }, []);
+
+  const handleJumpToLatest = useCallback(() => {
+    setNearBottom(true);
+    setShowJumpToLatest(false);
+    setHasUnreadBelow(false);
+    listBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, []);
+
+  const handleSendPrompt = useCallback((prompt: string) => sendMessage(prompt), [sendMessage]);
+  const handleGoalsDiscussInChat = useCallback((promptText: string) => handleQuickFillPrompt(promptText, false), [handleQuickFillPrompt]);
+  const handleSpaceDiscussInChat = useCallback((promptText: string) => {
+    setInput(promptText);
+    setWorkspaceTab('chat');
+    window.setTimeout(() => composerInputRef.current?.focus(), 60);
+  }, []);
+
+  const handleCloseInspector = useCallback(() => setInspectorOpen(false), []);
+  const handleOpenWardrobe = useCallback(() => setWorkshop('wardrobe'), []);
+  const handleOpenShareModal = useCallback((focusUrl?: string) => {
+    setShareFocusMediaUrl(typeof focusUrl === 'string' ? focusUrl : '');
+    setShareModalOpen(true);
+  }, []);
+  const handleOpenShareModalPlain = useCallback(() => {
+    setShareFocusMediaUrl('');
+    setShareModalOpen(true);
+  }, []);
+  const handleStartVoiceCall = useCallback(() => {
+    if (!callModeRef.current) {
+      toggleCallMode();
+    }
+  }, [callModeRef, toggleCallMode]);
+  const handleApplyAvatarAttachment = useCallback(
+    async (att: ChatAttachment, msg: ChatMessage) => {
+      try {
+        await applyAvatarMedia({
+          personaId,
+          candidateId: att.avatarCandidateId,
+          storageName: att.name,
+          mediaUrl: att.url,
+          slot: 'idle',
+          label: att.avatarLabel || att.name,
+        });
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === msg.id
+              ? {
+                  ...m,
+                  attachments: m.attachments?.map((item) =>
+                    item === att ||
+                    (att.avatarCandidateId && item.avatarCandidateId === att.avatarCandidateId) ||
+                    (att.url && item.url === att.url)
+                      ? { ...item, avatarApplied: true }
+                      : item,
+                  ),
+                }
+              : m,
+          ),
+        );
+        visualCardRefreshRef.current();
+        setInspectorRefreshKey((k) => k + 1);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : '换上新形象失败');
+      }
+    },
+    [personaId],
+  );
+  const handleOpenReminders = useCallback(() => setRemindersOpen(true), []);
+  const handleOpenMemories = useCallback(() => setMemoryDrawerOpen(true), []);
+  const handleOpenStyleStudio = useCallback(() => {
+    setSettingsTab('models');
+    setPrefsOpen(true);
+  }, []);
+  const handleTogglePartyMode = useCallback(async () => {
+    if (sending) { setError('请等待当前回复结束再切换圆桌。'); return; }
+    if (!partyMode && !activeSessionId && !await createNewSession(personaId)) {
+      setError('创建会话失败，请重试。'); return;
+    }
+    setPartyMode(!partyMode);
+  }, [sending, partyMode, activeSessionId, createNewSession, personaId]);
+  const handleOpenQuickSetup = useCallback(() => {
+    if (data.installation?.lifecycle === 'setup_required') {
+      setFirstLaunchOpen(true);
+    } else {
+      setQuickSetupOpen(true);
+    }
+  }, [data.installation?.lifecycle]);
+  const handleOpenConnectorsSettings = useCallback(() => {
+    setSettingsTab('connectors');
+    setPrefsOpen(true);
+  }, []);
+  const handlePersonaUpdated = useCallback(() => {
+    void onRefresh?.();
+  }, [onRefresh]);
+  const handleOpenPersonaGallery = useCallback(() => setPersonaGalleryOpen(true), []);
+  const handlePersonaActivated = useCallback(
+    async ({ personaId: nextPersonaId, persona, isNew }: PersonaGalleryActivatedPayload) => {
+      if (!nextPersonaId) return;
+      if (persona?.id) {
+        setExtraPersonas((prev) => [
+          ...prev.filter((item) => item.id !== persona.id),
+          persona,
+        ]);
+      }
+      setPersonaGalleryOpen(false);
+      setWorkspaceTab('chat');
+      setPersonaId(nextPersonaId);
+      if (isNew) {
+        await createNewSession(nextPersonaId);
+      } else {
+        const existingSession = sessions.find((s) => s.personaId === nextPersonaId);
+        if (existingSession) {
+          await openSession(existingSession.id);
+        } else {
+          await createNewSession(nextPersonaId);
+        }
+      }
+      await Promise.allSettled([
+        onRefresh?.(),
+        loadSessionsList(sessionQuery),
+        refreshVoices(nextPersonaId),
+      ]);
+      visualCardRefreshRef.current();
+      setInspectorRefreshKey((k) => k + 1);
+    },
+    [createNewSession, loadSessionsList, onRefresh, openSession, refreshVoices, sessionQuery, sessions],
+  );
+
+  const handleSheetClose = useCallback(() => setMobileSheetOpen(false), []);
+  const handleSheetOpenPersonaGallery = useCallback(() => {
+    setMobileSheetOpen(false);
+    setPersonaGalleryOpen(true);
+  }, []);
+  const handleSheetOpenWardrobe = useCallback(() => {
+    setMobileSheetOpen(false);
+    setWorkshop('wardrobe');
+  }, []);
+  const handleSheetOpenShareModal = useCallback(() => {
+    setMobileSheetOpen(false);
+    setShareFocusMediaUrl('');
+    setShareModalOpen(true);
+  }, []);
+  const handleSheetOpenReminders = useCallback(() => {
+    setMobileSheetOpen(false);
+    setRemindersOpen(true);
+  }, []);
+  const handleSheetOpenMemories = useCallback(() => {
+    setMobileSheetOpen(false);
+    setMemoryDrawerOpen(true);
+  }, []);
+  const handleSheetOpenStyleStudio = useCallback(() => {
+    setMobileSheetOpen(false);
+    setSettingsTab('models');
+    setPrefsOpen(true);
+  }, []);
+  const handleSheetOpenSpace = useCallback(() => {
+    setMobileSheetOpen(false);
+    setWorkspaceTab('space');
+  }, []);
+  const handleSheetOpenQuickSetup = useCallback(() => {
+    setMobileSheetOpen(false);
+    setQuickSetupOpen(true);
+  }, []);
+  const handleSheetOpenConnectors = useCallback(() => {
+    setMobileSheetOpen(false);
+    setSettingsTab('connectors');
+    setPrefsOpen(true);
+  }, []);
+  const handleSheetPersonaUpdated = useCallback(() => {
+    setMobileSheetOpen(false);
+    void onRefresh?.();
+  }, [onRefresh]);
+  const handleSheetQuickFillPrompt = useCallback((prefix: string) => {
+    setMobileSheetOpen(false);
+    handleQuickFillPrompt(prefix);
+  }, [handleQuickFillPrompt]);
+
+  const partyCandidates = [
+    ...personas.map((p) => ({ id: p.id, name: p.name || p.id })),
+    ...(personas.length < 2 ? BUILTIN_PARTY_OPTIONS : []),
+  ];
+
+  const composerMentionOptions = useMemo<ComposerMentionOption[]>(() => {
+    const personaOpts: ComposerMentionOption[] = personas.map((p) => ({
+      id: `p:${p.id}`,
+      label: p.name || p.id,
+      hint: p.id === personaId ? '当前陪伴中' : (p.description || '点击点名或切聊').slice(0, 22),
+      kind: 'persona',
+      insertText: `@${p.name || p.id} `,
+      onSelect: !partyMode && p.id !== personaId ? () => void handleQuickSwitchPersona(p.id) : undefined,
+    }));
+    return [
+      ...personaOpts,
+      {
+        id: 'ctx:memory',
+        label: '日记记忆',
+        hint: '提醒她结合记住的忌口、习惯与偏好回复',
+        kind: 'memory',
+        insertText: '（结合日记里记住我的习惯与忌口）',
+      },
+      {
+        id: 'ctx:remember',
+        label: '帮我记下来',
+        hint: '把接下来这句话直接记入长期日记',
+        kind: 'action',
+        insertText: '帮我记进日记：',
+      },
+      {
+        id: 'ctx:party',
+        label: partyMode ? '退出多角色群聊' : '拉多角色小群聊',
+        hint: '让多位陪伴角色同台接梗互怼',
+        kind: 'action',
+        insertText: '',
+        onSelect: handleTogglePartyMode,
+      },
+    ];
+  }, [handleQuickSwitchPersona, handleTogglePartyMode, partyMode, personaId, personas]);
+
+  if (petMode) {
+    return (
+      <UiTheme theme={designTheme}>
+        <Suspense fallback={null}>
+          <PetModeOverlay
+            personaId={personaId}
+            personaName={currentPersona?.name || '阿栖'}
+            moodLabel={companionState.moodLabel}
+            moodCode={companionState.mood}
+            displayMode={petDisplayMode}
+            speakingLevel={speakingLevel}
+            isSpeaking={Boolean(speakingMsgId)}
+            isListening={listening || recordingAudio}
+            statusText={lastAssistant?.statusText}
+            fallbackVideoUrl={visualCard.liveMediaIsVideo ? visualCard.liveMediaUrl : ''}
+            fallbackImageUrl={resolvedAvatarImageUrl}
+            foregroundSenseEnabled={foregroundSenseEnabled}
+            latestBubble={latestBubble}
+            pendingApproval={pendingApproval}
+            sending={sending}
+            onDisplayModeChange={(nextMode) => setPetDisplayMode(nextMode)}
+            onDismissBubble={dismissLatestBubble}
+            onApproveDismiss={dismissPendingApproval}
+            onSendQuickMessage={(txt) => sendMessage(txt)}
+            onDropFiles={(files) => {
+              handleFileChange(files);
+              setWorkspaceTab('presence');
+            }}
+            onExpandWorkspace={() => {
+              setPetMode(false);
+              setPetDisplayMode('medallion');
+            }}
+          />
+        </Suspense>
+      </UiTheme>
+    );
+  }
+
+  const showFirstLaunchSetup =
+    firstLaunchOpen || (data.installation?.lifecycle === 'setup_required' && !firstLaunchDismissed);
+
+  if (showFirstLaunchSetup) {
+    return (
+      <UiTheme theme={designTheme} className="admin-ui-theme-root">
+        <Suspense fallback={null}>
+          <FirstLaunchSetupPage
+            needsModelSetup={data.installation?.lifecycle === 'setup_required'}
+            onCompleted={async () => {
+              try {
+                window.localStorage.setItem('nisoo.firstLaunch.dismissed.v1', '1');
+              } catch {
+                // ignore storage errors
+              }
+              setFirstLaunchDismissed(true);
+              setFirstLaunchOpen(false);
+              await refreshStyles();
+              await onRefresh?.();
+            }}
+            onSkip={() => {
+              try {
+                window.localStorage.setItem('nisoo.firstLaunch.dismissed.v1', '1');
+              } catch {
+                // ignore storage errors
+              }
+              setFirstLaunchDismissed(true);
+              setFirstLaunchOpen(false);
+            }}
+          />
+        </Suspense>
+      </UiTheme>
+    );
+  }
+
+  return (
+    <UiTheme
+      theme={designTheme}
+      className={`erdai-agent-studio muse-studio${dragActive ? ' is-drag-active' : ''}${miniMode ? ' is-mini-mode' : ''}${customWallpaperUrl ? ' has-custom-wallpaper' : ''}`}
+      style={customAccentColor ? ({ '--ui-accent': customAccentColor, '--cyan': customAccentColor, '--accent': customAccentColor } as CSSProperties) : undefined}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!dragActive) setDragActive(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setDragActive(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragActive(false);
+        handleFileChange(e.dataTransfer?.files || null);
+      }}
+    >
+      {customWallpaperUrl ? (
+        <div
+          className="erdai-studio-wallpaper"
+          aria-hidden="true"
+          style={{ opacity: wallpaperOpacity, filter: wallpaperBlur > 0 ? `blur(${wallpaperBlur}px)` : undefined }}
+        >
+          {isVideoMediaURL(customWallpaperUrl) ? (
+            <video src={customWallpaperUrl} autoPlay loop muted playsInline />
+          ) : (
+            <img src={customWallpaperUrl} alt="" />
+          )}
+        </div>
+      ) : null}
+      {(() => {
+        const prefBackdrop = avatarPack?.skin?.backdropKind || '';
+        if (!prefBackdrop || prefBackdrop === 'none' || prefBackdrop === 'auto') return null;
+        const activeKind = prefBackdrop as 'fluid' | 'fluted-glass' | 'rays' | 'nebula' | 'particles' | 'grid';
+        return (
+          <UiBackdrop
+            kind={activeKind}
+            color={customAccentColor || '#38bdf8'}
+            intensity={designTheme.mode === 'dark' ? 0.32 : 0.16}
+            speed={0.28}
+            className="erdai-studio-backdrop"
+          />
+        );
+      })()}
+
+      <UiToastProvider label="伴侣通知">
+      <ToastBridge apiRef={toastRef} />
+      <a className="erdai-skip-link" href="#muse-main-composer">跳至对话输入</a>
+      <div className="muse-shell">
+        {/* 1. 左侧统一工作区侧栏（宽屏默认展开，参考 Quire / Voxwell；可一键收起为 56px 图标轨） */}
+        {!isMobileViewport && !miniMode ? (
+          desktopSidebarExpanded ? (
+            <MuseUnifiedSidebar
+              workspaceTab={workspaceTab}
+              searchOpen={searchOpen}
+              pendingApprovalCount={pendingApproval ? pendingApprovalCount + 1 : pendingApprovalCount}
+              desktopMode={desktopMode}
+              sending={sending}
+              isSpeaking={Boolean(speakingMsgId)}
+              sessions={sessions}
+              activeSessionId={activeSessionId}
+              sessionQuery={sessionQuery}
+              projects={projects}
+              activeProjectId={activeProjectId}
+              personas={personas}
+              activePersonaId={personaId}
+              activePersonaName={personaId === '__direct__' ? '直接对话' : (currentPersona?.name || DEFAULT_COMPANION_NAME)}
+              activePersonaAvatarUrl={resolvedAvatarImageUrl}
+              nativeAssistant={nativeAssistant}
+              includeProjectRules={includeProjectRules}
+              onCollapse={() => setDesktopSidebarExpanded(false)}
+              onSelectChat={handleRailSelectChat}
+              onSelectGoals={handleSelectGoalsTab}
+              onSelectSpace={handleSelectSpaceTab}
+              onToggleSearch={handleRailToggleSearch}
+              onCreateNewSession={handleCreateNewSessionAndChat}
+              onQueryChange={setSessionQuery}
+              onOpenSession={openSession}
+              onTogglePin={toggleSessionPin}
+              onRenameSession={renameSessionItem}
+              onDeleteSession={deleteSessionItem}
+              onSelectProject={setActiveProjectId}
+              onFocusProjectPrompt={() => {
+                setWorkspaceTab('chat');
+                window.setTimeout(() => {
+                  document.querySelector<HTMLTextAreaElement>('.muse-composer-wrap textarea')?.focus();
+                }, 40);
+              }}
+              onSwitchPersona={handleQuickSwitchPersona}
+              onOpenRoleGallery={handleOpenRoleLibrary}
+              onChangeNativeAssistant={setNativeAssistant}
+              onToggleIncludeProjectRules={setIncludeProjectRules}
+              onOpenToolsSettings={() => handleOpenSettingsTab('connectors')}
+              onTogglePetMode={desktopMode ? handleTogglePetSafe : undefined}
+              onOpenSettings={() => handleOpenSettingsTab()}
+            />
+          ) : (
+            <MuseIconRail
+              workspaceTab={workspaceTab}
+              sessionsDrawerOpen={sidebarOpen}
+              searchOpen={searchOpen}
+              onExpandSidebar={() => {
+                setSidebarOpen(false);
+                setDesktopSidebarExpanded(true);
+              }}
+              onHistory={() => {
+                setWorkspaceTab('chat');
+                setSidebarOpen((open) => !open);
+              }}
+              onPersonas={handleOpenRoleLibrary}
+              pendingApprovalCount={pendingApproval ? pendingApprovalCount + 1 : pendingApprovalCount}
+              desktopMode={desktopMode}
+              sending={sending}
+              onSelectChat={handleRailSelectChat}
+              onSelectSpace={handleSelectSpaceTab}
+              onToggleSearch={handleRailToggleSearch}
+              onSelectGoals={handleSelectGoalsTab}
+              onCreateNewSession={handleCreateNewSessionAndChat}
+              onTogglePetMode={desktopMode ? handleTogglePetSafe : undefined}
+              onOpenSettings={() => handleOpenSettingsTab()}
+            />
+          )
+        ) : null}
+
+        {/* 2. 桌面端收起为图标轨时，按需滑出的轻量历史会话面板 */}
+        {!isMobileViewport && !miniMode && !desktopSidebarExpanded && sidebarOpen ? (
+          <div className="muse-sessions-flyout">
+            <ChatSidebar
+              sessions={sessions}
+              activeSessionId={activeSessionId}
+              sessionQuery={sessionQuery}
+              sending={sending}
+              desktopMode={desktopMode}
+              onCollapse={() => setSidebarOpen(false)}
+              onQueryChange={setSessionQuery}
+              onCreateNewSession={createNewSession}
+              onOpenSession={openSession}
+              onTogglePin={toggleSessionPin}
+              onRenameSession={renameSessionItem}
+              onDeleteSession={deleteSessionItem}
+            />
+          </div>
+        ) : null}
+
+        {/* 3. 中央高留白对话与内容工作区 */}
+        <div className="muse-center-pane">
+          {workspaceTab === 'homestead' ? (desktopMode && (
+            <header className="homestead-window-bar is-desktop-drag" onDoubleClick={(event) => {
+              if (!(event.target as HTMLElement).closest('button')) void toggleMaximiseDesktopWindow();
+            }}>
+              <DesktopWindowControls compact={miniMode} hideMaximise={miniMode} />
+            </header>
+          )) : (
+          <header
+            className={`muse-floating-header${desktopMode ? ' is-desktop-drag' : ''}`}
+            onDoubleClick={(e) => {
+              if (!desktopMode) return;
+              if ((e.target as HTMLElement)?.closest('button,select,input,a,nav,[role="button"]')) return;
+              void toggleMaximiseDesktopWindow();
+            }}
+          >
+            <div className="muse-header-left">
+              {!miniMode && isMobileViewport ? (
+                <button
+                  type="button"
+                  className={`muse-mobile-nav-trigger${sidebarOpen ? ' is-open' : ''}`}
+                  onClick={() => setSidebarOpen((open) => !open)}
+                  aria-label={sidebarOpen ? '关闭导航与历史对话' : '导航与历史对话'}
+                  aria-expanded={sidebarOpen}
+                  aria-controls="muse-mobile-nav-dialog"
+                >
+                  {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
+                </button>
+              ) : null}
+              {!miniMode ? (
+                <>
+                  <div className="muse-workspace-label" aria-label={headerWorkspaceTitle}>
+                    <span>{headerWorkspaceTitle}</span>
+                  </div>
+
+                  {projects.length > 0 ? (
+                    <select
+                      className="nisoo-topbar-project-select"
+                      aria-label="选择当前项目"
+                      value={activeProjectId}
+                      onChange={(e) => setActiveProjectId(e.target.value)}
+                    >
+                      {projects.map((proj) => (
+                        <option key={proj.id} value={proj.id}>{proj.name}</option>
+                      ))}
+                    </select>
+                  ) : null}
+
+                  <div className="muse-persona-quick-wrap" ref={personaMenuWrapRef}>
+                    <button
+                      type="button"
+                      ref={personaMenuTriggerRef}
+                      className={`muse-persona-quick-pill${personaMenuOpen ? ' is-open' : ''}`}
+                      onClick={() => setPersonaMenuOpen((v) => !v)}
+                      title="点击一键切换伴侣角色或无角色直聊"
+                      aria-label="快速切换伴侣角色"
+                      aria-haspopup="menu"
+                      aria-expanded={personaMenuOpen}
+                    >
+                      <span className="muse-mini-avatar">
+                        {personaId === '__direct__' ? (
+                          <span>直</span>
+                        ) : resolvedAvatarImageUrl ? (
+                          <img src={resolvedAvatarImageUrl} alt="" />
+                        ) : resolvedAvatarVideoUrl ? (
+                          <video src={resolvedAvatarVideoUrl} autoPlay={!prefersReducedMotion} loop muted playsInline />
+                        ) : (
+                          <img src={DEFAULT_COMPANION_POSTER_URL} alt="" />
+                        )}
+                      </span>
+                      <span className="muse-mini-name">
+                        {personaId === '__direct__' ? '直接对话' : (currentPersona?.name || DEFAULT_COMPANION_NAME)}
+                      </span>
+                      <ChevronDown size={13} className="muse-persona-quick-caret" aria-hidden="true" />
+                    </button>
+
+                    {personaMenuOpen ? (
+                      <div
+                        className="muse-persona-quick-menu"
+                        role="menu"
+                        aria-label="伴侣角色速切列表"
+                        onKeyDown={(event) => {
+                          const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"], [role="menuitemcheckbox"], [role="menuitem"]'));
+                          const current = items.indexOf(document.activeElement as HTMLElement);
+                          if (event.key === 'Tab') {
+                            setPersonaMenuOpen(false);
+                            return;
+                          }
+                          if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+                            event.preventDefault();
+                            const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+                            items[next]?.focus();
+                          }
+                        }}
+                      >
+                        <div className="muse-persona-quick-head">
+                          <span>切换伴侣角色</span>
+                          <small>{personas.length} 位可用</small>
+                        </div>
+                        <div className="muse-persona-quick-list">
+                          {personas.map((p) => {
+                            const active = p.id === personaId;
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={active}
+                                className={`muse-persona-quick-item${active ? ' is-active' : ''}`}
+                                onClick={() => void handleQuickSwitchPersona(p.id)}
+                              >
+                                <span className="muse-mini-avatar">
+                                  {p.avatarDataUri ? (
+                                    <img src={p.avatarDataUri} alt="" />
+                                  ) : p.id === DEFAULT_COMPANION_PERSONA_ID ? (
+                                    <img src={DEFAULT_COMPANION_POSTER_URL} alt="" />
+                                  ) : (
+                                    <span>{(p.name || p.id).trim().slice(0, 1) || '角'}</span>
+                                  )}
+                                </span>
+                                <span className="muse-persona-quick-meta">
+                                  <strong>{p.name || p.id}</strong>
+                                  {p.description ? <small>{p.description}</small> : null}
+                                </span>
+                                {active ? <Check size={14} className="muse-persona-quick-check" /> : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="muse-persona-quick-foot">
+                          <button type="button" role="menuitemcheckbox" aria-checked={personaId === '__direct__'} onClick={() => void handleQuickSwitchPersona(personaId === '__direct__' ? (personas[0]?.id || DEFAULT_COMPANION_PERSONA_ID) : '__direct__')}>
+                            <MessageCircle size={13} /> {personaId === '__direct__' ? '切回角色陪伴' : '直接对话（无角色）'}
+                          </button>
+                          <button type="button" role="menuitemcheckbox" aria-checked={partyMode} onClick={() => { void handleTogglePartyMode(); setPersonaMenuOpen(false); composerInputRef.current?.focus(); }}>
+                            <Users size={13} /> {partyMode ? '关闭圆桌群聊' : '开启圆桌群聊'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {personas.length > 1 ? (
+                    <div className="nisoo-frequent-roles" aria-label="常用角色快捷切换">
+                      {personas.slice(0, 4).map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={`nisoo-role-avatar-chip${p.id === personaId ? ' is-active' : ''}`}
+                          onClick={() => void handleQuickSwitchPersona(p.id)}
+                          title={`快速切换至 ${p.name || p.id}`}
+                          aria-label={`切换到 ${p.name || p.id}`}
+                        >
+                          {p.avatarDataUri ? (
+                            <img src={p.avatarDataUri} alt="" />
+                          ) : (
+                            <span>{(p.name || p.id).slice(0, 1)}</span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    className="muse-pill-btn"
+                    onClick={handleOpenRoleLibrary}
+                    aria-label="创意工坊"
+                    title="角色、装扮与家居创意工坊"
+                  >
+                    <Users size={14} />
+                    <span>工坊</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="muse-pill-btn"
+                    onClick={handleSelectHomesteadTab}
+                    aria-label="家园"
+                    title="进入角色家园"
+                  >
+                    <Home size={14} />
+                    <span>家园</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="muse-pill-btn"
+                  onClick={() => void handleToggleMini()}
+                  title="还原完整窗口"
+                >
+                  <span>{currentPersona?.name || '阿栖'}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="muse-header-right">
+              <UiAppearancePicker
+                mode={mode}
+                design={design}
+                palette={palette}
+                pack={pack}
+                font={fontId}
+                fontSize={fontSize}
+                density={densityId}
+                adaptivePreview
+                showReset
+                align="end"
+                onModeChange={setMode}
+                onBundleSelect={applyBundle}
+                onDesignChange={setDesign}
+                onPaletteChange={setPalette}
+                onFontChange={setFont}
+                onFontSizeChange={setFontSize}
+                onDensityChange={setDensity}
+                onReset={resetAppearance}
+                trigger={
+                  <button
+                    type="button"
+                    className="muse-icon-circle-sm muse-theme-icon-btn"
+                    title="外观与主题中心"
+                    aria-label="外观与主题中心"
+                  >
+                    <Palette size={14} />
+                  </button>
+                }
+              />
+
+              <button
+                type="button"
+                className="muse-icon-circle-sm muse-theme-icon-btn"
+                onClick={toggleColorScheme}
+                title={isDark ? '切换为浅色主题' : '切换为暗色主题'}
+                aria-label={isDark ? '切换为浅色主题' : '切换为暗色主题'}
+                aria-pressed={isDark}
+              >
+                {isDark ? <Sun size={14} /> : <Moon size={14} />}
+              </button>
+
+              <button
+                type="button"
+                className={`muse-pill-btn${workspaceTab === 'presence' ? ' is-active' : ''}`}
+                onClick={() => setWorkspaceTab((cur) => (cur === 'presence' ? 'chat' : 'presence'))}
+                title={workspaceTab === 'presence' ? '回到对话列表' : '切换沉浸式全屏陪聊舞台'}
+                aria-label="沉浸陪聊舞台"
+                aria-pressed={workspaceTab === 'presence'}
+              >
+                <Sparkles size={14} />
+                <span>{workspaceTab === 'presence' ? '对话' : '沉浸'}</span>
+              </button>
+
+              <button
+                type="button"
+                className="muse-pill-btn muse-ledger-header-btn"
+                onClick={() => setMemoryDrawerOpen(true)}
+                title="打开日记：查看和编辑她记住的事、对你的印象、每日日记与主动关怀"
+                aria-label="打开记忆与日记"
+              >
+                <BookHeart size={14} />
+                <span>日记</span>
+                {companionState.memoryCount > 0 ? (
+                  <em className="muse-pill-count">{companionState.memoryCount}</em>
+                ) : null}
+              </button>
+
+              <button
+                type="button"
+                className={`muse-pill-btn${callMode ? ' is-call-active' : ''}`}
+                onClick={toggleCallMode}
+                title={callMode ? '挂断全双工语音通话' : '开启全双工语音通话'}
+                aria-label={callMode ? '挂断通话' : '语音通话'}
+              >
+                {callMode ? <PhoneOff size={14} /> : <Phone size={14} />}
+                <span>{callMode ? '挂断' : '通话'}</span>
+              </button>
+
+              {!miniMode && !isMobileViewport ? (
+                <button
+                  type="button"
+                  className={`muse-pill-btn${(!isCompactInspectorViewport && inspectorOpen) || (isCompactInspectorViewport && mobileSheetOpen) ? ' is-active' : ''}`}
+                  onClick={() => {
+                    if (isCompactInspectorViewport) {
+                      setMobileSheetOpen((v) => !v);
+                    } else {
+                      setInspectorOpen((v) => !v);
+                    }
+                  }}
+                  title="展开 / 收起角色资料与任务面板"
+                  aria-label="打开角色资料面板"
+                >
+                  <PanelRight size={14} />
+                  <span>资料</span>
+                </button>
+              ) : null}
+
+              {desktopMode ? <DesktopWindowControls compact={miniMode} hideMaximise={miniMode} /> : null}
+            </div>
+          </header>
+          )}
+
+          {(partyMode || searchOpen || upstreamNotice) && workspaceTab !== 'space' && workspaceTab !== 'homestead' ? (
+            <div className="erdai-subbars">
+              {partyMode ? (
+                <div className="assistant-party-bar" aria-label="圆桌角色同台选择栏">
+                  <span className="assistant-party-label"><Users size={13} /> 多人小群聊 ({partyPersonaIds.length}/4)：</span>
+                  <div className="assistant-party-chips">
+                    {partyCandidates.map((cand) => {
+                      const selected = partyPersonaIds.includes(cand.id);
+                      const shortName = cand.name.split('·')[0].trim();
+                      return (
+                        <div key={cand.id} className="assistant-party-chip-group">
+                          <button
+                            type="button"
+                            className={`assistant-pill-toggle ${selected ? 'is-on' : ''}`}
+                            disabled={sending || (selected && partyPersonaIds.length <= 2)}
+                            onClick={() => togglePartyPersona(cand.id)}
+                          >
+                            {selected ? <Check size={12} strokeWidth={2.4} /> : <Plus size={12} strokeWidth={2.2} />} {cand.name}
+                          </button>
+                          {selected ? (
+                            <button
+                              type="button"
+                              className="assistant-mention-btn"
+                              onClick={() => insertPartyMention(shortName)}
+                              title={`点名 @${shortName}`}
+                            >
+                              @{shortName}
+                            </button>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              {searchOpen ? (
+                <div className="assistant-search-bar">
+                  <Search size={14} />
+                  <input
+                    ref={searchInputRef}
+                    type="search"
+                    value={msgQuery}
+                    onChange={(e) => setMsgQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setMsgQuery('');
+                        setSearchOpen(false);
+                        composerInputRef.current?.focus();
+                      }
+                    }}
+                    placeholder="在当前对话中查找关键词…（Esc 关闭）"
+                    aria-label="查找当前对话消息"
+                  />
+                  {msgQuery.trim() ? <span className="studio-badge">命中 {filteredMessages.length} 条</span> : null}
+                  <button type="button" onClick={() => { setMsgQuery(''); setSearchOpen(false); }} aria-label="关闭搜索">
+                    <X size={14} />
+                  </button>
+                </div>
+              ) : null}
+
+              {upstreamNotice ? (
+                <UiAlert
+                  tone="warning"
+                  title={upstreamNotice.title}
+                  description={upstreamNotice.text}
+                  className="erdai-card-breath is-breath-alert"
+                  action={<UiButton size="sm" variant="ghost" onClick={dismissUpstreamNotice}>知道了</UiButton>}
+                />
+              ) : null}
+
+
+            </div>
+          ) : null}
+
+          <div className="erdai-studio-main">
+            {workspaceTab === 'homestead' ? (
+              <section key="homestead" className="erdai-homestead-view erdai-view-enter" aria-label="角色家园与创意工坊" style={{ height: '100%', minHeight: 0 }}>
+                <Suspense fallback={<div className="erdai-stage-loading-skeleton"><UiSkeleton lines={4} /><UiSkeleton lines={3} /></div>}>
+                  <HomesteadView
+                    key={`${personaId}:${homeRevision}`}
+                    initialItem={placement?.persona === personaId ? placement.item : ''}
+                    onOpenWorkshop={() => setWorkshop('home')}
+                    personaId={personaId}
+                    personas={personas}
+                    currentPersona={currentPersona}
+                    fallbackImageUrl={resolvedAvatarImageUrl}
+                    videoUrl={avatarPack?.personaId===personaId && avatarPack.mode==='states' && /\.(mp4|webm|mov)(\?|$)/i.test(avatarPack.states.idle) ? avatarPack.states.idle : undefined}
+                    live2d={avatarPack?.personaId===personaId && avatarPack.mode==='live2d' && avatarPack.live2d?.hasCubismCore ? avatarPack.live2d : undefined}
+                    onSelectPersona={(pid) => void handleQuickSwitchPersona(pid, true)}
+                    onBackToChat={handleSelectChatTab}
+                  />
+                </Suspense>
+              </section>
+            ) : null}
+
+            {workspaceTab === 'presence' ? (
+              <section key="presence" className="erdai-presence-view erdai-view-enter" aria-label="阿栖在场陪伴舞台">
+                <div className="erdai-presence-stage-area">
+                  <PresenceCharacterStage
+                    personaId={personaId}
+                    personaName={currentPersona?.name || '阿栖'}
+                    moodLabel={companionState.moodLabel}
+                    moodCode={companionState.mood}
+                    speakingLevel={speakingLevel}
+                    isSpeaking={Boolean(speakingMsgId)}
+                    isListening={listening || recordingAudio}
+                    statusText={lastAssistant?.statusText}
+                    sending={sending}
+                    hasPendingApproval={Boolean(pendingApproval)}
+                    fallbackVideoUrl={visualCard.liveMediaIsVideo ? visualCard.liveMediaUrl : ''}
+                    fallbackImageUrl={resolvedAvatarImageUrl}
+                    draggableResizable
+                    roamEnabled
+                    defaultSize={276}
+                    persistKey="erdai:avatar-stage-box:v1"
+                    onDropFiles={handleFileChange}
+                  />
+
+                  <div className="erdai-presence-hud">
+                    {pendingApproval ? (
+                      <UiApprovalCard
+                        title={pendingApproval.title}
+                        description={pendingApproval.text}
+                        risk="medium"
+                        status="pending"
+                        approveLabel="批准执行"
+                        rejectLabel="暂不执行"
+                        busy={approvingQuick}
+                        onApprove={() => void handleQuickApproval(true)}
+                        onReject={() => void handleQuickApproval(false)}
+                        className="muse-approval-card erdai-card-breath is-breath-attention"
+                      />
+                    ) : sending && lastAssistant?.statusText ? (
+                      <UiToolActivity
+                        title={lastAssistant.statusText}
+                        status="running"
+                        description="阿栖正在处理你的请求，结果会实时呈现。"
+                        className="erdai-card-breath is-breath-working"
+                        onCancel={stopGeneration}
+                      />
+                    ) : lastAssistant && lastAssistant.text ? (
+                      <div className="erdai-live-subtitle erdai-card-breath is-breath-live">
+                        <div className="erdai-live-subtitle-head">
+                          <strong>{currentPersona?.name || '阿栖'}</strong>
+                          <div className="erdai-live-subtitle-ops">
+                            <button
+                              type="button"
+                              onClick={() => void speakMessage(lastAssistant)}
+                              title="用角色声线朗读"
+                            >
+                              <Volume2 size={13} /> 朗读
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void saveMessageToSpace(lastAssistant)}
+                              title="沉淀到我的空间笔记"
+                            >
+                              <BookmarkPlus size={13} /> 存空间
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setWorkspaceTab('chat')}
+                              title="切换协作对话查看完整上下文"
+                            >
+                              对话流 ({messages.length}) <ArrowRight size={12} />
+                            </button>
+                          </div>
+                        </div>
+                        <p>{stripMoodTag(lastAssistant.text)}</p>
+                      </div>
+                    ) : (
+                      <div className="erdai-presence-greeting">
+                        <h2>{currentPersona?.name || '阿栖'}已就位，随时陪聊或替你处理本机任务</h2>
+                        <p>可点右侧形象卡编辑按钮更换 8 态视频 / Web Live2D 形象，或直接把图片、代码拖给我。</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="erdai-presence-composer-dock">
+                  <AgentAiComposer
+                    minimal
+                    error={error}
+                    pendingImages={pendingImages}
+                    setPendingImages={setPendingImages}
+                    sending={sending}
+                    input={input}
+                    setInput={setInput}
+                    desktopMode={desktopMode}
+                    speechSupported={speechSupported}
+                    listening={listening}
+                    recorderSupported={recorderSupported}
+                    recordingAudio={recordingAudio}
+                    callMode={callMode}
+                    vadHint={vadHint}
+                    contextLabel={partyMode ? `圆桌同台 · ${partyPersonaIds.length} 位角色` : undefined}
+                    quotedSnippet={quotedSnippet}
+                    onClearQuote={() => setQuotedSnippet('')}
+                    onRecallLastUserMessage={handleRecallLastUserMessage}
+                    slashCommands={slashCommands}
+                    onSlashCommand={handleSlashCommand}
+                    fileInputRef={fileInputRef}
+                    composerInputRef={composerInputRef}
+                    onFileChange={handleFileChange}
+                    onPasteClipboard={handlePasteClipboard}
+                    onCaptureScreen={handleCaptureScreen}
+                    onToggleVoiceInput={toggleVoiceInput}
+                    onToggleAudioRecording={toggleAudioRecording}
+                    onToggleCallMode={toggleCallMode}
+                    onSendMessage={sendMessage}
+                    onStopGeneration={stopGeneration}
+                  />
+                </div>
+              </section>
+            ) : null}
+
+            {workspaceTab === 'chat' ? (
+              <section
+                key="chat"
+                className={`erdai-chat-view erdai-view-enter${sideChatAnchor ? ' has-sidechat' : ''}${chatDragOver ? ' is-dragover' : ''}`}
+                aria-label="协作对话工作台"
+                onDragEnter={(e) => {
+                  if (!Array.from(e.dataTransfer?.types || []).includes('Files')) return;
+                  e.preventDefault();
+                  chatDragCounterRef.current += 1;
+                  setChatDragOver(true);
+                }}
+                onDragOver={(e) => {
+                  if (!Array.from(e.dataTransfer?.types || []).includes('Files')) return;
+                  e.preventDefault();
+                }}
+                onDragLeave={(e) => {
+                  if (!Array.from(e.dataTransfer?.types || []).includes('Files')) return;
+                  e.preventDefault();
+                  chatDragCounterRef.current = Math.max(0, chatDragCounterRef.current - 1);
+                  if (chatDragCounterRef.current === 0) setChatDragOver(false);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  chatDragCounterRef.current = 0;
+                  setChatDragOver(false);
+                  if (e.dataTransfer?.files?.length) {
+                    handleFileChange(e.dataTransfer.files);
+                  }
+                }}
+              >
+                {chatDragOver ? (
+                  <div className="muse-chat-dropzone-overlay" aria-live="polite">
+                    <div className="muse-chat-dropzone-card">
+                      <Upload size={26} strokeWidth={1.8} />
+                      <strong>松手即可发给{currentPersona?.name || DEFAULT_COMPANION_NAME}</strong>
+                      <span>支持图片、代码或文本文件，自动挂入输入栏</span>
+                    </div>
+                  </div>
+                ) : null}
+                <div className="erdai-chat-column">
+                  <ChatMessageList
+                    workProgress={tracked && tracked.scope === trackingScope && !partyMode && !miniMode && !callMode ? (
+                      <WorkProgress key={tracked.id} id={tracked.id} expanded={!messages.length}
+                        onOpen={() => {setOpenWorkId(tracked.id); setWorkSeed(undefined); setWorkspaceTab('goals');}}
+                        onDismiss={() => setTracked(undefined)} />
+                    ) : null}
+                    messages={filteredMessages}
+                    bubbleMode={bubbleMode}
+                    sending={sending}
+                    speakingMsgId={speakingMsgId}
+                    copiedMsgId={copiedMsgId}
+                    quickPrompts={personaQuickPrompts}
+                    personaName={currentPersona?.name || DEFAULT_COMPANION_NAME}
+                    personaAvatarUrl={resolvedAvatarImageUrl}
+                    personaAvatarVideoUrl={resolvedAvatarVideoUrl}
+                    presenceState={livePresence.state}
+                    presenceAccent={livePresence.accent}
+                    presenceLabel={livePresence.label}
+                    personaDescription={currentPersona?.description}
+                    personaFirstMessage={currentPersona?.firstMessage}
+                    moodLabel={companionState.moodLabel}
+                    callMode={callMode}
+                    speakingLevel={speakingLevel}
+                    vadHint={vadHint}
+                    onToggleCallMode={toggleCallMode}
+                    onOpenWardrobe={handleOpenWardrobe}
+                    onOpenSideChat={handleOpenSideChat}
+                    pendingApproval={pendingApproval}
+                    approvingQuick={approvingQuick}
+                    onQuickApprove={handleQuickApproval}
+                    listBottomRef={listBottomRef}
+                    onSendPrompt={handleSendPrompt}
+                    onSpeakMessage={speakMessage}
+                    onCopyMessage={copyMessage}
+                    onRegenerateLast={regenerateLast}
+                    onEditUserMessage={handleEditUserMessage}
+                    onCreateWork={handleCreateWork}
+                    onQuoteMessage={handleQuoteMessage}
+                    onSaveToMemory={saveMessageToMemory}
+                    onSaveToSpace={saveMessageToSpace}
+                    onOpenSpaceDrawer={handleSelectSpaceTab}
+                    onOpenHomestead={handleSelectHomesteadTab}
+                    needsModelSetup={data.installation?.lifecycle === 'setup_required'}
+                    onScrollNearBottomChange={handleScrollNearBottomChange}
+                    showJumpToLatest={showJumpToLatest}
+                    hasUnreadBelow={hasUnreadBelow}
+                    onJumpToLatest={handleJumpToLatest}
+                    onPreviewArtifact={setActiveArtifact}
+                    onSaveWebToKnowledge={saveWebToKnowledge}
+                    onApplyAvatarAttachment={handleApplyAvatarAttachment}
+                    onShareAvatar={handleOpenShareModal}
+                    onStartVoiceCall={handleStartVoiceCall}
+                    receipts={sessionReceipts}
+                    onReceiptUpdated={(updated) =>
+                      setSessionReceipts((prev) => prev.map((r) => (r.id === updated.id ? updated : r)))
+                    }
+                    onOpenMemoryDetail={(mem) => setActiveMemoryDetail(mem)}
+                  />
+
+                  <div className="erdai-chat-composer-dock muse-composer-dock is-meta-floating">
+                    <AgentAiComposer
+                      minimal
+                      error={error}
+                      pendingImages={pendingImages}
+                      setPendingImages={setPendingImages}
+                      sending={sending}
+                      input={input}
+                      setInput={setInput}
+                      desktopMode={desktopMode}
+                      speechSupported={speechSupported}
+                      listening={listening}
+                      recorderSupported={recorderSupported}
+                      recordingAudio={recordingAudio}
+                      callMode={callMode}
+                      vadHint={vadHint}
+                      speakingLevel={speakingLevel}
+                      contextLabel={partyMode ? `圆桌同台 · ${partyPersonaIds.length} 位角色` : undefined}
+                      quotedSnippet={quotedSnippet}
+                      onClearQuote={() => setQuotedSnippet('')}
+                      onRecallLastUserMessage={handleRecallLastUserMessage}
+                      queuedPrompts={queuedPromptPreviews}
+                      onRemoveQueued={handleRemoveQueued}
+                      onEditQueued={handleEditQueued}
+                      replyToneMode={replyToneMode}
+                      onChangeReplyToneMode={setReplyToneMode}
+                      nativeAssistant={nativeAssistant}
+                      onChangeNativeAssistant={setNativeAssistant}
+                      activeProjectName={projects.find((p) => p.id === activeProjectId)?.name}
+                      includeProjectRules={includeProjectRules}
+                      onToggleProjectRules={setIncludeProjectRules}
+                      setupHint={
+                        needsSetupBanner
+                          ? {
+                              onOpenSetup: () => setQuickSetupOpen(true),
+                              onDismiss: () => setSetupBannerDismissed(true),
+                            }
+                          : null
+                      }
+                      slashCommands={slashCommands}
+                      onSlashCommand={handleSlashCommand}
+                      mentionOptions={composerMentionOptions}
+                      fileInputRef={fileInputRef}
+                      composerInputRef={composerInputRef}
+                      onFileChange={handleFileChange}
+                      onPasteClipboard={handlePasteClipboard}
+                      onCaptureScreen={handleCaptureScreen}
+                      onToggleVoiceInput={toggleVoiceInput}
+                      onToggleAudioRecording={toggleAudioRecording}
+                      onToggleCallMode={toggleCallMode}
+                      onSendMessage={sendMessage}
+                      onStopGeneration={stopGeneration}
+                    />
+                  </div>
+                </div>
+
+                {sideChatAnchor ? (
+                  <SideChatDrawer
+                    anchor={sideChatAnchor}
+                    personaId={personaId}
+                    personaName={currentPersona?.name || DEFAULT_COMPANION_NAME}
+                    personaAvatarUrl={resolvedAvatarImageUrl}
+                    styleId={activeStyleId}
+                    onClose={() => setSideChatAnchor(null)}
+                    onBringToMain={handleBringSideChatToMain}
+                  />
+                ) : null}
+              </section>
+            ) : null}
+
+            {workspaceTab === 'goals' ? (
+              <section key="goals" className="erdai-goals-view erdai-view-enter" aria-label="目标与追踪">
+                <MuseGoalsView
+                  workSeed={workSeed}
+                  onConsumeSeed={() => setWorkSeed(undefined)}
+                  openWorkId={openWorkId}
+                  onTrack={partyMode ? undefined : trackWork}
+                  onReference={(text,id) => {
+                    if (partyMode || currentScope.current !== trackingScope) return;
+                    trackWork(id);
+                    setInput(current => current ? `${current}\n${text}` : text);
+                  }}
+                  personaId={personaId}
+                  personaName={currentPersona?.name || '阿栖'}
+                  onDiscussInChat={handleGoalsDiscussInChat}
+                  onOpenReminders={handleOpenReminders}
+                  onOpenSpaceGoals={handleSelectSpaceTab}
+                />
+              </section>
+            ) : null}
+
+            {workspaceTab === 'space' ? (
+              <section key="space" className="erdai-space-view erdai-view-enter" aria-label="资料中心">
+                <MaterialsHubView
+                  activeProjectId={activeProjectId}
+                  personaId={personaId}
+                  onSelectProject={setActiveProjectId}
+                  onCloseToChat={handleSelectChatTab}
+                  onDiscussInChat={handleSpaceDiscussInChat}
+                  onOpenQuickSetup={handleOpenQuickSetup}
+                  onOverviewSynced={handleOverviewSynced}
+                />
+              </section>
+            ) : null}
+          </div>
+
+          <MemoryDetailDialog
+            target={activeMemoryDetail}
+            onClose={() => setActiveMemoryDetail(null)}
+            onMutated={() => void refreshState(personaId, activeSessionId)}
+          />
+
+          {isMobileViewport && !miniMode && workspaceTab !== 'homestead' ? (
+            <nav className="muse-mobile-tabbar" aria-label="移动端伴侣导航">
+              <button type="button" className={`muse-mobile-tabbar-btn${workspaceTab==='chat'?' is-active':''}`} aria-current={workspaceTab==='chat'?'page':undefined} onClick={() => setWorkspaceTab('chat')}>
+                <MessageCircle size={18} />
+                <span>对话</span>
+              </button>
+              <button
+                type="button"
+                className={`muse-mobile-tabbar-btn${workspaceTab === 'goals' ? ' is-active' : ''}`}
+                aria-current={workspaceTab === 'goals' ? 'page' : undefined}
+                aria-label="事务与提醒"
+                onClick={() => setWorkspaceTab('goals')}
+              >
+                <Bell size={18} />
+                <span>事务</span>
+              </button>
+              <button
+                type="button"
+                className={`muse-mobile-tabbar-btn${workspaceTab === 'space' ? ' is-active' : ''}`}
+                aria-current={workspaceTab === 'space' ? 'page' : undefined}
+                aria-label="资料"
+                onClick={() => setWorkspaceTab('space')}
+              >
+                <FolderOpen size={18} />
+                <span>资料</span>
+              </button>
+            </nav>
+          ) : null}
+
+          {dragActive ? (
+            <div className="muse-drop-overlay" aria-hidden="true">
+              <div className="muse-drop-card">
+                <Upload size={26} strokeWidth={1.8} />
+                <strong>松手发送给 {currentPersona?.name || '阿栖'}</strong>
+                <span>支持直接拖入图片、截图、代码或文本文档</span>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        {/* 4. 桌面端右侧角色形象卡与任务面板 */}
+        {!isCompactInspectorViewport && !miniMode && inspectorOpen ? (
+          <PersonaInspectorPanel
+            variant="sidebar"
+            personaId={personaId}
+            personas={personas}
+            currentPersona={currentPersona}
+            visualCard={visualCard}
+            presence={livePresence}
+            moodLabel={companionState.moodLabel}
+            sending={sending}
+            connected={!error}
+            speakingLevel={speakingLevel}
+            isSpeaking={Boolean(speakingMsgId)}
+            isListening={listening || recordingAudio}
+            memoryCount={companionState.memoryCount}
+            messageCount={messages.length}
+            partyMode={partyMode}
+            activeStyleName={activeStyleName}
+            voiceName={voiceName}
+            refreshKey={inspectorRefreshKey}
+            activeTab={inspectorTab}
+            onTabChange={setInspectorTab}
+            onPersonaChange={setPersonaId}
+            onClose={handleCloseInspector}
+            onOpenWardrobe={handleOpenWardrobe}
+            onOpenReminders={handleOpenReminders}
+            onOpenMemories={handleOpenMemories}
+            onOpenStyleStudio={handleOpenStyleStudio}
+            onOpenSpace={handleSelectSpaceTab}
+            onTogglePartyMode={handleTogglePartyMode}
+            onOpenQuickSetup={handleOpenQuickSetup}
+            onOpenPreferences={handleOpenConnectorsSettings}
+            onOpenShareModal={handleOpenShareModalPlain}
+            onOpenPersonaGallery={handleOpenPersonaGallery}
+            onExportMarkdown={handleExportMarkdown}
+            onOpenAdmin={onOpenAdmin}
+            onPersonaUpdated={handlePersonaUpdated}
+            onQuickFillPrompt={handleQuickFillPrompt}
+          />
+        ) : null}
+      </div>
+
+      {/* 手机端原生 <dialog> 左侧导航与会话抽屉 */}
+      {isMobileViewport ? (
+        <MuseNavDrawerDialog
+          open={sidebarOpen}
+          onOpenChange={setSidebarOpen}
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          sessionQuery={sessionQuery}
+          workspaceTab={workspaceTab}
+          sending={sending}
+          onQueryChange={setSessionQuery}
+          onCreateNewSession={createNewSession}
+          onOpenSession={openSession}
+          onTogglePin={toggleSessionPin}
+          onDeleteSession={deleteSessionItem}
+          onSelectWorkspaceTab={setWorkspaceTab}
+          onPersonas={handleOpenRoleLibrary}
+          onOpenPreferences={() => handleOpenSettingsTab()}
+        />
+      ) : null}
+
+      {/* 手机/窄屏原生 <dialog> 底部 Bottom Sheet 角色形象卡 */}
+      {isCompactInspectorViewport && !miniMode ? (
+        <MuseBottomSheetDialog
+          open={mobileSheetOpen}
+          onOpenChange={setMobileSheetOpen}
+          ariaLabel={`${currentPersona?.name || DEFAULT_COMPANION_NAME} 角色形象卡`}
+        >
+          <PersonaInspectorPanel
+            variant="sheet"
+            personaId={personaId}
+            personas={personas}
+            currentPersona={currentPersona}
+            visualCard={visualCard}
+            presence={livePresence}
+            moodLabel={companionState.moodLabel}
+            sending={sending}
+            connected={!error}
+            speakingLevel={speakingLevel}
+            isSpeaking={Boolean(speakingMsgId)}
+            isListening={listening || recordingAudio}
+            memoryCount={companionState.memoryCount}
+            messageCount={messages.length}
+            partyMode={partyMode}
+            activeStyleName={activeStyleName}
+            voiceName={voiceName}
+            refreshKey={inspectorRefreshKey}
+            activeTab={inspectorTab}
+            onTabChange={setInspectorTab}
+            onPersonaChange={setPersonaId}
+            onClose={handleSheetClose}
+            onOpenWardrobe={handleSheetOpenWardrobe}
+            onOpenReminders={handleSheetOpenReminders}
+            onOpenMemories={handleSheetOpenMemories}
+            onOpenStyleStudio={handleSheetOpenStyleStudio}
+            onOpenSpace={handleSheetOpenSpace}
+            onTogglePartyMode={handleTogglePartyMode}
+            onOpenQuickSetup={handleSheetOpenQuickSetup}
+            onOpenPreferences={handleSheetOpenConnectors}
+            onOpenShareModal={handleSheetOpenShareModal}
+            onOpenPersonaGallery={handleSheetOpenPersonaGallery}
+            onExportMarkdown={handleExportMarkdown}
+            onOpenAdmin={onOpenAdmin}
+            onPersonaUpdated={handleSheetPersonaUpdated}
+            onQuickFillPrompt={handleSheetQuickFillPrompt}
+          />
+        </MuseBottomSheetDialog>
+      ) : null}
+
+      {activeArtifact ? (
+        <Suspense fallback={null}>
+          <ArtifactStageDrawer
+            item={activeArtifact}
+            onClose={() => setActiveArtifact(null)}
+          />
+        </Suspense>
+      ) : null}
+
+      <AvatarShareModal
+        open={shareModalOpen}
+        onOpenChange={setShareModalOpen}
+        personaId={personaId}
+        personaName={currentPersona?.name || '阿栖'}
+        personaDescription={currentPersona?.description}
+        activeStyleName={activeStyleName}
+        voiceName={voiceName}
+        visualCard={visualCard}
+        focusMediaUrl={shareFocusMediaUrl}
+        onStartCall={handleStartVoiceCall}
+        onOpenWardrobe={handleOpenWardrobe}
+        onAvatarApplied={() => {
+          visualCardRefreshRef.current();
+          setInspectorRefreshKey((k) => k + 1);
+        }}
+      />
+
+      <PersonaGalleryModal
+        open={!!workshop}
+        initialSection={workshop === 'live2d' ? 'wardrobe' : workshop || 'archetypes'}
+        onOpenChange={setPersonaGalleryOpen}
+        activePersonaId={personaId}
+        localPersonas={personas}
+        onPersonaActivated={handlePersonaActivated}
+        onAssetsChanged={pid => {
+          if (pid === personaId) void fetchAvatarPack(pid).then(emitAvatarPackUpdated).catch(() => visualCard.refresh());
+          setInspectorRefreshKey(k => k + 1);
+          void onRefresh?.();
+        }}
+        wardrobe={<Suspense fallback={<UiSkeleton lines={4}/>}>
+          <AvatarWardrobeDrawer open initialTab={workshop==='live2d'?'engines':'skin'} onOpenChange={setPersonaGalleryOpen} personaId={personaId}
+            personaName={currentPersona?.name || '阿栖'} onPreviewStartup={() => setStartupOpen(true)}/>
+        </Suspense>}
+        home={<Suspense fallback={<UiSkeleton lines={4}/>}>
+          <HomesteadView key={personaId} personaId={personaId} personas={personas} currentPersona={currentPersona}
+            onSelectPersona={(pid) => void handleQuickSwitchPersona(pid, true)}
+            onBackToChat={() => setWorkshop(null)}
+            onPlace={item => {
+              setPlacement({persona: personaId, item});
+              setHomeRevision(v => v + 1);
+              setWorkshop(null);
+              handleSelectHomesteadTab();
+            }}/>
+        </Suspense>}
+      />
+
+      <StartupSplashOverlay
+        open={startupOpen}
+        personaName={currentPersona?.name || '阿栖'}
+        startupUrl={avatarPack?.states?.startup}
+        muted={avatarPack?.skin?.startupMuted ?? true}
+        maxSec={avatarPack?.skin?.startupMaxSec || 5}
+        accentColor={customAccentColor || undefined}
+        onDone={() => setStartupOpen(false)}
+      />
+
+      {prefsOpen ? (
+        <Suspense fallback={null}>
+          <MuseSettingsModal
+            open={prefsOpen}
+            initialTab={settingsTab}
+            onOpenChange={setPrefsOpen}
+            personaId={personaId}
+            personaName={currentPersona?.name || '阿栖'}
+            libraryId={visualCard.library?.id}
+            connected={!error}
+            activeThemeId={activeThemeId}
+            onThemeChange={setTheme}
+            bubbleAccentId={bubbleAccentId}
+            bubbleAccents={bubbleAccents}
+            onBubbleAccentChange={setBubbleAccent}
+            bubbleMode={bubbleMode}
+            setBubbleMode={setBubbleMode}
+            stylePresets={stylePresets}
+            activeStyleId={activeStyleId}
+            switchingStyle={switchingStyle}
+            onStyleChange={handleStyleChange}
+            onStyleChanged={(id) => {
+              setActiveStyleId(id);
+              void refreshStyles();
+            }}
+            voiceOptions={voiceOptions}
+            fishVoiceOptions={fishVoiceOptions}
+            fishTtsConfigured={fishTtsConfigured}
+            grokVoiceOptions={grokVoiceOptions}
+            grokTtsConfigured={grokTtsConfigured}
+            geminiVoiceOptions={geminiVoiceOptions}
+            geminiTtsConfigured={geminiTtsConfigured}
+            selectedVoiceEngine={selectedVoiceEngine}
+            selectedVoiceId={selectedVoiceId}
+            onVoiceChange={handleVoiceChange}
+            autoTts={autoTts}
+            setAutoTts={setAutoTts}
+            desktopMode={desktopMode}
+            startInPetMode={startInPetMode}
+            onToggleStartInPetMode={handleToggleStartInPetMode}
+            alwaysOnTop={alwaysOnTop}
+            onTogglePinWindow={handleTogglePinWindow}
+            onOpenQuickSetup={() => setQuickSetupOpen(true)}
+            onOpenWardrobe={() => setWorkshop('live2d')}
+            onOpenShortcuts={handleOpenShortcuts}
+            onDesktopInfoChange={(next) => {
+              setDesktopMode(next.desktop);
+              setMiniMode(next.miniMode);
+              setPetMode(Boolean(next.petMode));
+              setStartInPetMode(Boolean(next.startInPetMode));
+              setForegroundSenseEnabled(Boolean(next.foregroundSenseEnabled));
+              setAlwaysOnTop(next.alwaysOnTop);
+            }}
+            onDataImported={async () => {
+              await Promise.all([
+                refreshStyles(),
+                refreshVoices(personaId),
+                refreshState(personaId, activeSessionId),
+                loadSessionsList(sessionQuery),
+              ]);
+              await onRefresh?.();
+            }}
+            onExportMarkdown={handleExportMarkdown}
+            onOpenAdmin={onOpenAdmin}
+            onLogout={onLogout}
+            onVisualAssetUploaded={() => {
+              visualCard.refresh();
+              setInspectorRefreshKey((k) => k + 1);
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      <dialog
+        ref={shortcutsDialogRef}
+        className="muse-shortcut-dialog"
+        aria-label="键盘快捷键"
+      >
+        {shortcutsOpen ? (
+          <div className="muse-shortcut-card">
+            <div className="muse-shortcut-head">
+              <strong>键盘快捷键</strong>
+              <button
+                type="button"
+                className="muse-icon-circle-sm"
+                onClick={() => setShortcutsOpen(false)}
+                aria-label="关闭快捷键"
+                autoFocus
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="muse-shortcut-list">
+              <div><span>打开全局快捷命令 / 切角色</span><UiShortcutKey keys={['Ctrl', 'K']} /></div>
+              <div><span>唤醒斜杠指令</span><UiShortcutKey keys={['/']} /></div>
+              <div><span>新建对话</span><UiShortcutKey keys={['Alt', 'N']} /></div>
+              <div><span>对话内查找关键词</span><UiShortcutKey keys={['Ctrl', 'Shift', 'F']} /></div>
+              <div><span>空输入框回编上一句</span><UiShortcutKey keys={['↑']} /></div>
+              <div><span>打开设置弹窗</span><UiShortcutKey keys={['Ctrl', ',']} /></div>
+              <div><span>打开快捷键说明</span><UiShortcutKey keys={['Ctrl', '/']} /></div>
+              <div><span>发送消息 / Shift+Enter 换行</span><UiShortcutKey keys={['Enter']} /></div>
+              {desktopMode ? (
+                <>
+                  <div><span>全局呼出迷你窗</span><UiShortcutKey keys={['Alt', 'Space']} /></div>
+                  <div><span>全局截屏直问</span><UiShortcutKey keys={['Alt', 'Shift', 'S']} /></div>
+                </>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </dialog>
+
+      {memoryDrawerOpen ? (
+        <Suspense fallback={null}>
+          <RelationshipMemoryDrawer
+            open={memoryDrawerOpen}
+            onOpenChange={(next) => {
+              setMemoryDrawerOpen(next);
+              if (!next) setInspectorRefreshKey((k) => k + 1);
+            }}
+            personaId={personaId}
+            personaName={currentPersona?.name || DEFAULT_COMPANION_NAME}
+            sessionId={activeSessionId}
+            onCountChange={(count) => setCompanionState((prev) => ({ ...prev, memoryCount: count }))}
+            onProactiveSent={(payload) => {
+              if (payload.sessionId && payload.sessionId !== activeSessionId) {
+                void openSession(payload.sessionId);
+              } else {
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: `care_${Date.now()}`,
+                    role: 'assistant',
+                    text: payload.text,
+                    mood: payload.slotLabel || '主动关怀',
+                    innerThought: payload.innerThought,
+                    createdAt: Date.now(),
+                  },
+                ]);
+              }
+              void loadSessionsList(sessionQuery);
+              setMemoryDrawerOpen(false);
+              setWorkspaceTab('chat');
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {quickSetupOpen ? (
+        <Suspense fallback={null}>
+          <FirstLaunchSetupPage
+            mode="dialog"
+            initialView="local"
+            open={quickSetupOpen}
+            onOpenChange={setQuickSetupOpen}
+            onCompleted={async () => {
+              await refreshStyles();
+              await onRefresh?.();
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {remindersOpen ? (
+        <Suspense fallback={null}>
+          <RemindersDialog
+            open={remindersOpen}
+            onOpenChange={(next) => {
+              setRemindersOpen(next);
+              if (!next) setInspectorRefreshKey((k) => k + 1);
+            }}
+            personaId={personaId}
+            sessionId={activeSessionId}
+          />
+        </Suspense>
+      ) : null}
+
+      <UiCommand
+        open={commandOpen}
+        onOpenChange={setCommandOpen}
+        title="阿栖快捷命令"
+        description="快速切换工作区、打开皮肤工坊、控制语音通话或跳转控制中心"
+        items={commandItems}
+        onSelect={handleCommandSelect}
+      />
+      </UiToastProvider>
+    </UiTheme>
+  );
+}

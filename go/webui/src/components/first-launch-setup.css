@@ -1,0 +1,466 @@
+/* =========================================================================
+   Nisoo · 阿栖 · 首次启动模式选择页（本地模式 / 云端模式 / 导入）
+   ========================================================================= */
+
+.nisoo-welcome-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: safe center;
+  justify-content: center;
+  padding: clamp(16px, 3vw, 32px);
+  background: color-mix(in srgb, var(--shell, #f7f6f3) 96%, transparent);
+  backdrop-filter: blur(12px);
+  overflow-y: auto;
+}
+
+.nisoo-welcome-titlebar {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 40px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  background: var(--shell, #f7f6f3);
+  z-index: 1;
+}
+
+.nisoo-welcome-backdrop:has(.desktop-window-controls) { padding-top: 52px; }
+.nisoo-welcome-titlebar:empty { display: none; }
+.nisoo-welcome-brand > svg { flex-shrink: 0; }
+
+.nisoo-welcome-card {
+  width: min(860px, 100%);
+  background: var(--panel, #ffffff);
+  color: var(--text, #18181b);
+  border: 1px solid var(--line, #e4e4e7);
+  border-radius: 22px;
+  padding: clamp(22px, 3.2vw, 34px);
+  box-shadow: 0 22px 54px -20px rgba(15, 23, 42, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.nisoo-welcome-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.nisoo-welcome-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.nisoo-welcome-brand h1 {
+  margin: 0;
+  font-size: clamp(20px, 2.4vw, 24px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text, #18181b);
+}
+
+.nisoo-welcome-brand p {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--muted, #5f6068);
+  line-height: 1.5;
+}
+
+.nisoo-welcome-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #d5d6d9);
+  background: var(--panel-raised, #f6f6f7);
+  color: var(--text, #18181b);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.nisoo-welcome-back:hover {
+  background: var(--panel-hover, #ececef);
+}
+
+.nisoo-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.nisoo-choice-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 10px;
+  padding: 20px 18px;
+  border-radius: 16px;
+  border: 1px solid var(--line, #e4e4e7);
+  background: var(--panel-raised, #faf9f6);
+  color: var(--text, #18181b);
+  cursor: pointer;
+  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
+}
+
+.nisoo-choice-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--text, #18181b);
+  background: var(--panel, #ffffff);
+  box-shadow: 0 12px 28px -14px rgba(15, 23, 42, 0.16);
+}
+
+.nisoo-choice-card.is-featured {
+  border-color: color-mix(in srgb, #f59e0b 52%, var(--line, #d5d6d9));
+  background: color-mix(in srgb, #fef3c7 18%, var(--panel, #ffffff));
+}
+
+.nisoo-choice-card-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nisoo-choice-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--panel, #ffffff);
+  border: 1px solid var(--line, #e4e4e7);
+  color: var(--text, #18181b);
+}
+
+.nisoo-choice-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: color-mix(in srgb, #f59e0b 16%, var(--panel, #ffffff));
+  color: #b45309;
+  border: 1px solid color-mix(in srgb, #f59e0b 32%, transparent);
+}
+
+.nisoo-choice-badge.is-neutral {
+  background: var(--panel, #ffffff);
+  color: var(--muted, #5f6068);
+  border-color: var(--line, #e4e4e7);
+}
+
+.nisoo-choice-card h2 {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.nisoo-choice-card p {
+  margin: 0;
+  font-size: 12.8px;
+  line-height: 1.55;
+  color: var(--muted, #5f6068);
+  flex: 1;
+}
+
+.nisoo-choice-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text, #18181b);
+  margin-top: 4px;
+}
+
+.nisoo-welcome-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 16px;
+  border: 1px solid var(--line, #e4e4e7);
+  background: var(--panel-raised, #faf9f6);
+}
+
+.nisoo-preset-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nisoo-preset-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #d5d6d9);
+  background: var(--panel, #ffffff);
+  color: var(--text, #18181b);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 130ms ease, background 130ms ease, color 130ms ease;
+}
+
+.nisoo-preset-pill.is-active {
+  background: var(--text, #18181b);
+  border-color: var(--text, #18181b);
+  color: var(--panel, #ffffff);
+}
+
+.nisoo-preset-pill small {
+  font-size: 10.5px;
+  opacity: 0.78;
+}
+
+.nisoo-welcome-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nisoo-welcome-field > span {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text, #18181b);
+}
+
+.nisoo-welcome-field-hint {
+  font-size: 12px;
+  color: var(--muted, #5f6068);
+  margin: 0;
+}
+
+.nisoo-welcome-input-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nisoo-welcome-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line, #d5d6d9);
+  background: var(--panel, #ffffff);
+  color: var(--text, #18181b);
+  font: inherit;
+  font-size: 13.5px;
+}
+
+.nisoo-welcome-input:focus {
+  outline: none;
+  border-color: var(--text, #18181b);
+}
+
+.nisoo-welcome-eye {
+  position: absolute;
+  right: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted, #5f6068);
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  padding: 4px;
+}
+
+.nisoo-welcome-advanced-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--muted, #5f6068);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.nisoo-welcome-advanced-toggle:hover {
+  color: var(--text, #18181b);
+}
+
+.nisoo-welcome-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.nisoo-welcome-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.nisoo-welcome-status.is-ok {
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+}
+
+.nisoo-welcome-status.is-err {
+  background: rgba(220, 38, 38, 0.1);
+  color: #dc2626;
+}
+
+.nisoo-welcome-status.is-info {
+  background: var(--panel, #ffffff);
+  border: 1px solid var(--line, #e4e4e7);
+  color: var(--text, #18181b);
+}
+
+.nisoo-welcome-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.nisoo-import-tabs {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--panel, #ffffff);
+  border: 1px solid var(--line, #e4e4e7);
+  align-self: flex-start;
+  gap: 4px;
+}
+
+.nisoo-import-tab {
+  border: 0;
+  border-radius: 9px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  background: transparent;
+  color: var(--muted, #5f6068);
+  cursor: pointer;
+}
+
+.nisoo-import-tab.is-active {
+  background: var(--text, #18181b);
+  color: var(--panel, #ffffff);
+}
+
+.nisoo-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 26px 18px;
+  border-radius: 14px;
+  border: 1.5px dashed var(--line, #d5d6d9);
+  background: var(--panel, #ffffff);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.nisoo-dropzone:hover,
+.nisoo-dropzone.is-drag {
+  border-color: var(--text, #18181b);
+  background: color-mix(in srgb, var(--text, #18181b) 3%, var(--panel, #ffffff));
+}
+
+.nisoo-dropzone strong {
+  font-size: 13.5px;
+}
+
+.nisoo-dropzone span {
+  font-size: 12px;
+  color: var(--muted, #5f6068);
+}
+
+.nisoo-import-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line, #e4e4e7);
+  background: var(--panel, #ffffff);
+  font-size: 12.5px;
+}
+
+.nisoo-import-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nisoo-import-metric {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--panel-raised, #f4f4f6);
+  border: 1px solid var(--line, #e4e4e7);
+  font-size: 11.5px;
+  color: var(--text, #18181b);
+}
+
+.nisoo-welcome-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft, #e6e7e9);
+  font-size: 12px;
+  color: var(--muted, #5f6068);
+}
+
+.nisoo-welcome-skip {
+  border: 0;
+  background: var(--text, #202522);
+  color: var(--panel, #fff);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 12px 22px;
+  border-radius: 12px;
+}
+
+.nisoo-welcome-skip:hover { opacity: .88; }
+
+@media (prefers-reduced-motion: reduce) {
+  .nisoo-choice-card, .nisoo-choice-card:hover { transform: none; transition: none; }
+}
+
+@media (max-width: 780px) {
+  .nisoo-welcome-card { padding: 18px; gap: 14px; }
+  .nisoo-welcome-skip { width: 100%; }
+  .nisoo-choice-card { padding: 14px; gap: 6px; }
+  .nisoo-choice-card-top { display: none; }
+  .nisoo-welcome-brand { align-items: flex-start; }
+  .nisoo-welcome-footer { gap: 8px; }
+
+  .nisoo-choice-grid,
+  .nisoo-welcome-two-col {
+    grid-template-columns: 1fr;
+  }
+}

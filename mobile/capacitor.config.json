@@ -1,0 +1,14 @@
+{
+  "appId": "com.nisoo.companion",
+  "appName": "Nisoo",
+  "webDir": "../go/webui/dist",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false,
+    "allowNavigation": []
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#171614"
+  }
+}

@@ -1,0 +1,33 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Nisoo 预览版" Manufacturer="Nisoo" Version="$(var.AppVersion)" Language="2052" Codepage="936" Scope="perUser" UpgradeCode="45D9D7D3-ED1D-4276-A93D-37B3628C9179">
+    <SummaryInformation Codepage="936" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="已安装更新的Nisoo 预览版。" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="Nisoo.ico" SourceFile="desktop\assets\nisoo.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Nisoo.ico" />
+    <Property Id="WEBVIEW2">
+      <RegistrySearch Id="WebViewMachine" Root="HKLM" Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw" Bitness="always32" />
+      <RegistrySearch Id="WebViewUser" Root="HKCU" Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" Name="pv" Type="raw" Bitness="always32" />
+    </Property>
+    <Launch Condition='Installed OR (WEBVIEW2 AND WEBVIEW2 &lt;&gt; "0.0.0.0")' Message="请先安装 Microsoft Edge WebView2 运行时，再重新打开安装包。" />
+    <StandardDirectory Id="DesktopFolder" />
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Nisoo Preview">
+          <Component Id="PreviewClient" Guid="D6E828DD-CDAA-47BD-BA5E-849E14B8381E">
+            <RegistryValue Root="HKCU" Key="Software\Nisoo\Preview" Name="InstallLocation" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+            <File Id="Client" Source="dist\preview-stage\nisoo-desktop.exe" />
+            <File Source="LICENSE" />
+            <File Source="NOTICE" />
+            <File Source="CONTENT_LICENSE.md" />
+            <Shortcut Id="DesktopLink" Directory="DesktopFolder" Name="Nisoo 预览版" Target="[#Client]" WorkingDirectory="INSTALLFOLDER" Icon="Nisoo.ico" />
+            <Shortcut Id="StartLink" Directory="ProgramMenuFolder" Name="Nisoo 预览版" Target="[#Client]" WorkingDirectory="INSTALLFOLDER" Icon="Nisoo.ico" />
+            <RemoveFolder Id="RemovePreview" Directory="INSTALLFOLDER" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Preview" Title="Nisoo"><ComponentRef Id="PreviewClient" /></Feature>
+  </Package>
+</Wix>

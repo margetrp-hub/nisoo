@@ -1,0 +1,15 @@
+data
+lab-assets
+.cache
+.playwright-cli
+output
+*.log
+*.tar
+*.tar.gz
+.git
+**/__pycache__
+**/*.pyc
+**/node_modules
+go/webui/output
+go/webui/dist
+.pytest_cache

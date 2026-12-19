@@ -1,0 +1,68 @@
+# Runtime and local state
+data/
+scratch/
+runtime/
+runtime.env
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.wal
+*.shm
+
+# Local secrets and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.secret
+
+# Build and package output
+dist/
+!desktop/frontend/dist/
+!desktop/frontend/dist/**
+/desktop/frontend/embedded-ui/
+*.exe
+build/
+!desktop/build/
+!desktop/build/appicon.png
+output/
+node_modules/
+.vite/
+.playwright-cli/
+__pycache__/
+*.py[cod]
+*.tar
+*.tar.gz
+*.zip
+*.7z
+
+# Persona source media and local reference drops
+lab-assets/
+persona-packs/
+*.private.json
+
+# Editor and OS noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Local release scratch metadata
+.release-*/
+.rollback-*/
+
+# Generated Capacitor native projects
+mobile/android/
+mobile/ios/
+
+# Local Blender previews, recovery files and legacy exports
+/art/homestead/*.blend[0-9]*
+/art/homestead/*.log
+/art/homestead/exports/
+/art/homestead/aqi-room-preview.png

@@ -1,0 +1,102 @@
+name: Stable release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: stable-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Check WebUI settings contracts
+        run: |
+          docker run --rm --network none --read-only \
+            --mount "type=bind,source=$PWD,target=/src,readonly" \
+            --workdir /src/go/webui node:24-alpine \
+            node --test tests/settings-contracts.test.mjs
+
+      - name: Resolve release metadata
+        id: metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=${GITHUB_REF_NAME}
+          version=${tag#v}
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          schema=$(sed -n 's/^const nativeCoreSchemaVersion = \([0-9][0-9]*\)$/\1/p' go/core_schema.go)
+          test -n "$schema"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "schema=$schema" >> "$GITHUB_OUTPUT"
+
+      - name: Check deployment rollback failure paths
+        run: python3 scripts/test-deploy.py
+
+      - name: Race-check critical regressions
+        run: docker build --target verify-race --progress plain .
+
+      - name: Build verified release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/erdai-release"
+          sh scripts/build-release.sh \
+            "${{ steps.metadata.outputs.version }}" \
+            "${{ steps.metadata.outputs.schema }}" \
+            "$RUNNER_TEMP/erdai-release"
+          sha256sum "$RUNNER_TEMP/erdai-release/erdai-agent-stable-${{ steps.metadata.outputs.version }}.tar.gz" \
+            > "$RUNNER_TEMP/erdai-release/erdai-agent-stable-${{ steps.metadata.outputs.version }}.tar.gz.sha256"
+          cat "$RUNNER_TEMP/erdai-release/erdai-agent-stable-${{ steps.metadata.outputs.version }}.tar.gz.sha256"
+          docker image inspect "erdai-agent:${{ steps.metadata.outputs.version }}" --format '{{.Id}} {{join .RepoDigests ","}}' || true
+
+      - name: Smoke-test isolated release image
+        run: |
+          python3 scripts/test-release-smoke.py \
+            --image "erdai-agent:${{ steps.metadata.outputs.version }}" \
+            --version "${{ steps.metadata.outputs.version }}" \
+            --schema "${{ steps.metadata.outputs.schema }}"
+
+      - name: Publish multi-arch GHCR image (amd64 + arm64)
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          GHCR_REPO: ghcr.io/${{ github.repository }}
+          VERSION: ${{ steps.metadata.outputs.version }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE_NAME=$(printf '%s' "$GHCR_REPO" | tr '[:upper:]' '[:lower:]')
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker buildx create --use --name nisoo-release-builder >/dev/null 2>&1 || docker buildx use nisoo-release-builder
+          docker buildx build --platform linux/amd64,linux/arm64 --push \
+            --build-arg "ERDAI_RELEASE_VERSION=$VERSION" \
+            --build-arg "ERDAI_SOURCE_REVISION=${{ github.sha }}" \
+            -t "${IMAGE_NAME}:${TAG}" \
+            -t "${IMAGE_NAME}:${VERSION}" \
+            -t "${IMAGE_NAME}:latest" .
+
+      - name: Publish Stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.metadata.outputs.version }}
+          ARCHIVE: ${{ runner.temp }}/erdai-release/erdai-agent-stable-${{ steps.metadata.outputs.version }}.tar.gz
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "Nisoo $TAG" --generate-notes || gh release view "$TAG" >/dev/null 2>&1
+          fi
+          gh release upload "$TAG" "$ARCHIVE" "$ARCHIVE.sha256" --clobber

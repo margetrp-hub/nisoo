@@ -1,0 +1,453 @@
+import { apiRequest, resolveMediaUrl } from '../../lib/api';
+import type { CompanionActivityItem } from '../chat/types';
+
+export type AvatarPackMode = 'builtin' | 'states' | 'live2d';
+
+export type PresenceStateCode =
+  | 'idle'
+  | 'listening'
+  | 'thinking'
+  | 'talking'
+  | 'working'
+  | 'approval'
+  | 'happy'
+  | 'sleeping';
+
+export type AvatarSlotCode = PresenceStateCode | 'startup' | 'wallpaper';
+
+export type SkinBackdropKind =
+  | ''
+  | 'auto'
+  | 'none'
+  | 'fluid'
+  | 'fluted-glass'
+  | 'rays'
+  | 'nebula'
+  | 'particles'
+  | 'grid';
+
+export type AvatarSkinConfig = {
+  presetId?: string;
+  accentColor?: string;
+  backdropKind?: SkinBackdropKind;
+  wallpaperOpacity?: number;
+  wallpaperBlur?: number;
+  startupEnabled?: boolean;
+  startupMuted?: boolean;
+  startupMaxSec?: number;
+};
+
+export type AvatarPackInfo = {
+  personaId: string;
+  mode: AvatarPackMode;
+  states: Record<string, string>;
+  availableCharacterStates?: number;
+  assetSource?: string;
+  live2d: {
+    modelJsonUrl?: string;
+    hasCubismCore: boolean;
+    cubismCoreUrl?: string;
+    fileCount: number;
+  };
+  skin?: AvatarSkinConfig;
+};
+
+export type PresenceMeta = {
+  state: PresenceStateCode;
+  label: string;
+  accent: string;
+};
+
+export const AVATAR_STATE_SLOTS: ReadonlyArray<{
+  slot: PresenceStateCode;
+  label: string;
+  hint: string;
+  recommended?: boolean;
+}> = [
+  { slot: 'idle', label: '待机呼吸', hint: '日常陪伴与基准保底画面', recommended: true },
+  { slot: 'talking', label: '开口说话', hint: '语音或流式输出时切换', recommended: true },
+  { slot: 'listening', label: '倾听语音', hint: '麦克风与通话聆听状态' },
+  { slot: 'thinking', label: '思考推理', hint: '等待大模型响应阶段' },
+  { slot: 'working', label: '动手干活', hint: '调用工具与处理文件阶段' },
+  { slot: 'approval', label: '等待确认', hint: '高风险操作询问授权阶段' },
+  { slot: 'happy', label: '开心回应', hint: '收到鼓励或愉悦情绪状态' },
+  { slot: 'sleeping', label: '深夜休眠', hint: '深夜时段或困倦语气状态' },
+];
+
+export const AVATAR_PACK_UPDATED_EVENT = 'erdai:avatar-pack-updated';
+
+export function emitAvatarPackUpdated(pack: AvatarPackInfo) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<AvatarPackInfo>(AVATAR_PACK_UPDATED_EVENT, { detail: pack }));
+  }
+}
+
+export function resolvePresenceState({
+  hasPendingApproval,
+  isSpeaking,
+  isListening,
+  statusText,
+  sending,
+  moodLabel,
+  moodCode,
+}: {
+  hasPendingApproval?: boolean;
+  isSpeaking?: boolean;
+  isListening?: boolean;
+  statusText?: string;
+  sending?: boolean;
+  moodLabel?: string;
+  moodCode?: string;
+}): PresenceMeta {
+  if (hasPendingApproval) {
+    return { state: 'approval', label: '等你点头确认', accent: '#f59e0b' };
+  }
+  if (isSpeaking) {
+    return { state: 'talking', label: '正在轻声回复', accent: '#22d3ee' };
+  }
+  if (isListening) {
+    return { state: 'listening', label: '认真倾听中', accent: '#10b981' };
+  }
+  const st = (statusText || '').toLowerCase();
+  if (sending && (st.includes('工具') || st.includes('读取') || st.includes('写入') || st.includes('搜索') || st.includes('执行') || st.includes('调用'))) {
+    return { state: 'working', label: '正在动手处理任务', accent: '#3b82f6' };
+  }
+  if (sending) {
+    return { state: 'thinking', label: '正在整理思绪', accent: '#818cf8' };
+  }
+  const moodCombined = `${moodCode || ''} ${moodLabel || ''}`.toLowerCase();
+  if (moodCombined.includes('sleepy') || moodCombined.includes('困') || moodCombined.includes('蔫')) {
+    return { state: 'sleeping', label: '有点犯困休眠中', accent: '#a78bfa' };
+  }
+  if (moodCombined.includes('happy') || moodCombined.includes('cheerful') || moodCombined.includes('开心') || moodCombined.includes('不错')) {
+    return { state: 'happy', label: '心情晴朗在线', accent: '#38bdf8' };
+  }
+  if (moodCombined.includes('shy') || moodCombined.includes('害羞')) {
+    return { state: 'happy', label: '微醺温柔陪伴', accent: '#fb7185' };
+  }
+  return { state: 'idle', label: '专注陪伴中', accent: '#22d3ee' };
+}
+
+export function isVideoMediaURL(url: string): boolean {
+  const clean = url.split('?')[0].toLowerCase();
+  return clean.endsWith('.webm') || clean.endsWith('.mp4') || clean.endsWith('.mov');
+}
+
+export const STATE_FALLBACK_CHAINS: Record<PresenceStateCode, readonly PresenceStateCode[]> = {
+  idle: ['idle', 'happy'],
+  talking: ['talking', 'happy', 'idle'],
+  listening: ['listening', 'idle', 'happy'],
+  thinking: ['thinking', 'working', 'idle'],
+  working: ['working', 'thinking', 'idle'],
+  approval: ['approval', 'listening', 'thinking', 'idle'],
+  happy: ['happy', 'talking', 'idle'],
+  sleeping: ['sleeping', 'idle'],
+};
+
+const NON_CHARACTER_SLOTS = new Set(['startup', 'wallpaper']);
+
+export function resolveStateMediaURL(
+  states: Record<string, string> | undefined,
+  targetState: PresenceStateCode,
+  failedUrls?: ReadonlySet<string>,
+): string {
+  if (!states) return '';
+  const chain = STATE_FALLBACK_CHAINS[targetState] || ['idle'];
+  for (const slot of chain) {
+    const candidate = states[slot];
+    if (candidate && !failedUrls?.has(candidate)) {
+      return candidate;
+    }
+  }
+  for (const [slot, candidate] of Object.entries(states)) {
+    if (!NON_CHARACTER_SLOTS.has(slot) && candidate && !failedUrls?.has(candidate)) {
+      return candidate;
+    }
+  }
+  return '';
+}
+
+const PRELOAD_STATE_ORDER: readonly PresenceStateCode[] = [
+  'idle',
+  'talking',
+  'listening',
+  'thinking',
+  'working',
+  'happy',
+  'approval',
+  'sleeping',
+];
+
+const preloadedMediaUrls = new Set<string>();
+const inflightPreloadUrls = new Set<string>();
+
+function isDocumentConservingResources(): boolean {
+  if (typeof document === 'undefined') return true;
+  if (document.hidden) return true;
+  const root = document.documentElement;
+  if (root.getAttribute('data-page-hidden') === 'true' || root.classList.contains('erdai-tray-hidden')) {
+    return true;
+  }
+  const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { connection?: { saveData?: boolean } }) : undefined;
+  return Boolean(nav?.connection?.saveData);
+}
+
+function trimPreloadCache(): void {
+  if (preloadedMediaUrls.size <= 120) return;
+  const iter = preloadedMediaUrls.values();
+  while (preloadedMediaUrls.size > 96) {
+    const first = iter.next();
+    if (first.done) break;
+    preloadedMediaUrls.delete(first.value);
+  }
+}
+
+export function preloadAvatarPackStates(pack: AvatarPackInfo | null | undefined): () => void {
+  if (typeof window === 'undefined' || !pack || pack.mode !== 'states' || !pack.states) {
+    return () => {};
+  }
+  if (isDocumentConservingResources()) {
+    return () => {};
+  }
+
+  const orderedUrls: string[] = [];
+  const seen = new Set<string>();
+  for (const slot of PRELOAD_STATE_ORDER) {
+    const u = pack.states[slot];
+    if (u && !seen.has(u) && !preloadedMediaUrls.has(u) && !inflightPreloadUrls.has(u)) {
+      seen.add(u);
+      orderedUrls.push(u);
+    }
+  }
+  for (const [slot, u] of Object.entries(pack.states)) {
+    if (!NON_CHARACTER_SLOTS.has(slot) && u && !seen.has(u) && !preloadedMediaUrls.has(u) && !inflightPreloadUrls.has(u)) {
+      seen.add(u);
+      orderedUrls.push(u);
+    }
+  }
+  if (orderedUrls.length === 0) {
+    return () => {};
+  }
+
+  let cancelled = false;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const imageUrls: string[] = [];
+  const videoUrls: string[] = [];
+  for (const u of orderedUrls) {
+    if (isVideoMediaURL(u)) videoUrls.push(u);
+    else imageUrls.push(u);
+  }
+
+  for (const url of imageUrls) {
+    inflightPreloadUrls.add(url);
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      inflightPreloadUrls.delete(url);
+      preloadedMediaUrls.add(url);
+      trimPreloadCache();
+      if (typeof img.decode === 'function') {
+        void img.decode().catch(() => {});
+      }
+    };
+    img.onerror = () => {
+      inflightPreloadUrls.delete(url);
+    };
+    img.src = url;
+  }
+
+  // 视频分批温和预热（最多 2 并发），页面切后台立即中止省带宽与解码资源
+  const runVideoQueue = async () => {
+    const queue = videoUrls.slice();
+    const worker = async () => {
+      while (!cancelled && queue.length > 0) {
+        if (isDocumentConservingResources()) return;
+        const url = queue.shift();
+        if (!url) return;
+        inflightPreloadUrls.add(url);
+        try {
+          const resp = await fetch(url, {
+            credentials: 'include',
+            signal: controller?.signal,
+          });
+          if (resp.ok) {
+            await resp.arrayBuffer();
+            preloadedMediaUrls.add(url);
+            trimPreloadCache();
+          }
+        } catch {
+          // 忽略取消或网络错误
+        } finally {
+          inflightPreloadUrls.delete(url);
+        }
+      }
+    };
+    await Promise.all([worker(), worker()]);
+  };
+
+  if (videoUrls.length > 0) {
+    void runVideoQueue();
+  }
+
+  const onVisibilityChange = () => {
+    if (isDocumentConservingResources()) {
+      cancelled = true;
+      controller?.abort();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  return () => {
+    cancelled = true;
+    controller?.abort();
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+  };
+}
+
+const DEFAULT_AVATAR_PERSONA_ID = 'aqi';
+
+function normalizeAvatarPackMediaUrls(pack: AvatarPackInfo): AvatarPackInfo {
+  if (!pack || typeof pack !== 'object') return pack;
+  const nextStates: Record<string, string> = {};
+  if (pack.states) {
+    for (const [k, v] of Object.entries(pack.states)) {
+      nextStates[k] = v ? resolveMediaUrl(v) : v;
+    }
+  }
+  const nextLive2d = pack.live2d
+    ? {
+        ...pack.live2d,
+        modelJsonUrl: pack.live2d.modelJsonUrl ? resolveMediaUrl(pack.live2d.modelJsonUrl) : pack.live2d.modelJsonUrl,
+      }
+    : pack.live2d;
+  return {
+    ...pack,
+    states: pack.states ? nextStates : pack.states,
+    live2d: nextLive2d,
+  };
+}
+
+export async function fetchAvatarPack(personaId: string): Promise<AvatarPackInfo> {
+  const pid = encodeURIComponent(personaId || DEFAULT_AVATAR_PERSONA_ID);
+  const res = await apiRequest<AvatarPackInfo>(`/api/v1/companion/avatar-pack?personaId=${pid}`);
+  return normalizeAvatarPackMediaUrls(res);
+}
+
+export async function setAvatarPackMode(
+  personaId: string,
+  mode: AvatarPackMode,
+  reset = false,
+): Promise<AvatarPackInfo> {
+  const raw = await apiRequest<AvatarPackInfo>('/api/v1/companion/avatar-pack/mode', {
+    method: 'POST',
+    body: JSON.stringify({ personaId: personaId || DEFAULT_AVATAR_PERSONA_ID, mode, reset }),
+  });
+  const pack = normalizeAvatarPackMediaUrls(raw);
+  emitAvatarPackUpdated(pack);
+  return pack;
+}
+
+export async function uploadStateAsset(
+  personaId: string,
+  slot: AvatarSlotCode,
+  file: File,
+): Promise<AvatarPackInfo> {
+  const form = new FormData();
+  form.append('personaId', personaId || DEFAULT_AVATAR_PERSONA_ID);
+  form.append('slot', slot);
+  form.append('file', file, file.name);
+  const raw = await apiRequest<AvatarPackInfo>('/api/v1/companion/avatar-pack/state', {
+    method: 'POST',
+    body: form,
+  });
+  const pack = normalizeAvatarPackMediaUrls(raw);
+  emitAvatarPackUpdated(pack);
+  return pack;
+}
+
+export async function deleteStateAsset(
+  personaId: string,
+  slot: AvatarSlotCode,
+): Promise<AvatarPackInfo> {
+  const pid = encodeURIComponent(personaId || DEFAULT_AVATAR_PERSONA_ID);
+  const s = encodeURIComponent(slot);
+  const raw = await apiRequest<AvatarPackInfo>(`/api/v1/companion/avatar-pack/state?personaId=${pid}&slot=${s}`, {
+    method: 'DELETE',
+  });
+  const pack = normalizeAvatarPackMediaUrls(raw);
+  emitAvatarPackUpdated(pack);
+  return pack;
+}
+
+export async function saveAvatarSkin(
+  personaId: string,
+  skin: AvatarSkinConfig,
+): Promise<AvatarPackInfo> {
+  const raw = await apiRequest<AvatarPackInfo>('/api/v1/companion/avatar-pack/skin', {
+    method: 'POST',
+    body: JSON.stringify({ personaId: personaId || DEFAULT_AVATAR_PERSONA_ID, skin }),
+  });
+  const pack = normalizeAvatarPackMediaUrls(raw);
+  emitAvatarPackUpdated(pack);
+  return pack;
+}
+
+export async function applyAvatarMedia(params: {
+  personaId: string;
+  candidateId?: string;
+  storageName?: string;
+  mediaUrl?: string;
+  slot?: AvatarSlotCode;
+  label?: string;
+}): Promise<{ ok: boolean; pack: AvatarPackInfo; activity?: CompanionActivityItem }> {
+  const res = await apiRequest<{ ok: boolean; pack: AvatarPackInfo; activity?: CompanionActivityItem }>(
+    '/api/v1/companion/avatar-pack/apply-media',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        ...params,
+        personaId: params.personaId || DEFAULT_AVATAR_PERSONA_ID,
+      }),
+    },
+  );
+  if (res?.pack) {
+    res.pack = normalizeAvatarPackMediaUrls(res.pack);
+    emitAvatarPackUpdated(res.pack);
+  }
+  return res;
+}
+
+export function inferSlotFromFilename(filename: string): AvatarSlotCode | null {
+  const lower = filename.toLowerCase();
+  if (/(startup|splash|intro|boot|开机|启动|开场)/.test(lower)) return 'startup';
+  if (/(wallpaper|backdrop|bg|wall|壁纸|背景)/.test(lower)) return 'wallpaper';
+  if (/(idle|breath|stand|main|portrait|normal|待机|呼吸|默认)/.test(lower)) return 'idle';
+  if (/(talk|speak|voice|say|wave|greet|说话|开口|讲话)/.test(lower)) return 'talking';
+  if (/(listen|hear|mic|倾听|聆听)/.test(lower)) return 'listening';
+  if (/(think|reason|ponder|read|book|study|思考|推理)/.test(lower)) return 'thinking';
+  if (/(work|tool|code|busy|type|laptop|干活|工具|执行)/.test(lower)) return 'working';
+  if (/(approv|confirm|ask|alert|确认|批准)/.test(lower)) return 'approval';
+  if (/(happy|smile|cheer|joy|laugh|love|heart|开心|微笑|愉快)/.test(lower)) return 'happy';
+  if (/(sleep|nap|night|tired|bed|rest|休眠|睡觉|困)/.test(lower)) return 'sleeping';
+  if (/(q版|q-version|chibi|live2d|avatar|立绘)/.test(lower)) return 'idle';
+  return null;
+}
+
+export async function uploadLive2DFolder(
+  personaId: string,
+  files: Array<{ file: File; relativePath: string }>,
+): Promise<AvatarPackInfo> {
+  const form = new FormData();
+  form.append('personaId', personaId || DEFAULT_AVATAR_PERSONA_ID);
+  for (const item of files) {
+    form.append('paths', item.relativePath || item.file.name);
+    form.append('files', item.file, item.file.name);
+  }
+  const raw = await apiRequest<AvatarPackInfo>('/api/v1/companion/avatar-pack/live2d', {
+    method: 'POST',
+    body: form,
+  });
+  const pack = normalizeAvatarPackMediaUrls(raw);
+  emitAvatarPackUpdated(pack);
+  return pack;
+}

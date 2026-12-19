@@ -1,0 +1,20 @@
+{
+  "name": "nisoo-android-shell",
+  "version": "1.4.0",
+  "private": true,
+  "description": "Nisoo Android native shell (Capacitor) sharing the exact same React UI bundle as Wails Desktop",
+  "scripts": {
+    "capacitor:copy:after": "node network-policy.mjs",
+    "build:ui": "npm --prefix ../go/webui run build",
+    "sync": "npm run build:ui && npx cap sync android",
+    "add:android": "npx cap add android",
+    "open:android": "npx cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.1",
+    "@capacitor/core": "^6.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.1"
+  }
+}

@@ -1,0 +1,1336 @@
+/* 4. 右侧 288px 角色形象卡 Inspector */
+.muse-inspector {
+  position: relative;
+  width: 288px;
+  flex: 0 0 288px;
+  min-height: 0;
+  border-inline-start: 1px solid var(--muse-border, var(--line-soft));
+  background: var(--muse-surface, var(--panel));
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.muse-inspector-sheet-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.muse-inspector-inner {
+  padding: 14px 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.muse-inspector-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.muse-persona-switcher-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.muse-persona-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  color: var(--muse-text, var(--text));
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  max-width: 152px;
+  min-inline-size: 0;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.muse-persona-switcher:hover:not(:disabled) {
+  background: var(--muse-surface-muted, var(--panel-raised));
+  border-color: var(--muse-border-strong, var(--line));
+}
+
+.muse-persona-switcher-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.muse-persona-switcher select {
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
+  background-image: none !important;
+  border: 0;
+  background: transparent;
+  color: var(--muse-text, var(--text));
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  max-width: 112px;
+  text-overflow: ellipsis;
+}
+
+.muse-persona-add-btn {
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  flex-shrink: 0;
+}
+
+.muse-persona-add-btn:hover {
+  border-color: var(--muse-border-strong, var(--line));
+}
+
+.muse-inspector-top-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.muse-icon-circle-sm {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--muse-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.muse-icon-circle-sm:hover {
+  background: var(--muse-surface-muted, var(--panel-raised));
+  color: var(--muse-text, var(--text));
+}
+
+/* 角色形象卡视觉主区 */
+.muse-hero-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.muse-avatar-frame {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  transition: width 200ms ease, height 200ms ease;
+}
+
+.muse-avatar-frame.is-portrait {
+  width: 196px;
+  height: 256px;
+}
+
+.muse-avatar-trigger {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface-muted, #f4f4f5);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: border-radius 200ms ease;
+}
+
+.muse-avatar-frame.is-portrait .muse-avatar-trigger {
+  border-radius: 20px;
+}
+
+.muse-avatar-media {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.muse-avatar-fallback {
+  font-size: 36px;
+  font-weight: 600;
+  color: var(--muse-text, var(--text));
+}
+
+.muse-avatar-edit-btn {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, #ffffff);
+  color: var(--muse-text, #111827);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+  transition: transform 140ms ease, background 140ms ease;
+}
+
+.muse-avatar-edit-btn:hover {
+  transform: scale(1.06);
+  background: var(--muse-surface-muted, #f4f4f5);
+}
+
+.muse-hero-name {
+  margin: 4px 0 0;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--muse-text, var(--text));
+}
+
+.muse-hero-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.muse-status-indicator {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muse-status-online, #16a34a);
+}
+
+.muse-gallery-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.muse-gallery-thumb {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1.5px solid var(--muse-border-strong, #d4d4d8);
+  overflow: hidden;
+  background: var(--muse-surface-muted, #f4f4f5);
+  cursor: pointer;
+  opacity: 0.9;
+  transition: opacity 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.muse-gallery-thumb:hover,
+.muse-gallery-thumb.is-active {
+  opacity: 1;
+  border-color: var(--muse-text, #18181b);
+}
+
+.muse-gallery-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* 三格分段胶囊 Tab */
+.muse-segmented-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--muse-surface-muted, #f4f4f5);
+  border: 1px solid var(--muse-border, transparent);
+}
+
+.muse-seg-tab {
+  height: 32px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muse-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.muse-seg-tab.is-active {
+  background: var(--muse-surface, #ffffff);
+  color: var(--muse-text, #111827);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.muse-inspector-tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.muse-tasks-panel,
+.muse-memory-panel,
+.muse-card-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.muse-section-collapse,
+.muse-section-head-static {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--muse-text, var(--text));
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.muse-section-head-static {
+  cursor: default;
+}
+
+.muse-inline-link {
+  border: 0;
+  background: transparent;
+  color: var(--muse-text-secondary, var(--muted));
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.muse-inline-link:hover {
+  color: var(--muse-text, var(--text));
+}
+
+.muse-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.muse-task-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muse-text, var(--text));
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.muse-task-row:hover {
+  background: var(--muse-surface-muted, var(--panel-raised));
+}
+
+.muse-task-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  color: var(--muse-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.muse-task-icon.is-heart {
+  color: #e11d48;
+}
+
+.muse-task-copy {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.muse-task-copy strong {
+  font-size: 13.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.muse-task-copy small {
+  font-size: 12px;
+  color: var(--muse-text-secondary, var(--muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.muse-link-action {
+  margin-top: 4px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muse-text, var(--text));
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  align-self: center;
+}
+
+.muse-link-action:hover {
+  background: var(--muse-surface-muted, var(--panel-raised));
+}
+
+.muse-muted-hint {
+  margin: 4px 2px;
+  font-size: 12.5px;
+  color: var(--muse-text-secondary, var(--muted));
+  line-height: 1.5;
+}
+
+.muse-meta-box {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface-muted, var(--panel-raised));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.muse-meta-kv {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.muse-meta-kv span {
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.muse-meta-kv strong {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.muse-persona-bio {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.muse-persona-bio p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.muse-chip-subtle {
+  font-style: normal;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--muse-surface-muted, var(--panel-raised));
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.muse-action-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.muse-soft-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  color: var(--muse-text, var(--text));
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.muse-soft-btn:hover {
+  background: var(--muse-surface-muted, var(--panel-raised));
+}
+
+.muse-soft-btn.is-active {
+  border-color: var(--muse-text, #18181b);
+  background: var(--muse-surface-muted, var(--panel-raised));
+}
+
+/* =========================================================================
+   原生 <dialog> 顶层手机端左侧导航抽屉 & 底部 Bottom Sheet
+   ========================================================================= */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(2px);
+}
+
+.muse-modal-drawer {
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.muse-modal-drawer[open] {
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-start;
+}
+
+.muse-modal-drawer-sheet {
+  width: min(312px, 84dvw);
+  height: 100svh;
+  background: var(--muse-surface, var(--panel));
+  color: var(--muse-text, var(--text));
+  padding: calc(14px + env(safe-area-inset-top, 0px)) 14px calc(16px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 8px 0 32px rgba(15, 23, 42, 0.16);
+}
+
+.muse-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.muse-new-chat-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 0;
+  background: var(--muse-bubble-user, #18181b);
+  color: var(--muse-bubble-user-text, #ffffff);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.muse-drawer-quick-nav {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.muse-drawer-quick-nav button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  color: var(--muse-text, var(--text));
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.muse-drawer-quick-nav button.is-active {
+  background: var(--muse-surface-muted, var(--panel-raised));
+  font-weight: 600;
+}
+
+.muse-drawer-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface-muted, var(--panel-raised));
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.muse-drawer-search input {
+  flex: 1;
+  min-inline-size: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muse-text, var(--text));
+  font-size: 13px;
+  outline: none;
+}
+
+.muse-drawer-sessions {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.muse-session-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 10px;
+}
+
+.muse-session-row.is-active {
+  background: var(--muse-surface-muted, var(--panel-raised));
+}
+
+.muse-session-row-main {
+  flex: 1;
+  min-inline-size: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muse-text, var(--text));
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.muse-session-row-main strong {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.muse-session-row-main small {
+  font-size: 11.5px;
+  color: var(--muse-text-secondary, var(--muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.muse-session-row-ops {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.muse-session-row-ops button {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muse-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.muse-drawer-footer {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--muse-border, var(--line-soft));
+}
+
+/* 手机/窄屏原生 Bottom Sheet */
+.muse-bottom-sheet {
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.muse-bottom-sheet[open] {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.muse-bottom-sheet-surface {
+  width: min(520px, 100%);
+  max-block-size: 86svh;
+  border-radius: 22px 22px 0 0;
+  background: var(--muse-surface, var(--panel));
+  color: var(--muse-text, var(--text));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-shadow: 0 -12px 36px rgba(15, 23, 42, 0.18);
+}
+
+.muse-sheet-grabber-bar {
+  display: flex;
+  justify-content: center;
+  padding: 10px 0 2px;
+}
+
+.muse-sheet-grabber {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--muse-border-strong, var(--line));
+}
+
+.muse-bottom-sheet-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .muse-modal-drawer[open] .muse-modal-drawer-sheet {
+    animation: museDrawerIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .muse-bottom-sheet[open] .muse-bottom-sheet-surface {
+    animation: museSheetIn 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes museDrawerIn {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes museSheetIn {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@media (max-width: 767px) {
+  .muse-floating-header {
+    padding: env(safe-area-inset-top, 0px) 12px 0;
+    height: 54px;
+    min-height: 54px;
+  }
+  .muse-pill-btn {
+    height: 34px;
+    padding: 0 11px;
+    font-size: 13px;
+  }
+  .muse-studio .assistant-chat-messages {
+    padding: 8px 12px 14px;
+  }
+  .muse-studio .assistant-msg-bubble {
+    max-width: 88%;
+    font-size: 14.5px;
+  }
+  .muse-studio .assistant-msg-actions {
+    opacity: 1;
+  }
+  .muse-composer-dock {
+    padding: 4px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+  .muse-studio .erdai-presence-view {
+    padding: 10px 12px calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+  .muse-studio .erdai-space-view {
+    padding: 8px 10px;
+  }
+}
+
+@media (max-width: 760px) {
+  .erdai-studio-topbar {
+    grid-template-columns: 1fr auto;
+    padding: 0 8px 0 10px;
+  }
+  .erdai-topbar-center {
+    position: fixed;
+    left: 50%;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    z-index: 30;
+  }
+  .erdai-presence-view {
+    padding-bottom: 72px;
+  }
+  .erdai-char-stage {
+    width: 210px;
+    height: 210px;
+  }
+  .agent-starter-grid,
+  .erdai-slot-grid,
+  .erdai-prefs-btn-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* =========================================================================
+   Muse 精细质感升级：动态角色、丝绒身份双卡、双栏设置窗、内联确认与三点等待
+   ========================================================================= */
+
+/* 1. 灵动角色形象视窗与多动作 SVG */
+.muse-living-avatar {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+
+.muse-living-viewport {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  contain: layout paint;
+}
+
+.muse-living-halo {
+  position: absolute;
+  inset: -5px;
+  border-radius: inherit;
+  border: 1.5px solid color-mix(in srgb, var(--muse-text, #18181b) 18%, transparent);
+  pointer-events: none;
+  transition: transform 120ms ease;
+}
+
+.muse-living-avatar.is-working .muse-living-halo {
+  border-style: dashed;
+  border-color: rgba(59, 130, 246, 0.45);
+  animation: museOrbitSpin 8s linear infinite;
+}
+
+.muse-living-avatar.is-speaking .muse-living-halo {
+  border-color: rgba(22, 163, 74, 0.48);
+  box-shadow: 0 0 14px rgba(22, 163, 74, 0.16);
+}
+
+.muse-avatar-media.is-live-portrait {
+  transition: transform 180ms ease-out;
+}
+
+.muse-plush-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .muse-living-viewport {
+    animation: museViewportBreathe 3.8s ease-in-out infinite;
+  }
+  .muse-plush-svg.is-working .muse-paw-left {
+    animation: musePawType 420ms ease-in-out infinite alternate;
+  }
+  .muse-plush-svg.is-working .muse-paw-right {
+    animation: musePawType 420ms 210ms ease-in-out infinite alternate;
+  }
+}
+
+@keyframes museOrbitSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes museViewportBreathe {
+  0%, 100% { transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
+  50% { transform: translate3d(0, -1.5px, 0) scale3d(1.012, 1.012, 1); }
+}
+
+@keyframes musePawType {
+  0% { transform: translateY(0); }
+  100% { transform: translateY(-4px); }
+}
+
+.muse-working-wrench {
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+/* 2. 左轨分割线与左下角弹出菜单 */
+.muse-rail-divider {
+  width: 22px;
+  height: 1px;
+  background: var(--muse-border, var(--line-soft));
+  margin: 2px 0;
+}
+
+.muse-rail-bottom {
+  position: relative;
+}
+
+/* 3. 右栏预定任务小钟表徽章 & 今天时间线 */
+.muse-task-icon {
+  position: relative;
+}
+
+.muse-task-clock-dot {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #f59e0b;
+  color: #ffffff;
+  border: 1.5px solid var(--muse-surface, #ffffff);
+  display: grid;
+  place-items: center;
+}
+
+.muse-today-block {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--muse-border, var(--line-soft));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.muse-today-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 6px 4px;
+}
+
+.muse-task-icon.is-subtle {
+  background: var(--muse-surface-muted, #f4f4f5);
+  border-color: transparent;
+}
+
+/* 4. 盾牌权限与尺度（v1.6.0 原生分段选择 + 元数据列表 + 分组操作清单） */
+.muse-shield-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.muse-boundary-segment {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.muse-boundary-segment > legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.muse-boundary-segment .ui-radio-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--ui-soft, var(--muse-surface-muted, #f4f4f5));
+}
+
+.muse-boundary-segment .ui-radio-option {
+  flex: initial;
+  min-width: 0;
+}
+
+.muse-boundary-segment label {
+  padding: 6px 4px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ui-muted, var(--muted));
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.muse-boundary-segment .ui-radio:checked + label {
+  background: var(--ui-surface, #ffffff);
+  color: var(--ui-text, var(--text));
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.muse-meta-list > div {
+  padding: 9px 0;
+  font-size: 12px;
+  border-bottom-color: color-mix(in srgb, var(--ui-border, var(--line)) 58%, transparent);
+}
+
+.muse-meta-list dt {
+  color: var(--ui-muted, var(--muted));
+}
+
+.muse-meta-list dd {
+  color: var(--ui-text, var(--text));
+  font-weight: 550;
+}
+
+.muse-action-group {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid color-mix(in srgb, var(--ui-border, var(--line)) 78%, transparent);
+  border-radius: 12px;
+  background: var(--ui-surface, var(--panel));
+  overflow: hidden;
+}
+
+.muse-action-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 11px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--ui-border, var(--line)) 56%, transparent);
+  background: transparent;
+  color: var(--ui-text, var(--text));
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, transform 90ms ease;
+}
+
+.muse-action-row:last-child {
+  border-bottom: 0;
+}
+
+.muse-action-row:hover {
+  background: var(--ui-soft, var(--muse-surface-muted, #f4f4f5));
+}
+
+.muse-action-row:active {
+  transform: scale(0.99);
+}
+
+.muse-action-row-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--ui-accent, var(--cyan)) 10%, var(--ui-soft, #f4f4f5));
+  color: var(--ui-accent, var(--ui-text, var(--text)));
+  flex-shrink: 0;
+}
+
+.muse-action-row-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.muse-action-row-arrow {
+  color: var(--ui-muted, var(--muted));
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+
+/* 补齐 UiAlert title 与 description/正文之间的严格换行间距 */
+.ui-alert-copy {
+  display: grid;
+  gap: 3px;
+}
+
+.ui-alert-copy > strong {
+  display: block;
+}
+
+/* 5. 身份 Tab：浅灰圆角身份卡 + 绯红/宝石蓝丝绒双卡 */
+.muse-identity-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.muse-identity-header-card {
+  padding: 14px;
+  border-radius: 18px;
+  background: var(--muse-surface-muted, #f4f4f5);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.muse-identity-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.muse-identity-title-row strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.muse-identity-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.muse-identity-edit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, #ffffff);
+  color: var(--muse-text, var(--text));
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.muse-identity-edit-bar:hover {
+  background: var(--muse-surface-hover, #ececef);
+}
+
+.muse-identity-editor {
+  padding: 12px;
+  border-radius: 16px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface, var(--panel));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.muse-identity-editor label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.muse-identity-editor input,
+.muse-identity-editor textarea {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--muse-border, var(--line));
+  background: var(--muse-surface-muted, #fafafa);
+  color: var(--muse-text, var(--text));
+  font: inherit;
+  font-size: 12.5px;
+  resize: vertical;
+}
+
+.muse-identity-editor-ops {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.muse-identity-notice {
+  margin: 0;
+  font-size: 12px;
+  color: #16a34a;
+}
+
+.muse-velvet-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.muse-velvet-card {
+  position: relative;
+  aspect-ratio: 1 / 1.02;
+  padding: 14px;
+  border: 0;
+  border-radius: 20px;
+  color: #ffffff;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 150ms ease, box-shadow 150ms ease;
+}
+
+.muse-velvet-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.16);
+}
+
+.muse-velvet-card.is-crimson {
+  background: #9f1239;
+}
+
+.muse-velvet-card.is-cobalt {
+  background: #1d4ed8;
+}
+
+.muse-velvet-top {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.muse-velvet-top strong {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.muse-velvet-top small {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.muse-velvet-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.86);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 6. 对话流三圆点思考胶囊 & 内联审批选择卡 */
+.muse-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 2px;
+}
+
+.muse-typing-dots > span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muse-text-muted, #9ca3af);
+  animation: museDotBounce 1.2s ease-in-out infinite;
+}
+
+.muse-typing-dots > span:nth-child(2) { animation-delay: 0.18s; }
+.muse-typing-dots > span:nth-child(3) { animation-delay: 0.36s; }
+
+.muse-typing-dots > em {
+  margin-left: 6px;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+@keyframes museDotBounce {
+  0%, 80%, 100% { transform: scale(0.8); opacity: 0.45; }
+  40% { transform: scale(1.1); opacity: 1; }
+}
+
+.muse-inline-approval-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: min(360px, 76dvw);
+}
+
+.muse-inline-approval-copy strong {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+
+.muse-inline-approval-copy p {
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.muse-inline-approval-options {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.muse-approval-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background 140ms ease, transform 120ms ease;
+}
+
+.muse-approval-opt.is-primary {
+  border: 1.5px solid var(--muse-text, #111827);
+  background: var(--muse-surface, #ffffff);
+  color: var(--muse-text, #111827);
+}
+
+.muse-approval-opt.is-muted {
+  border: 1px dashed var(--muse-border-strong, #d4d4d8);
+  background: color-mix(in srgb, var(--muse-surface, #ffffff) 60%, transparent);
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.muse-approval-opt:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+

@@ -1,0 +1,465 @@
+/* =========================================================================
+   Nisoo · 阿栖 · 双形态悬浮桌宠（缩小看板娘圆章 + 极简小头悬浮球）
+   ========================================================================= */
+
+html.nisoo-pet-transparent,
+html.nisoo-pet-transparent body,
+html.nisoo-pet-transparent #root,
+html.nisoo-pet-transparent body::before {
+  min-width: 0 !important;
+  min-height: 0 !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  overflow: hidden !important;
+}
+
+.nisoo-pet-root {
+  width: 100vw;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  box-sizing: border-box;
+  background: transparent;
+  user-select: none;
+  position: relative;
+}
+
+/* Match the native circular hit region, including at non-default DPI. */
+.nisoo-pet-root.is-head,
+.nisoo-pet-root.is-medallion {
+  padding: 0;
+  border-radius: 50%;
+  overflow: hidden;
+}
+
+.nisoo-pet-root.is-expanded {
+  background: #fbf8f3;
+  border-radius: 20px;
+}
+
+.is-medallion .nisoo-pet-medallion-wrap,
+.is-medallion .nisoo-pet-circle,
+.is-head .nisoo-pet-head-wrap,
+.is-head .nisoo-pet-head-orb {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+
+.is-head .nisoo-pet-head-wrap,
+.is-medallion .nisoo-pet-medallion-wrap {
+  width: 100vmin;
+  height: 100vmin;
+  flex: none;
+}
+.is-head .nisoo-pet-head-orb { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.is-medallion .nisoo-pet-top-dot { display: none; }
+.is-medallion .nisoo-pet-pill {
+  position: absolute;
+  bottom: 12%;
+  max-width: 66%;
+  height: 28px;
+}
+.is-medallion .nisoo-pet-pill-main { min-width: 0; }
+.is-medallion .nisoo-pet-pill-fold { flex-shrink: 0; }
+.is-medallion .nisoo-pet-hover-ops { top: 21%; right: 11%; }
+.is-head .nisoo-pet-head-dot { right: 15%; bottom: 10%; }
+.nisoo-pet-root :is(.nisoo-pet-circle, .nisoo-pet-head-inner) :is(img, video) {
+  border-radius: 50%;
+  clip-path: circle(50%);
+}
+
+.nisoo-pet-root.is-drag-over .nisoo-pet-circle,
+.nisoo-pet-root.is-drag-over .nisoo-pet-head-orb {
+  box-shadow: 0 0 0 3px #f59e0b, 0 12px 28px rgba(245, 158, 11, 0.32);
+  transform: scale(1.04);
+}
+
+/* =========================================================================
+   形态 1：缩小看板娘圆章（参考图 1：暖纸圆形画框 + 底部 [✦ 名称 | —] 胶囊）
+   ========================================================================= */
+
+.nisoo-pet-medallion-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 158px;
+}
+
+.nisoo-pet-top-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f5efe6;
+  border: 1.5px solid #dfd3c3;
+  box-shadow: 0 2px 5px rgba(30, 24, 18, 0.14);
+  margin-bottom: -4px;
+  z-index: 4;
+  --wails-draggable: drag;
+  transition: background 180ms ease, transform 180ms ease;
+}
+
+.nisoo-pet-top-dot.is-speaking {
+  background: #f59e0b;
+  border-color: #fef3c7;
+  animation: nisooPetPulse 1.4s ease-in-out infinite;
+}
+
+.nisoo-pet-circle {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, #fdfaf5 0%, #f5efe6 72%, #ece3d5 100%);
+  border: 2px solid rgba(255, 252, 246, 0.92);
+  box-shadow:
+    0 12px 28px -8px rgba(28, 22, 16, 0.28),
+    0 2px 6px rgba(28, 22, 16, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --wails-draggable: drag;
+  cursor: grab;
+  transition: transform 180ms ease, box-shadow 180ms ease;
+}
+
+.nisoo-pet-circle:active {
+  cursor: grabbing;
+}
+
+.nisoo-pet-circle img,
+.nisoo-pet-circle video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 14%;
+  display: block;
+  pointer-events: none;
+}
+
+.nisoo-pet-hover-ops {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  z-index: 8;
+  opacity: 0;
+  transform: translateY(-2px);
+  pointer-events: none;
+  transition: opacity 150ms ease, transform 150ms ease;
+  --wails-draggable: no-drag;
+}
+
+.nisoo-pet-medallion-wrap:hover .nisoo-pet-hover-ops,
+.nisoo-pet-medallion-wrap:focus-within .nisoo-pet-hover-ops {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.nisoo-pet-corner-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(224, 213, 198, 0.92);
+  background: rgba(253, 250, 245, 0.94);
+  color: #3f362d;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 3px 8px rgba(24, 20, 15, 0.16);
+  transition: background 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.nisoo-pet-corner-btn:hover {
+  background: #ffffff;
+  color: #18181b;
+  transform: scale(1.06);
+}
+
+.nisoo-pet-corner-btn.is-close:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #dc2626;
+}
+
+/* 底部暖米色压边胶囊：[✦ 角色名 | —] */
+.nisoo-pet-pill {
+  position: relative;
+  z-index: 6;
+  margin-top: -18px;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  max-width: 152px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #faf5ee 0%, #f1e9dd 100%);
+  border: 1.5px solid #dfd4c4;
+  box-shadow:
+    0 6px 16px -4px rgba(28, 22, 16, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --wails-draggable: no-drag;
+}
+
+.nisoo-pet-pill-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  padding: 0 9px 0 8px;
+  border: 0;
+  background: transparent;
+  color: #2b241d;
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 108px;
+}
+
+.nisoo-pet-pill-main span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nisoo-pet-pill-main:hover {
+  color: #111111;
+}
+
+.nisoo-pet-spark {
+  color: #c2410c;
+  font-size: 11px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.nisoo-pet-pill-divider {
+  width: 1px;
+  height: 14px;
+  background: #d7c9b6;
+  flex-shrink: 0;
+}
+
+.nisoo-pet-pill-fold {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #574b3e;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.nisoo-pet-pill-fold:hover {
+  background: rgba(43, 36, 29, 0.08);
+  color: #18181b;
+}
+
+/* =========================================================================
+   形态 2：只有小头极简悬浮球（参考图 2：纯净白边小圆头，零冗余文字）
+   ========================================================================= */
+
+.nisoo-pet-head-wrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 74px;
+  height: 74px;
+}
+
+.nisoo-pet-head-orb {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  padding: 4px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(235, 238, 245, 0.96);
+  background: #ffffff;
+  box-shadow:
+    0 8px 22px -4px rgba(15, 23, 42, 0.24),
+    0 2px 6px rgba(15, 23, 42, 0.1);
+  --wails-draggable: drag;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.nisoo-pet-head-orb:hover {
+  transform: scale(1.06);
+  box-shadow:
+    0 12px 26px -4px rgba(15, 23, 42, 0.3),
+    0 0 0 2px rgba(245, 158, 11, 0.35);
+}
+
+.nisoo-pet-head-orb.has-unread {
+  box-shadow:
+    0 0 0 3px rgba(245, 158, 11, 0.55),
+    0 10px 24px -4px rgba(15, 23, 42, 0.26);
+  animation: nisooPetPulse 1.8s ease-in-out infinite;
+}
+
+.nisoo-pet-head-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #f5efe6;
+}
+
+.nisoo-pet-head-inner img,
+.nisoo-pet-head-inner video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 12%;
+  display: block;
+  pointer-events: none;
+}
+
+.nisoo-pet-head-dot {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #22c55e;
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+}
+
+.nisoo-pet-head-dot.is-busy {
+  background: #f59e0b;
+}
+
+/* =========================================================================
+   形态 3：展开快聊抽屉（点击胶囊名或收到气泡时平滑展现）
+   ========================================================================= */
+
+.nisoo-pet-drawer {
+  margin-top: 8px;
+  width: 100%;
+  max-width: 232px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px;
+  border-radius: 14px;
+  background: rgba(252, 249, 244, 0.96);
+  border: 1px solid #e2d7c7;
+  box-shadow: 0 12px 28px -8px rgba(24, 20, 15, 0.25);
+  color: #231e19;
+  --wails-draggable: no-drag;
+}
+
+.nisoo-pet-bubble-card {
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #ece3d6;
+  font-size: 11.5px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.nisoo-pet-bubble-card strong {
+  display: block;
+  font-size: 11.5px;
+  color: #1f1a15;
+}
+
+.nisoo-pet-bubble-card p {
+  margin: 2px 0 0;
+  color: #5b5248;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.nisoo-pet-approve-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.nisoo-pet-approve-row button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid #dfd3c3;
+  background: #faf6f0;
+  color: #231e19;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nisoo-pet-quick-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nisoo-pet-quick-form input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid #ddd1c0;
+  background: #ffffff;
+  color: #1f1a15;
+  font-size: 12px;
+  outline: none;
+}
+
+.nisoo-pet-quick-form input:focus {
+  border-color: #2b241d;
+}
+
+.nisoo-pet-quick-form button {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  background: #231e19;
+  color: #faf5ee;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.nisoo-pet-quick-form button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@keyframes nisooPetPulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}

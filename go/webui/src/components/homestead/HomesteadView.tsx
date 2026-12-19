@@ -1,0 +1,310 @@
+import { lazy, memo, useCallback, useEffect, useState } from 'react';
+import { apiRequest, type Persona } from '../../lib/api';
+import '../../styles/homestead.css';
+const HomesteadGameView = lazy(() => import('./HomesteadGameView').then((module) => ({ default: module.HomesteadGameView })));
+
+export type HomesteadSlot = 'backdrop' | 'window' | 'lighting' | 'furniture' | 'decor' | 'ambience';
+
+export interface HomesteadMaterialItem {
+  id: string;
+  slot: HomesteadSlot;
+  name: string;
+  tagline: string;
+  author: string;
+  rarity: string;
+  requiredLevel: number;
+  workshopFree: boolean;
+  preview: Record<string, string>;
+  tags: string[];
+  downloads: number;
+  isCustom: boolean;
+  unlocked: boolean;
+  unlockSource?: string;
+}
+
+export interface HomesteadBondRecord {
+  personaId: string;
+  personaName?: string;
+  affinityPoints: number;
+  level: number;
+  stageTitle: string;
+  levelMinPoints: number;
+  nextLevelPoints: number;
+  progressPct: number;
+  checkinStreak: number;
+  lastCheckinDate: string;
+  checkedInToday: boolean;
+  dailyChatPoints: number;
+  dailyChatCap: number;
+  dailyInteractPoints: number;
+  dailyInteractCap: number;
+  totalCheckins: number;
+  totalChats: number;
+  totalInteractions: number;
+  updatedAt: string;
+}
+
+export interface HomesteadRoomRecord {
+  personaId: string;
+  roomName: string;
+  backdropId: string;
+  windowId: string;
+  lightingId: string;
+  furnitureId: string;
+  decorId: string;
+  ambienceId: string;
+  customNote: string;
+  updatedAt: string;
+}
+
+export interface HomesteadPlacement {
+  id: string;
+  itemId: string;
+  x: number;
+  y: number;
+  z: number;
+  rotation: number;
+  scale: number;
+}
+
+export interface HomesteadPayload {
+  personaId: string;
+  bond: HomesteadBondRecord;
+  room: HomesteadRoomRecord;
+  placements: HomesteadPlacement[];
+  slotMode: boolean;
+  catalog: HomesteadMaterialItem[];
+  allBonds: HomesteadBondRecord[];
+}
+
+// Legacy servers persist a single selection in each slot, not coordinates.
+function slotPlacements(room: HomesteadRoomRecord, catalog: HomesteadMaterialItem[]): HomesteadPlacement[] {
+  return [
+    { id: 'furniture', itemId: room.furnitureId, x: -1.1, z: -1.4 },
+    { id: 'decor', itemId: room.decorId, x: 0, z: room.decorId === 'decor_fairy_lights' ? -2.48 : -0.4 },
+  ].filter(p => catalog.some(i => i.id === p.itemId && !i.isCustom))
+    .map(p => ({ ...p, y: 0, scale: 1, rotation: 0 }));
+}
+
+export const HomesteadView = memo(function HomesteadView({
+  personaId,
+  personas,
+  currentPersona,
+  fallbackImageUrl, live2d, videoUrl,
+  onSelectPersona,
+  onBackToChat,
+  onBondChanged, onPlace, onOpenWorkshop, initialItem,
+}: {
+  personaId: string;
+  personas: Persona[];
+  currentPersona?: Persona;
+  fallbackImageUrl?: string;
+  videoUrl?: string;
+  live2d?: import('../stage/avatarPackApi').AvatarPackInfo['live2d'];
+  onSelectPersona: (nextPersonaId: string) => void;
+  onBackToChat: () => void;
+  onPlace?: (id: string) => void;
+  onOpenWorkshop?: () => void;
+  initialItem?: string;
+  onBondChanged?: (bond: HomesteadBondRecord) => void;
+}) {
+  const [initialPlacement] = useState(initialItem);
+  const [data, setData] = useState<HomesteadPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const showNotice = useCallback((msg: string) => {
+    setNotice(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(''), 3200);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const loadHomestead = useCallback(async (pid: string) => {
+    setLoading(true);
+    try {
+      const res = await apiRequest<Omit<HomesteadPayload, 'slotMode' | 'placements'> & { placements?: HomesteadPlacement[] }>(
+        `/api/v1/companion/homestead?personaId=${encodeURIComponent(pid)}`,
+      );
+      setData({ ...res, slotMode: !Array.isArray(res.placements), placements: res.placements ?? slotPlacements(res.room, res.catalog) });
+      onBondChanged?.(res.bond);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : '加载家园数据失败');
+    } finally {
+      setLoading(false);
+    }
+  }, [onBondChanged, showNotice]);
+
+  useEffect(() => {
+    void loadHomestead(personaId);
+  }, [personaId, loadHomestead]);
+
+  const handleCheckin = async () => {
+    if (!data || busy) return;
+    setBusy(true);
+    try {
+      const res = await apiRequest<{
+        bond: HomesteadBondRecord;
+        gainedPoints: number;
+        alreadyChecked: boolean;
+        catalog: HomesteadMaterialItem[];
+        allBonds: HomesteadBondRecord[];
+      }>('/api/v1/companion/homestead/checkin', {
+        method: 'POST',
+        body: JSON.stringify({ personaId }),
+      });
+      setData((prev) =>
+        prev
+          ? { ...prev, bond: res.bond, catalog: res.catalog || prev.catalog, allBonds: res.allBonds || prev.allBonds }
+          : prev,
+      );
+      onBondChanged?.(res.bond);
+      if (res.alreadyChecked) {
+        showNotice(`今天已经给 ${res.bond.personaName || currentPersona?.name} 签过到啦，明天再来继续连签！`);
+      } else {
+        showNotice(
+          `今日签到成功！${res.bond.personaName || currentPersona?.name} 亲密度 +${res.gainedPoints}（连续 ${res.bond.checkinStreak} 天）`,
+        );
+      }
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : '签到失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleInteract = async (action: 'pet' | 'gift' | 'tidy') => {
+    if (!data || busy) return;
+    setBusy(true);
+    try {
+      const res = await apiRequest<{
+        bond: HomesteadBondRecord;
+        gainedPoints: number;
+        reaction: string;
+        catalog: HomesteadMaterialItem[];
+        allBonds: HomesteadBondRecord[];
+      }>('/api/v1/companion/homestead/interact', {
+        method: 'POST',
+        body: JSON.stringify({ personaId, action }),
+      });
+      setData((prev) =>
+        prev
+          ? { ...prev, bond: res.bond, catalog: res.catalog || prev.catalog, allBonds: res.allBonds || prev.allBonds }
+          : prev,
+      );
+      onBondChanged?.(res.bond);
+      showNotice(res.reaction);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : '互动失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEquipItem = async (item: HomesteadMaterialItem) => {
+    if (!data || busy) return;
+    if (!item.unlocked) {
+      showNotice(`「${item.name}」需亲密 Lv.${item.requiredLevel} 解锁，也可点击「工坊直领」直接获得！`);
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await apiRequest<{ room: HomesteadRoomRecord }>('/api/v1/companion/homestead/room', {
+        method: 'PUT',
+        body: JSON.stringify({
+          personaId,
+          [`${item.slot}Id`]: item.id,
+        }),
+      });
+      setData((prev) => (prev ? { ...prev, room: res.room, placements: prev.slotMode ? slotPlacements(res.room, prev.catalog) : prev.placements } : prev));
+      onPlace?.('');
+      showNotice(`已为 ${currentPersona?.name || '她'} 换上「${item.name}」`);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : '更换装扮失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClaimWorkshop = async (item: HomesteadMaterialItem, equipNow: boolean): Promise<boolean> => {
+    if (!data || busy) return false;
+    setBusy(true);
+    try {
+      const res = await apiRequest<{
+        item: HomesteadMaterialItem;
+        room?: HomesteadRoomRecord;
+        catalog: HomesteadMaterialItem[];
+      }>('/api/v1/companion/workshop/claim', {
+        method: 'POST',
+        body: JSON.stringify({
+          personaId,
+          itemId: item.id,
+          applyAllPersonas: false,
+          equipNow,
+        }),
+      });
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              room: res.room || prev.room,
+              placements: prev.slotMode && res.room ? slotPlacements(res.room, res.catalog || prev.catalog) : prev.placements,
+              catalog: res.catalog || prev.catalog,
+            }
+          : prev,
+      );
+      showNotice(
+        equipNow
+          ? `已在创意工坊直接获得「${item.name}」并装进 ${currentPersona?.name || '她'} 的房子！`
+          : `已在创意工坊直接获得「${item.name}」`,
+      );
+      if (equipNow) onPlace?.('');
+      return true;
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : '工坊领取失败');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSavePlacements = async (placements: HomesteadPlacement[]) => {
+    try {
+      const res = await apiRequest<{ placements: HomesteadPlacement[] }>('/api/v1/companion/homestead/placements', {
+        method: 'PUT',
+        body: JSON.stringify({ personaId, placements }),
+      });
+      if (!Array.isArray(res.placements)) throw new Error('服务未确认房间布置，请重新加载家园');
+      setData((prev) => (prev ? { ...prev, placements: res.placements } : prev));
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : '保存房间布置失败');
+      throw err;
+    }
+  };
+
+  if (!data) return <section className="homestead-root" role="status">
+    <span>{loading ? '正在打开家园…' : notice || '家园暂时无法连接'}</span>
+    {!loading && <button onClick={() => void loadHomestead(personaId)}>重新连接</button>}
+    <button onClick={onBackToChat}>返回对话</button>
+  </section>;
+  return <HomesteadGameView
+    onPlace={onPlace} onOpenWorkshop={onOpenWorkshop} initialItem={initialPlacement}
+    personaId={personaId}
+    personas={personas}
+    currentPersona={currentPersona}
+    fallbackImageUrl={fallbackImageUrl} videoUrl={videoUrl} live2d={live2d}
+    data={data}
+    busy={busy}
+    notice={notice}
+    onSelectPersona={onSelectPersona}
+    onBackToChat={onBackToChat}
+    onCheckin={handleCheckin}
+    onInteract={(action) => void handleInteract(action)}
+    onEquip={handleEquipItem}
+    onClaim={(item) => handleClaimWorkshop(item, data.slotMode || item.slot !== 'decor' && item.slot !== 'furniture')}
+    onSave={handleSavePlacements}
+  />;
+});

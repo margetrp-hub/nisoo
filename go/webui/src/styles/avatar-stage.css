@@ -1,0 +1,865 @@
+/* =========================================================================
+   9. Codex 风格皮肤工坊、动态视频壁纸、方案 B 批量视频、启动开场动画
+   ========================================================================= */
+
+.erdai-studio-wallpaper {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  transition: opacity 260ms ease;
+}
+
+.erdai-studio-wallpaper > :is(video, img) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.erdai-agent-studio.has-custom-wallpaper .muse-shell {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+
+/* 启动唤醒开场覆盖层 */
+.erdai-startup-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  background: var(--ui-bg, var(--bg, #070b14));
+  color: var(--ui-text, var(--text, #eef4ff));
+  transition: opacity 240ms ease, transform 240ms ease;
+  overflow: hidden;
+}
+
+.erdai-startup-splash.is-closing {
+  opacity: 0;
+  transform: scale(1.02);
+  pointer-events: none;
+}
+
+.erdai-startup-media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.erdai-startup-aurora {
+  display: none;
+}
+
+.erdai-startup-core {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 24px;
+  z-index: 2;
+}
+
+.erdai-startup-emblem {
+  width: 68px;
+  height: 68px;
+  border-radius: 20px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--splash-accent, var(--ui-accent, #38bdf8)) 18%, var(--ui-surface, #111827));
+  border: 1px solid color-mix(in srgb, var(--splash-accent, var(--ui-accent, #38bdf8)) 52%, transparent);
+  color: var(--splash-accent, var(--ui-accent, #38bdf8));
+  box-shadow: 0 18px 42px color-mix(in srgb, var(--splash-accent, var(--ui-accent, #38bdf8)) 26%, transparent);
+  margin-bottom: 18px;
+  animation: erdaiSplashPop 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.erdai-startup-ring {
+  position: absolute;
+  top: 24px;
+  width: 68px;
+  height: 68px;
+  border-radius: 24px;
+  border: 1px solid color-mix(in srgb, var(--splash-accent, var(--ui-accent, #38bdf8)) 40%, transparent);
+  pointer-events: none;
+  animation: erdaiSplashRing 1.8s ease-out infinite;
+}
+
+.erdai-startup-ring.r2 {
+  animation-delay: 0.6s;
+}
+
+@keyframes erdaiSplashPop {
+  from { opacity: 0; transform: scale(0.84) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes erdaiSplashRing {
+  from { opacity: 0.72; transform: scale(1); }
+  to { opacity: 0; transform: scale(2.4); }
+}
+
+.erdai-startup-core h2 {
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ui-text, var(--text, #f8fafc));
+}
+
+.erdai-startup-core p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ui-muted, var(--muted, #cbd5e1));
+}
+
+html[data-erdai-theme="ohlao"] .erdai-startup-splash,
+html[data-erdai-theme="midnight"] .erdai-startup-splash {
+  background: #0b0f17;
+  color: #f8fafc;
+}
+
+html[data-erdai-theme="ohlao"] .erdai-startup-core h2,
+html[data-erdai-theme="midnight"] .erdai-startup-core h2 {
+  color: #f8fafc;
+}
+
+html[data-erdai-theme="ohlao"] .erdai-startup-core p,
+html[data-erdai-theme="midnight"] .erdai-startup-core p {
+  color: #cbd5e1;
+}
+
+.erdai-startup-hud {
+  position: absolute;
+  left: 22px;
+  right: 22px;
+  bottom: 22px;
+  z-index: 3;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.erdai-startup-caption {
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(9, 13, 24, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
+  color: #f8fafc;
+}
+
+.erdai-startup-caption strong {
+  display: block;
+  font-size: 14px;
+}
+
+.erdai-startup-caption span {
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.erdai-startup-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.erdai-startup-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ui-border, var(--line)) 80%, transparent);
+  background: color-mix(in srgb, var(--ui-surface, var(--panel)) 88%, transparent);
+  color: var(--ui-text, var(--text));
+  backdrop-filter: blur(8px);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .erdai-startup-caption,
+  .erdai-startup-pill {
+    backdrop-filter: none;
+  }
+}
+
+.erdai-startup-pill:hover {
+  border-color: var(--splash-accent, var(--ui-accent, #38bdf8));
+}
+
+/* 换肤画廊 & 方案 B 工坊扩展样式 */
+.erdai-skin-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.erdai-skin-preset-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--ui-border, var(--line));
+  border-radius: 11px;
+  background: var(--ui-surface, var(--panel));
+  color: var(--ui-text, var(--text));
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.erdai-skin-preset-card:hover {
+  border-color: var(--ui-accent, var(--cyan));
+}
+
+.erdai-skin-preset-card.is-selected {
+  border-color: var(--ui-accent, var(--cyan));
+  background: color-mix(in srgb, var(--ui-accent, var(--cyan)) 9%, var(--ui-surface, var(--panel)));
+}
+
+.erdai-skin-swatch {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1.5px solid;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.erdai-skin-swatch i {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+}
+
+.erdai-skin-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.erdai-skin-copy strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.erdai-skin-copy small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--ui-muted, var(--muted));
+  line-height: 1.35;
+}
+
+.erdai-skin-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-border, var(--line));
+}
+
+.erdai-skin-color-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--ui-muted, var(--muted));
+}
+
+.erdai-skin-color-picker input[type="color"] {
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--ui-border, var(--line));
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.nisoo-workshop-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.nisoo-workshop-hint {
+  font-size: 11.5px;
+  color: var(--ui-muted, var(--muted));
+}
+
+.nisoo-workshop-ext-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border, var(--line));
+  color: var(--ui-text, var(--text));
+  font-size: 12px;
+  font-weight: 560;
+  text-decoration: none;
+  transition: border-color 140ms ease;
+}
+
+.nisoo-workshop-ext-link:hover {
+  border-color: var(--ui-accent, var(--cyan));
+}
+
+.nisoo-workshop-submit-box {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--ui-accent, var(--cyan)) 35%, var(--ui-border, var(--line)));
+  background: color-mix(in srgb, var(--ui-accent, var(--cyan)) 5%, var(--ui-surface, var(--panel)));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nisoo-workshop-submit-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nisoo-workshop-submit-head strong {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.nisoo-workshop-submit-head span {
+  font-size: 11px;
+  color: var(--ui-muted, var(--muted));
+}
+
+.nisoo-workshop-submit-fields {
+  display: grid;
+  grid-template-columns: 1.2fr 0.9fr;
+  gap: 8px;
+}
+
+.nisoo-workshop-submit-box input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border, var(--line));
+  background: var(--ui-surface, var(--panel));
+  color: var(--ui-text, var(--text));
+  font-size: 12px;
+  outline: none;
+}
+
+.nisoo-workshop-submit-box input:focus {
+  border-color: var(--ui-accent, var(--cyan));
+}
+
+.nisoo-workshop-submit-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.erdai-wallpaper-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.erdai-wallpaper-drop {
+  display: block;
+  position: relative;
+  height: 126px;
+  border: 1px dashed var(--ui-border, var(--line));
+  border-radius: 12px;
+  background: var(--ui-soft, var(--shell-soft));
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.erdai-wallpaper-drop:hover {
+  border-color: var(--ui-accent, var(--cyan));
+}
+
+.erdai-wallpaper-preview {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.erdai-wallpaper-placeholder {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ui-muted, var(--muted));
+}
+
+.erdai-wallpaper-controls,
+.erdai-startup-settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border, var(--line));
+  border-radius: 11px;
+  background: var(--ui-surface, var(--panel));
+}
+
+.erdai-range-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--ui-text, var(--text));
+}
+
+.erdai-range-row input[type="range"] {
+  width: 150px;
+  accent-color: var(--ui-accent, var(--cyan));
+}
+
+.erdai-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--ui-text, var(--text));
+  cursor: pointer;
+}
+
+.erdai-batch-dropzone {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  border: 1.5px dashed color-mix(in srgb, var(--ui-accent, var(--cyan)) 48%, var(--ui-border, var(--line)));
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--ui-accent, var(--cyan)) 7%, transparent);
+  color: var(--ui-text, var(--text));
+  cursor: pointer;
+}
+
+.erdai-batch-dropzone svg {
+  color: var(--ui-accent, var(--cyan));
+  flex-shrink: 0;
+}
+
+.erdai-batch-dropzone strong {
+  display: block;
+  font-size: 12.5px;
+}
+
+.erdai-batch-dropzone small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--ui-muted, var(--muted));
+}
+
+.erdai-slot-card {
+  position: relative;
+}
+
+.erdai-slot-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.erdai-slot-clear {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-border, var(--line));
+  background: var(--ui-surface, var(--panel));
+  color: var(--ui-muted, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.erdai-slot-clear:hover {
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
+.erdai-wardrobe-body {
+  overscroll-behavior: contain;
+}
+
+.erdai-skin-preset-card {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: border-color 150ms cubic-bezier(0.16, 1, 0.3, 1), background-color 150ms ease, transform 90ms ease;
+}
+
+.erdai-skin-preset-card:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+/* 伴侣头像小铅笔 4 项悬浮菜单 */
+.muse-avatar-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  min-width: 184px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid var(--muse-border, rgba(15, 23, 42, 0.08));
+  background: var(--muse-surface, #ffffff);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.muse-avatar-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muse-text, var(--text));
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.muse-avatar-menu-item:hover {
+  background: var(--muse-surface-muted, rgba(15, 23, 42, 0.05));
+}
+
+.muse-avatar-menu-item svg {
+  flex-shrink: 0;
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.muse-avatar-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--muse-border, rgba(15, 23, 42, 0.08));
+}
+
+/* 极简旁聊抽屉 */
+.muse-sidechat-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--muse-surface, var(--panel));
+}
+
+.sidechat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px 10px;
+}
+
+.sidechat-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--muse-border, rgba(15, 23, 42, 0.09));
+  background: var(--muse-bg, var(--shell));
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.sidechat-search:focus-within {
+  border-color: var(--ui-accent, var(--cyan));
+}
+
+.sidechat-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--muse-text, var(--text));
+  font-size: 13px;
+}
+
+.sidechat-search input::placeholder {
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.sidechat-more-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--muse-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.sidechat-more-btn:hover,
+.sidechat-more-btn.is-active {
+  background: var(--muse-surface-muted, rgba(15, 23, 42, 0.06));
+  color: var(--muse-text, var(--text));
+}
+
+.sidechat-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sidechat-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 32px 24px;
+  gap: 8px;
+}
+
+.sidechat-empty-icon {
+  color: var(--muse-text-secondary, var(--muted));
+  opacity: 0.72;
+  margin-bottom: 2px;
+}
+
+.sidechat-empty h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--muse-text, var(--text));
+}
+
+.sidechat-empty p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muse-text-secondary, var(--muted));
+  max-width: 190px;
+}
+
+.sidechat-new-pill {
+  margin-top: 8px;
+  height: 32px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid var(--muse-border, rgba(15, 23, 42, 0.06));
+  background: var(--muse-surface-muted, rgba(15, 23, 42, 0.06));
+  color: var(--muse-text, var(--text));
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 90ms ease;
+}
+
+.sidechat-new-pill:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--muse-text, #111827) 10%, transparent);
+}
+
+.sidechat-new-pill:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.sidechat-list-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 14px 8px;
+  font-size: 11.5px;
+  color: var(--muse-text-secondary, var(--muted));
+}
+
+.sidechat-mini-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--muse-border, rgba(15, 23, 42, 0.08));
+  background: transparent;
+  color: var(--muse-text, var(--text));
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.sidechat-mini-new:hover:not(:disabled) {
+  background: var(--muse-surface-muted, rgba(15, 23, 42, 0.06));
+}
+
+.sidechat-list-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 8px 12px;
+}
+
+/* 声波通话条、斜杠指令菜单、推理与审批卡片、色板/着色器与克制微动效 */
+.muse-voice-wave-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 14px;
+  border: 1px solid var(--muse-border, rgba(15, 23, 42, 0.08));
+  background: var(--muse-surface, rgba(255, 255, 255, 0.92));
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+}
+
+.muse-voice-wave {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.muse-voice-stop-pill {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  background: rgba(239, 68, 68, 0.08);
+  color: #dc2626;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+
+.muse-voice-stop-pill:hover {
+  background: rgba(239, 68, 68, 0.16);
+}
+
+.muse-composer-wrap,
+.erdai-composer-wrap {
+  position: relative;
+}
+
+.muse-slash-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 38;
+  max-height: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14);
+}
+
+.muse-thinking-block {
+  margin-bottom: 6px;
+}
+
+.muse-approval-card {
+  max-width: 440px;
+}
+
+.erdai-accent-swatches {
+  margin-top: 10px;
+}
+
+.erdai-backdrop-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ui-border, var(--line));
+  background: var(--ui-surface, var(--panel));
+}
+
+.erdai-backdrop-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-text, var(--text));
+}
+
+.erdai-backdrop-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.erdai-backdrop-chip {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border, var(--line));
+  background: var(--ui-soft, var(--shell-soft));
+  color: var(--ui-text, var(--text));
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.erdai-backdrop-chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--ui-accent, var(--cyan)) 48%, var(--ui-border, var(--line)));
+}
+
+.erdai-backdrop-chip.is-active {
+  border-color: var(--ui-accent, var(--cyan));
+  background: color-mix(in srgb, var(--ui-accent, var(--cyan)) 14%, transparent);
+  color: var(--ui-accent, var(--cyan));
+  font-weight: 600;
+}
+
+
+.erdai-startup-core {
+  position: relative;
+  z-index: 1;
+}

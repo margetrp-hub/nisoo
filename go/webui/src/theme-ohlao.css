@@ -1,0 +1,811 @@
+/* 深石板精密暗色工作台主题：沉稳炭黑石板底 + 清晰 1px 细描边 + 克制海蓝强调 */
+html[data-erdai-theme="ohlao"] {
+  color-scheme: dark;
+  color: #e5eaf2;
+  --shell: #0b0f17;
+  --shell-soft: #101520;
+  --panel: #141a26;
+  --panel-raised: #1a2232;
+  --panel-hover: #212b3f;
+  --line: rgba(148, 163, 184, 0.16);
+  --line-soft: rgba(148, 163, 184, 0.1);
+  --text: #e5eaf2;
+  --muted: #94a3b8;
+  --dim: #64748b;
+  --cyan: #3b82f6;
+  --green: #10b981;
+  --rose: #f43f5e;
+  --amber: #f59e0b;
+  --violet: #64748b;
+  --danger: #fb7185;
+  --ohlao-blue: #3b82f6;
+  --ohlao-border-glow: rgba(96, 165, 250, 0.42);
+  --ohlao-inset: #0e131e;
+  --ohlao-card-grad: #141a26;
+  --theme-button-text: #ffffff;
+  --theme-mark-text: #ffffff;
+  --theme-mark-background: #2563eb;
+  --bg: #0b0f17;
+  --bg-elevated: #141a26;
+  --surface: #141a26;
+  --surface-strong: #1a2232;
+  --accent: #3b82f6;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+html[data-erdai-theme="ohlao"] body {
+  color: var(--text);
+  background-color: var(--bg);
+  background-image: none;
+}
+
+html[data-erdai-theme="ohlao"] body::before {
+  display: none;
+}
+
+html[data-erdai-theme="ohlao"] {
+  scrollbar-color: rgba(148, 163, 184, 0.32) #0b0f17;
+}
+
+html[data-erdai-theme="ohlao"]::-webkit-scrollbar-track {
+  background: #0b0f17;
+}
+
+html[data-erdai-theme="ohlao"]::-webkit-scrollbar-thumb {
+  border-color: #0b0f17;
+  background: rgba(148, 163, 184, 0.3);
+}
+
+html[data-erdai-theme="ohlao"]::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.52);
+}
+
+/* 顶栏：沉稳石板实面 + 清晰细边线 */
+html[data-erdai-theme="ohlao"] .topbar {
+  padding: 12px 18px 8px;
+  border-bottom: 0;
+  background: transparent;
+  backdrop-filter: none;
+}
+
+html[data-erdai-theme="ohlao"] .topbar-inner {
+  position: relative;
+  overflow: hidden;
+  min-height: 58px;
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  backdrop-filter: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+}
+
+html[data-erdai-theme="ohlao"] .topbar-inner::before,
+html[data-erdai-theme="ohlao"] .topbar-inner::after {
+  display: none;
+}
+
+html[data-erdai-theme="ohlao"] :is(.brand-mark, .auth-mark) {
+  border: 1px solid rgba(59, 130, 246, 0.36);
+  border-radius: 9px;
+  color: #ffffff;
+  background: var(--theme-mark-background);
+  box-shadow: none;
+  font-family: inherit;
+  font-weight: 700;
+}
+
+html[data-erdai-theme="ohlao"] .brand-copy strong {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  background: none;
+  -webkit-background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
+}
+
+html[data-erdai-theme="ohlao"] .brand-copy small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* 选择器与输入框 */
+html[data-erdai-theme="ohlao"] :is(.instance-switch, .input-wrap, .nav-search, .session-search-box) {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+  background: rgba(9, 14, 26, 0.84);
+}
+
+html[data-erdai-theme="ohlao"] .instance-switch:hover,
+html[data-erdai-theme="ohlao"] .nav-search:hover,
+html[data-erdai-theme="ohlao"] .session-search-box:hover {
+  border-color: var(--ohlao-border-glow);
+}
+
+html[data-erdai-theme="ohlao"] :is(.instance-select, .theme-select) {
+  color: var(--text);
+}
+
+html[data-erdai-theme="ohlao"] .theme-select {
+  flex: 0 0 auto;
+  min-width: 132px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-raised);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+html[data-erdai-theme="ohlao"] .theme-select:hover {
+  border-color: var(--ohlao-border-glow);
+}
+
+html[data-erdai-theme="ohlao"] select option {
+  color: #eef4ff;
+  background: #0b1222;
+}
+
+/* 在线脉冲药丸 */
+html[data-erdai-theme="ohlao"] .connection-state {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+html[data-erdai-theme="ohlao"] .connection-state.is-online {
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.32);
+}
+
+html[data-erdai-theme="ohlao"] .connection-state.is-offline {
+  background: rgba(244, 63, 94, 0.15);
+  color: #fb7185;
+  border-color: rgba(244, 63, 94, 0.34);
+}
+
+html[data-erdai-theme="ohlao"] .status-dot-ok {
+  background: var(--green);
+  box-shadow: none;
+  animation: none;
+}
+
+html[data-erdai-theme="ohlao"] .status-dot-bad {
+  background: var(--rose);
+  box-shadow: none;
+}
+
+/* 按钮体系 */
+html[data-erdai-theme="ohlao"] .ui-button {
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+html[data-erdai-theme="ohlao"] .ui-button-primary {
+  border: 1px solid #2563eb;
+  color: #ffffff;
+  background: #2563eb;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+html[data-erdai-theme="ohlao"] .ui-button-primary:hover {
+  background: #3b82f6;
+  border-color: #3b82f6;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
+  transform: none;
+}
+
+html[data-erdai-theme="ohlao"] :is(.ui-button-secondary, .ui-button-ghost, .overview-instance-state) {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--panel-raised);
+  box-shadow: none;
+}
+
+html[data-erdai-theme="ohlao"] :is(.ui-button-secondary, .ui-button-ghost, .overview-instance-state):hover {
+  border-color: rgba(148, 163, 184, 0.32);
+  color: #ffffff;
+  background: var(--panel-hover);
+}
+
+/* 侧边栏与导航 */
+html[data-erdai-theme="ohlao"] .friendly-shell .sidebar {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  backdrop-filter: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+}
+
+html[data-erdai-theme="ohlao"] .friendly-shell .nav-group.is-current {
+  background: rgba(59, 130, 246, 0.06);
+  border: 1px solid rgba(59, 130, 246, 0.18);
+  border-radius: 10px;
+}
+
+html[data-erdai-theme="ohlao"] .friendly-shell .nav-group.is-current .nav-primary {
+  color: #60a5fa;
+}
+
+html[data-erdai-theme="ohlao"] .friendly-shell .nav-item {
+  border-radius: 7px;
+}
+
+html[data-erdai-theme="ohlao"] .friendly-shell .nav-item:hover {
+  background: var(--panel-hover);
+  border-color: transparent;
+}
+
+html[data-erdai-theme="ohlao"] .friendly-shell .nav-item.is-active {
+  color: #ffffff;
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(59, 130, 246, 0.34);
+  box-shadow: inset 2px 0 0 #3b82f6;
+}
+
+/* 首页总览与 KPI 卡片 */
+html[data-erdai-theme="ohlao"] .overview-welcome h1 {
+  color: var(--text);
+  background: none;
+  -webkit-background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
+}
+
+html[data-erdai-theme="ohlao"] .friendly-overview :is(.metric-rail, .module-metric-rail),
+html[data-erdai-theme="ohlao"] .module-metric-rail {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+html[data-erdai-theme="ohlao"] .friendly-overview .metric-cell,
+html[data-erdai-theme="ohlao"] .module-metric {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  backdrop-filter: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+html[data-erdai-theme="ohlao"] .friendly-overview .metric-cell::before,
+html[data-erdai-theme="ohlao"] .module-metric::before {
+  display: none;
+}
+
+html[data-erdai-theme="ohlao"] .friendly-overview .metric-cell:hover,
+html[data-erdai-theme="ohlao"] .module-metric:hover {
+  transform: none;
+  border-color: rgba(148, 163, 184, 0.32);
+  background: var(--panel-raised);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+}
+
+html[data-erdai-theme="ohlao"] .friendly-overview .metric-cell strong,
+html[data-erdai-theme="ohlao"] .module-metric strong {
+  color: #ffffff;
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+html[data-erdai-theme="ohlao"] .kpi-tag {
+  color: var(--dim);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+/* 快捷操作卡片 */
+html[data-erdai-theme="ohlao"] .quick-action {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  backdrop-filter: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+html[data-erdai-theme="ohlao"] .quick-action:hover {
+  transform: none;
+  border-color: rgba(148, 163, 184, 0.34);
+  background: var(--panel-raised);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+}
+
+html[data-erdai-theme="ohlao"] .quick-action-icon {
+  border: 1px solid rgba(59, 130, 246, 0.26);
+  border-radius: 9px;
+  color: #60a5fa;
+  background: rgba(59, 130, 246, 0.12);
+}
+
+html[data-erdai-theme="ohlao"] .capability-shortcut {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  backdrop-filter: none;
+}
+
+html[data-erdai-theme="ohlao"] .capability-shortcut:hover {
+  border-color: rgba(148, 163, 184, 0.32);
+  box-shadow: none;
+}
+
+/* 通用面板、表格、标签页与卡片 */
+html[data-erdai-theme="ohlao"] .ui-panel {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  backdrop-filter: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+html[data-erdai-theme="ohlao"] .ui-panel::before {
+  display: none;
+}
+
+html[data-erdai-theme="ohlao"] .ui-panel:hover {
+  border-color: rgba(148, 163, 184, 0.26);
+}
+
+html[data-erdai-theme="ohlao"] :is(.readiness-item, .credential-row, .persona-modern-card, .relationship-modern-card, .visual-reference-card, .flow-node, .module-record.is-current) {
+  border-radius: 12px;
+  border-color: var(--line);
+  background: var(--ohlao-inset);
+}
+
+html[data-erdai-theme="ohlao"] :is(.persona-modern-card, .relationship-modern-card, .visual-reference-card):hover,
+html[data-erdai-theme="ohlao"] .readiness-item:hover,
+html[data-erdai-theme="ohlao"] .flow-node:hover {
+  border-color: var(--ohlao-border-glow);
+  background: rgba(15, 24, 44, 0.85);
+}
+
+html[data-erdai-theme="ohlao"] .recent-task:hover {
+  background: rgba(30, 44, 74, 0.45);
+}
+
+html[data-erdai-theme="ohlao"] .recent-task-state {
+  border-radius: 999px;
+  border: 1px solid rgba(140, 160, 195, 0.22);
+  background: rgba(140, 160, 195, 0.12);
+  color: var(--muted);
+  font-weight: 700;
+}
+
+html[data-erdai-theme="ohlao"] .recent-task-state[data-state="delivered"] {
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.32);
+}
+
+html[data-erdai-theme="ohlao"] .recent-task-state[data-state="failed"] {
+  background: rgba(244, 63, 94, 0.15);
+  color: #fb7185;
+  border-color: rgba(244, 63, 94, 0.34);
+}
+
+html[data-erdai-theme="ohlao"] :is(.inventory-grid, .governance-grid) {
+  gap: 10px;
+  padding: 16px;
+  background: transparent;
+}
+
+html[data-erdai-theme="ohlao"] :is(.inventory-item, .governance-stat) {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--ohlao-inset);
+}
+
+html[data-erdai-theme="ohlao"] .inventory-item:hover {
+  border-color: rgba(148, 163, 184, 0.34);
+  background: var(--panel-raised);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+}
+
+html[data-erdai-theme="ohlao"] .module-tabs {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--shell-soft);
+  padding: 4px;
+}
+
+html[data-erdai-theme="ohlao"] .module-tab {
+  border-radius: 7px;
+}
+
+html[data-erdai-theme="ohlao"] .module-tab[data-state="active"] {
+  background: rgba(59, 130, 246, 0.2);
+  color: #ffffff;
+  border-color: rgba(59, 130, 246, 0.38);
+  box-shadow: none;
+}
+
+html[data-erdai-theme="ohlao"] .module-table-shell {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--ohlao-inset);
+}
+
+html[data-erdai-theme="ohlao"] .module-table th,
+html[data-erdai-theme="ohlao"] .module-table-pager {
+  background: rgba(9, 14, 26, 0.72);
+}
+
+html[data-erdai-theme="ohlao"] .module-pill {
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.3);
+  font-weight: 700;
+}
+
+/* 弹窗、表单与编辑器 */
+html[data-erdai-theme="ohlao"] .dialog-overlay {
+  background: rgba(3, 6, 14, 0.78);
+  backdrop-filter: blur(10px);
+}
+
+html[data-erdai-theme="ohlao"] .dialog-content {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  backdrop-filter: none;
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.48);
+}
+
+html[data-erdai-theme="ohlao"] .dialog-header {
+  border-bottom: 1px solid var(--line);
+  background: var(--shell-soft);
+}
+
+html[data-erdai-theme="ohlao"] .settings-footer {
+  background: var(--surface);
+}
+
+html[data-erdai-theme="ohlao"] :is(
+  .settings-form input:not([type=checkbox]),
+  .settings-form textarea,
+  .settings-form select,
+  .points-filters input,
+  .points-filters select,
+  .points-action-form input:not([type=checkbox]),
+  .points-action-form select,
+  .points-action-form textarea,
+  .task-command-row textarea,
+  .credential-input,
+  .module-select select,
+  .visual-library-select select,
+  .persona-appearance-select select,
+  .studio-form input[type="text"],
+  .studio-form textarea,
+  .memory-form-row select,
+  .assistant-control-item select
+) {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--shell-soft);
+  color: var(--text);
+}
+
+html[data-erdai-theme="ohlao"] :is(.credential-input, .task-command-row textarea, .points-filters input, .settings-form input:not([type=checkbox]), .settings-form textarea):focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
+}
+
+/* 登录页 */
+html[data-erdai-theme="ohlao"] .auth-grid {
+  display: none;
+}
+
+html[data-erdai-theme="ohlao"] .friendly-auth .auth-panel {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  backdrop-filter: none;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+}
+
+html[data-erdai-theme="ohlao"] .friendly-auth .auth-panel::before {
+  display: none;
+}
+
+html[data-erdai-theme="ohlao"] .login-modes {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--shell-soft);
+}
+
+html[data-erdai-theme="ohlao"] .login-modes button[aria-pressed="true"] {
+  background: rgba(59, 130, 246, 0.22);
+  border-color: rgba(59, 130, 246, 0.42);
+  color: #ffffff;
+}
+
+/* 伴侣独立聊天工作台 (/chat 与桌面窗) */
+html[data-erdai-theme="ohlao"] .assistant-chat-workspace {
+  background: var(--shell);
+}
+
+html[data-erdai-theme="ohlao"] .assistant-session-sidebar {
+  border-right: 1px solid var(--line);
+  background: var(--shell-soft);
+  backdrop-filter: none;
+}
+
+html[data-erdai-theme="ohlao"] .assistant-session-item {
+  border-radius: 8px;
+}
+
+html[data-erdai-theme="ohlao"] .assistant-session-item:hover {
+  background: var(--panel-hover);
+  border-color: transparent;
+}
+
+html[data-erdai-theme="ohlao"] .assistant-session-item.is-active {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(59, 130, 246, 0.36);
+  box-shadow: none;
+}
+
+html[data-erdai-theme="ohlao"] .assistant-chat-header {
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+html[data-erdai-theme="ohlao"] .assistant-chat-brand strong {
+  color: var(--text);
+  background: none;
+  -webkit-background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
+}
+
+html[data-erdai-theme="ohlao"] .assistant-chat-controls {
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+html[data-erdai-theme="ohlao"] .assistant-pill-toggle {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+html[data-erdai-theme="ohlao"] .assistant-pill-toggle.is-on {
+  border-color: rgba(59, 130, 246, 0.45);
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+}
+
+html[data-erdai-theme="ohlao"] .assistant-chat-avatar {
+  background: #2563eb;
+  border: 1px solid rgba(59, 130, 246, 0.4);
+  color: #ffffff;
+  box-shadow: none;
+}
+
+html[data-erdai-theme="ohlao"] .assistant-quick-prompts button {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+html[data-erdai-theme="ohlao"] .assistant-quick-prompts button:hover {
+  border-color: rgba(148, 163, 184, 0.36);
+  background: var(--panel-raised);
+  transform: none;
+  box-shadow: none;
+}
+
+html[data-erdai-theme="ohlao"] .assistant-msg-assistant .assistant-msg-bubble {
+  border: 1px solid var(--line);
+  background: var(--panel-raised);
+  backdrop-filter: none;
+  color: var(--text);
+  box-shadow: none;
+}
+
+html[data-erdai-theme="ohlao"] .assistant-msg-user .assistant-msg-bubble {
+  border: 1px solid #2563eb;
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+html[data-erdai-theme="ohlao"] .assistant-chat-composer {
+  border-top: 0;
+}
+
+html[data-erdai-theme="ohlao"] .assistant-composer-form {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  backdrop-filter: none;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+}
+
+html[data-erdai-theme="ohlao"] .assistant-composer-form:focus-within {
+  border-color: rgba(96, 165, 250, 0.5);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.16);
+}
+
+html[data-erdai-theme="ohlao"] .md-code-block {
+  border-color: var(--line);
+  background: #0d121c;
+}
+
+html[data-erdai-theme="ohlao"] .studio-card,
+html[data-erdai-theme="ohlao"] .memory-card {
+  border-color: var(--line);
+  background: var(--ohlao-inset);
+}
+
+html[data-erdai-theme="ohlao"] code,
+html[data-erdai-theme="ohlao"] kbd {
+  border: 1px solid var(--line-soft);
+  border-radius: 5px;
+  padding: 1px 6px;
+  background: var(--shell-soft);
+  color: #93c5fd;
+}
+
+html[data-erdai-theme="ohlao"] .points-table code {
+  border-color: var(--line);
+  background: var(--shell-soft);
+  color: #93c5fd;
+}
+
+html[data-erdai-theme="ohlao"] .loading-screen {
+  background: var(--shell);
+  color: var(--text);
+}
+
+html[data-erdai-theme="ohlao"] .connection-recovery,
+html[data-erdai-theme="ohlao"] .module-notice,
+html[data-erdai-theme="ohlao"] .quality-summary {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: none;
+}
+
+html[data-erdai-theme="ohlao"] .toast-error {
+  border: 1px solid rgba(244, 63, 94, 0.42);
+  background: #2f141d;
+  color: #ffe4e6;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
+}
+
+html[data-erdai-theme="ohlao"] .task-event-timeline {
+  border-left-color: rgba(59, 130, 246, 0.3);
+}
+
+@media (max-width: 1200px) {
+  html[data-erdai-theme="ohlao"] .friendly-overview :is(.metric-rail, .module-metric-rail) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 780px) {
+  html[data-erdai-theme="ohlao"] .topbar {
+    padding: 8px 10px 4px;
+  }
+
+  html[data-erdai-theme="ohlao"] .theme-select {
+    order: 4;
+  }
+
+  html[data-erdai-theme="ohlao"] .assistant-chat-header {
+    margin-top: 4px;
+    padding: 10px 12px;
+  }
+}
+
+.upstream-alert-strip {
+  display: grid;
+  gap: 8px;
+}
+
+.upstream-alert-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.upstream-alert-copy {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.upstream-alert-copy span {
+  font-size: 0.85rem;
+  opacity: 0.9;
+}
+
+.trends-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.trend-card {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line, rgba(148, 163, 184, 0.2));
+  background: var(--surface, rgba(255, 255, 255, 0.85));
+}
+
+.trend-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.trend-card-head > div {
+  display: grid;
+  gap: 2px;
+}
+
+.trend-eyebrow {
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  opacity: 0.72;
+}
+
+.trend-card-head em {
+  font-style: normal;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--accent, #0284c7);
+}
+
+.trend-sparkline,
+.trend-bars {
+  width: 100%;
+  height: 68px;
+  display: block;
+}
+
+html[data-erdai-theme="ohlao"] .upstream-alert-item {
+  border-color: rgba(251, 191, 36, 0.42);
+  background: linear-gradient(135deg, rgba(120, 53, 15, 0.45), rgba(15, 23, 42, 0.88));
+  color: #fef3c7;
+}
+
+html[data-erdai-theme="ohlao"] .trend-card {
+  border-color: var(--line);
+  background: var(--ohlao-card-grad);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+@media (max-width: 780px) {
+  .trends-grid {
+    grid-template-columns: 1fr;
+  }
+}

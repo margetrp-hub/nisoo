@@ -1,0 +1,305 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestCompanionPersonaArchetypesCatalogAndAuth(t *testing.T) {
+	rt := newIdleRuntime(t)
+	defer rt.Close()
+	rt.adminToken = managementAdminToken
+
+	// Unauthenticated GET & POST must be rejected with 401.
+	unauthGet := httptest.NewRequest(http.MethodGet, "/api/v1/companion/persona-archetypes", nil)
+	unauthRec := httptest.NewRecorder()
+	if !rt.handleNativeManagement(unauthRec, unauthGet, "/api/v1/companion/persona-archetypes") || unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauth GET, got %d %s", unauthRec.Code, unauthRec.Body.String())
+	}
+
+	unauthPost := httptest.NewRequest(http.MethodPost, "/api/v1/companion/persona-archetypes/install", strings.NewReader(`{"archetypeId":"su-wan"}`))
+	unauthPostRec := httptest.NewRecorder()
+	if !rt.handleNativeManagement(unauthPostRec, unauthPost, "/api/v1/companion/persona-archetypes/install") || unauthPostRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauth POST, got %d %s", unauthPostRec.Code, unauthPostRec.Body.String())
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/companion/persona-archetypes", nil)
+	req.Header.Set(adminTokenHeader, managementAdminToken)
+	rec := httptest.NewRecorder()
+	if !rt.handleNativeManagement(rec, req, "/api/v1/companion/persona-archetypes") || rec.Code != http.StatusOK {
+		t.Fatalf("GET persona-archetypes failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	var resp struct {
+		Data struct {
+			Items []personaArchetypeView `json:"items"`
+			Total int                    `json:"total"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode archetypes: %v", err)
+	}
+	if resp.Data.Total != 12 || len(resp.Data.Items) != 12 {
+		t.Fatalf("expected 12 archetypes, got total=%d len=%d", resp.Data.Total, len(resp.Data.Items))
+	}
+	wantIDs := map[string]bool{
+		"su-wan": true, "xia-xingye": true, "lin-zhixia": true, "shen-qinghan": true, "chen-jianan": true,
+		"bai-luowei": true, "taotaonai": true, "zero-cyber": true, "gu-yan": true, "lu-yao": true,
+		"aqi": true, "kmei": true,
+	}
+	for _, item := range resp.Data.Items {
+		if !wantIDs[item.ID] {
+			t.Fatalf("unexpected archetype id %q", item.ID)
+		}
+		delete(wantIDs, item.ID)
+		if item.Name == "" || item.Tagline == "" || item.Category == "" || item.FirstMessage == "" || item.VisualDescription == "" || item.VoiceHint == "" {
+			t.Fatalf("archetype %s has empty metadata: %+v", item.ID, item)
+		}
+		if item.ID == "aqi" {
+			if !item.Installed {
+				t.Fatalf("expected default companion archetype %s initially installed", item.ID)
+			}
+		} else if item.Installed {
+			t.Fatalf("expected archetype %s initially uninstalled", item.ID)
+		}
+	}
+	if len(wantIDs) != 0 {
+		t.Fatalf("missing archetypes: %+v", wantIDs)
+	}
+}
+
+func TestCompanionPersonaArchetypesInstallIdempotentAndReady(t *testing.T) {
+	rt := newIdleRuntime(t)
+	defer rt.Close()
+	rt.adminToken = managementAdminToken
+
+	// Seed voice_policy with explicit non-wildcard ttsPersonaIds to verify auto-append on both policies.
+	setTestIntegration(t, rt.configStore.db, "voice_policy", map[string]any{
+		"ttsEnabled": true, "ttsEngine": "edge", "ttsPersonaIds": []string{"doubao"},
+	})
+
+	install := func(payload string) (int, map[string]any) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/companion/persona-archetypes/install", strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(adminTokenHeader, managementAdminToken)
+		rec := httptest.NewRecorder()
+		if !rt.handleNativeManagement(rec, req, "/api/v1/companion/persona-archetypes/install") {
+			t.Fatalf("route not handled")
+		}
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+
+	code, body := install(`{"archetypeId":"su-wan"}`)
+	if code != http.StatusOK {
+		t.Fatalf("install su-wan status=%d body=%+v", code, body)
+	}
+	data, _ := body["data"].(map[string]any)
+	if data["ok"] != true || data["personaId"] != "su-wan" || data["alreadyInstalled"] != false {
+		t.Fatalf("unexpected install data: %+v", data)
+	}
+
+	// Verify 5 persisted guarantees.
+	persona, found, err := rt.configStore.persona("default", "su-wan")
+	if err != nil || !found || persona.Name != "苏晚" || !strings.Contains(persona.SystemPrompt, "大语言模型") {
+		t.Fatalf("persona missing or lacks immersion guard: found=%v err=%v sys=%q", found, err, persona.SystemPrompt)
+	}
+	var sampleCount, wbCount int
+	_ = rt.configStore.db.QueryRow(`SELECT count(*) FROM persona_samples WHERE persona_id = 'su-wan'`).Scan(&sampleCount)
+	_ = rt.configStore.db.QueryRow(`SELECT count(*) FROM worldbook_entries WHERE persona_id = 'su-wan'`).Scan(&wbCount)
+	if sampleCount != 6 || wbCount != 2 {
+		t.Fatalf("expected 6 samples & 2 worldbooks, got %d / %d", sampleCount, wbCount)
+	}
+	prof, err := rt.configStore.personaRuntimeProfile("su-wan")
+	if err != nil || prof.MaxReplyChars == nil || *prof.MaxReplyChars <= 0 || strings.TrimSpace(prof.ExpressionPrompt) == "" || strings.TrimSpace(prof.VisualPromptOverride) == "" {
+		t.Fatalf("runtime profile incomplete: err=%v prof=%+v", err, prof)
+	}
+	voiceRec, vFound, vErr := rt.configStore.getPersonaVoiceSetting("su-wan")
+	if vErr != nil || !vFound || voiceRec.Engine != "fish" || voiceRec.VoiceID != "7f92f8afb8ec43bf81429cc1c9199cb1" || strings.TrimSpace(voiceRec.StylePrompt) == "" {
+		t.Fatalf("voice setting unexpected: found=%v err=%v rec=%+v", vFound, vErr, voiceRec)
+	}
+
+	for _, policyID := range []string{"grok_policy", "voice_policy"} {
+		var raw string
+		if err := rt.configStore.db.QueryRow(`SELECT config_json FROM integration_settings WHERE id = ?`, policyID).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(raw, `"su-wan"`) {
+			t.Fatalf("expected %s ttsPersonaIds to include su-wan, got %s", policyID, raw)
+		}
+	}
+
+	// Idempotent second install does not duplicate samples or fail.
+	code2, body2 := install(`{"archetypeId":"su-wan"}`)
+	if code2 != http.StatusOK {
+		t.Fatalf("second install failed: %d %+v", code2, body2)
+	}
+	data2, _ := body2["data"].(map[string]any)
+	if data2["alreadyInstalled"] != true {
+		t.Fatalf("expected alreadyInstalled=true on repeat install, got %+v", data2)
+	}
+	_ = rt.configStore.db.QueryRow(`SELECT count(*) FROM persona_samples WHERE persona_id = 'su-wan'`).Scan(&sampleCount)
+	_ = rt.configStore.db.QueryRow(`SELECT count(*) FROM worldbook_entries WHERE persona_id = 'su-wan'`).Scan(&wbCount)
+	if sampleCount != 6 || wbCount != 2 {
+		t.Fatalf("repeat install duplicated rows: samples=%d wb=%d", sampleCount, wbCount)
+	}
+
+	// Catalog reflects installed=true for su-wan.
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/companion/persona-archetypes", nil)
+	getReq.Header.Set(adminTokenHeader, managementAdminToken)
+	getRec := httptest.NewRecorder()
+	_ = rt.handleNativeManagement(getRec, getReq, "/api/v1/companion/persona-archetypes")
+	var cat struct {
+		Data struct {
+			Items []personaArchetypeView `json:"items"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(getRec.Body.Bytes(), &cat)
+	for _, item := range cat.Data.Items {
+		if item.ID == "su-wan" && !item.Installed {
+			t.Fatal("expected su-wan installed=true after installation")
+		}
+		if item.ID == "gu-yan" && item.Installed {
+			t.Fatal("expected gu-yan installed=false")
+		}
+	}
+}
+
+func TestCompanionPersonaArchetypesCustomCreateAndCCv3Import(t *testing.T) {
+	rt := newIdleRuntime(t)
+	defer rt.Close()
+	rt.adminToken = managementAdminToken
+
+	// 1. Mode B: Custom quick-create persona.
+	payload := map[string]any{
+		"custom": map[string]string{
+			"name":              "沈月见",
+			"tagline":           "清冷温柔的古风茶馆掌柜",
+			"personality":       "清冷克制、细心护短",
+			"speakingStyle":     "言简意赅，带古韵烟火气",
+			"visualDescription": "24岁古风美人，素雅月白长裙，手捧青瓷茶盏",
+		},
+	}
+	raw, _ := json.Marshal(payload)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/companion/persona-archetypes/install", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(adminTokenHeader, managementAdminToken)
+	rec := httptest.NewRecorder()
+	if !rt.handleNativeManagement(rec, req, "/api/v1/companion/persona-archetypes/install") || rec.Code != http.StatusOK {
+		t.Fatalf("custom create failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var customResp struct {
+		Data struct {
+			OK        bool          `json:"ok"`
+			PersonaID string        `json:"personaId"`
+			Persona   nativePersona `json:"persona"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &customResp); err != nil {
+		t.Fatalf("decode custom response: %v", err)
+	}
+	if !customResp.Data.OK || !strings.HasPrefix(customResp.Data.PersonaID, "custom-") || customResp.Data.Persona.Name != "沈月见" {
+		t.Fatalf("unexpected custom persona result: %+v", customResp.Data)
+	}
+	var sampleCount, wbCount int
+	_ = rt.configStore.db.QueryRow(`SELECT count(*) FROM persona_samples WHERE persona_id = ?`, customResp.Data.PersonaID).Scan(&sampleCount)
+	_ = rt.configStore.db.QueryRow(`SELECT count(*) FROM worldbook_entries WHERE persona_id = ?`, customResp.Data.PersonaID).Scan(&wbCount)
+	if sampleCount < 6 || wbCount != 2 {
+		t.Fatalf("custom persona samples/worldbooks = %d/%d", sampleCount, wbCount)
+	}
+	voiceRec, vFound, _ := rt.configStore.getPersonaVoiceSetting(customResp.Data.PersonaID)
+	if !vFound || voiceRec.Engine != "fish" || voiceRec.VoiceID != "7708bff4633b4f55a636fa8075160eca" {
+		t.Fatalf("expected custom ancient-style persona fish voice 7708bff4633b4f55a636fa8075160eca, got found=%v rec=%+v", vFound, voiceRec)
+	}
+
+	// 2. SillyTavern JSON import also initializes runtime profile, voice, and ttsPersonaIds.
+	stCard := map[string]any{
+		"spec":         "chara_card_v2",
+		"spec_version": "2.0",
+		"data": map[string]any{
+			"name":          "星野凛",
+			"description":   "元气电竞少女，爱喝冰可乐",
+			"personality":   "活力傲娇、直爽",
+			"first_message": "上号了吗？",
+		},
+	}
+	stBytes, _ := json.Marshal(stCard)
+	impReq := httptest.NewRequest(http.MethodPost, "/api/v1/personas/import-card?namespace=default", bytes.NewReader(stBytes))
+	impReq.Header.Set("Content-Type", "application/json")
+	impReq.Header.Set(adminTokenHeader, managementAdminToken)
+	impRec := httptest.NewRecorder()
+	if !rt.handleCoreConfig(impRec, impReq, "/api/v1/personas/import-card") || impRec.Code != http.StatusCreated {
+		t.Fatalf("import-card failed: %d %s", impRec.Code, impRec.Body.String())
+	}
+	var impResp struct {
+		Data struct {
+			Persona nativePersona `json:"persona"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(impRec.Body.Bytes(), &impResp); err != nil {
+		t.Fatal(err)
+	}
+	importedID := impResp.Data.Persona.ID
+	if prof, err := rt.configStore.personaRuntimeProfile(importedID); err != nil || prof.MaxReplyChars == nil {
+		t.Fatalf("imported persona missing runtime profile: err=%v prof=%+v", err, prof)
+	}
+	stVoice, stVoiceFound, _ := rt.configStore.getPersonaVoiceSetting(importedID)
+	if !stVoiceFound || stVoice.Engine != "fish" || stVoice.VoiceID != "0eb38bc974e1459facca38b359e13511" {
+		t.Fatalf("expected imported esports persona fish voice 0eb38bc974e1459facca38b359e13511, got found=%v rec=%+v", stVoiceFound, stVoice)
+	}
+	var grokRaw string
+	_ = rt.configStore.db.QueryRow(`SELECT config_json FROM integration_settings WHERE id = 'grok_policy'`).Scan(&grokRaw)
+	if !strings.Contains(grokRaw, importedID) {
+		t.Fatalf("expected grok_policy ttsPersonaIds to include %s, got %s", importedID, grokRaw)
+	}
+}
+
+func TestCompanionPersonaArchetypesInstallXiaTingwanAndKmei(t *testing.T) {
+	rt := newIdleRuntime(t)
+	defer rt.Close()
+	rt.adminToken = managementAdminToken
+
+	cases := []struct {
+		id          string
+		wantName    string
+		wantVoiceID string
+	}{
+		{id: "aqi", wantName: "阿栖", wantVoiceID: "faccba1a8ac54016bcfc02761285e67f"},
+		{id: "kmei", wantName: "K妹", wantVoiceID: "0eb38bc974e1459facca38b359e13511"},
+	}
+
+	for _, tc := range cases {
+		payload := `{"archetypeId":"` + tc.id + `"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/companion/persona-archetypes/install", strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(adminTokenHeader, managementAdminToken)
+		rec := httptest.NewRecorder()
+		if !rt.handleNativeManagement(rec, req, "/api/v1/companion/persona-archetypes/install") || rec.Code != http.StatusOK {
+			t.Fatalf("install %s failed: %d %s", tc.id, rec.Code, rec.Body.String())
+		}
+
+		persona, found, err := rt.configStore.persona("default", tc.id)
+		if err != nil || !found || persona.Name != tc.wantName || !strings.Contains(persona.SystemPrompt, "大语言模型") {
+			t.Fatalf("%s persona incomplete: found=%v err=%v name=%q", tc.id, found, err, persona.Name)
+		}
+		var sampleCount, wbCount int
+		_ = rt.configStore.db.QueryRow(`SELECT count(*) FROM persona_samples WHERE persona_id = ?`, tc.id).Scan(&sampleCount)
+		_ = rt.configStore.db.QueryRow(`SELECT count(*) FROM worldbook_entries WHERE persona_id = ?`, tc.id).Scan(&wbCount)
+		if sampleCount < 6 || wbCount < 2 {
+			t.Fatalf("%s expected at least 6 samples & 2 worldbooks, got %d / %d", tc.id, sampleCount, wbCount)
+		}
+		prof, err := rt.configStore.personaRuntimeProfile(tc.id)
+		if err != nil || prof.MaxReplyChars == nil || *prof.MaxReplyChars <= 0 || strings.TrimSpace(prof.ExpressionPrompt) == "" || strings.TrimSpace(prof.VisualPromptOverride) == "" {
+			t.Fatalf("%s runtime profile incomplete: err=%v prof=%+v", tc.id, err, prof)
+		}
+		voiceRec, vFound, vErr := rt.configStore.getPersonaVoiceSetting(tc.id)
+		if vErr != nil || !vFound || voiceRec.Engine != "fish" || voiceRec.VoiceID != tc.wantVoiceID || strings.TrimSpace(voiceRec.StylePrompt) == "" {
+			t.Fatalf("%s voice setting unexpected: found=%v err=%v rec=%+v", tc.id, vFound, vErr, voiceRec)
+		}
+	}
+}

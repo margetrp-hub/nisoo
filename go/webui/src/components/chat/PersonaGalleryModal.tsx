@@ -1,0 +1,1144 @@
+import { useToast } from '@ai-design-system/react';
+import {
+  ArrowRight,
+  Blocks,
+  Check,
+  FileJson,
+  LoaderCircle,
+  MessageCircle,
+  Plus,
+  RefreshCw,
+  SlidersHorizontal,
+  Upload,
+  Store,
+  Search,
+  Armchair,
+  Palette,
+  Users,
+  Wand2,
+  X,
+} from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+} from 'react';
+import { apiRequest, resolveMediaUrl, collectionItems, type Persona } from '../../lib/api';
+import { NisooPackDialog } from '../NisooPackDialog';
+import { PersonaWorkshopPanel, type PersonaWorkshopBlueprint } from './PersonaWorkshopPanel';
+
+export type WorkshopSection = 'archetypes' | 'home' | 'wardrobe';
+type GalleryTabId = WorkshopSection | 'import' | 'custom';
+
+type CategoryFilterId = '我的' | 'all' | '御姐清冷' | '甜妹活力' | '温柔治愈' | '赛博古风';
+
+export type PersonaArchetypeItem = {
+  id: string;
+  personaId?: string;
+  name: string;
+  tagline?: string;
+  category?: string;
+  tags?: string[];
+  description?: string;
+  personality?: string;
+  scenario?: string;
+  firstMessage?: string;
+  voiceHint?: string;
+  visualDescription?: string;
+  installed?: boolean;
+  studio?: { revision: string; active?: string; previous?: string; sampleCount: number; stateCount: number; preview: string };
+};
+
+type ArchetypeInstallResponse = {
+  ok?: boolean;
+  personaId?: string;
+  persona?: Persona;
+};
+
+type ImportCardPersonaPreview = {
+  id?: string;
+  name: string;
+  description?: string;
+  personality?: string;
+  creator?: string;
+  avatarDataUri?: string;
+};
+
+type ImportCardPreviewResponse = {
+  preview?: boolean;
+  spec?: string;
+  specVersion?: string;
+  worldbookCount?: number;
+  warnings?: string[];
+  persona?: ImportCardPersonaPreview;
+  workshopBlueprint?: PersonaWorkshopBlueprint;
+};
+
+type ImportCardConfirmResponse = {
+  personaId?: string;
+  persona?: Persona;
+  worldbookCount?: number;
+  spec?: string;
+  warnings?: string[];
+};
+
+export type PersonaGalleryActivatedPayload = {
+  personaId: string;
+  persona?: Persona;
+  isNew: boolean;
+};
+
+const CATEGORY_FILTERS: Array<{
+  id: CategoryFilterId;
+  label: string;
+  keywords: string[];
+}> = [
+  { id: 'all', label: '全部', keywords: [] },
+  { id: '我的', label: '已添加', keywords: [] },
+  {
+    id: '御姐清冷',
+    label: '御姐清冷',
+    keywords: ['御姐', '清冷', '高冷', '毒舌', '腹黑', '律政', '老板娘', '督察', '女王', '成熟', '酷飒'],
+  },
+  {
+    id: '甜妹活力',
+    label: '甜妹活力',
+    keywords: ['甜妹', '活力', '元气', '学妹', '主播', '电波', '造梗', '鬼马', '甜美', '可爱'],
+  },
+  {
+    id: '温柔治愈',
+    label: '温柔治愈',
+    keywords: ['温柔', '治愈', '邻家', '学姐', '心理', '松弛', '音乐', '暖心', '倾听'],
+  },
+  {
+    id: '赛博古风',
+    label: '赛博古风',
+    keywords: ['赛博', '古风', '古韵', '师尊', '谪仙', '夜之城', '义体', '未来', '仙侠'],
+  },
+];
+
+const CUSTOM_QUICK_TEMPLATES = [
+  {
+    label: '深夜电台主播',
+    name: '林栖',
+    tagline: '深夜电台知心主播 · 专治失眠与胡思乱想',
+    personality: '声音松弛温柔但很有主见，从不敷衍说教，总能敏锐接住情绪并给出一句恰到好处的共情或小建议。',
+    speakingStyle: '短句口语化，带一点深夜电台的微醺松弛感，偶尔轻轻打趣。',
+    visualDescription: '微卷黑发自然垂落，穿米白色宽松针织衫，暖黄台灯与耳机微光映在侧脸。',
+  },
+  {
+    label: '嘴硬心软青梅',
+    name: '江栀',
+    tagline: '爱拌嘴的毒舌青梅 · 表面嫌弃其实最护短',
+    personality: '平时最爱吐槽和拆台，嘴上永远不肯吃亏，但真遇到事比谁都护着你，细节记性好到离谱。',
+    speakingStyle: '自然接地气的日常口语，爱用反问和短促吐槽，禁止端着和翻译腔。',
+    visualDescription: '高马尾利落飒爽，卫衣配帆布包，眼神灵动带着一点狡黠笑意。',
+  },
+  {
+    label: '冷峻技术搭档',
+    name: '零曜',
+    tagline: '冷静可靠的黑客搭档 · 逻辑锋利惜字如金',
+    personality: '思考极快、不废话，遇到难题直接拆解核心，看似冷淡但关键时刻永远站在你身后兜底。',
+    speakingStyle: '言简意赅、节奏利落，偶尔用带冷幽默的比喻，绝不长篇大论。',
+    visualDescription: '银灰短发与冷调金属耳钉，黑色机能风高领外套，暗蓝屏幕冷光映出轮廓。',
+  },
+];
+
+function matchesCategory(item: PersonaArchetypeItem, filterId: CategoryFilterId): boolean {
+  if (filterId === 'all') return true;
+  if (filterId === '我的') return !!item.installed;
+  const cat = (item.category || '').trim();
+  if (cat === filterId) return true;
+  const filterDef = CATEGORY_FILTERS.find((c) => c.id === filterId);
+  if (!filterDef) return true;
+  const haystack = [
+    cat,
+    item.tagline || '',
+    item.description || '',
+    ...(Array.isArray(item.tags) ? item.tags : []),
+  ]
+    .join(' ')
+    .toLowerCase();
+  return filterDef.keywords.some((kw) => haystack.includes(kw.toLowerCase()));
+}
+
+function resolveArchetypeGradient(id: string): string {
+  const palettes = [
+    '#be123c',
+    '#2563eb',
+    '#0284c7',
+    '#059669',
+    '#b45309',
+    '#475569',
+  ];
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  return palettes[hash % palettes.length];
+}
+
+function MotionPreview({name, src}: {name: string; src: string}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (failed) return <span className="muse-archetype-avatar" style={{background: resolveArchetypeGradient(name)}}>{name.slice(0,1)}</span>;
+  return <button className="studio-motion" type="button" aria-label={`${playing ? '暂停' : '预览'}${name}动作`} onClick={() => {
+    const el = ref.current;
+    if (el?.paused) void el.play().catch(() => setFailed(true));
+    else el?.pause();
+  }}>
+    <video ref={ref} src={src} playsInline muted preload="metadata" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onError={() => setFailed(true)} />
+    <span aria-hidden="true">{playing ? 'Ⅱ' : '▶'}</span>
+  </button>;
+}
+
+export function PersonaGalleryModal({
+  open,
+  onOpenChange,
+  activePersonaId,
+  localPersonas, initialSection, wardrobe, home, onAssetsChanged,
+  onPersonaActivated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  activePersonaId: string;
+  localPersonas: Persona[];
+  initialSection: WorkshopSection;
+  wardrobe: ReactNode;
+  home: ReactNode;
+  onAssetsChanged: (personaId: string) => void;
+  onPersonaActivated: (payload: PersonaGalleryActivatedPayload) => Promise<void> | void;
+}) {
+  const toast = useToast();
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [search, setSearch] = useState('');
+  const [tab, setTab] = useState<GalleryTabId>('archetypes');
+
+  // Tab 1: 精选角色库
+  const [archetypes, setArchetypes] = useState<PersonaArchetypeItem[]>([]);
+  const [loadingArchetypes, setLoadingArchetypes] = useState(false);
+  const [releaseNotice, setReleaseNotice] = useState('');
+  const [archetypesError, setArchetypesError] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilterId>('all');
+  const [installingId, setInstallingId] = useState('');
+
+  // Tab 2: 导入 SillyTavern 角色卡
+  const [dragOver, setDragOver] = useState(false);
+  const [cardBusy, setCardBusy] = useState(false);
+  const [cardError, setCardError] = useState('');
+  const [cardPreview, setCardPreview] = useState<{
+    file: File;
+    spec: string;
+    specVersion: string;
+    worldbookCount: number;
+    warnings: string[];
+    persona: ImportCardPersonaPreview;
+    workshopBlueprint?: PersonaWorkshopBlueprint;
+  } | null>(null);
+
+  // Tab 3: 六维库 / 极简文本捏角色 + 热改目标
+  const [customMode, setCustomMode] = useState<'workshop' | 'simple'>('workshop');
+  const [editingPersonaId, setEditingPersonaId] = useState('');
+  const [importedBlueprint, setImportedBlueprint] = useState<PersonaWorkshopBlueprint | null>(null);
+  const [customName, setCustomName] = useState('');
+  const [customTagline, setCustomTagline] = useState('');
+  const [customPersonality, setCustomPersonality] = useState('');
+  const [customSpeakingStyle, setCustomSpeakingStyle] = useState('');
+  const [customVisualDesc, setCustomVisualDesc] = useState('');
+  const [creatingCustom, setCreatingCustom] = useState(false);
+  const [customError, setCustomError] = useState('');
+
+  const existingPersonaIds = useMemo(() => localPersonas.map(p => p.id), [localPersonas]);
+  const existingIdSet = useMemo(
+    () => new Set((existingPersonaIds || []).filter(Boolean)),
+    [existingPersonaIds],
+  );
+
+  const loadArchetypes = useCallback(async () => {
+    setLoadingArchetypes(true);
+    setArchetypesError('');
+    try {
+      const res = await apiRequest<{ items?: PersonaArchetypeItem[]; unavailable?: number } | PersonaArchetypeItem[]>(
+        '/api/v1/companion/persona-archetypes',
+        { credentials: 'include' },
+      );
+      if (!Array.isArray(res) && res.unavailable) setArchetypesError(`${res.unavailable} 个扩展暂不可用，请检查内容或角色身份。`);
+      setArchetypes(collectionItems<PersonaArchetypeItem>(res));
+    } catch (err) {
+      setArchetypesError(err instanceof Error ? err.message : '加载精选角色库失败，请稍后重试');
+    } finally {
+      setLoadingArchetypes(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialSection);
+      setSearch('');
+      setReleaseNotice('');
+      setCategoryFilter('all');
+      setCardError('');
+      setCustomError('');
+
+    } else {
+      setEditingPersonaId('');
+      setImportedBlueprint(null);
+    }
+  }, [open, initialSection]);
+
+  useEffect(() => {
+    if (open && tab === 'archetypes') void loadArchetypes();
+  }, [open, tab, loadArchetypes]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const onClose = () => onOpenChange(false);
+    dialog.addEventListener('close', onClose);
+    let outsideDown = false;
+    const isOutside = (ev: PointerEvent) => {
+      const box = dialog.firstElementChild;
+      if (!box) return false;
+      const r = box.getBoundingClientRect();
+      return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+    };
+    const onDown = (ev: PointerEvent) => {
+      outsideDown = isOutside(ev);
+    };
+    const onUp = (ev: PointerEvent) => {
+      if (outsideDown && isOutside(ev) && dialog.open) dialog.close();
+      outsideDown = false;
+    };
+    dialog.addEventListener('pointerdown', onDown);
+    dialog.addEventListener('pointerup', onUp);
+    return () => {
+      dialog.removeEventListener('close', onClose);
+      dialog.removeEventListener('pointerdown', onDown);
+      dialog.removeEventListener('pointerup', onUp);
+    };
+  }, [onOpenChange]);
+
+  const filteredArchetypes = useMemo(
+    () => {
+      const catalog = new Set(archetypes.map(item => item.personaId || item.id));
+      const personal: PersonaArchetypeItem[] = localPersonas.filter(p => !catalog.has(p.id))
+        .map(p => ({ id: p.id, name: p.name || p.id, installed: true, tagline: '我的角色', category: '我的' }));
+      return [...archetypes, ...personal].filter(item => matchesCategory(item, categoryFilter) &&
+      [item.name, item.id, item.tagline, item.description, ...item.tags || []].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
+    },
+    [archetypes, localPersonas, categoryFilter, search],
+  );
+
+  const changeRelease = async (item: PersonaArchetypeItem, action: 'install' | 'detach' | 'rollback') => {
+    const pack = item.studio;
+    if (!pack || installingId) return;
+    setInstallingId(item.id);
+    setReleaseNotice('');
+    setArchetypesError('');
+    try {
+      const revision = action === 'install' ? pack.revision : action === 'rollback' ? pack.previous : '';
+      await apiRequest('/api/v1/companion/workshop/character', {
+        method: 'POST', body: JSON.stringify({ id: item.id, revision, active: pack.active || '', action }),
+      });
+      await loadArchetypes();
+      onAssetsChanged(item.id);
+      setReleaseNotice(`${item.name} · ${action === 'install' ? '扩展已安装' : action === 'rollback' ? '已恢复上一版' : '已移除扩展，保留角色和存档'}`);
+    } catch (err) {
+      setArchetypesError(err instanceof Error ? err.message : '更新角色失败');
+    } finally {
+      setInstallingId('');
+    }
+  };
+
+  const handleInstallArchetype = async (item: PersonaArchetypeItem) => {
+    const targetInstalledId = item.personaId || item.id;
+    const isInstalled = Boolean(item.installed) || existingIdSet.has(targetInstalledId);
+
+    if (item.studio && !isInstalled) return changeRelease(item, 'install');
+    if (isInstalled) {
+      await onPersonaActivated({
+        personaId: targetInstalledId,
+        isNew: false,
+      });
+      onOpenChange(false);
+      return;
+    }
+
+    if (installingId) return;
+    setInstallingId(item.id);
+    setReleaseNotice('');
+    setArchetypesError('');
+    try {
+      const res = await apiRequest<ArchetypeInstallResponse>(
+        '/api/v1/companion/persona-archetypes/install',
+        {
+          method: 'POST',
+          credentials: 'include',
+          body: JSON.stringify({ archetypeId: item.id }),
+        },
+      );
+      const nextId = res?.personaId || res?.persona?.id || item.id;
+      setArchetypes((prev) =>
+        prev.map((row) =>
+          row.id === item.id ? { ...row, installed: true, personaId: nextId } : row,
+        ),
+      );
+      toast.notify({
+        tone: 'success',
+        title: `已添加「${item.name}」`,
+        description: '已为你打开对话。',
+      });
+      await onPersonaActivated({
+        personaId: nextId,
+        persona: res?.persona,
+        isNew: true,
+      });
+      onOpenChange(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '添加角色卡失败';
+      setArchetypesError(msg);
+      toast.notify({
+        tone: 'danger',
+        title: '添加角色卡失败',
+        description: msg,
+      });
+    } finally {
+      setInstallingId('');
+    }
+  };
+
+  const previewCardFile = async (file: File) => {
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith('.png') && !lower.endsWith('.json')) {
+      setCardError('仅支持 .png 或 .json 格式的 SillyTavern V2/V3 角色卡文件');
+      return;
+    }
+    setCardBusy(true);
+    setCardError('');
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      const res = await apiRequest<ImportCardPreviewResponse>(
+        '/api/v1/personas/import-card?preview=1&namespace=default',
+        {
+          method: 'POST',
+          credentials: 'include',
+          body: form,
+        },
+      );
+      setCardPreview({
+        file,
+        spec: res?.spec || 'chara_card_v3',
+        specVersion: res?.specVersion || '3.0',
+        worldbookCount: Number(res?.worldbookCount || 0),
+        warnings: Array.isArray(res?.warnings) ? res.warnings : [],
+        persona: res?.persona || { name: file.name.replace(/\.[^.]+$/, '') },
+        workshopBlueprint: res?.workshopBlueprint,
+      });
+    } catch (err) {
+      setCardPreview(null);
+      setCardError(err instanceof Error ? err.message : '角色卡解析失败，请检查文件格式');
+    } finally {
+      setCardBusy(false);
+    }
+  };
+
+  const handleCardFileInput = (ev: ChangeEvent<HTMLInputElement>) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = '';
+    if (file) void previewCardFile(file);
+  };
+
+  const handleCardDrop = (ev: DragEvent<HTMLDivElement>) => {
+    ev.preventDefault();
+    setDragOver(false);
+    const file = ev.dataTransfer.files?.[0];
+    if (file) void previewCardFile(file);
+  };
+
+  const handleConfirmImportCard = async () => {
+    if (!cardPreview || cardBusy) return;
+    setCardBusy(true);
+    setCardError('');
+    try {
+      const form = new FormData();
+      form.append('file', cardPreview.file);
+      const res = await apiRequest<ImportCardConfirmResponse>(
+        '/api/v1/personas/import-card?namespace=default',
+        {
+          method: 'POST',
+          credentials: 'include',
+          body: form,
+        },
+      );
+      const nextId = res?.persona?.id || res?.personaId || '';
+      if (!nextId) {
+        throw new Error('导入成功但未返回角色 ID，请刷新后在角色列表中切换');
+      }
+      const importedName = res?.persona?.name || cardPreview.persona.name;
+      toast.notify({
+        tone: 'success',
+        title: `已导入「${importedName}」`,
+        description: `共写入 ${res?.worldbookCount ?? cardPreview.worldbookCount} 条世界书设定，马上开始对话。`,
+      });
+      setCardPreview(null);
+      await onPersonaActivated({
+        personaId: nextId,
+        persona: res?.persona,
+        isNew: true,
+      });
+      onOpenChange(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '导入角色卡失败';
+      setCardError(msg);
+      toast.notify({
+        tone: 'danger',
+        title: '导入角色卡失败',
+        description: msg,
+      });
+    } finally {
+      setCardBusy(false);
+    }
+  };
+
+  const handleSubmitCustom = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (creatingCustom) return;
+    const cleanName = customName.trim();
+    if (!cleanName) {
+      setCustomError('请先填写角色名称');
+      return;
+    }
+    setCreatingCustom(true);
+    setCustomError('');
+    try {
+      const res = await apiRequest<ArchetypeInstallResponse>(
+        '/api/v1/companion/persona-archetypes/install',
+        {
+          method: 'POST',
+          credentials: 'include',
+          body: JSON.stringify({
+            custom: {
+              name: cleanName,
+              tagline: customTagline.trim(),
+              personality: customPersonality.trim(),
+              speakingStyle: customSpeakingStyle.trim(),
+              visualDescription: customVisualDesc.trim(),
+            },
+          }),
+        },
+      );
+      const nextId = res?.personaId || res?.persona?.id || '';
+      if (!nextId) {
+        throw new Error('角色创建成功但未返回角色 ID');
+      }
+      toast.notify({
+        tone: 'success',
+        title: `已创建专属角色「${cleanName}」`,
+        description: '已自动配置拟人红线、音色与形象底座，立即开聊。',
+      });
+      setCustomName('');
+      setCustomTagline('');
+      setCustomPersonality('');
+      setCustomSpeakingStyle('');
+      setCustomVisualDesc('');
+      await onPersonaActivated({
+        personaId: nextId,
+        persona: res?.persona,
+        isNew: true,
+      });
+      onOpenChange(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '创建角色失败';
+      setCustomError(msg);
+      toast.notify({
+        tone: 'danger',
+        title: '创建专属角色失败',
+        description: msg,
+      });
+    } finally {
+      setCreatingCustom(false);
+    }
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="muse-gallery-dialog"
+      aria-label="创意工坊"
+    >
+      <div className={`muse-gallery-frame${tab === 'custom' && customMode === 'workshop' ? ' is-workshop' : ''}`}>
+        <header className="muse-gallery-head">
+          <div className="muse-gallery-title-wrap">
+            <span className="muse-gallery-title-badge" aria-hidden="true">
+              <Store size={16} />
+            </span>
+            <div>
+              <h2>创意工坊</h2>
+              <p>{tab === 'home' ? '选一件家具，带回家摆放。' : tab === 'wardrobe' ? '为当前伙伴换装，调整动态形象和主题。' : '挑选伙伴，或创作自己的角色。'}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="muse-icon-circle-sm"
+            onClick={() => onOpenChange(false)}
+            aria-label="关闭创意工坊"
+            autoFocus
+          >
+            <X size={16} />
+          </button>
+        </header>
+
+        <div className="muse-gallery-tabs" role="tablist" aria-label="创意工坊分类">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'archetypes'}
+            className={`muse-gallery-tab${tab === 'archetypes' ? ' is-active' : ''}`}
+            onClick={() => setTab('archetypes')}
+          >
+            <Users size={14} />
+            <span>角色</span>
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'wardrobe'}
+            className={`muse-gallery-tab${tab === 'wardrobe' ? ' is-active' : ''}`} onClick={() => setTab('wardrobe')}>
+            <Palette size={14}/><span>装扮</span>
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'home'}
+            className={`muse-gallery-tab${tab === 'home' ? ' is-active' : ''}`} onClick={() => setTab('home')}>
+            <Armchair size={14}/><span>家居</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'import'}
+            className={`muse-gallery-tab${tab === 'import' ? ' is-active' : ''}`}
+            onClick={() => setTab('import')}
+          >
+            <Upload size={14} />
+            <span>角色包</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'custom'}
+            className={`muse-gallery-tab${tab === 'custom' ? ' is-active' : ''}`}
+            onClick={() => setTab('custom')}
+          >
+            <Blocks size={14} />
+            <span>六维库</span>
+          </button>
+        </div>
+
+        <div className="muse-gallery-body" key={tab}>
+          {open && tab === 'wardrobe' && <div role="tabpanel" aria-label="装扮">{wardrobe}</div>}
+          {open && tab === 'home' && <div role="tabpanel" aria-label="家居">{home}</div>}
+          {tab === 'archetypes' ? (
+            <div className="muse-gallery-pane" role="tabpanel" aria-label="精选角色库">
+              <label className="studio-search"><Search size={16}/><input type="search" aria-label="搜索角色" placeholder="搜索名字、性格或故事" value={search} onChange={e => setSearch(e.target.value)}/><small>{filteredArchetypes.length} 位</small></label>
+              <div className="muse-gallery-filter-bar">
+                <div className="muse-gallery-filters" role="group" aria-label="按风格筛选">
+                  {CATEGORY_FILTERS.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      className={`muse-gallery-filter-chip${categoryFilter === cat.id ? ' is-active' : ''}`}
+                      onClick={() => setCategoryFilter(cat.id)}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="muse-gallery-toolbar-right">
+                  {activePersonaId ? (
+                    <button
+                      type="button"
+                      className="muse-soft-pill-sm"
+                      onClick={() => {
+                        setImportedBlueprint(null);
+                        setEditingPersonaId(activePersonaId);
+                        setCustomMode('workshop');
+                        setTab('custom');
+                      }}
+                      title="对当前聊天角色进行 6 维积木热改并保留记忆"
+                    >
+                      <SlidersHorizontal size={12.5} />
+                      <span>编辑当前角色</span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="muse-soft-pill-sm"
+                    onClick={() => void loadArchetypes()}
+                    disabled={loadingArchetypes}
+                    title="刷新精选角色库"
+                  >
+                    <RefreshCw size={12.5} className={loadingArchetypes ? 'muse-spin' : ''} />
+                    <span>刷新</span>
+                  </button>
+                </div>
+              </div>
+
+              {releaseNotice && <div className="studio-notice" role="status">{releaseNotice}</div>}
+              {archetypesError ? (
+                <div className="muse-settings-alert is-err">
+                  {archetypesError}
+                </div>
+              ) : null}
+
+              {loadingArchetypes && archetypes.length === 0 ? (
+                <div className="muse-gallery-empty">
+                  <LoaderCircle size={22} className="muse-spin" />
+                  <span>正在加载精选拟人角色库…</span>
+                </div>
+              ) : filteredArchetypes.length === 0 ? (
+                <div className="muse-gallery-empty">
+                  <Users size={20} />
+                  <span>没有匹配的角色</span><button type="button" className="muse-soft-pill-sm" onClick={() => { setSearch(''); setCategoryFilter('all'); }}>清除筛选</button>
+                </div>
+              ) : (
+                <div className="muse-gallery-grid">
+                  {filteredArchetypes.map((item) => {
+                    const targetId = item.personaId || item.id;
+                    const installed = Boolean(item.installed) || existingIdSet.has(targetId);
+                    const isCurrent = targetId === activePersonaId;
+                    const isBusy = installingId === item.id;
+                    return (
+                      <article
+                        key={item.id}
+                        className={`muse-archetype-card${installed ? ' is-installed' : ''}`}
+                      >
+                        <div className="muse-archetype-card-top">
+                          {open && item.studio ? <MotionPreview name={item.name} src={resolveMediaUrl(item.studio.preview)}/> :
+                            <div className="muse-archetype-avatar" style={{ background: resolveArchetypeGradient(item.id) }} aria-hidden="true">{item.name.slice(0, 1)}</div>}
+                          <div className="muse-archetype-head-meta">
+                            <div className="muse-archetype-name-row">
+                              <h3>{item.name}</h3>
+                              {installed ? (
+                                <span className="muse-archetype-status-badge">
+                                  <Check size={11} />
+                                  <span>{isCurrent ? '当前对话中' : '已安装'}</span>
+                                </span>
+                              ) : item.category ? (
+                                <span className="muse-archetype-cat-badge">{item.category}</span>
+                              ) : null}
+                            </div>
+                            {item.tagline ? (
+                              <p className="muse-archetype-tagline">{item.studio ? item.tags?.slice(1, 4).join(' · ') || item.tagline : item.tagline}</p>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        {!item.studio && item.description ? (
+                          <p className="muse-archetype-desc">{item.description}</p>
+                        ) : null}
+
+                        {item.firstMessage ? (
+                          <p className="muse-archetype-quote" title={item.firstMessage}>
+                            “{item.firstMessage}”
+                          </p>
+                        ) : null}
+
+                        {!item.studio && Array.isArray(item.tags) && item.tags.length > 0 ? (
+                          <div className="muse-archetype-tags">
+                            {item.tags.slice(0, 4).map((tag) => (
+                              <span key={tag} className="muse-archetype-tag">
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {item.studio && <div className="studio-release">
+                          <small>{item.studio.sampleCount} 条对白 · {item.studio.stateCount} 段动作</small>
+                          {installed && item.studio.active !== item.studio.revision && <button type="button" disabled={!!installingId} onClick={() => void changeRelease(item, 'install')}>{item.studio.active ? '更新扩展' : '安装扩展'}</button>}
+                          {item.studio.previous && <button type="button" disabled={!!installingId} onClick={() => void changeRelease(item, 'rollback')}>恢复上一版</button>}
+                          {item.studio.active && <button type="button" disabled={!!installingId} title="保留角色、聊天和家园" onClick={() => void changeRelease(item, 'detach')}>移除扩展</button>}
+                        </div>}
+                        <div className="muse-archetype-footer">
+                          {item.voiceHint ? (
+                            <span className="muse-archetype-voice-hint" title={item.voiceHint}>
+                              {item.voiceHint}
+                            </span>
+                          ) : (
+                            <span className="muse-archetype-voice-hint">{item.studio ? item.studio.active ? '扩展已安装' : '支持动作预览' : item.category === '我的' ? '个人角色' : '内置角色'}</span>
+                          )}
+                          {installed ? (
+                            <div className="muse-archetype-footer-actions">
+                              <button
+                                type="button"
+                                className="muse-soft-pill-sm"
+                                disabled={Boolean(installingId)}
+                                onClick={() => {
+                                  setImportedBlueprint(null);
+                                  setEditingPersonaId(targetId);
+                                  setCustomMode('workshop');
+                                  setTab('custom');
+                                }}
+                                title="在 6 维工坊中热改该角色并导出 CCv3"
+                              >
+                                <SlidersHorizontal size={12.5} />
+                                <span>编辑</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="muse-soft-pill-sm"
+                                disabled={Boolean(installingId)}
+                                onClick={() => void handleInstallArchetype(item)}
+                              >
+                                {isBusy ? (
+                                  <>
+                                    <LoaderCircle size={13} className="muse-spin" />
+                                    <span>切换中…</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <MessageCircle size={13} />
+                                    <span>去聊天</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="muse-primary-pill-sm"
+                              disabled={Boolean(installingId)}
+                              onClick={() => void handleInstallArchetype(item)}
+                            >
+                              {isBusy ? (
+                                <>
+                                  <LoaderCircle size={13} className="muse-spin" />
+                                  <span>添加中…</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Plus size={13} />
+                                  <span>{item.studio ? '安装角色' : '添加并开聊'}</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {tab === 'import' ? (
+            <div className="muse-gallery-pane" role="tabpanel" aria-label="角色导入与导出">
+              <NisooPackDialog embedded open={open} onOpenChange={onOpenChange} personas={localPersonas}
+                defaultPersonaId={activePersonaId} onChanged={() => onAssetsChanged(activePersonaId)} />
+              <details className="workshop-card-compat" open={!!cardPreview || undefined}>
+              <summary>导入 PNG、V2 卡或转入六维库编辑</summary>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".png,.json,application/json,image/png"
+                hidden
+                onChange={handleCardFileInput}
+              />
+
+              {cardError ? (
+                <div className="muse-settings-alert is-err">{cardError}</div>
+              ) : null}
+
+              {!cardPreview ? (
+                <div
+                  className={`muse-card-dropzone${dragOver ? ' is-drag-over' : ''}`}
+                  onDragOver={(ev) => {
+                    ev.preventDefault();
+                    setDragOver(true);
+                  }}
+                  onDragLeave={() => setDragOver(false)}
+                  onDrop={handleCardDrop}
+                  onClick={() => !cardBusy && fileInputRef.current?.click()}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(ev) => {
+                    if ((ev.key === 'Enter' || ev.key === ' ') && !cardBusy) {
+                      ev.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                >
+                  <div className="muse-card-dropzone-icon">
+                    {cardBusy ? <LoaderCircle size={24} className="muse-spin" /> : <FileJson size={24} />}
+                  </div>
+                  <strong>
+                    {cardBusy ? '正在解析角色卡结构与内嵌世界书…' : '拖拽或点击选择 SillyTavern 角色卡'}
+                  </strong>
+                  <p>
+                    支持 <code>.png</code>（内嵌 chara / ccv3 数据块）与 <code>.json</code> V2/V3 角色卡，自动匹配语音与形象底座
+                  </p>
+                  <span className="muse-primary-pill-sm">
+                    <Upload size={13} />
+                    <span>选择角色卡文件</span>
+                  </span>
+                </div>
+              ) : (
+                <div className="muse-card-preview-box">
+                  <div className="muse-card-preview-head">
+                    {cardPreview.persona.avatarDataUri ? (
+                      <img
+                        src={cardPreview.persona.avatarDataUri}
+                        alt={cardPreview.persona.name}
+                        className="muse-card-preview-thumb"
+                      />
+                    ) : (
+                      <div
+                        className="muse-archetype-avatar is-lg"
+                        style={{ background: resolveArchetypeGradient(cardPreview.persona.name) }}
+                        aria-hidden="true"
+                      >
+                        {(cardPreview.persona.name || '卡').slice(0, 1)}
+                      </div>
+                    )}
+                    <div className="muse-card-preview-meta">
+                      <div className="muse-archetype-name-row">
+                        <h3>{cardPreview.persona.name}</h3>
+                        <span className="muse-archetype-cat-badge">
+                          {cardPreview.spec} ({cardPreview.specVersion})
+                        </span>
+                      </div>
+                      <p className="muse-card-preview-sub">
+                        内嵌世界书 {cardPreview.worldbookCount} 条
+                        {cardPreview.persona.creator ? ` · 作者：${cardPreview.persona.creator}` : ''}
+                        {` · 文件：${cardPreview.file.name}`}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="muse-card-preview-details">
+                    <div>
+                      <strong>角色简介</strong>
+                      <p>{cardPreview.persona.description || '未提供简介（导入后可在右侧人设栏补充）'}</p>
+                    </div>
+                    {cardPreview.persona.personality ? (
+                      <div>
+                        <strong>性格摘要</strong>
+                        <p>{cardPreview.persona.personality}</p>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {cardPreview.warnings.length > 0 ? (
+                    <div className="muse-card-preview-warn">
+                      提醒：{cardPreview.warnings.join('；')}
+                    </div>
+                  ) : null}
+
+                  <div className="muse-card-preview-actions">
+                    <button
+                      type="button"
+                      className="muse-soft-pill-sm"
+                      disabled={cardBusy}
+                      onClick={() => {
+                        setCardPreview(null);
+                        setCardError('');
+                        fileInputRef.current?.click();
+                      }}
+                    >
+                      重新选择文件
+                    </button>
+                    {cardPreview.workshopBlueprint ? (
+                      <button
+                        type="button"
+                        className="muse-soft-pill-sm"
+                        disabled={cardBusy}
+                        onClick={() => {
+                          setEditingPersonaId('');
+                          setImportedBlueprint(cardPreview.workshopBlueprint || null);
+                          setCustomMode('workshop');
+                          setTab('custom');
+                        }}
+                      >
+                        <Blocks size={13} />
+                        <span>加载进 6 维工坊魔改</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="muse-primary-pill-sm"
+                      disabled={cardBusy}
+                      onClick={() => void handleConfirmImportCard()}
+                    >
+                      {cardBusy ? (
+                        <>
+                          <LoaderCircle size={13} className="muse-spin" />
+                          <span>导入中…</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>确认导入并开聊</span>
+                          <ArrowRight size={13} />
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+              </details>
+            </div>
+          ) : null}
+
+          {tab === 'custom' ? (
+            customMode === 'workshop' ? (
+              <PersonaWorkshopPanel
+                active={open && tab === 'custom' && customMode === 'workshop'}
+                editPersonaId={editingPersonaId}
+                importedBlueprint={importedBlueprint}
+                onClearEditMode={() => {
+                  setEditingPersonaId('');
+                  setImportedBlueprint(null);
+                }}
+                onActivated={onPersonaActivated}
+                onCloseModal={() => onOpenChange(false)}
+                onSwitchToSimpleForm={() => setCustomMode('simple')}
+              />
+            ) : (
+              <form className="muse-gallery-pane muse-custom-form" onSubmit={(ev) => void handleSubmitCustom(ev)}>
+                <div className="muse-custom-template-row muse-workshop-simple-bar">
+                  <div className="muse-workshop-simple-chips">
+                    <span>灵感快填：</span>
+                    {CUSTOM_QUICK_TEMPLATES.map((tpl) => (
+                      <button
+                        key={tpl.label}
+                        type="button"
+                        className="muse-gallery-filter-chip"
+                        onClick={() => {
+                          setCustomName(tpl.name);
+                          setCustomTagline(tpl.tagline);
+                          setCustomPersonality(tpl.personality);
+                          setCustomSpeakingStyle(tpl.speakingStyle);
+                          setCustomVisualDesc(tpl.visualDescription);
+                          setCustomError('');
+                        }}
+                      >
+                        {tpl.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="muse-soft-pill-sm"
+                    onClick={() => setCustomMode('workshop')}
+                  >
+                    <Blocks size={12.5} />
+                    <span>切回六维库</span>
+                  </button>
+                </div>
+
+              {customError ? (
+                <div className="muse-settings-alert is-err">{customError}</div>
+              ) : null}
+
+              <div className="muse-custom-form-grid">
+                <label className="muse-custom-field">
+                  <span>
+                    角色名 <em>*</em>
+                  </span>
+                  <input
+                    type="text"
+                    value={customName}
+                    onChange={(e) => setCustomName(e.target.value)}
+                    placeholder="例如：苏晚、夏星野、林栖"
+                    maxLength={40}
+                    required
+                  />
+                </label>
+
+                <label className="muse-custom-field">
+                  <span>一句话标语</span>
+                  <input
+                    type="text"
+                    value={customTagline}
+                    onChange={(e) => setCustomTagline(e.target.value)}
+                    placeholder="例如：深夜居酒屋老板娘 · 温酒听你吐槽"
+                    maxLength={80}
+                  />
+                </label>
+              </div>
+
+              <label className="muse-custom-field">
+                <span>性格设定</span>
+                <textarea
+                  rows={3}
+                  value={customPersonality}
+                  onChange={(e) => setCustomPersonality(e.target.value)}
+                  placeholder="描述 Ta 的性格底色、反差感、相处边界与对你的态度（如：嘴硬护短、敏锐共情、绝不说教）…"
+                />
+              </label>
+
+              <label className="muse-custom-field">
+                <span>说话口吻提示</span>
+                <input
+                  type="text"
+                  value={customSpeakingStyle}
+                  onChange={(e) => setCustomSpeakingStyle(e.target.value)}
+                  placeholder="例如：短句日常口语、略带慵懒调侃、禁用说明书腔与客服腔"
+                />
+              </label>
+
+              <label className="muse-custom-field">
+                <span>外貌形象描述</span>
+                <textarea
+                  rows={2}
+                  value={customVisualDesc}
+                  onChange={(e) => setCustomVisualDesc(e.target.value)}
+                  placeholder="描述发型、穿搭、神态或光影氛围（后续换装/生图会自动沿用这段外貌底座）…"
+                />
+              </label>
+
+              <div className="muse-custom-form-footer">
+                <span className="muse-custom-form-tip">
+                  创建后自动注入去 AI 味拟人红线与匹配音色，无需额外配置即可开聊
+                </span>
+                <button
+                  type="submit"
+                  className="muse-primary-pill-sm"
+                  disabled={creatingCustom}
+                >
+                  {creatingCustom ? (
+                    <>
+                      <LoaderCircle size={13} className="muse-spin" />
+                      <span>创建中…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Wand2 size={13} />
+                      <span>创建角色并开聊</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+            )
+          ) : null}
+        </div>
+      </div>
+    </dialog>
+  );
+}

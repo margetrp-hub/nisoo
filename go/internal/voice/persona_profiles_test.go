@@ -1,0 +1,175 @@
+package voice
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func TestCanonicalPersonasHaveDistinctGeminiVoicesAndHints(t *testing.T) {
+	t.Parallel()
+
+	seenGemini := map[string]string{}
+	seenFish := map[string]string{}
+	for _, pid := range []string{"doubao", "dafeiyu", "hajimi", "cmei", "gmei", "xiaoman", "luna-lab", "kmei", "aqi"} {
+		prof := DefaultPersonaVoiceProfile(pid)
+		if !IsValidFishVoice(prof.FishVoice) {
+			t.Fatalf("persona %s invalid FishVoice %q", pid, prof.FishVoice)
+		}
+		if prev, dup := seenFish[prof.FishVoice]; dup {
+			t.Fatalf("personas %s and %s share duplicate FishVoice %q", prev, pid, prof.FishVoice)
+		}
+		seenFish[prof.FishVoice] = pid
+		if !IsValidGrokVoice(prof.GrokVoice) {
+			t.Fatalf("persona %s invalid GrokVoice %q", pid, prof.GrokVoice)
+		}
+		if !IsValidGeminiVoice(prof.GeminiVoice) {
+			t.Fatalf("persona %s invalid GeminiVoice %q", pid, prof.GeminiVoice)
+		}
+		if prev, dup := seenGemini[prof.GeminiVoice]; dup {
+			t.Fatalf("personas %s and %s share duplicate GeminiVoice %q", prev, pid, prof.GeminiVoice)
+		}
+		seenGemini[prof.GeminiVoice] = pid
+		if strings.TrimSpace(prof.GeminiStyleHint) == "" {
+			t.Fatalf("persona %s missing GeminiStyleHint", pid)
+		}
+		if !IsValidEdgeVoice(prof.EdgeVoice) || prof.EdgeRate == "" || prof.EdgePitch == "" {
+			t.Fatalf("persona %s invalid Edge profile: %+v", pid, prof)
+		}
+	}
+	if legacy := DefaultPersonaVoiceProfile("doubao-ai"); legacy.GeminiVoice != DefaultPersonaVoiceProfile("doubao").GeminiVoice {
+		t.Fatalf("expected legacy doubao-ai to map cleanly to doubao voice profile, got %+v", legacy)
+	}
+	fishList := FishChineseVoices()
+	for _, pid := range []string{"doubao", "dafeiyu", "hajimi", "cmei", "gmei", "xiaoman", "luna-lab", "kmei", "aqi"} {
+		prof := DefaultPersonaVoiceProfile(pid)
+		matched := false
+		for _, item := range fishList {
+			if strings.EqualFold(item.ID, prof.FishVoice) {
+				for _, rec := range strings.Split(item.RecommendedFor, ",") {
+					if strings.EqualFold(strings.TrimSpace(rec), pid) {
+						matched = true
+						break
+					}
+				}
+			}
+		}
+		if !matched {
+			t.Fatalf("expected FishChineseVoices() to tag RecommendedFor containing %q on voice %s", pid, prof.FishVoice)
+		}
+	}
+}
+
+func TestFormatGrokExpressiveTextAddsRestrainedCues(t *testing.T) {
+	t.Parallel()
+
+	got := FormatGrokExpressiveText("hajimi", "（笑）今天真是太开心啦，我们一起去抓小鱼干吃吧！")
+	if !strings.Contains(got, "[giggle]") || !strings.Contains(got, "[pause]") {
+		t.Fatalf("expected giggle and pause cues for hajimi, got %q", got)
+	}
+	if got := FormatGrokExpressiveText("dafeiyu", "（叹气）别催了，这就干活。"); !strings.Contains(got, "[sigh]") {
+		t.Fatalf("expected sigh cue for dafeiyu, got %q", got)
+	}
+	if got := FormatGrokExpressiveText("cmei", "好的。"); got != "好的。" {
+		t.Fatalf("short sentence should stay untouched, got %q", got)
+	}
+}
+
+func TestGrokSynthesizeRetriesHTMLDirtyResponseAndRejectsNonAudio(t *testing.T) {
+	t.Parallel()
+
+	var attempts atomic.Int32
+	mp3Bytes := []byte("ID3\x04\x00real-grok-mp3-audio")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte("<!doctype html><html><body>challenge</body></html>"))
+			return
+		}
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write(mp3Bytes)
+	}))
+	defer srv.Close()
+
+	got, mimeType, err := Synthesize(context.Background(), srv.Client(), TTSConfig{
+		Engine:   "grok",
+		APIBase:  srv.URL + "/v1",
+		APIKey:   "sk-grok-retry",
+		Voice:    "una",
+		Language: "zh",
+	}, "测完喊我，我先去干饭了。")
+	if err != nil {
+		t.Fatalf("expected Grok retry to succeed on 2nd attempt, got err=%v", err)
+	}
+	if attempts.Load() != 2 || mimeType != "audio/mpeg" || string(got) != string(mp3Bytes) {
+		t.Fatalf("unexpected result attempts=%d mime=%q len=%d", attempts.Load(), mimeType, len(got))
+	}
+
+	// Persistent HTML payload with spoofed audio/mpeg header must also be caught.
+	badSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/mpeg")
+		_, _ = w.Write([]byte("<html>oops</html>"))
+	}))
+	defer badSrv.Close()
+
+	if _, _, err := Synthesize(context.Background(), badSrv.Client(), TTSConfig{
+		Engine:   "grok",
+		APIBase:  badSrv.URL + "/v1",
+		APIKey:   "sk-grok-bad",
+		Voice:    "eve",
+		Language: "zh",
+	}, "测试"); err == nil {
+		t.Fatal("expected HTML payload disguised as audio/mpeg to fail validation")
+	}
+}
+
+func TestInferPersonaVoiceProfileDifferentiatesArchetypes(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		id         string
+		desc       string
+		pers       string
+		wantGemini string
+		wantEdge   string
+	}{
+		{"gu-yan", "理性律政精英大御姐", "冷静果断", "Kore", "zh-TW-HsiaoYuNeural"},
+		{"su-wan", "微醺居酒屋老板娘", "慵懒成熟", "Despina", "zh-CN-XiaoxiaoNeural"},
+		{"taotaonai", "元气电波系虚拟主播", "甜妹造梗", "Leda", "zh-TW-HsiaoChenNeural"},
+		{"xia-xingye", "毒舌电竞天才学妹", "活力傲娇", "Aoede", "zh-CN-XiaoyiNeural"},
+		{"lin-zhixia", "温柔心理系邻家学姐", "细腻治愈", "Sulafat", "zh-CN-XiaoxiaoNeural"},
+		{"shen-qinghan", "清冷谪仙古风师尊", "言简意赅", "Vindemiatrix", "zh-TW-HsiaoYuNeural"},
+	}
+	for _, tc := range cases {
+		got := InferPersonaVoiceProfile(tc.id, tc.desc, tc.pers)
+		if got.GeminiVoice != tc.wantGemini || got.EdgeVoice != tc.wantEdge {
+			t.Fatalf("%s inferred voice = (%s, %s), want (%s, %s)", tc.id, got.GeminiVoice, got.EdgeVoice, tc.wantGemini, tc.wantEdge)
+		}
+		if !IsValidFishVoice(got.FishVoice) || !IsValidGrokVoice(got.GrokVoice) || !IsValidGeminiVoice(got.GeminiVoice) || !IsValidEdgeVoice(got.EdgeVoice) {
+			t.Fatalf("%s inferred invalid voice preset: %+v", tc.id, got)
+		}
+		if strings.TrimSpace(got.GeminiStyleHint) == "" {
+			t.Fatalf("%s missing GeminiStyleHint", tc.id)
+		}
+	}
+
+	builtIn := InferPersonaVoiceProfile("doubao", "随便什么描述", "高冷御姐")
+	if builtIn.FishVoice != DefaultPersonaVoiceProfile("doubao").FishVoice {
+		t.Fatalf("expected built-in persona to keep canonical voice preset, got %+v", builtIn)
+	}
+
+	// Custom persona IDs containing built-in substrings must NOT be hijacked by substring matching.
+	customSolo := DefaultPersonaVoiceProfile("solo-doubao-fan")
+	if customSolo.PersonaID != "solo-doubao-fan" || customSolo.GeminiVoice != defaultFallbackVoiceProfile.GeminiVoice {
+		t.Fatalf("expected custom solo-doubao-fan not to hijack doubao voice preset, got %+v", customSolo)
+	}
+	for _, pid := range []string{"doubao", "dafeiyu", "hajimi", "cmei", "gmei", "xiaoman", "luna-lab", "kmei", "aqi"} {
+		prof := DefaultPersonaVoiceProfile(pid)
+		if prof.FishTemperature <= 0 || prof.FishTopP <= 0 || prof.FishRepetitionPenalty <= 0 || prof.FishSpeed <= 0 {
+			t.Fatalf("expected persona %s to expose tuned Fish acoustic parameters, got %+v", pid, prof)
+		}
+	}
+}

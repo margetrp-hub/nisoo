@@ -1,0 +1,44 @@
+{
+  "name": "nisoo-webui",
+  "private": true,
+  "version": "1.4.0",
+  "author": "ohlao",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:desktop": "npm run build && node ../../scripts/prepare-desktop-ui.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ai-design-system/effects": "file:./vendor/ai-design-system-effects-1.23.0.tgz",
+    "@ai-design-system/react": "file:./vendor/ai-design-system-react-1.23.0.tgz",
+    "@ai-design-system/stream": "file:./vendor/ai-design-system-stream-1.23.0.tgz",
+    "@ai-design-system/styles": "file:./vendor/ai-design-system-styles-1.23.0.tgz",
+    "@ai-design-system/tokens": "file:./vendor/ai-design-system-tokens-1.23.0.tgz",
+    "@radix-ui/react-compose-refs": "file:./vendor/radix-ui-react-compose-refs-1.1.2.tgz",
+    "@radix-ui/react-slot": "file:./vendor/radix-ui-react-slot-1.2.4.tgz",
+    "lucide-react": "^1.31.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "three": "^0.187.0"
+  },
+  "overrides": {
+    "@ai-design-system/effects": "file:./vendor/ai-design-system-effects-1.23.0.tgz",
+    "@ai-design-system/react": "file:./vendor/ai-design-system-react-1.23.0.tgz",
+    "@ai-design-system/stream": "file:./vendor/ai-design-system-stream-1.23.0.tgz",
+    "@ai-design-system/styles": "file:./vendor/ai-design-system-styles-1.23.0.tgz",
+    "@ai-design-system/tokens": "file:./vendor/ai-design-system-tokens-1.23.0.tgz",
+    "@radix-ui/react-compose-refs": "file:./vendor/radix-ui-react-compose-refs-1.1.2.tgz",
+    "@radix-ui/react-slot": "file:./vendor/radix-ui-react-slot-1.2.4.tgz"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.0.5",
+    "postcss": "8.5.26",
+    "typescript": "^7.0.2",
+    "vite": "^8.2.1"
+  }
+}

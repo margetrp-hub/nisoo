@@ -1,0 +1,17 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "Nisoo",
+  "outputfilename": "nisoo-desktop",
+  "frontend:dir": "frontend",
+  "frontend:build": "npm --prefix ../../go/webui run build:desktop",
+  "author": {
+    "name": "ohlao"
+  },
+  "info": {
+    "companyName": "ohlao",
+    "productName": "Nisoo",
+    "productVersion": "1.4.0",
+    "copyright": "Copyright (c) 2026 ohlao",
+    "comments": "Nisoo AI Companion Desktop"
+  }
+}

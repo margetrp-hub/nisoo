@@ -1,0 +1,122 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  m0-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: bridge/go.mod
+          cache: false
+      - name: Shared native runner
+        working-directory: runner
+        run: go test -race -count=1 ./... && go vet ./...
+      - name: Bridge service and request authorization
+        working-directory: bridge
+        run: go test -count=1 ./... && go vet ./...
+      - name: Patch Sidecar authorization without model dependencies
+        working-directory: patch-sidecar
+        run: python3 -B -m unittest -v test_server
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify console routes and CSS ratchet
+        working-directory: go/webui
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          npm ci --ignore-scripts --no-fund --no-audit
+          node --test tests/css-ratchet.test.mjs tests/navigation-baseline.test.mjs tests/cloud-connection.test.mjs
+          node tests/css-ratchet.mjs "$BASE_SHA" HEAD
+
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Check WebUI settings contracts
+        run: |
+          docker run --rm --network none --read-only \
+            --mount "type=bind,source=$PWD,target=/src,readonly" \
+            --workdir /src/go/webui node:24-alpine \
+            node --test tests/settings-contracts.test.mjs
+      - name: Audit WebUI production dependencies
+        run: |
+          docker run --rm --read-only \
+            --tmpfs /tmp:size=64m \
+            --mount "type=bind,source=$PWD/go/webui,target=/src,readonly" \
+            --workdir /src node:24-alpine \
+            npm audit --omit=dev --audit-level=high --cache /tmp/npm-cache
+      - name: Run govulncheck on Go modules
+        run: |
+          docker run --rm \
+            --mount "type=bind,source=$PWD,target=/src,readonly" \
+            -e GOPROXY=https://proxy.golang.org,direct \
+            golang:1.26-alpine sh -c "cd /src/go && go run golang.org/x/vuln/cmd/govulncheck@latest ./... && cd /src/desktop && go run golang.org/x/vuln/cmd/govulncheck@latest ./..."
+      - name: Build WebUI and run Go tests and vet
+        run: docker build --target verify --progress plain .
+      - name: Check deployment rollback failure paths
+        run: python3 scripts/test-deploy.py
+      - name: Verify restricted video inspection worker
+        run: |
+          docker build --tag erdai-media-check:verify media-check
+          docker run --rm --network none --read-only \
+            --memory 128m --memory-swap 192m --cpus 0.75 --pids-limit 32 \
+            --cap-drop ALL --security-opt no-new-privileges:true \
+            --tmpfs /tmp:size=16m,noexec,nosuid \
+            --mount "type=bind,source=$PWD/media-check/test_server.py,target=/app/test_server.py,readonly" \
+            erdai-media-check:verify python -m unittest -v test_server
+      - name: Vet and test desktop module
+        run: |
+          docker run --rm --mount "type=bind,source=$PWD,target=/src,readonly" \
+            --workdir /src/desktop -e GOPROXY=https://proxy.golang.org,direct \
+            golang:1.26-alpine sh -c "go vet ./... && go test -count=1 ./..."
+      - name: Smoke-test isolated release image
+        run: |
+          docker build --tag erdai-agent:verify --progress plain .
+          version=$(sed -n 's/.*erdaiRuntimeVersion[[:space:]]*=[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' go/version.go | head -n 1)
+          schema=$(sed -n 's/^const nativeCoreSchemaVersion = \([0-9][0-9]*\)$/\1/p' go/core_schema.go)
+          python3 scripts/test-release-smoke.py --image erdai-agent:verify --version "$version" --schema "$schema"
+      - name: Run WebUI Playwright E2E smoke test
+        run: |
+          set -e
+          npm --prefix /tmp/pw-e2e install --no-save playwright-core >/dev/null
+          chrome_path=$(command -v google-chrome || command -v chromium-browser || command -v chromium || true)
+          if [ -z "$chrome_path" ]; then
+            npx --yes playwright install chromium
+          fi
+          e2e_token="ci-e2e-admin-token-0123456789abcdef"
+          docker run -d --rm --name erdai-ci-e2e -p 127.0.0.1:16282:6282 \
+            --tmpfs /tmp:size=32m \
+            -e ERDAI_ADMIN_TOKEN="$e2e_token" \
+            erdai-agent:verify --lite
+          trap 'docker rm -f erdai-ci-e2e >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:16282/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+          PLAYWRIGHT_MODULE_PATH=/tmp/pw-e2e/node_modules/playwright-core/index.mjs \
+            ERDAI_CHROME_PATH="$chrome_path" \
+            node scripts/e2e-webui-smoke.mjs --url http://127.0.0.1:16282 --token "$e2e_token"
+      - name: Race-check recovery, delivery, points and agent optimization
+        run: docker build --target verify-race --progress plain .
