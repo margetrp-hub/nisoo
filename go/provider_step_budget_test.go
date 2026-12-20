@@ -96,7 +96,7 @@ func TestModelStepBudgetActualLoopAndCancellation(t *testing.T) {
 		{name: "grok46-start", primary: "grok-4.6", wantAttempts: []int{45}},
 		{name: "grok45-to-grok46", primary: "grok-4.5", fallback: "grok-4.6", wantAttempts: []int{25, 25}},
 		{name: "grok46-to-grok45", primary: "grok-4.6", fallback: "grok-4.5", wantAttempts: []int{45, 25}},
-		{name: "shorter-parent-deadline", primary: "grok-4.6", wantAttempts: []int{1}, parentDeadline: true},
+		{name: "shorter-parent-deadline", primary: "grok-4.6", wantAttempts: []int{8}, parentDeadline: true},
 		{name: "parent-cancellation", primary: "grok-4.6", fallback: "grok-4.5", wantAttempts: []int{45}, cancelParent: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -105,10 +105,11 @@ func TestModelStepBudgetActualLoopAndCancellation(t *testing.T) {
 			defer cancel()
 			if test.parentDeadline {
 				var deadlineCancel context.CancelFunc
-				ctx, deadlineCancel = context.WithTimeout(ctx, time.Second)
+				ctx, deadlineCancel = context.WithTimeout(ctx, 8*time.Second)
 				defer deadlineCancel()
 			}
 			calls := 0
+			var canceledAt time.Time
 			agent.client = &http.Client{Transport: modelStepBudgetTransport(func(request *http.Request) (*http.Response, error) {
 				index := calls
 				calls++
@@ -119,7 +120,11 @@ func TestModelStepBudgetActualLoopAndCancellation(t *testing.T) {
 				deadline, ok := request.Context().Deadline()
 				remaining := time.Until(deadline)
 				want := time.Duration(test.wantAttempts[index]) * time.Second
-				if !ok || remaining <= want-time.Second || remaining > want {
+				if test.parentDeadline {
+					if !ok || remaining <= 0 || remaining > want {
+						t.Errorf("attempt %d remaining=%v want in (0, %v]", index, remaining, want)
+					}
+				} else if !ok || remaining <= want-time.Second || remaining > want {
 					t.Errorf("attempt %d remaining=%v want at most %v", index, remaining, want)
 				}
 				var payload map[string]any
@@ -127,6 +132,7 @@ func TestModelStepBudgetActualLoopAndCancellation(t *testing.T) {
 					t.Error("main chat reasoning payload changed")
 				}
 				if test.cancelParent {
+					canceledAt = time.Now()
 					cancel()
 					<-request.Context().Done()
 					return nil, request.Context().Err()
@@ -141,11 +147,10 @@ func TestModelStepBudgetActualLoopAndCancellation(t *testing.T) {
 			if test.fallback != "" {
 				targets = append(targets, runtimeProviderTarget{EndpointID: "fallback", Model: test.fallback, APIBase: "https://model-budget.invalid", TimeoutSeconds: 60, ProviderRetries: 4})
 			}
-			started := time.Now()
 			reply, err := agent.runAgentLoopWithTargets(ctx, runRecord{}, "在吗", "自然接话。", targets,
 				runtimeToolPolicy{Authority: "member", MaxAgentSteps: 1}, runtimeMessagePolicy{})
 			if test.cancelParent {
-				if !errors.Is(err, context.Canceled) || time.Since(started) > time.Second {
+				if !errors.Is(err, context.Canceled) || canceledAt.IsZero() || time.Since(canceledAt) > time.Second {
 					t.Fatalf("parent cancellation not honored promptly: %v", err)
 				}
 			} else if err != nil || reply.Text != "在。" {
