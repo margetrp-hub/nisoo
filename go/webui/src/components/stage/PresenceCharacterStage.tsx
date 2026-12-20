@@ -31,6 +31,9 @@ const Live2DStageCanvas = lazy(() =>
 const PuppetStageCanvas = lazy(() =>
   import('./PuppetStageCanvas').then((m) => ({ default: m.PuppetStageCanvas })),
 );
+const ThreeDStageCanvas = lazy(() =>
+  import('./ThreeDStageCanvas').then((m) => ({ default: m.ThreeDStageCanvas })),
+);
 
 const EMPTY_STATES: Record<string, string> = {};
 
@@ -111,6 +114,9 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
   statusText,
   sending,
   hasPendingApproval,
+  hasPendingDecision,
+  activeDelegationCount,
+  batchCompleted,
   fallbackVideoUrl,
   fallbackImageUrl,
   compact = false,
@@ -133,6 +139,9 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
   statusText?: string;
   sending?: boolean;
   hasPendingApproval?: boolean;
+  hasPendingDecision?: boolean;
+  activeDelegationCount?: number;
+  batchCompleted?: boolean;
   fallbackVideoUrl?: string;
   fallbackImageUrl?: string;
   compact?: boolean;
@@ -155,6 +164,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
   const [dropActive, setDropActive] = useState(false);
   const [live2dFailed, setLive2dFailed] = useState(false);
   const [puppetFailed, setPuppetFailed] = useState(false);
+  const [threeDFailed, setThreeDFailed] = useState(false);
 
   const [stageBox, setStageBox] = useState<StageBoxState>(() =>
     loadStageBox(persistKey, defaultSize, roamEnabled),
@@ -226,6 +236,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
           setFailedStateUrls(new Set());
           setLive2dFailed(false);
           setPuppetFailed(false);
+          setThreeDFailed(false);
         }
       })
       .catch(() => {});
@@ -236,6 +247,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
         setFailedStateUrls(new Set());
         setLive2dFailed(false);
         setPuppetFailed(false);
+        setThreeDFailed(false);
       }
     };
     window.addEventListener(AVATAR_PACK_UPDATED_EVENT, onUpdated);
@@ -488,6 +500,9 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     () =>
       resolvePresenceState({
         hasPendingApproval,
+        hasPendingDecision,
+        activeDelegationCount,
+        batchCompleted,
         isSpeaking,
         isListening,
         statusText,
@@ -495,7 +510,18 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
         moodLabel,
         moodCode,
       }),
-    [hasPendingApproval, isSpeaking, isListening, statusText, sending, moodLabel, moodCode],
+    [
+      hasPendingApproval,
+      hasPendingDecision,
+      activeDelegationCount,
+      batchCompleted,
+      isSpeaking,
+      isListening,
+      statusText,
+      sending,
+      moodLabel,
+      moodCode,
+    ],
   );
 
   const safeStates = pack?.states || EMPTY_STATES;
@@ -503,15 +529,33 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     () => resolveStateMediaURL(safeStates, presence.state, failedStateUrls),
     [safeStates, presence.state, failedStateUrls],
   );
-  const usePuppet = !puppetFailed && pack?.mode === 'puppet' && Boolean(pack.puppet?.manifestUrl);
-  const useLive2D = !usePuppet && !live2dFailed && pack?.mode === 'live2d' && pack.live2d?.hasCubismCore && Boolean(pack?.live2d?.modelJsonUrl);
-  const useStates =
+  const useThreeD = !threeDFailed && pack?.mode === '3d';
+  const usePuppet = !useThreeD && !puppetFailed && pack?.mode === 'puppet' && Boolean(pack.puppet?.manifestUrl);
+  const useLive2D =
+    !useThreeD &&
     !usePuppet &&
-    (pack?.mode === 'states' || (pack?.mode === 'live2d' && !useLive2D) || (pack?.mode === 'puppet' && puppetFailed)) &&
+    !live2dFailed &&
+    pack?.mode === 'live2d' &&
+    pack.live2d?.hasCubismCore &&
+    Boolean(pack?.live2d?.modelJsonUrl);
+  const useStates =
+    !useThreeD &&
+    !usePuppet &&
+    (pack?.mode === 'states' ||
+      (pack?.mode === 'live2d' && !useLive2D) ||
+      (pack?.mode === 'puppet' && puppetFailed) ||
+      (pack?.mode === '3d' && threeDFailed)) &&
     Boolean(activeStateUrl);
-  const useFallbackVideo = !usePuppet && !useLive2D && !useStates && Boolean(fallbackVideoUrl) && !failedStateUrls.has(fallbackVideoUrl || '');
+  const useFallbackVideo =
+    !useThreeD && !usePuppet && !useLive2D && !useStates && Boolean(fallbackVideoUrl) && !failedStateUrls.has(fallbackVideoUrl || '');
   const useFallbackImage =
-    !usePuppet && !useLive2D && !useStates && !useFallbackVideo && Boolean(fallbackImageUrl) && !failedStateUrls.has(fallbackImageUrl || '');
+    !useThreeD &&
+    !usePuppet &&
+    !useLive2D &&
+    !useStates &&
+    !useFallbackVideo &&
+    Boolean(fallbackImageUrl) &&
+    !failedStateUrls.has(fallbackImageUrl || '');
   const hasVisualMedia = usePuppet || useStates || useFallbackVideo || useFallbackImage;
 
   const handleStateMediaError = useCallback((badUrl: string) => {
@@ -644,7 +688,25 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
         <div className="erdai-char-breathe-layer">
           <div ref={gazeTiltLayerRef} className="erdai-char-gaze-layer">
             <div className="erdai-char-viewport">
-              {usePuppet && pack.puppet?.manifestUrl ? (
+              {useThreeD ? (
+                <Suspense fallback={<div className="erdai-stage-loading">唤醒 3D 形象…</div>}>
+                  <ThreeDStageCanvas
+                    personaId={personaId}
+                    personaName={personaName}
+                    modelUrl={pack.model3d?.modelUrl}
+                    format={pack.model3d?.format}
+                    presenceState={presence.state}
+                    speakingLevel={speakingLevel}
+                    isSpeaking={isSpeaking}
+                    petReact={petReact}
+                    compact={compact}
+                    paused={isStagePaused}
+                    interactiveRotate={!draggableResizable}
+                    onError={setThreeDFailed}
+                    ariaLabel={`${personaName || '阿栖'} 3D 交互形象（${presence.label}）`}
+                  />
+                </Suspense>
+              ) : usePuppet && pack.puppet?.manifestUrl ? (
                 <Suspense fallback={<div className="erdai-stage-loading">唤醒 2.5D 动效…</div>}>
                   <PuppetStageCanvas
                     manifestUrl={pack.puppet.manifestUrl}

@@ -6,7 +6,7 @@ runtime_version: 1.4.0
 min_client_version: 1.2.0
 api_compat_version: 2
 author: ohlao
-schema_version: 89
+schema_version: 90
 code_license: Apache-2.0 (LICENSE)
 content_license: CC BY-NC-SA 4.0 + Trademark Reservation (CONTENT_LICENSE.md)
 source_repository: margetrp-hub/nisoo

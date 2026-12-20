@@ -67,7 +67,7 @@ type peerAliasSpec struct {
 }
 
 var companionPeerAliasSpecs = []peerAliasSpec{
-	{id: "doubao", fallback: "豆包", keywords: []string{"豆包"}},
+	{id: "doubao", fallback: "豆包", keywords: []string{"豆包", "seed豆包"}},
 	{id: "dafeiyu", fallback: "大肥鱼", keywords: []string{"大肥鱼", "deepseek"}},
 	{id: "hajimi", fallback: "哈吉米", keywords: []string{"哈吉米", "gemini"}},
 	{id: "cmei", fallback: "C妹", keywords: []string{"c妹", "claude"}},
@@ -76,6 +76,9 @@ var companionPeerAliasSpecs = []peerAliasSpec{
 	{id: "luna-lab", fallback: "露娜", keywords: []string{"luna", "露娜", "luna-lab", "lunalab"}},
 	{id: "kmei", fallback: "K妹", keywords: []string{"k妹", "kimi", "kmei"}},
 	{id: "aqi", fallback: "阿栖", keywords: []string{"阿栖", "栖栖", "nisoo", "aqi"}},
+	{id: "glm", fallback: "G小谱", keywords: []string{"g小谱", "小谱", "glm"}},
+	{id: "qwen", fallback: "千问大小姐", keywords: []string{"千问大小姐", "千问", "qwen"}},
+	{id: "grok", fallback: "X妹", keywords: []string{"x妹", "grok"}},
 }
 
 func effectiveCompanionPeerSpecs() []peerAliasSpec {
@@ -671,6 +674,12 @@ func ensembleMemberFacialAnchor(personaID string) string {
 		return "20岁文静清秀学霸乖巧少女、清瘦柔美窄长鹅蛋脸与秀气小巧五官、清澈偏圆琥珀栗色小鹿眼配柔和弯眉、安静腼腆浅浅微笑（绝不鼓腮撅嘴）、暖栗茶棕色空气齐刘海低双马尾或蓬松锁骨短发配银色小弯月发夹"
 	case "aqi":
 		return "21岁东方冷艳校花御姐、冷白瓷肌精致鹅蛋小脸、观看者右侧眼尾下方一颗清晰精致小泪痣、深墨黑大波浪微卷长发与微挑琥珀褐清冷审视眼眸"
+	case "glm":
+		return "22岁清透理科极客学姐、精致鹅蛋脸配纤细金丝圆框眼镜、冷茶灰清亮冷静眼眸、钴蓝色长发半扎马尾配青色六边形发夹、唇角微扬带专注自信浅笑"
+	case "qwen":
+		return "23岁温婉大气江南新中式大家闺秀、柔和舒展古典鹅蛋脸与温润清澈杏眼、乌黑长发低挽配白玉兰步摇玉簪、眉眼含笑端庄大方"
+	case "grok":
+		return "21岁凌厉叛逆赛博朋克黑客少女、棱角清晰精致小V脸配挑眉锐利浅琥珀灰眼眸、烟灰银白短款狼尾发型挑染一缕暗红、嘴角带不羁轻笑配银铬金属X项圈"
 	default:
 		return ""
 	}
@@ -690,7 +699,7 @@ func personaDailyCosMotifAnchor(personaID string) string {
 	case "cmei":
 		return "焦糖暖棕橘长微卷发、极简太阳放射星芒淡金发饰（严禁学院领结、抱书或傻笑）与冷艳现代极简穿搭"
 	case "gmei":
-		return "丝滑银白长发配白玉小龙角、领口清晰的银白OpenAI官方六角涡轮交织胸针（official OpenAI ChatGPT 6-loop hexagonal blossom logo pin，中心正六边形镂空+6条旋转交织圆弧环，严禁四叶中国结/凯尔特结、严禁字母G与四角星）及冷银纯白衣饰点缀"
+		return "丝滑银白长发配白玉小龙角、领口清晰的银白六角涡轮交织胸针（hexagonal 6-loop interlocking blossom brooch pin，中心正六边形镂空+6条旋转交织圆弧环，严禁四叶中国结/凯尔特结、严禁字母G与四角星）及冷银纯白衣饰点缀"
 	case "xiaoman":
 		return "深栗棕空气齐刘海长直发、左胸或衣领处清晰可见的深空蓝银流光金属几何徽章与精致金属饰扣"
 	case "luna-lab":
@@ -699,6 +708,12 @@ func personaDailyCosMotifAnchor(personaID string) string {
 		return "暖栗茶棕空气齐刘海低双马尾（或锁骨短发）、发间清晰可见的精致银色小弯月发夹或银月吊坠与奶白学院甜妹穿搭"
 	case "aqi":
 		return "观看者右侧眼尾下清晰小泪痣、深墨黑大波浪长发、灰色V领针织马甲叠穿白衬衫或冷艳极简学院御姐穿搭"
+	case "glm":
+		return "钴蓝色半扎长发配青色六边形几何发夹、纤细金丝圆框眼镜、敞穿干练白色实验服外套配手持白色触控笔与理性极客穿搭"
+	case "qwen":
+		return "乌黑低挽发髻配精致白玉兰玉簪、青瓷靛青提花织锦云肩与清雅新中式日常服饰点缀"
+	case "grok":
+		return "烟灰银白挑染暗红短款狼尾发、颈间银铬金属X项圈、酷黑修身机车皮衣与反叛街头赛博细节点缀"
 	default:
 		return ""
 	}
@@ -727,6 +742,12 @@ func personaVideoMotionAnchor(personaID string) string {
 		return "视频微动作与神态锚点：20岁学霸甜妹眉眼弯弯微笑看来，空气齐刘海与双马尾随呼吸轻晃，银色小弯月发夹映出温柔微光，琥珀大眼亮晶晶有神，安静软萌。"
 	case "aqi":
 		return "视频微动作与神态锚点：21岁冷艳校花御姐微垂眸侧首回望，眼尾下精致小泪痣清晰可辨，深墨黑大波浪长发随肩线滑落，琥珀褐清冷眼眸轻抬审视镜头，克制却抓人。"
+	case "glm":
+		return "视频微动作与神态锚点：22岁理科极客学姐轻推鼻梁金丝圆框眼镜，指尖轻转白色触控笔，钴蓝色半扎长发与青色六边形发夹微晃，眉眼专注后露出思路跑通时的清透浅笑。"
+	case "qwen":
+		return "视频微动作与神态锚点：23岁新中式大小姐从容执盏微颔首，青瓷靛青云肩随身姿轻摆，发间白玉兰玉簪映出温润柔光，眸光清澈温柔、举止娴雅大方。"
+	case "grok":
+		return "视频微动作与神态锚点：21岁赛博酷妹干脆利落侧首抬眸直视镜头，烟灰挑染暗红短款狼尾发随动作轻甩，银铬金属X项圈折射冷光，唇角勾起不羁自信的一抹笑，节奏张扬利落。"
 	default:
 		return ""
 	}

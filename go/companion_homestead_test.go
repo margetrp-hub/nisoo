@@ -117,3 +117,70 @@ func TestHomesteadPerPersonaBondsRoomsAndWorkshop(t *testing.T) {
 		t.Fatalf("POST workshop/claim failed: code=%d err=%v body=%s", cRec.Code, err, cRec.Body.String())
 	}
 }
+
+func TestHomesteadAllTwentyTwoPersonasHaveDistinctValidStarterRooms(t *testing.T) {
+	catalog := builtinHomesteadCatalog()
+	byID := make(map[string]homesteadMaterialItem, len(catalog))
+	for _, it := range catalog {
+		byID[it.ID] = it
+	}
+	personas := []struct{ id, name string }{
+		{"aqi", "阿栖"},
+		{"doubao", "SEED豆包"},
+		{"glm", "G小谱"},
+		{"qwen", "千问大小姐"},
+		{"grok", "X妹"},
+		{"cmei", "C妹"},
+		{"gmei", "G妹"},
+		{"hajimi", "哈吉米"},
+		{"kmei", "K妹"},
+		{"dafeiyu", "大肥鱼"},
+		{"su-wan", "苏晚"},
+		{"xia-xingye", "夏星野"},
+		{"lin-zhixia", "林知夏"},
+		{"shen-qinghan", "沈清寒"},
+		{"chen-jianan", "陈迦南"},
+		{"bai-luowei", "白洛薇"},
+		{"taotaonai", "桃桃奈"},
+		{"zero-cyber", "零"},
+		{"gu-yan", "顾言"},
+		{"lu-yao", "陆遥"},
+		{"xiaoman", "小助理"},
+		{"luna-lab", "露娜"},
+	}
+	defaultFallback := defaultHomesteadRoomForPersona("__unknown__", "路人")
+	seenRoomNames := map[string]string{}
+	seenNotes := map[string]string{}
+	for _, p := range personas {
+		room := defaultHomesteadRoomForPersona(p.id, p.name)
+		if room.RoomName == p.name+"的小屋" || room.CustomNote == defaultFallback.CustomNote {
+			t.Fatalf("persona %s fell back to generic homestead room: %+v", p.id, room)
+		}
+		if prev, dup := seenRoomNames[room.RoomName]; dup {
+			t.Fatalf("duplicate homestead room name %q between %s and %s", room.RoomName, prev, p.id)
+		}
+		seenRoomNames[room.RoomName] = p.id
+		if prev, dup := seenNotes[room.CustomNote]; dup {
+			t.Fatalf("duplicate homestead custom note %q between %s and %s", room.CustomNote, prev, p.id)
+		}
+		seenNotes[room.CustomNote] = p.id
+
+		slots := map[string]string{
+			"backdrop":  room.BackdropID,
+			"window":    room.WindowID,
+			"lighting":  room.LightingID,
+			"furniture": room.FurnitureID,
+			"decor":     room.DecorID,
+			"ambience":  room.AmbienceID,
+		}
+		for slot, id := range slots {
+			item, ok := byID[id]
+			if !ok || item.Slot != slot {
+				t.Fatalf("persona %s invalid %s catalog id %q", p.id, slot, id)
+			}
+			if item.RequiredLevel > 1 {
+				t.Fatalf("persona %s default %s item %q requires Lv.%d (>1)", p.id, slot, id, item.RequiredLevel)
+			}
+		}
+	}
+}

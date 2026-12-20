@@ -617,3 +617,52 @@ func TestVisualPlanRetainsEnsembleRefsOnAttempt1Retry(t *testing.T) {
 		}
 	}
 }
+
+func TestVisualEnsembleAllModelTroupeAliasesAnchorsAndNoTrademarks(t *testing.T) {
+	// Explicit peer detection (excluding selfPersonaID) for newly added model-troupe sisters + SEED豆包 + aqi.
+	targets := detectEnsembleTargets("aqi", "拍张G小谱、千问大小姐、X妹和SEED豆包的合照")
+	found := map[string]bool{}
+	for _, tgt := range targets {
+		found[tgt.id] = true
+	}
+	for _, want := range []string{"glm", "qwen", "grok", "doubao"} {
+		if !found[want] {
+			t.Fatalf("expected detectEnsembleTargets(aqi, ...) to include %q, got %+v", want, targets)
+		}
+	}
+	targetsWithAqi := detectEnsembleTargets("doubao", "拍张阿栖、G小谱、千问大小姐和X妹的合照")
+	foundWithAqi := map[string]bool{}
+	for _, tgt := range targetsWithAqi {
+		foundWithAqi[tgt.id] = true
+	}
+	for _, want := range []string{"aqi", "glm", "qwen", "grok"} {
+		if !foundWithAqi[want] {
+			t.Fatalf("expected detectEnsembleTargets(doubao, ...) to include %q, got %+v", want, targetsWithAqi)
+		}
+	}
+
+	// All 9 model-troupe sisters + flagship aqi + 2 private personas must have full visual anchors.
+	anchorIDs := []string{
+		"aqi", "doubao", "glm", "qwen", "grok", "cmei", "gmei", "hajimi", "kmei", "dafeiyu", "xiaoman", "luna-lab",
+	}
+	for _, pid := range anchorIDs {
+		facial := ensembleMemberFacialAnchor(pid)
+		motif := personaDailyCosMotifAnchor(pid)
+		motion := personaVideoMotionAnchor(pid)
+		if strings.TrimSpace(facial) == "" || strings.TrimSpace(motif) == "" || strings.TrimSpace(motion) == "" {
+			t.Fatalf("persona %s missing visual anchor(s): facial=%q motif=%q motion=%q", pid, facial, motif, motion)
+		}
+		combined := strings.ToLower(facial + " " + motif + " " + motion)
+		for _, brand := range []string{"openai", "chatgpt", "anthropic", "deepseek", "google"} {
+			if strings.Contains(combined, brand) {
+				t.Fatalf("persona %s visual anchor leaked third-party trademark %q: %s", pid, brand, combined)
+			}
+		}
+	}
+
+	// gmei daily COS motif retains 6-loop hexagonal geometry without third-party brand labels.
+	gmeiMotif := personaDailyCosMotifAnchor("gmei")
+	if !strings.Contains(gmeiMotif, "6-loop") || !strings.Contains(gmeiMotif, "六角涡轮") {
+		t.Fatalf("expected gmei motif to retain 6-loop hexagonal geometry, got %q", gmeiMotif)
+	}
+}

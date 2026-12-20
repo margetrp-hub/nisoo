@@ -271,6 +271,16 @@ func (a *AgentRuntime) handleCompanionManagement(w http.ResponseWriter, r *http.
 			return mgmtMethodNotAllowed()
 		}
 
+	case path == "/api/v1/companion/avatar-pack/3d":
+		switch r.Method {
+		case http.MethodPost:
+			return a.handleCompanionAvatar3DUpload(w, r)
+		case http.MethodDelete:
+			return a.handleCompanionAvatar3DDelete(w, r)
+		default:
+			return mgmtMethodNotAllowed()
+		}
+
 	case path == "/api/v1/companion/avatar-pack/puppet/decompose":
 		if r.Method != http.MethodPost {
 			return mgmtMethodNotAllowed()

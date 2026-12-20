@@ -430,6 +430,14 @@ func personaPresetSongCaption(personaID, title, requestedMissingTitle string) st
 		displayTitle = "这首歌"
 	}
 	switch pid {
+	case "doubao":
+		return fmt.Sprintf("来啦来啦，豆包清清嗓子给你唱段%s听听看～", displayTitle)
+	case "glm":
+		return fmt.Sprintf("音频参数调好了，这段%s唱给你听，帮小谱验收一下音准。", displayTitle)
+	case "qwen":
+		return fmt.Sprintf("恰巧习得这段%s，清唱一曲与君共赏～", displayTitle)
+	case "grok":
+		return fmt.Sprintf("别挑刺啊，姐兴起录了一段%s，耳机戴紧点听。", displayTitle)
 	case "dafeiyu":
 		return fmt.Sprintf("清了清嗓子，给你唱段%s嗷，听完记得加餐！", displayTitle)
 	case "hajimi":
@@ -442,6 +450,26 @@ func personaPresetSongCaption(personaID, title, requestedMissingTitle string) st
 		return fmt.Sprintf("刚好练过这段%s，唱给你听听看～", displayTitle)
 	case "aqi":
 		return fmt.Sprintf("这段%s我录过一版，给你听听。", displayTitle)
+	case "su-wan":
+		return fmt.Sprintf("趁夜深店里安静，哼了段%s给你解解乏。", displayTitle)
+	case "xia-xingye":
+		return fmt.Sprintf("快竖起耳朵！学妹亲唱的%s上线，听完记得给满分评价！", displayTitle)
+	case "lin-zhixia":
+		return fmt.Sprintf("轻轻唱了段%s录下来给你，累的时候就戴上耳机听一听吧～", displayTitle)
+	case "shen-qinghan":
+		return fmt.Sprintf("闲来清吟一曲%s，予你听听解闷便是。", displayTitle)
+	case "chen-jianan":
+		return fmt.Sprintf("难得收队清闲，唱了段%s送你，听完早点歇着。", displayTitle)
+	case "bai-luowei":
+		return fmt.Sprintf("也就看在青梅的面子上才唱这段%s给你听，好好收着哦。", displayTitle)
+	case "taotaonai":
+		return fmt.Sprintf("叮咚！本奈奈独家歌回片段%s空降，快打call～", displayTitle)
+	case "zero-cyber":
+		return fmt.Sprintf("从诊所音轨里翻出段我录的%s，戴上听会儿顺顺神经。", displayTitle)
+	case "gu-yan":
+		return fmt.Sprintf("忙里偷闲录了段%s，送给你听一听，放松片刻。", displayTitle)
+	case "lu-yao":
+		return fmt.Sprintf("刚顺手抱贝斯哼了一小段%s，挺随性的，你听听看。", displayTitle)
 	case "luna-lab":
 		return fmt.Sprintf("音轨已切入，为你播放%s片段。", displayTitle)
 	case "xiaoman":

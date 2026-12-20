@@ -65,6 +65,7 @@ func (a *AgentRuntime) checkProviderHealth(ctx context.Context) {
 	}
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
+loop:
 	for _, value := range endpoints {
 		if ctx.Err() != nil {
 			break
@@ -72,7 +73,7 @@ func (a *AgentRuntime) checkProviderHealth(ctx context.Context) {
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
-			break
+			break loop
 		}
 		if ctx.Err() != nil {
 			<-sem

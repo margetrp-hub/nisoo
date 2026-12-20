@@ -59,12 +59,51 @@ func TestCanonicalPersonasHaveDistinctGeminiVoicesAndHints(t *testing.T) {
 		"通义":        "qwen",
 		"X妹":        "grok",
 		"Grok":      "grok",
+		"C妹":        "cmei",
+		"G妹":        "gmei",
+		"大肥鱼":       "dafeiyu",
+		"哈吉米":       "hajimi",
+		"苏晚":        "su-wan",
+		"晚姐":        "su-wan",
+		"夏星野":       "xia-xingye",
+		"林知夏":       "lin-zhixia",
+		"沈清寒":       "shen-qinghan",
+		"陈迦南":       "chen-jianan",
+		"南姐":        "chen-jianan",
+		"白洛薇":       "bai-luowei",
+		"桃桃奈":       "taotaonai",
+		"零":         "zero-cyber",
+		"顾言":        "gu-yan",
+		"顾律":        "gu-yan",
+		"陆遥":        "lu-yao",
 	}
 	for alias, wantKey := range aliasCases {
 		got := DefaultPersonaVoiceProfile(alias)
 		want := DefaultPersonaVoiceProfile(wantKey)
 		if got.PersonaID != want.PersonaID || got.GeminiVoice != want.GeminiVoice || got.FishVoice != want.FishVoice {
 			t.Fatalf("alias %q resolved to %+v, want %+v", alias, got, want)
+		}
+	}
+	all22BuiltIn := []string{
+		"doubao", "dafeiyu", "hajimi", "cmei", "gmei", "xiaoman", "luna-lab", "kmei", "aqi", "glm", "qwen", "grok",
+		"su-wan", "xia-xingye", "lin-zhixia", "shen-qinghan", "chen-jianan", "bai-luowei", "taotaonai", "zero-cyber", "gu-yan", "lu-yao",
+	}
+	for _, pid := range all22BuiltIn {
+		prof := DefaultPersonaVoiceProfile(pid)
+		if prof.PersonaID != pid {
+			t.Fatalf("expected dedicated built-in voice profile for %s, got %+v", pid, prof)
+		}
+		if !IsValidEdgeVoice(prof.EdgeVoice) || !strings.HasSuffix(prof.EdgeVoice, "Neural") || prof.EdgeRate == "" || prof.EdgePitch == "" {
+			t.Fatalf("built-in persona %s invalid Edge Neural profile: %+v", pid, prof)
+		}
+		if !IsValidGeminiVoice(prof.GeminiVoice) || strings.TrimSpace(prof.GeminiStyleHint) == "" {
+			t.Fatalf("built-in persona %s invalid Gemini profile: %+v", pid, prof)
+		}
+		if !IsValidFishVoice(prof.FishVoice) || prof.FishTemperature <= 0 || prof.FishTopP <= 0 || prof.FishRepetitionPenalty <= 0 || prof.FishSpeed <= 0 {
+			t.Fatalf("built-in persona %s invalid Fish profile: %+v", pid, prof)
+		}
+		if !IsValidGrokVoice(prof.GrokVoice) {
+			t.Fatalf("built-in persona %s invalid GrokVoice: %+v", pid, prof)
 		}
 	}
 	fishList := FishChineseVoices()

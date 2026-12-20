@@ -1631,6 +1631,9 @@ func (s *coreConfigStore) nativeToolPolicy(authority string) (runtimeToolPolicy,
 			manageReplyStyleRuntimeTool(),
 			runMemoryDreamRuntimeTool(),
 			delegateSubtaskRuntimeTool(),
+			swarmInvokeRuntimeTool(),
+			askHumanRuntimeTool(),
+			workspaceWorktreeRuntimeTool(),
 		} {
 			if !hasPolicyToolName(policy.Tools, builtin.Name) {
 				policy.Tools = append(policy.Tools, builtin)

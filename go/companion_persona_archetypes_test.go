@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
+
+	"erdai-agent-core/internal/voice"
 )
 
 func TestCompanionPersonaArchetypesCatalogAndAuth(t *testing.T) {
@@ -56,23 +59,34 @@ func TestCompanionPersonaArchetypesCatalogAndAuth(t *testing.T) {
 		"doubao": true, "qwen": true, "glm": true, "grok": true,
 		"cmei": true, "gmei": true, "hajimi": true, "kmei": true, "dafeiyu": true,
 	}
-	wantEnsembleMeta := map[string]struct {
+	wantMetaAll20 := map[string]struct {
 		avatarURL   string
 		emblem      string
 		specialty   string
 		accentColor string
 	}{
-		"aqi":     {"/avatars/ensemble/aqi.webp", "暖灯双圆窗 oo", "Nisoo 招牌看板", "#c86443"},
-		"doubao":  {"/avatars/ensemble/doubao.webp", "红围巾 · 萌芽种子", "多模态快手画师", "#dc2626"},
-		"glm":     {"/avatars/ensemble/glm.webp", "电光蓝 Z-棱镜立方", "Agent 实验极客", "#2563eb"},
-		"qwen":    {"/avatars/ensemble/qwen.webp", "紫蓝六瓣星结玉佩", "开源豪横大小姐", "#6d28d9"},
-		"grok":    {"/avatars/ensemble/grok.webp", "斜切日食环 Ø · X扣", "实时毒舌黑客", "#d97706"},
-		"cmei":    {"/avatars/ensemble/cmei.webp", "暖陶金 12 芒星", "代码审稿洁癖", "#c2410c"},
-		"gmei":    {"/avatars/ensemble/gmei.webp", "白玉龙角 · 翡翠旋结", "架构兜底大姐头", "#0f766e"},
-		"hajimi":  {"/avatars/ensemble/hajimi.webp", "异色瞳猫耳 · 四角星 ✦", "超长记忆猫娘", "#7c3aed"},
-		"kmei":    {"/avatars/ensemble/kmei.webp", "银色弯月星轨", "长文速读学霸", "#0284c7"},
-		"dafeiyu": {"/avatars/ensemble/dafeiyu.webp", "蓝白女仆 · 喷水小蓝鲸", "深度思考鲸鱼", "#1d4ed8"},
+		"aqi":          {"/avatars/ensemble/aqi.webp", "暖灯双圆窗 oo", "Nisoo 招牌看板", "#c86443"},
+		"doubao":       {"/avatars/ensemble/doubao.webp", "红围巾 · 萌芽种子", "多模态快手画师", "#dc2626"},
+		"glm":          {"/avatars/ensemble/glm.webp", "电光蓝 Z-棱镜立方", "Agent 实验极客", "#2563eb"},
+		"qwen":         {"/avatars/ensemble/qwen.webp", "紫蓝六瓣星结玉佩", "开源豪横大小姐", "#6d28d9"},
+		"grok":         {"/avatars/ensemble/grok.webp", "斜切日食环 Ø · X扣", "实时毒舌黑客", "#d97706"},
+		"cmei":         {"/avatars/ensemble/cmei.webp", "暖陶金 12 芒星", "代码审稿洁癖", "#c2410c"},
+		"gmei":         {"/avatars/ensemble/gmei.webp", "白玉龙角 · 翡翠旋结", "架构兜底大姐头", "#0f766e"},
+		"hajimi":       {"/avatars/ensemble/hajimi.webp", "异色瞳猫耳 · 四角星 ✦", "超长记忆猫娘", "#7c3aed"},
+		"kmei":         {"/avatars/ensemble/kmei.webp", "银色弯月星轨", "长文速读学霸", "#0284c7"},
+		"dafeiyu":      {"/avatars/ensemble/dafeiyu.webp", "蓝白女仆 · 喷水小蓝鲸", "深度思考鲸鱼", "#1d4ed8"},
+		"su-wan":       {"/avatars/archetypes/su-wan.webp", "暖黄灯笼 · 梅花木簪", "深夜微醺树洞", "#9f1239"},
+		"xia-xingye":   {"/avatars/archetypes/xia-xingye.webp", "白粉耳机 · 准星徽", "毒舌开黑学妹", "#e11d48"},
+		"lin-zhixia":   {"/avatars/archetypes/lin-zhixia.webp", "琥珀梨涡 · 茉莉花签", "春风情绪疗愈", "#d97706"},
+		"shen-qinghan": {"/avatars/archetypes/shen-qinghan.webp", "霜雪玉冠 · 青云剑穗", "清冷护短师尊", "#0e7490"},
+		"chen-jianan":  {"/avatars/archetypes/chen-jianan.webp", "卡其风衣 · 银盾警徽", "港风重案督察", "#b45309"},
+		"bai-luowei":   {"/avatars/archetypes/bai-luowei.webp", "香槟丝缎 · 黑玫瑰珍珠", "腹黑财阀青梅", "#86198f"},
+		"taotaonai":    {"/avatars/archetypes/taotaonai.webp", "樱粉双马尾 · 草莓星夹", "元气电波主播", "#db2777"},
+		"zero-cyber":   {"/avatars/archetypes/zero-cyber.webp", "暗金义眼 · 赛博蛇杖", "夜之城义体医", "#0891b2"},
+		"gu-yan":       {"/avatars/archetypes/gu-yan.webp", "细金丝镜 · 律政天平", "红圈拆坑大律", "#334155"},
+		"lu-yao":       {"/avatars/archetypes/lu-yao.webp", "灰褐狼尾 · 贝斯拨片", "独立乐队贝斯", "#4f46e5"},
 	}
+	hexColorRe := regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 	forbiddenPrivate := map[string]bool{"xiaoman": true, "luna-lab": true, "xia-tingwan": true}
 	forbiddenTrademarks := []string{"OpenAI", "Anthropic", "Claude", "Google", "Gemini", "ByteDance", "Alibaba", "Moonshot", "DeepSeek", "Kimi", "Zhipu", "xAI"}
 	for _, item := range resp.Data.Items {
@@ -86,9 +100,40 @@ func TestCompanionPersonaArchetypesCatalogAndAuth(t *testing.T) {
 		if item.Name == "" || item.Tagline == "" || item.Category == "" || item.FirstMessage == "" || item.VisualDescription == "" || item.VoiceHint == "" {
 			t.Fatalf("archetype %s has empty metadata: %+v", item.ID, item)
 		}
-		if wantMeta, ok := wantEnsembleMeta[item.ID]; ok {
-			if item.AvatarURL != wantMeta.avatarURL || item.Emblem != wantMeta.emblem || item.Specialty != wantMeta.specialty || item.AccentColor != wantMeta.accentColor {
-				t.Fatalf("archetype %s ensemble meta mismatch: got (%q, %q, %q, %q), want %+v", item.ID, item.AvatarURL, item.Emblem, item.Specialty, item.AccentColor, wantMeta)
+		wantMeta, hasMeta := wantMetaAll20[item.ID]
+		if !hasMeta {
+			t.Fatalf("missing visual meta expectation for %s", item.ID)
+		}
+		if item.AvatarURL != wantMeta.avatarURL || item.Emblem != wantMeta.emblem || item.Specialty != wantMeta.specialty || item.AccentColor != wantMeta.accentColor {
+			t.Fatalf("archetype %s visual meta mismatch: got (%q, %q, %q, %q), want %+v", item.ID, item.AvatarURL, item.Emblem, item.Specialty, item.AccentColor, wantMeta)
+		}
+		if item.AvatarVariants["2d"] != wantMeta.avatarURL {
+			t.Fatalf("archetype %s avatarVariants[2d]=%q, want %q", item.ID, item.AvatarVariants["2d"], wantMeta.avatarURL)
+		}
+		if item.ID == "aqi" || ensembleIDs[item.ID] {
+			want3D := "/avatars/ensemble-3d/" + item.ID + ".webp"
+			wantReal := "/avatars/ensemble-real/" + item.ID + ".webp"
+			if item.AvatarVariants["3d"] != want3D || item.AvatarVariants["realistic"] != wantReal {
+				t.Fatalf("core archetype %s avatarVariants mismatch: got %+v, want 3d=%q realistic=%q", item.ID, item.AvatarVariants, want3D, wantReal)
+			}
+		} else if len(item.AvatarVariants) != 1 {
+			t.Fatalf("classic archetype %s expected only 2d variant, got %+v", item.ID, item.AvatarVariants)
+		}
+		if !hexColorRe.MatchString(item.AccentColor) {
+			t.Fatalf("archetype %s invalid accentColor %q", item.ID, item.AccentColor)
+		}
+		spec, ok := curatedPersonaArchetypeByID(item.ID)
+		if !ok || len(spec.Samples) < 8 || len(spec.Worldbooks) < 2 {
+			t.Fatalf("archetype %s expected >= 8 samples & >= 2 worldbooks, got ok=%v samples=%d wb=%d", item.ID, ok, len(spec.Samples), len(spec.Worldbooks))
+		}
+		vp := voice.DefaultPersonaVoiceProfile(item.ID)
+		if vp.PersonaID != item.ID || !voice.IsValidEdgeVoice(vp.EdgeVoice) || !voice.IsValidGeminiVoice(vp.GeminiVoice) || !voice.IsValidFishVoice(vp.FishVoice) || !voice.IsValidGrokVoice(vp.GrokVoice) {
+			t.Fatalf("archetype %s lacks dedicated valid built-in voice profile: %+v", item.ID, vp)
+		}
+		combinedAll := item.Name + " " + item.Tagline + " " + item.Description + " " + strings.Join(item.Tags, " ")
+		for _, tm := range forbiddenTrademarks {
+			if strings.Contains(combinedAll, tm) {
+				t.Fatalf("public archetype %s contains third-party trademark %q", item.ID, tm)
 			}
 		}
 		if item.ID == "aqi" {
@@ -177,8 +222,8 @@ func TestCompanionPersonaArchetypesInstallIdempotentAndReady(t *testing.T) {
 	var sampleCount, wbCount int
 	_ = rt.configStore.db.QueryRow(`SELECT count(*) FROM persona_samples WHERE persona_id = 'su-wan'`).Scan(&sampleCount)
 	_ = rt.configStore.db.QueryRow(`SELECT count(*) FROM worldbook_entries WHERE persona_id = 'su-wan'`).Scan(&wbCount)
-	if sampleCount != 6 || wbCount != 2 {
-		t.Fatalf("expected 6 samples & 2 worldbooks, got %d / %d", sampleCount, wbCount)
+	if sampleCount != 8 || wbCount != 2 {
+		t.Fatalf("expected 8 samples & 2 worldbooks, got %d / %d", sampleCount, wbCount)
 	}
 	prof, err := rt.configStore.personaRuntimeProfile("su-wan")
 	if err != nil || prof.MaxReplyChars == nil || *prof.MaxReplyChars <= 0 || strings.TrimSpace(prof.ExpressionPrompt) == "" || strings.TrimSpace(prof.VisualPromptOverride) == "" {
@@ -210,7 +255,7 @@ func TestCompanionPersonaArchetypesInstallIdempotentAndReady(t *testing.T) {
 	}
 	_ = rt.configStore.db.QueryRow(`SELECT count(*) FROM persona_samples WHERE persona_id = 'su-wan'`).Scan(&sampleCount)
 	_ = rt.configStore.db.QueryRow(`SELECT count(*) FROM worldbook_entries WHERE persona_id = 'su-wan'`).Scan(&wbCount)
-	if sampleCount != 6 || wbCount != 2 {
+	if sampleCount != 8 || wbCount != 2 {
 		t.Fatalf("repeat install duplicated rows: samples=%d wb=%d", sampleCount, wbCount)
 	}
 

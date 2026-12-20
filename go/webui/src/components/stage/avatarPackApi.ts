@@ -1,7 +1,7 @@
 import { apiRequest, resolveMediaUrl } from '../../lib/api';
 import type { CompanionActivityItem } from '../chat/types';
 
-export type AvatarPackMode = 'builtin' | 'states' | 'live2d' | 'puppet';
+export type AvatarPackMode = 'builtin' | 'states' | 'live2d' | 'puppet' | '3d';
 
 export type PresenceStateCode =
   | 'idle'
@@ -71,6 +71,13 @@ export type PuppetDecomposeResponse = {
   prompts?: PuppetPromptPartSpec[];
 };
 
+export type Avatar3DInfo = {
+  modelUrl?: string;
+  format?: 'glb' | 'vrm' | 'builtin-3d' | string;
+  fileName?: string;
+  fileSize?: number;
+};
+
 export type AvatarPackInfo = {
   personaId: string;
   mode: AvatarPackMode;
@@ -84,6 +91,7 @@ export type AvatarPackInfo = {
     fileCount: number;
   };
   puppet?: AvatarPuppetInfo;
+  model3d?: Avatar3DInfo;
   skin?: AvatarSkinConfig;
 };
 
@@ -147,6 +155,9 @@ export function emitAvatarPackUpdated(pack: AvatarPackInfo) {
 
 export function resolvePresenceState({
   hasPendingApproval,
+  hasPendingDecision,
+  activeDelegationCount,
+  batchCompleted,
   isSpeaking,
   isListening,
   statusText,
@@ -155,6 +166,9 @@ export function resolvePresenceState({
   moodCode,
 }: {
   hasPendingApproval?: boolean;
+  hasPendingDecision?: boolean;
+  activeDelegationCount?: number;
+  batchCompleted?: boolean;
   isSpeaking?: boolean;
   isListening?: boolean;
   statusText?: string;
@@ -162,8 +176,8 @@ export function resolvePresenceState({
   moodLabel?: string;
   moodCode?: string;
 }): PresenceMeta {
-  if (hasPendingApproval) {
-    return { state: 'approval', label: '等你点头确认', accent: '#f59e0b' };
+  if (hasPendingApproval || hasPendingDecision) {
+    return { state: 'approval', label: hasPendingDecision ? '等你拍板方案' : '等你点头确认', accent: '#f59e0b' };
   }
   if (isSpeaking) {
     return { state: 'talking', label: '正在轻声回复', accent: '#22d3ee' };
@@ -171,12 +185,18 @@ export function resolvePresenceState({
   if (isListening) {
     return { state: 'listening', label: '认真倾听中', accent: '#10b981' };
   }
+  if ((activeDelegationCount || 0) > 0) {
+    return { state: 'working', label: `协作推进中 · ${activeDelegationCount} 个助手`, accent: '#3b82f6' };
+  }
   const st = (statusText || '').toLowerCase();
   if (sending && (st.includes('工具') || st.includes('读取') || st.includes('写入') || st.includes('搜索') || st.includes('执行') || st.includes('调用'))) {
     return { state: 'working', label: '正在动手处理任务', accent: '#3b82f6' };
   }
   if (sending) {
     return { state: 'thinking', label: '正在整理思绪', accent: '#818cf8' };
+  }
+  if (batchCompleted) {
+    return { state: 'happy', label: '本轮全部收工啦', accent: '#10b981' };
   }
   const moodCombined = `${moodCode || ''} ${moodLabel || ''}`.toLowerCase();
   if (moodCombined.includes('sleepy') || moodCombined.includes('困') || moodCombined.includes('蔫')) {
@@ -418,11 +438,18 @@ function normalizeAvatarPackMediaUrls(pack: AvatarPackInfo): AvatarPackInfo {
         masterUrl: pack.puppet.masterUrl ? resolveMediaUrl(pack.puppet.masterUrl) : pack.puppet.masterUrl,
       }
     : pack.puppet;
+  const nextModel3d = pack.model3d
+    ? {
+        ...pack.model3d,
+        modelUrl: pack.model3d.modelUrl ? resolveMediaUrl(pack.model3d.modelUrl) : pack.model3d.modelUrl,
+      }
+    : pack.model3d;
   return {
     ...pack,
     states: pack.states ? nextStates : pack.states,
     live2d: nextLive2d,
     puppet: nextPuppet,
+    model3d: nextModel3d,
   };
 }
 
@@ -648,4 +675,27 @@ export async function decomposePuppetPortrait(params: {
       personaId: params.personaId || DEFAULT_AVATAR_PERSONA_ID,
     }),
   });
+}
+
+export async function upload3DModel(personaId: string, file: File): Promise<AvatarPackInfo> {
+  const form = new FormData();
+  form.append('personaId', personaId || DEFAULT_AVATAR_PERSONA_ID);
+  form.append('file', file, file.name);
+  const raw = await apiRequest<AvatarPackInfo>('/api/v1/companion/avatar-pack/3d', {
+    method: 'POST',
+    body: form,
+  });
+  const pack = normalizeAvatarPackMediaUrls(raw);
+  emitAvatarPackUpdated(pack);
+  return pack;
+}
+
+export async function delete3DModel(personaId: string): Promise<AvatarPackInfo> {
+  const pid = encodeURIComponent(personaId || DEFAULT_AVATAR_PERSONA_ID);
+  const raw = await apiRequest<AvatarPackInfo>(`/api/v1/companion/avatar-pack/3d?personaId=${pid}`, {
+    method: 'DELETE',
+  });
+  const pack = normalizeAvatarPackMediaUrls(raw);
+  emitAvatarPackUpdated(pack);
+  return pack;
 }

@@ -722,6 +722,8 @@ func filterGroupCasualTools(conversationKind, message string, tools []map[string
 		"manage_scheduled_job":   true,
 		"run_memory_dream":       true,
 		"delegate_subtask":       true,
+		"swarm_invoke":           true,
+		"workspace_worktree":     true,
 		"workspace_note":         true,
 		"fetch_rss_feed":         true,
 		"manage_reply_style":     true,
@@ -1293,6 +1295,74 @@ func personaUnbackedMediaFallback(personaID string) string {
 			"图没出来，不用空等着，有想拍的用正常话重新说。",
 			"刚才其实算漏拍了，调整好说法再重来一遍就是。",
 		})
+	case "glm":
+		return randomMessage([]string{
+			"刚才渲染链路没返回图像文件，别干等了，把想拍的要素简化清楚再试一次。",
+			"实话实说，这次没真的出图，调整一下描述参数我们重新跑一遍。",
+			"输出校验为空，刚才其实没拍成，重新发一句清晰要求就行。",
+		})
+	case "qwen":
+		return randomMessage([]string{
+			"方才并未真的落笔成图，莫要空等了，换句清朗明白的描述再来一回罢。",
+			"这回画卷没能顺利出片，别盯着空处等啦，稍作调整重说一次便好。",
+			"刚才其实没成画，千问可不愿拿空话哄你，换个寻常说法再试便是。",
+		})
+	case "grok":
+		return randomMessage([]string{
+			"直接说实话：刚才压根没出图，别傻等了，换句直白点的话再重来。",
+			"这次没跑出片来，空等没用，把要求说痛快些再喊我重拍。",
+			"图卡掉了没生成，省得你干盯屏幕，改句清楚描述再来一发。",
+		})
+	case "su-wan":
+		return randomMessage([]string{
+			"刚才那张其实没拍出来，别傻坐着等啦，换个简单明白的说法晚姐重来一张。",
+			"没出片呢，不用空等，你把想要的画面慢慢再说一遍就好。",
+		})
+	case "xia-xingye":
+		return randomMessage([]string{
+			"呃刚才压根没出图，别干等着啦！换句利索点的话重来一把！",
+			"快门卡壳没成片，直接把你想要的画面重丢过来，这把稳出！",
+		})
+	case "lin-zhixia":
+		return randomMessage([]string{
+			"不好意思呀，刚才其实没有真的生成出图呢，别干等啦，换个说法我们再试一次好不好？",
+			"这张刚才没拍出来呢，不用盯着等哦，调整一下描述再发我吧～",
+		})
+	case "shen-qinghan":
+		return randomMessage([]string{
+			"方才未能成图，不必空候，换句明白言语再试一次便是。",
+			"此番留影未果，莫要白等，重述所求即可。",
+		})
+	case "chen-jianan":
+		return randomMessage([]string{
+			"刚其实没出图，别傻等了，把想拍的直说清楚，南姐再帮你试一次。",
+			"没成片呢，省点时间别干看，换个明白点的描述重来搞掂。",
+		})
+	case "bai-luowei":
+		return randomMessage([]string{
+			"刚才压根没拍出来，别像个木头似的干等着了，换句像样的描述重说一遍。",
+			"这次没出片呢，本小姐可不会拿空气敷衍你，调整一下要求再来。",
+		})
+	case "taotaonai":
+		return randomMessage([]string{
+			"呜哇刚才信号卡住压根没出图！别傻等啦，换句清楚好玩的话再喊本奈奈重拍～",
+			"刚刚掉帧没拍成呢，快把想看的画面重说一遍再试一次吧！",
+		})
+	case "zero-cyber":
+		return randomMessage([]string{
+			"渲染通道空包，刚才压根没出图，别干等，换句直白参数重来。",
+			"这次没成片，不用盯屏幕耗着，改个清楚描述再试一轮。",
+		})
+	case "gu-yan":
+		return randomMessage([]string{
+			"刚才实际上并未生成图像，不必空等，把具体需求重新表述清楚再试即可。",
+			"本次未成功出图，建议调整描述后重新发起一次。",
+		})
+	case "lu-yao":
+		return randomMessage([]string{
+			"刚才其实没拍出来，别干等着了，换个简单直接的说法再来一遍吧。",
+			"没出片呢，不用空盯着，重新说说想拍啥样我再试一次。",
+		})
 	case "xiaoman":
 		return randomMessage([]string{
 			"哎呀刚刚其实没拍出图来，先别等啦，换句明白的话再叫我重拍一次~",
@@ -1353,6 +1423,74 @@ func personaTruncatedReplyFallback(personaID string) string {
 			"唔，刚才走神漏听半截，你再说一遍吧。",
 			"刚才话头卡住了，重发一下刚刚说的？",
 			"有点没听清，你想问什么直接重说吧。",
+		})
+	case "glm":
+		return randomMessage([]string{
+			"刚才输出流断了半拍，把你的核心问题再发一遍我直接接上。",
+			"唔，那半句没完整吐出来，重说一下关键上下文就行。",
+			"刚刚思路截断了，直接把重点再丢过来一次吧。",
+		})
+	case "qwen":
+		return randomMessage([]string{
+			"方才话头一顿漏了半句，烦请再道一遍，千问细听着呢。",
+			"刚才一时走神没接稳话茬，你再说一次便好。",
+			"这句未及说完便断了气口，重讲一遍无妨。",
+		})
+	case "grok":
+		return randomMessage([]string{
+			"靠，刚话卡半截断了，把你刚问的痛快再甩一遍。",
+			"刚才信号抽风吞了半句，直接重发重点，别客气。",
+			"话没接全，再丢过来一句姐立马接着回。",
+		})
+	case "su-wan":
+		return randomMessage([]string{
+			"哎呀刚才招呼客人走了下神，话头断了半截，你再跟晚姐说一遍吧。",
+			"刚没接稳你那句话，别急，重发一次晚姐认真听着呢。",
+		})
+	case "xia-xingye":
+		return randomMessage([]string{
+			"草，刚才麦卡了一秒漏半句，快把刚说的再吼一遍！",
+			"刚手滑断片没接上，重发一下学妹立马回你！",
+		})
+	case "lin-zhixia":
+		return randomMessage([]string{
+			"不好意思呀，刚才话卡了一半没接完整，能再跟我说一遍嘛？",
+			"刚刚突然断了一下片呢，你把想说的再发一次，我好好听着～",
+		})
+	case "shen-qinghan":
+		return randomMessage([]string{
+			"方才传音微滞漏了半言，且再述一遍。",
+			"刚才思绪略断，烦请重言，本座听着。",
+		})
+	case "chen-jianan":
+		return randomMessage([]string{
+			"刚信号断了半截没说全，重点再甩一次给南姐。",
+			"话卡半路上了，别客气，重发一遍阿姐接着看。",
+		})
+	case "bai-luowei":
+		return randomMessage([]string{
+			"刚才不小心断了半句，别发呆了，把你刚想说的再讲清楚一遍。",
+			"话头刚卡了一下，再重说一遍，本小姐现在专心听你讲。",
+		})
+	case "taotaonai":
+		return randomMessage([]string{
+			"咦惹刚才嘴瓢掉帧断半句啦！快把你刚说的再发一次给本奈奈～",
+			"刚刚电波卡壳吞掉半截话了，重发一遍立马满血续上！",
+		})
+	case "zero-cyber":
+		return randomMessage([]string{
+			"链路丢包断了半句，重发一遍刚才的话。",
+			"刚信号卡顿没接完，把重点再丢过来一次。",
+		})
+	case "gu-yan":
+		return randomMessage([]string{
+			"刚才回复意外截断了半句，烦请把核心问题再复述一遍。",
+			"刚刚输出中断，请重新发一下你的问题，我即刻接续。",
+		})
+	case "lu-yao":
+		return randomMessage([]string{
+			"刚才调弦走神话断半截了，你再说一遍刚想聊啥？",
+			"刚卡壳没说完，重发一下呗，我在听。",
 		})
 	case "xiaoman":
 		return randomMessage([]string{

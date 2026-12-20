@@ -29,7 +29,7 @@ type executionReceiptRecord struct {
 	Source        string         `json:"source"`
 	EventID       string         `json:"eventId"`
 	Seq           int            `json:"seq"`
-	Kind          string         `json:"kind"` // approval_card | diff_card | command_receipt
+	Kind          string         `json:"kind"` // approval_card | diff_card | command_receipt | decision_card
 	State         string         `json:"state"`
 	ActionVersion int            `json:"actionVersion"`
 	ExpiresAt     string         `json:"expiresAt,omitempty"`
@@ -42,7 +42,7 @@ type executionReceiptRecord struct {
 
 func isTerminalReceiptState(state string) bool {
 	switch strings.ToLower(strings.TrimSpace(state)) {
-	case "approved", "rejected", "expired", "verified", "failed", "cancelled", "completed", "local_stopped":
+	case "approved", "rejected", "expired", "verified", "failed", "cancelled", "completed", "local_stopped", "answered":
 		return true
 	default:
 		return false
@@ -109,7 +109,7 @@ func (a *AgentRuntime) upsertExecutionReceipt(ctx context.Context, rec execution
 		}
 		_, err = tx.ExecContext(ctx,
 			`UPDATE execution_receipts SET state=?, payload_json=?, updated_at=?
-			 WHERE id=? AND state NOT IN ('approved','rejected','expired','verified','failed','cancelled','completed','local_stopped')`,
+			 WHERE id=? AND state NOT IN ('approved','rejected','expired','verified','failed','cancelled','completed','local_stopped','answered')`,
 			rec.State, string(payloadRaw), now, existingID)
 		if err != nil {
 			return rec, err
@@ -256,9 +256,9 @@ func (a *AgentRuntime) handleExecutionReceipts(w http.ResponseWriter, r *http.Re
 			return err
 		}
 		switch body.Kind {
-		case "approval_card", "diff_card", "command_receipt":
+		case "approval_card", "diff_card", "command_receipt", "decision_card":
 		default:
-			return coreInvalid("kind 必须为 approval_card、diff_card 或 command_receipt")
+			return coreInvalid("kind 必须为 approval_card、diff_card、command_receipt 或 decision_card")
 		}
 		if strings.TrimSpace(body.State) == "" {
 			body.State = "pending"

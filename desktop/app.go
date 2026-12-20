@@ -52,6 +52,7 @@ type DesktopInfo struct {
 	StartInPetMode         bool     `json:"startInPetMode"`
 	ForegroundSenseEnabled bool     `json:"foregroundSenseEnabled"`
 	ForegroundPausedUntil  string   `json:"foregroundPausedUntil,omitempty"`
+	AssistMode             string   `json:"assistMode,omitempty"`
 }
 
 type trayCallbacks struct {
@@ -97,6 +98,9 @@ type App struct {
 	fgCacheMu              sync.Mutex
 	fgCacheSnap            ForegroundSnapshot
 	fgCacheAt              time.Time
+	assistMode             DesktopAssistMode
+	guideAnnotations       []GuideAnnotation
+	guideUpdatedAt         string
 }
 
 func NewApp(kernel *kernelManager) *App {

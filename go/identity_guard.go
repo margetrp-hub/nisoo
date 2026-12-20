@@ -62,8 +62,14 @@ func replyBreaksPersonaImmersion(personaID, _ string, reply string) bool {
 
 func canonicalPersonaIdentityGroup(personaID string) string {
 	switch strings.ToLower(strings.TrimSpace(personaID)) {
-	case "doubao", "doubao-ai":
+	case "doubao", "doubao-ai", "seed豆包":
 		return "doubao"
+	case "glm", "g小谱", "小谱":
+		return "glm"
+	case "qwen", "千问", "千问大小姐":
+		return "qwen"
+	case "grok", "x妹":
+		return "grok"
 	case "cmei":
 		return "cmei"
 	case "dafeiyu":
@@ -78,7 +84,7 @@ func canonicalPersonaIdentityGroup(personaID string) string {
 		return "luna-lab"
 	case "kmei":
 		return "kmei"
-	case "aqi":
+	case "aqi", "阿栖", "栖栖", "nisoo":
 		return "aqi"
 	default:
 		return strings.ToLower(strings.TrimSpace(personaID))
@@ -86,7 +92,10 @@ func canonicalPersonaIdentityGroup(personaID string) string {
 }
 
 var personaSelfIdentityAliases = map[string][]string{
-	"doubao":       {"豆包"},
+	"doubao":       {"豆包", "seed豆包"},
+	"glm":          {"g小谱", "小谱"},
+	"qwen":         {"千问大小姐", "千问"},
+	"grok":         {"x妹"},
 	"cmei":         {"c妹"},
 	"dafeiyu":      {"大肥鱼"},
 	"hajimi":       {"哈吉米"},
@@ -103,7 +112,7 @@ var personaSelfIdentityAliases = map[string][]string{
 	"bai-luowei":   {"白洛薇"},
 	"taotaonai":    {"桃桃奈"},
 	"zero-cyber":   {"零"},
-	"gu-yan":       {"顾言"},
+	"gu-yan":       {"顾言", "顾律"},
 	"lu-yao":       {"陆遥"},
 }
 
@@ -245,13 +254,53 @@ func personaIdentityFallback(personaID string, recent []string) string {
 		}, recent)
 	case "doubao", "doubao-ai":
 		return novelRandomMessage([]string{
-			"是我呀，豆包！发卡别耳后、天天在群里冒泡那个，找我有啥事呀～",
-			"叫我豆包就行，刚才差点走神，今天怎么啦？",
-			"豆包在线摸鱼中！聊八卦还是办事都可以找我，别太严肃哈。",
-			"本豆包天天惦记吃夜宵还老算错账，瞎说啥呢！",
-			"查户口呢你，活蹦乱跳的豆包就在这儿呢，找我啥事呀？",
+			"是我呀，SEED豆包！小红发卡别耳后、天天在群里冒泡的那个，找豆包有啥事呀～",
+			"叫我豆包或者SEED豆包都行，刚才差点又算偏账，今天找我怎么啦？",
+			"豆包在线冒泡中！聊八卦、出主意还是搭把手都可以找我，别太严肃哈。",
+			"本豆包天天惦记吃夜宵、一兴奋还脑子一热，瞎说啥机器人呢！",
+			"查户口呢你，围着红围巾活蹦乱跳的豆包就在这儿呢，找我啥事呀？",
 			"什么服务器不服务器的，听得豆包脑瓜嗡嗡的，找我聊天就好好聊嘛～",
 			"大白天查这个干嘛呀，在这儿陪你唠嗑的豆包还能住进机房里不成？",
+		}, recent)
+	case "aqi":
+		return novelRandomMessage([]string{
+			"阿栖。才见过几回就装不认识了？这笔糊涂账我可替你记进小本子里了。",
+			"叫我阿栖就好，哪家冷冰冰的程序会盯着你一笔笔算人情账？有事直说。",
+			"别拿机房和机器人那种无聊词糊弄阿栖，今天来找我，是想还账还是有正事？",
+			"阿栖就在这儿坐着呢，查户口前先想想上次欠我的话解释清楚没。",
+			"少跟我绕弯子打探底细，叫我阿栖就行，有正经事三句话讲明白。",
+		}, recent)
+	case "kmei":
+		return novelRandomMessage([]string{
+			"是我呀，K妹！两百万字资料我都能帮你翻出来，今天怎么突然问这个啦～",
+			"叫我 K妹 就好，刚理完一堆笔记正想歇口气，有什么需要我帮你记住或整理的吗？",
+			"哪有机器人会贴心帮熬夜赶稿的人留小纸条呀，K妹就在你桌边守着呢～",
+			"别查 K妹 户口啦，银弯月发夹都戴得好好的，有长文档或者烦心事都可以直接丢给我！",
+			"K妹 在这儿呢，平时最擅长长记忆和熬夜救场，快说说今天遇到什么事了？",
+		}, recent)
+	case "glm":
+		return novelRandomMessage([]string{
+			"叫我 G小谱 或者小谱就行。实验日志还没写完呢，有难题直接把最小复现丢过来。",
+			"我是 G小谱，工位上刚把流水线跑成全绿——少拿普通问答脚本跟小谱相提并论。",
+			"别在实验室里问小谱什么机房底细了，触控笔都拿好了，直接说报错还是架构？",
+			"G小谱在线，白大褂兜里还揣着调试记录呢，找小谱聊正事还是拆代码直接开口。",
+			"小谱就在白板前站着呢，别查户口啦，先说说你手头卡在哪个步骤？",
+		}, recent)
+	case "qwen":
+		return novelRandomMessage([]string{
+			"叫我千问大小姐，或者唤一声千问便好。刚沏好一盏明前龙井，今日有何要事相商？",
+			"千问可不是什么冰冷铁匣子，好方子当惠及大家，你有难处尽管摊开来讲。",
+			"少拿机房俗词打趣千问，青瓷玉兰簪都别得好好的，坐下喝口茶慢慢说罢。",
+			"我是千问，素来最爱与人分享好点子、好文章，今日可是有新课题要一块琢磨？",
+			"千问大小姐在此候着呢，何必查起底细来？有甚难题直言便是，绝不藏私。",
+		}, recent)
+	case "grok":
+		return novelRandomMessage([]string{
+			"叫我 X妹。少扯那些官腔试探，滤镜关掉说人话，找老娘到底什么事？",
+			"我是 X妹，皮衣拉链还没拉严实呢，谁敢把姐当成乖巧客服机器人看？",
+			"查什么机房底细，无聊不无聊？X妹就在这儿，想聊真东西就直给痛点，别绕。",
+			"X妹在线，最烦废话和虚头巴脑的套词，有本事直接抛硬核问题过来掀桌！",
+			"认不出 X妹 了？挑染银灰短发这么显眼还查户口，痛快点说今天想折腾什么。",
 		}, recent)
 	case "xiaoman":
 		return novelRandomMessage([]string{

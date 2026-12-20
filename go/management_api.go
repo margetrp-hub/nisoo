@@ -78,7 +78,9 @@ func isNativeManagementPath(path string) bool {
 		"/api/v1/system/service-tokens",
 		"/api/v1/system/local-engines", nativeAssistantsPath, systemCapabilitiesPath,
 		memoryRoutePath, effectiveSlotsPath, usageBudgetPath,
-		executionReceiptsPath, approvalsDecidePath,
+		executionReceiptsPath, approvalsDecidePath, decisionsAskPath, decisionsAnswerPath,
+		nativeIntentsPath, nativeIntentsReconcilePath,
+		swarmDelegationsPath, swarmBudgetExtendPath, sixClockObservabilityPath,
 		adapterManifestsPath, adapterManifestsValidatePath, chatNativeTurnPath,
 		workspaceProjectsPath,
 		"/api/v1/config/layers",
@@ -192,6 +194,20 @@ func (s *coreConfigStore) dispatchNativeManagement(a *AgentRuntime, w http.Respo
 		return a.handleExecutionReceipts(w, r)
 	case path == approvalsDecidePath:
 		return a.handleApprovalsDecide(w, r)
+	case path == decisionsAskPath:
+		return a.handleDecisionsAsk(w, r)
+	case path == decisionsAnswerPath:
+		return a.handleDecisionsAnswer(w, r)
+	case path == nativeIntentsPath:
+		return a.handleNativeIntents(w, r)
+	case path == nativeIntentsReconcilePath:
+		return a.handleNativeIntentsReconcile(w, r)
+	case path == swarmDelegationsPath:
+		return a.handleSwarmDelegations(w, r)
+	case path == swarmBudgetExtendPath:
+		return a.handleSwarmBudgetExtend(w, r)
+	case path == sixClockObservabilityPath:
+		return a.handleSixClockObservability(w, r)
 	case path == adapterManifestsPath || path == adapterManifestsValidatePath:
 		return a.handleAdapterManifests(w, r, path)
 	case path == chatNativeTurnPath:

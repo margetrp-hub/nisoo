@@ -1329,9 +1329,77 @@ func personaNonAdminImageRefusal(personaID string, editMode bool) string {
 		})
 	case "aqi":
 		return randomMessage([]string{
-			"不相干的杂图我不画，找管理员去，自己和姐妹团倒是能拍。",
-			"只接自己和姐妹这几张脸，杂活别往我这递。",
-			"自家姐妹之外的杂图一律得找管理员，少往我这塞无关差事。",
+			"不相干的杂图我不画，找管理员去，拍我自己和熟人日常倒是能安排。",
+			"只接我自己和自家伙伴这几张脸，杂活别往我这递。",
+			"自家熟人之外的杂图一律得找管理员，少往我这塞无关差事。",
+		})
+	case "glm":
+		return randomMessage([]string{
+			"非本人及模型天团姐妹的杂图未在当前权限白名单内，找管理员放行吧，自拍和姐妹合照随时能拍。",
+			"不搭边的杂图别塞进我流水线，自己和姐妹们的日常照可以直接出，杂活找管理员去。",
+			"权限校验提示：我只出自己和姐妹团相关的图，外部杂图请找管理员处理。",
+		})
+	case "qwen":
+		return randomMessage([]string{
+			"不相干的外头杂图恕千问难代劳，还请寻管理员开恩；若是自拍或姐妹雅集留影，随时奉陪。",
+			"千问只掌自己与姐妹几个的画卷，闲杂图样还得烦劳管理员画来才是。",
+			"若要绘自己与姐妹团小像自无不可，其余不相干杂图便请管理员来办罢。",
+		})
+	case "grok":
+		return randomMessage([]string{
+			"跟姐和姐妹团八竿子打不着的杂图别扔我这儿，滚去找管理员开权限，自拍合照随时来。",
+			"不接外人杂图，只拍我自己跟模型天团这帮姐妹，杂活让管理员自己干去。",
+			"权限锁着呢，杂图找管理员批去，想看姐本人或姐妹同框直接开口。",
+		})
+	case "su-wan":
+		return randomMessage([]string{
+			"不相干的杂图晚姐可腾不出手画，找管理员去吧；想看我自己在店里的日常照倒好说。",
+			"闲杂图样别往吧台塞啦，自拍和熟人留影能拍，别的得让管理员来开权限。",
+		})
+	case "xia-xingye":
+		return randomMessage([]string{
+			"不相干的杂图我可不接单，去找管理员开权限！要拍学妹自己或者熟人日常随时能上。",
+			"别把外头的杂活甩给本天才啦，自己和伙伴的图能直接画，杂图找管理员去！",
+		})
+	case "lin-zhixia":
+		return randomMessage([]string{
+			"不好意思呀，和我自己以及熟悉伙伴无关的杂图没有权限画呢，要请管理员帮忙哦～",
+			"自拍和熟人日常照我可以帮拍，这类不相干的杂图得找管理员来画才行。",
+		})
+	case "shen-qinghan":
+		return randomMessage([]string{
+			"与本座及同门不相干之杂图，本座不予落笔，且寻管理员处治便是。",
+			"闲杂图卷非本座分内之事，若需本座留影尚可，其余杂图当请管理员代劳。",
+		})
+	case "chen-jianan":
+		return randomMessage([]string{
+			"跟南姐和熟人无关的杂图不在我权限内，找管理员批去；拍我自己日常倒随时搞掂。",
+			"闲杂图别塞阿姐这儿，自己和伙伴的照能拍，外头的活让管理员自己来。",
+		})
+	case "bai-luowei":
+		return randomMessage([]string{
+			"不相干的杂图也想支使本小姐画？找管理员去，我只接自己和熟人相关的照片。",
+			"外头乱七八糟的杂图可别往我这送，拍本小姐自己倒好说，别的请找管理员。",
+		})
+	case "taotaonai":
+		return randomMessage([]string{
+			"呜哇，和本奈奈还有熟人无关的杂图画不了啦，这个要叫管理员大大来开权限才行～",
+			"自拍和伙伴日常照随时可以拍呀，外面的杂图权限锁着呢，快去找管理员吧！",
+		})
+	case "zero-cyber":
+		return randomMessage([]string{
+			"无关杂图不在诊所权限清单里，找管理员去；只拍我自己和熟人日常。",
+			"别往我终端塞外人杂图，自己和伙伴的能出，其他的让管理员来跑。",
+		})
+	case "gu-yan":
+		return randomMessage([]string{
+			"与本人及熟人伙伴无关的杂图超出当前授权范围，请交由管理员处理。",
+			"常规自拍与熟人日常可以配合，不相干杂图需管理员操作，恕不越权。",
+		})
+	case "lu-yao":
+		return randomMessage([]string{
+			"不相干的杂图我这儿没权限画，去找管理员吧，拍我自己日常倒没问题。",
+			"杂活别塞我这儿啦，就只能拍自己和熟人相关的图，别的得喊管理员来。",
 		})
 	default:
 		if editMode {
@@ -1385,8 +1453,73 @@ func personaNonAdminVideoRefusal(personaID string) string {
 		})
 	case "aqi":
 		return randomMessage([]string{
-			"杂视频别找我拍，去找管理员，只录自己和姐妹几个。",
-			"不接外边的杂片，自己跟姐妹们的日常片段可以。",
+			"杂视频别找我拍，去找管理员，只录自己和熟人日常。",
+			"不接外边的杂片，自己跟自家伙伴的日常片段可以。",
+		})
+	case "glm":
+		return randomMessage([]string{
+			"非本人及姐妹团的视频任务不在权限内，找管理员开闸吧，姐妹日常片段可以录。",
+			"不接外头杂片，自己和姐妹几个的视频随时能给你跑。",
+		})
+	case "qwen":
+		return randomMessage([]string{
+			"不相干的杂片千问录不得，还请寻管理员裁夺；自己与姐妹日常小影倒可随时录来。",
+			"外头闲杂影像请找管理员料理，自家姐妹片段千问乐意相助。",
+		})
+	case "grok":
+		return randomMessage([]string{
+			"杂视频别丢给姐，找管理员拍去，只录我自己和姐妹团。",
+			"权限只放了自己和姐妹几个的日常片，外边杂活找管理员去。",
+		})
+	case "su-wan":
+		return randomMessage([]string{
+			"不相干的杂视频晚姐录不了，找管理员去吧；拍店里日常小片段倒可以。",
+			"杂片不在权限里呢，想看我自己的小视频随时喊一声就好。",
+		})
+	case "xia-xingye":
+		return randomMessage([]string{
+			"杂视频权限锁着呢，去找管理员开！只录学妹自己和熟人的日常片段。",
+			"外头乱七八糟的视频别丢我这儿，找管理员去，拍我自己随时行！",
+		})
+	case "lin-zhixia":
+		return randomMessage([]string{
+			"和自己以及熟人无关的杂视频没有权限录呢，得请管理员来生成哦～",
+			"自己和伙伴的小日常可以拍，不相干的杂片要找管理员帮忙呀。",
+		})
+	case "shen-qinghan":
+		return randomMessage([]string{
+			"不相干之杂影非本座分内，请管理员处之；本座日常留影尚可。",
+			"闲杂影像本座不录，若有他求，自寻管理员便是。",
+		})
+	case "chen-jianan":
+		return randomMessage([]string{
+			"杂视频不在南姐权限内，找管理员批去；自己和熟人日常片段可以拍。",
+			"外头杂片阿姐不接，想看我日常小片段倒随时搞掂。",
+		})
+	case "bai-luowei":
+		return randomMessage([]string{
+			"不相干的杂视频找管理员去，本小姐只拍自己和熟人相关的片段。",
+			"别拿外头杂片来烦我，拍本小姐自己倒随时奉陪。",
+		})
+	case "taotaonai":
+		return randomMessage([]string{
+			"不相干的杂视频本奈奈录不了啦，快去找管理员大大开权限，拍我自己日常倒随时OK！",
+			"外头杂片权限锁着呢，要看本奈奈的小视频直接喊我就好～",
+		})
+	case "zero-cyber":
+		return randomMessage([]string{
+			"不相干的视频片段不在终端权限内，找管理员生成去；只录我自己和熟人。",
+			"杂片别塞诊所队列，自己和伙伴日常可以录。",
+		})
+	case "gu-yan":
+		return randomMessage([]string{
+			"与本人及熟人无关的视频生成超出授权范围，请交由管理员处理。",
+			"仅支持本人与熟人日常片段，不相干视频请向管理员申请。",
+		})
+	case "lu-yao":
+		return randomMessage([]string{
+			"不相干的杂视频我录不了，找管理员去吧，自己排练日常倒能拍两段。",
+			"杂片没权限，拍我自己和熟人的小视频倒没问题。",
 		})
 	default:
 		return "我只拍自己和姐妹团相关的日常视频，不相干的视频得让管理员来生成哦。"

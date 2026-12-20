@@ -53,12 +53,24 @@ export type WorkshopSection = 'archetypes' | 'home' | 'wardrobe';
 type GalleryTabId = WorkshopSection | 'puppet' | 'import' | 'custom';
 
 type CategoryFilterId = '我的' | 'all' | '模型天团' | '御姐清冷' | '甜妹活力' | '温柔治愈' | '赛博古风';
+export type AvatarVisualVariant = '2d' | '3d' | 'realistic';
+
+const VISUAL_VARIANT_OPTIONS: ReadonlyArray<{
+  id: AvatarVisualVariant;
+  label: string;
+  shortLabel: string;
+}> = [
+  { id: '2d', label: '二次元', shortLabel: '2D' },
+  { id: '3d', label: '3D 形象', shortLabel: '3D' },
+  { id: 'realistic', label: '真人写实', shortLabel: '真人' },
+];
 
 export type PersonaArchetypeItem = {
   id: string;
   personaId?: string;
   name: string;
   avatarUrl?: string;
+  avatarVariants?: Partial<Record<AvatarVisualVariant, string>>;
   emblem?: string;
   specialty?: string;
   accentColor?: string;
@@ -187,16 +199,20 @@ const CUSTOM_QUICK_TEMPLATES = [
   },
 ];
 
-function matchesCategory(item: PersonaArchetypeItem, filterId: CategoryFilterId): boolean {
+function matchesCategory(
+  item: PersonaArchetypeItem,
+  filterId: CategoryFilterId,
+  existingIdSet?: ReadonlySet<string>,
+): boolean {
   if (filterId === 'all') return true;
-  if (filterId === '我的') return !!item.installed;
-  const cat = (item.category || '').trim();
-  if (filterId === '模型天团') {
-    const pid = (item.personaId || item.id || '').trim().toLowerCase();
-    if (pid === 'aqi') return false;
-    if (cat === '模型天团' || MODEL_ENSEMBLE_IDS.has(pid)) return true;
-    return Array.isArray(item.tags) && item.tags.some((t) => t.trim() === '模型天团');
+  const pid = (item.personaId || item.id || '').trim().toLowerCase();
+  if (filterId === '我的') {
+    return Boolean(item.installed) || Boolean(existingIdSet?.has(item.personaId || item.id));
   }
+  if (filterId === '模型天团') {
+    return MODEL_ENSEMBLE_IDS.has(pid);
+  }
+  const cat = (item.category || '').trim();
   if (cat === filterId) return true;
   const filterDef = CATEGORY_FILTERS.find((c) => c.id === filterId);
   if (!filterDef) return true;
@@ -212,6 +228,45 @@ function matchesCategory(item: PersonaArchetypeItem, filterId: CategoryFilterId)
     .join(' ')
     .toLowerCase();
   return filterDef.keywords.some((kw) => haystack.includes(kw.toLowerCase()));
+}
+
+function resolveArchetypeVariant(
+  item: PersonaArchetypeItem,
+  desiredVariant: AvatarVisualVariant,
+): {
+  url: string;
+  activeVariant: AvatarVisualVariant;
+  availableVariants: AvatarVisualVariant[];
+} {
+  const variants = item.avatarVariants;
+  const availableVariants: AvatarVisualVariant[] = [];
+  if (variants) {
+    for (const opt of VISUAL_VARIANT_OPTIONS) {
+      if (variants[opt.id]) availableVariants.push(opt.id);
+    }
+  }
+  if (variants && variants[desiredVariant]) {
+    return {
+      url: variants[desiredVariant]!,
+      activeVariant: desiredVariant,
+      availableVariants,
+    };
+  }
+  if (variants && variants['2d']) {
+    return {
+      url: variants['2d']!,
+      activeVariant: '2d',
+      availableVariants,
+    };
+  }
+  const fallbackUrl =
+    item.avatarUrl ||
+    (item.studio?.preview && !isVideoMediaURL(item.studio.preview) ? item.studio.preview : '');
+  return {
+    url: fallbackUrl,
+    activeVariant: '2d',
+    availableVariants,
+  };
 }
 
 function resolveArchetypeGradient(id: string): string {
@@ -307,6 +362,8 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<GalleryTabId>('archetypes');
   const [puppetSeed, setPuppetSeed] = useState<{ url: string; name: string } | null>(null);
+  const [globalVariant, setGlobalVariant] = useState<AvatarVisualVariant>('2d');
+  const [cardVariants, setCardVariants] = useState<Record<string, AvatarVisualVariant>>({});
 
   // Tab 1: 精选角色库
   const [archetypes, setArchetypes] = useState<PersonaArchetypeItem[]>([]);
@@ -402,6 +459,8 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
       setEditingPersonaId('');
       setImportedBlueprint(null);
       setPuppetSeed(null);
+      setGlobalVariant('2d');
+      setCardVariants({});
     }
   }, [open, initialSection]);
 
@@ -455,14 +514,40 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
     };
   }, []);
 
+  const allCatalogItems = useMemo(() => {
+    const catalog = new Set(archetypes.map((item) => item.personaId || item.id));
+    const personal: PersonaArchetypeItem[] = localPersonas
+      .filter((p) => !catalog.has(p.id))
+      .map((p) => ({ id: p.id, name: p.name || p.id, installed: true, tagline: '我的角色', category: '我的' }));
+    return [...archetypes, ...personal];
+  }, [archetypes, localPersonas]);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<CategoryFilterId, number> = {
+      all: allCatalogItems.length,
+      '我的': 0,
+      '模型天团': 0,
+      '御姐清冷': 0,
+      '甜妹活力': 0,
+      '温柔治愈': 0,
+      '赛博古风': 0,
+    };
+    for (const item of allCatalogItems) {
+      if (matchesCategory(item, '我的', existingIdSet)) counts['我的'] += 1;
+      if (matchesCategory(item, '模型天团', existingIdSet)) counts['模型天团'] += 1;
+      if (matchesCategory(item, '御姐清冷', existingIdSet)) counts['御姐清冷'] += 1;
+      if (matchesCategory(item, '甜妹活力', existingIdSet)) counts['甜妹活力'] += 1;
+      if (matchesCategory(item, '温柔治愈', existingIdSet)) counts['温柔治愈'] += 1;
+      if (matchesCategory(item, '赛博古风', existingIdSet)) counts['赛博古风'] += 1;
+    }
+    return counts;
+  }, [allCatalogItems, existingIdSet]);
+
   const filteredArchetypes = useMemo(
     () => {
       const needle = search.trim().toLowerCase();
-      const catalog = new Set(archetypes.map(item => item.personaId || item.id));
-      const personal: PersonaArchetypeItem[] = localPersonas.filter(p => !catalog.has(p.id))
-        .map(p => ({ id: p.id, name: p.name || p.id, installed: true, tagline: '我的角色', category: '我的' }));
-      return [...archetypes, ...personal].filter(item => {
-        if (!matchesCategory(item, categoryFilter)) return false;
+      return allCatalogItems.filter((item) => {
+        if (!matchesCategory(item, categoryFilter, existingIdSet)) return false;
         if (!needle) return true;
         return [item.name, item.id, item.emblem, item.specialty, item.tagline, item.description, ...(item.tags || [])]
           .join(' ')
@@ -470,7 +555,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
           .includes(needle);
       });
     },
-    [archetypes, localPersonas, categoryFilter, search],
+    [allCatalogItems, existingIdSet, categoryFilter, search],
   );
 
   const changeRelease = async (item: PersonaArchetypeItem, action: 'install' | 'detach' | 'rollback') => {
@@ -820,11 +905,32 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                       className={`muse-gallery-filter-chip${categoryFilter === cat.id ? ' is-active' : ''}`}
                       onClick={() => setCategoryFilter(cat.id)}
                     >
-                      {cat.label}
+                      <span>{cat.label}</span>
+                      {allCatalogItems.length > 0 ? (
+                        <span className="muse-gallery-filter-count" aria-hidden="true">
+                          {categoryCounts[cat.id]}
+                        </span>
+                      ) : null}
                     </button>
                   ))}
                 </div>
                 <div className="muse-gallery-toolbar-right">
+                  <div className="muse-variant-switcher" role="group" aria-label="切换角色视觉形态">
+                    {VISUAL_VARIANT_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`muse-variant-pill${globalVariant === opt.id ? ' is-active' : ''}`}
+                        aria-pressed={globalVariant === opt.id}
+                        onClick={() => {
+                          setGlobalVariant(opt.id);
+                          setCardVariants({});
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                   {activePersonaId ? (
                     <button
                       type="button"
@@ -878,24 +984,61 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                     const installed = Boolean(item.installed) || existingIdSet.has(targetId);
                     const isCurrent = targetId === activePersonaId;
                     const isBusy = installingId === item.id;
-                    const puppetSourceUrl =
-                      item.avatarUrl ||
-                      (item.studio?.preview && !isVideoMediaURL(item.studio.preview) ? item.studio.preview : '');
+                    const desiredVariant = cardVariants[item.id] ?? globalVariant;
+                    const resolvedMedia = resolveArchetypeVariant(item, desiredVariant);
+                    const puppetSourceUrl = resolvedMedia.url;
+                    const useStudioMotion =
+                      open &&
+                      Boolean(item.studio) &&
+                      resolvedMedia.activeVariant === '2d';
                     const cardStyle = item.accentColor
                       ? ({ '--card-accent': item.accentColor } as CSSProperties)
                       : undefined;
                     return (
                       <article
                         key={item.id}
-                        className={`muse-archetype-card${installed ? ' is-installed' : ''}${item.avatarUrl ? ' has-portrait' : ''}`}
+                        className={`muse-archetype-card${installed ? ' is-installed' : ''}${puppetSourceUrl ? ' has-portrait' : ''}`}
                         style={cardStyle}
                       >
                         <div className="muse-archetype-card-top">
-                          {open && item.studio ? (
-                            <MotionPreview name={item.name} src={resolveMediaUrl(item.studio.preview)} />
-                          ) : (
-                            <ArchetypePortrait id={item.id} name={item.name} avatarUrl={item.avatarUrl} />
-                          )}
+                          <div className="muse-archetype-portrait-col">
+                            {useStudioMotion && item.studio ? (
+                              <MotionPreview name={item.name} src={resolveMediaUrl(item.studio.preview)} />
+                            ) : (
+                              <ArchetypePortrait
+                                id={item.id}
+                                name={item.name}
+                                avatarUrl={resolvedMedia.url || item.avatarUrl}
+                              />
+                            )}
+                            {resolvedMedia.availableVariants.length > 1 ? (
+                              <div
+                                className="muse-archetype-variant-row"
+                                role="group"
+                                aria-label={`${item.name}形象形态`}
+                              >
+                                {VISUAL_VARIANT_OPTIONS.filter((opt) =>
+                                  resolvedMedia.availableVariants.includes(opt.id),
+                                ).map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    className={`muse-archetype-variant-btn${resolvedMedia.activeVariant === opt.id ? ' is-active' : ''}`}
+                                    aria-pressed={resolvedMedia.activeVariant === opt.id}
+                                    onClick={() =>
+                                      setCardVariants((prev) => ({
+                                        ...prev,
+                                        [item.id]: opt.id,
+                                      }))
+                                    }
+                                    title={`切换「${item.name}」为${opt.label}`}
+                                  >
+                                    {opt.shortLabel}
+                                  </button>
+                                ))}
+                              </div>
+                            ) : null}
+                          </div>
                           <div className="muse-archetype-head-meta">
                             <div className="muse-archetype-name-row">
                               <h3>{item.name}</h3>

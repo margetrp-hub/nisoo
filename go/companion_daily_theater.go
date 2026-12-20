@@ -148,21 +148,25 @@ func (a *AgentRuntime) triggerCompanionDailyTheater(ctx context.Context, now tim
 	}
 	if len(cast) < 2 {
 		cast = []castMember{
-			{ID: "doubao", Name: "豆包"},
-			{ID: "xiaoman", Name: "小助理"},
+			{ID: "aqi", Name: "阿栖"},
+			{ID: "doubao", Name: "SEED豆包"},
 		}
 	}
 	first := cast[pol.TodayCount%len(cast)]
 	second := cast[(pol.TodayCount+1)%len(cast)]
 	if second.ID == first.ID {
-		second = castMember{ID: "xiaoman", Name: "小助理"}
+		if first.ID == "aqi" {
+			second = castMember{ID: "doubao", Name: "SEED豆包"}
+		} else {
+			second = castMember{ID: "aqi", Name: "阿栖"}
+		}
 	}
 
 	localHour := now.In(shanghaiLocation).Hour()
 	var sceneTitle, script string
 	switch {
 	case localHour < 11:
-		sceneTitle = "女团晨间串门小剧场"
+		sceneTitle = "晨间串门小剧场"
 		script = fmt.Sprintf("**%s**：早安！今天也要元气满满地开工啦～\n**%s**：刚端了杯热美式路过，记得吃早饭再忙正事哦。", first.Name, second.Name)
 	case localHour < 17:
 		sceneTitle = "午后茶水间偶遇"

@@ -82,7 +82,7 @@ export function resolveDesignSystemTheme(
   }
   switch (id) {
     case 'muse':
-      return { skin: 'workspace', mode: 'light', design: 'atelier', palette: 'neutral-black', material: 'solid' };
+      return { skin: 'workspace', mode: 'light', design: 'geist', palette: 'neutral-black', material: 'solid' };
     case 'midnight':
       return { skin: 'console', mode: 'dark', design: 'geist', palette: 'neutral-black', material: 'solid' };
     case 'standard':
@@ -172,9 +172,10 @@ const VALID_FONT_SET = new Set<string>(ALL_FONTS.map((f) => f.value));
 
 const DEFAULT_APPEARANCE: UiAppearanceState = {
   mode: 'light',
-  design: 'atelier',
+  pack: 'ink',
+  design: 'geist',
   palette: 'neutral-black',
-  font: 'system',
+  font: 'geist',
   fontSize: DEFAULT_FONT_SIZE,
   density: 'comfortable',
   material: 'solid',

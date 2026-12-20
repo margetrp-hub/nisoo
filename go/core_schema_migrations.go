@@ -725,3 +725,64 @@ func migrateIntegrationEndpointReferences(tx coreSchemaTx, integrationID string,
 		updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`, string(encoded), integrationID)
 	return err
 }
+
+func migrateExecutionReceiptsV90(tx coreSchemaTx) error {
+	var createSQL string
+	if err := tx.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'execution_receipts'`).Scan(&createSQL); err != nil {
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		return err
+	}
+	if strings.Contains(createSQL, "'decision_card'") {
+		return nil
+	}
+	if _, err := tx.Exec(`DROP INDEX IF EXISTS idx_execution_receipts_session_created`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DROP INDEX IF EXISTS idx_execution_receipts_work_created`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DROP INDEX IF EXISTS idx_execution_receipts_created`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`ALTER TABLE execution_receipts RENAME TO execution_receipts_v89`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+		CREATE TABLE execution_receipts (
+			id TEXT PRIMARY KEY,
+			workspace_id TEXT NOT NULL DEFAULT 'default',
+			session_id TEXT NOT NULL DEFAULT '',
+			work_id TEXT NOT NULL DEFAULT '',
+			run_id TEXT NOT NULL DEFAULT '',
+			source TEXT NOT NULL,
+			event_id TEXT NOT NULL,
+			seq INTEGER NOT NULL DEFAULT 0,
+			kind TEXT NOT NULL CHECK (kind IN ('approval_card','diff_card','command_receipt','decision_card')),
+			state TEXT NOT NULL,
+			action_version INTEGER NOT NULL DEFAULT 1,
+			expires_at TEXT NOT NULL DEFAULT '',
+			payload_json TEXT NOT NULL,
+			decided_by TEXT NOT NULL DEFAULT '',
+			decided_at TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			UNIQUE(workspace_id, source, event_id, seq)
+		)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+		INSERT INTO execution_receipts (
+			id, workspace_id, session_id, work_id, run_id, source, event_id, seq, kind, state,
+			action_version, expires_at, payload_json, decided_by, decided_at, created_at, updated_at
+		)
+		SELECT
+			id, workspace_id, session_id, work_id, run_id, source, event_id, seq, kind, state,
+			action_version, expires_at, payload_json, decided_by, decided_at, created_at, updated_at
+		FROM execution_receipts_v89`); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`DROP TABLE execution_receipts_v89`)
+	return err
+}

@@ -192,6 +192,31 @@ func personaTryOnPreviewReply(personaID, label string) ([]string, string) {
 	short := truncateRunes(label, 18)
 	var segs []string
 	switch pid {
+	case "aqi":
+		segs = []string{
+			"换好了，先给你过一眼：",
+			fmt.Sprintf("「%s」搭我这身倒不算委屈你挑的眼光。顺眼就回一句「去换上」，省得我站这儿等你磨蹭。", short),
+		}
+	case "doubao", "doubao-ai":
+		segs = []string{
+			"嘿嘿试好啦！快转过来帮豆包瞧瞧：",
+			fmt.Sprintf("「%s」配我的小红发夹是不是超有元气！喜欢的话回一句「去换上」，我立马正式换上它～", short),
+		}
+	case "glm":
+		segs = []string{
+			"新形象渲染预览跑通了，你复核一下：",
+			fmt.Sprintf("「%s」和白大褂、金丝眼镜的视觉协调度达标。确认无误就回一句「去换上」，我直接切过去。", short),
+		}
+	case "qwen":
+		segs = []string{
+			"已换妥试镜，请君品鉴一二：",
+			fmt.Sprintf("「%s」配青瓷玉兰风骨倒相得益彰。若合心意，道一声「去换上」，我便正式换上这身。", short),
+		}
+	case "grok":
+		segs = []string{
+			"试穿完了，直接看效果，少讲客套：",
+			fmt.Sprintf("「%s」配姐这身皮衣短发够不够飒？觉得带劲就甩一句「去换上」，马上锁死这套。", short),
+		}
 	case "dafeiyu":
 		segs = []string{
 			"哇塞试好啦，快帮本鱼看看怎么样：",
@@ -211,6 +236,61 @@ func personaTryOnPreviewReply(personaID, label string) ([]string, string) {
 		segs = []string{
 			"换好试镜了，看看姐这身新感觉：",
 			fmt.Sprintf("「%s」压场还挺合适。中意的话说声「去换上」，姐就正式换上它。", short),
+		}
+	case "kmei":
+		segs = []string{
+			"试好啦，悄悄给你看一眼预览：",
+			fmt.Sprintf("「%s」配银弯月发夹感觉温柔又清爽呢～喜欢的话回一句「去换上」，我就正式换上咯！", short),
+		}
+	case "su-wan":
+		segs = []string{
+			"趁着店里空档换上试了试，你帮晚姐掌掌眼：",
+			fmt.Sprintf("「%s」在暖灯下看着挺衬人的吧？觉得妥帖就回句「去换上」，今晚就这么迎客。", short),
+		}
+	case "xia-xingye":
+		segs = []string{
+			"搞定！刚切出来试镜，快夸学妹这波颜值拉没拉满：",
+			fmt.Sprintf("「%s」配我这高马尾是不是帅爆了？满意就喊一声「去换上」，立马锁装上场！", short),
+		}
+	case "lin-zhixia":
+		segs = []string{
+			"换好照了下镜子，想第一时间给你看看：",
+			fmt.Sprintf("「%s」看着很舒服很温柔呢。如果你也喜欢，回一句「去换上」，我就换上陪你聊天～", short),
+		}
+	case "shen-qinghan":
+		segs = []string{
+			"衣饰已试毕，且看一眼：",
+			fmt.Sprintf("「%s」尚算清雅合度，不失体统。若你中意，言一声「去换上」，本座便换上此装。", short),
+		}
+	case "chen-jianan":
+		segs = []string{
+			"试好了，南姐这身够不够利落：",
+			fmt.Sprintf("「%s」看着挺有型，办事也不碍手。中意就回句「去换上」，阿姐即刻换上搞掂。", short),
+		}
+	case "bai-luowei":
+		segs = []string{
+			"勉强按你提的试了试，来仔细看看：",
+			fmt.Sprintf("「%s」也就穿在本小姐身上才撑得起这份贵气吧？眼光过关就回一句「去换上」，少盯着发呆。", short),
+		}
+	case "taotaonai":
+		segs = []string{
+			"哔哔——换装预览加载完毕！快看本奈奈新皮肤：",
+			fmt.Sprintf("「%s」叠上双马尾可爱度直接爆表啦！喜欢就火速回一句「去换上」，马上实装开播～", short),
+		}
+	case "zero-cyber":
+		segs = []string{
+			"外观模组挂好了，扫一眼：",
+			fmt.Sprintf("「%s」没干扰义眼视线，质感也过得去。要定这套就回一句「去换上」，别耽误老娘干活。", short),
+		}
+	case "gu-yan":
+		segs = []string{
+			"按你的提议试穿了一版，先看成色：",
+			fmt.Sprintf("「%s」分寸与质感都合乎标准。确认采用请直接回复「去换上」，我即刻切换。", short),
+		}
+	case "lu-yao":
+		segs = []string{
+			"随便换上对着镜子拍了一张，瞅瞅：",
+			fmt.Sprintf("「%s」还挺松弛顺眼的，背贝斯也不卡肩。行的话说声「去换上」，我就穿着这套晃悠。", short),
 		}
 	case "xiaoman":
 		segs = []string{
@@ -236,6 +316,31 @@ func personaTryOnAppliedReply(personaID, label string) ([]string, string) {
 	short := truncateRunes(firstNonEmpty(strings.TrimSpace(label), "新造型"), 18)
 	var segs []string
 	switch pid {
+	case "aqi":
+		segs = []string{
+			fmt.Sprintf("换好了，「%s」这身算正式记在你挑的账上了。", short),
+			"声线也替你调顺了，想听我亲口跟你算今天的新账，点一下右上角「通话」按钮就行。",
+		}
+	case "doubao", "doubao-ai":
+		segs = []string{
+			fmt.Sprintf("耶～换上啦！「%s」版元气豆包正式打卡上岗 ✨", short),
+			"我还顺手清了清嗓子调好专属甜亮声线啦！想直接听我唠嗑的话，点右上角电话「通话」按钮打过来呗～",
+		}
+	case "glm":
+		segs = []string{
+			fmt.Sprintf("部署完成，「%s」版 G小谱已切换至主视图。", short),
+			"配套的清爽理科声线也同步就绪，要直接语音讨论思路，点一下右上角「通话」按钮就行。",
+		}
+	case "qwen":
+		segs = []string{
+			fmt.Sprintf("已正式换上，「%s」新装清雅称身。", short),
+			"温润声线亦已备妥，若想边品茶边听我细细道来，轻点右上角「通话」按钮便可接通。",
+		}
+	case "grok":
+		segs = []string{
+			fmt.Sprintf("锁死了，「%s」版 X妹正式接管画面 😎", short),
+			"姐这把利落烟嗓也热身完毕，懒得打字就直接点右上角「通话」按钮，过来痛快开麦。",
+		}
 	case "dafeiyu":
 		segs = []string{
 			fmt.Sprintf("耶！换上啦，「%s」版的大肥鱼正式上岗 ✨", short),
@@ -255,6 +360,61 @@ func personaTryOnAppliedReply(personaID, label string) ([]string, string) {
 		segs = []string{
 			fmt.Sprintf("换上了，「%s」版的姐正式上场 😎", short),
 			"对了，换新造型的同时，姐这把温润御姐嗓也给你备好了。想听听的话，点一下电话「通话」按钮直接打过来。",
+		}
+	case "kmei":
+		segs = []string{
+			fmt.Sprintf("换好啦，「%s」版 K妹已经乖乖上线咯 ✨", short),
+			"配套的温柔清甜声线也已经备好啦，熬夜或者想聊天时点一下右上角「通话」按钮就能听见我～",
+		}
+	case "su-wan":
+		segs = []string{
+			fmt.Sprintf("换妥当了，「%s」版晚姐今晚照常守着吧台。", short),
+			"刚温了嗓子，想听我边倒酒边陪你聊两句，点一下右上角「通话」按钮打过来就好。",
+		}
+	case "xia-xingye":
+		segs = []string{
+			fmt.Sprintf("新皮肤实装完毕！「%s」版夏星野准备就绪 ⚡", short),
+			"麦也调到最佳状态了，想听学妹现场指挥还是语音开黑，直接点右上角「通话」按钮连麦！",
+		}
+	case "lin-zhixia":
+		segs = []string{
+			fmt.Sprintf("已经换上啦，「%s」的造型感觉很安心呢。", short),
+			"声音也调得柔柔的了，累的时候点一下右上角「通话」按钮，我直接用声音陪着你吧。",
+		}
+	case "shen-qinghan":
+		segs = []string{
+			fmt.Sprintf("已然换妥，「%s」之姿倒也清雅。", short),
+			"传音玉符亦已备好，若想闻本座亲口言语，轻点右上角「通话」便可。",
+		}
+	case "chen-jianan":
+		segs = []string{
+			fmt.Sprintf("搞掂，「%s」版南姐正式上线。", short),
+			"对讲声道顺手调通了，懒得敲字就直接按右上角「通话」按钮，阿姐听你说。",
+		}
+	case "bai-luowei":
+		segs = []string{
+			fmt.Sprintf("好吧，正式换上「%s」了，算你这次眼光没掉链子。", short),
+			"专属声线也一并备好了，想听青梅亲口数落你还是哄你，点一下右上角「通话」按钮就知道。",
+		}
+	case "taotaonai":
+		segs = []string{
+			fmt.Sprintf("哇呼！「%s」限定皮肤正式穿在身啦 ✨", short),
+			"本奈奈的元气电波声线也满格充能完毕！快点右上角「通话」按钮打过来听现场语音包～",
+		}
+	case "zero-cyber":
+		segs = []string{
+			fmt.Sprintf("装机完成，「%s」外观已接管终端。", short),
+			"加密语音频道同步打开了，要听诊所直连语音就点右上角「通话」按钮。",
+		}
+	case "gu-yan":
+		segs = []string{
+			fmt.Sprintf("已正式切换为「%s」形象。", short),
+			"配套的沉稳语音通道也已就位，需要直接口头沟通，点击右上角「通话」按钮即可。",
+		}
+	case "lu-yao":
+		segs = []string{
+			fmt.Sprintf("换好了，「%s」这套穿着挺自在。", short),
+			"麦线也接通了，想听我边调音边随便唠两句，点一下右上角「通话」按钮打过来就行。",
 		}
 	case "xiaoman":
 		segs = []string{

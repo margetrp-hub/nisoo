@@ -581,6 +581,91 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   border-color: color-mix(in srgb, var(--card-accent, var(--ui-accent)) 22%, var(--ui-border, var(--muse-border)));
 }
 
+.muse-gallery-filter-count {
+  display: inline-block;
+  margin-left: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.72;
+}
+
+.muse-variant-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border, var(--muse-border));
+  background: var(--ui-surface-2, var(--muse-surface-muted));
+}
+
+.muse-variant-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ui-muted, var(--muse-text-secondary));
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms var(--ui-ease-out, ease), color 140ms var(--ui-ease-out, ease), border-color 140ms var(--ui-ease-out, ease);
+}
+
+.muse-variant-pill:hover {
+  color: var(--ui-text, var(--muse-text));
+}
+
+.muse-variant-pill.is-active {
+  background: var(--ui-surface, var(--muse-surface));
+  border-color: var(--ui-border, var(--muse-border));
+  color: var(--ui-accent, var(--muse-text));
+  font-weight: 600;
+}
+
+.muse-archetype-portrait-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.muse-archetype-variant-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border, var(--muse-border));
+  background: var(--ui-surface, var(--muse-surface));
+}
+
+.muse-archetype-variant-btn {
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-muted, var(--muse-text-secondary));
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background-color 120ms var(--ui-ease-out, ease), color 120ms var(--ui-ease-out, ease);
+}
+
+.muse-archetype-variant-btn:hover {
+  color: var(--ui-text, var(--muse-text));
+}
+
+.muse-archetype-variant-btn.is-active {
+  background: color-mix(in srgb, var(--card-accent, var(--ui-accent)) 16%, var(--ui-surface-2, var(--muse-surface-muted)));
+  color: var(--card-accent, var(--ui-accent));
+}
+
 .muse-archetype-emblem-row {
   display: flex;
   flex-wrap: wrap;

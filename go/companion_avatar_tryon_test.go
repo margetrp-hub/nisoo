@@ -95,3 +95,36 @@ func TestCompanionAvatarTryOnAndApplyLoopAllPersonas(t *testing.T) {
 		t.Fatalf("apply-media POST failed: code=%d body=%s", directRec.Code, directRec.Body.String())
 	}
 }
+
+func TestPersonaTryOnRepliesCoverAllTwentyTwoPersonas(t *testing.T) {
+	allPersonas := []string{
+		"aqi",
+		"doubao", "glm", "qwen", "grok", "cmei", "gmei", "hajimi", "kmei", "dafeiyu",
+		"su-wan", "xia-xingye", "lin-zhixia", "shen-qinghan", "chen-jianan",
+		"bai-luowei", "taotaonai", "zero-cyber", "gu-yan", "lu-yao",
+		"xiaoman", "luna-lab",
+	}
+	_, defaultPreview := personaTryOnPreviewReply("__unknown__", "金丝眼镜")
+	_, defaultApplied := personaTryOnAppliedReply("__unknown__", "金丝眼镜")
+	seenPreview := map[string]string{}
+	seenApplied := map[string]string{}
+	for _, pid := range allPersonas {
+		segsP, fullP := personaTryOnPreviewReply(pid, "金丝眼镜")
+		if len(segsP) != 2 || fullP == defaultPreview || !strings.Contains(fullP, "去换上") {
+			t.Fatalf("persona %s invalid tryon preview reply: %q", pid, fullP)
+		}
+		if prev, dup := seenPreview[fullP]; dup {
+			t.Fatalf("duplicate tryon preview reply between %s and %s", prev, pid)
+		}
+		seenPreview[fullP] = pid
+
+		segsA, fullA := personaTryOnAppliedReply(pid, "金丝眼镜")
+		if len(segsA) != 2 || fullA == defaultApplied || !strings.Contains(fullA, "通话") {
+			t.Fatalf("persona %s invalid tryon applied reply: %q", pid, fullA)
+		}
+		if prev, dup := seenApplied[fullA]; dup {
+			t.Fatalf("duplicate tryon applied reply between %s and %s", prev, pid)
+		}
+		seenApplied[fullA] = pid
+	}
+}

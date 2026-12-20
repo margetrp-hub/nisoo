@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"erdai-agent-core/internal/netguard"
 	"erdai-agent-core/internal/sqliteutil"
+	"erdai-agent-core/internal/swarmguard"
 	"erdai-agent-core/internal/workbench"
 	"errors"
 	"fmt"
@@ -80,6 +81,10 @@ type AgentRuntime struct {
 	nativeAssistants              nativeAssistantState
 	approvalWaitersMu             sync.Mutex
 	approvalWaiters               map[string]chan string
+	decisionWaitersMu             sync.Mutex
+	decisionWaiters               map[string]chan decisionAnswerPayload
+	swarmGuardOnce                sync.Once
+	swarmGuard                    *swarmguard.Guard
 	capabilityCacheMu             sync.RWMutex
 	capabilityCache               *capabilityManifestCacheEntry
 	capabilityCacheMap            map[string]*capabilityManifestCacheEntry
@@ -497,6 +502,9 @@ func finishNewAgentRuntimeInit(config RuntimeConfig, db *sql.DB, aead cipher.AEA
 	}
 	if err == nil {
 		err = recoverInterruptedRuntime(ctx, db)
+	}
+	if err == nil && !runtimeCloned {
+		_, _ = runtime.reconcileCrashedNativeIntents(ctx)
 	}
 	if err == nil {
 		runtime.applySystemEnvPolicy(ctx)

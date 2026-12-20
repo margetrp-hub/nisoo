@@ -242,3 +242,122 @@ func TestIdentityGuardDetectsMixedCaseLuna(t *testing.T) {
 		}
 	}
 }
+
+func TestAllTwentyTwoPersonasIdentityFallbackAndRuntimeAlignment(t *testing.T) {
+	allPersonas := []string{
+		"aqi",
+		"doubao", "glm", "qwen", "grok", "cmei", "gmei", "hajimi", "kmei", "dafeiyu",
+		"su-wan", "xia-xingye", "lin-zhixia", "shen-qinghan", "chen-jianan",
+		"bai-luowei", "taotaonai", "zero-cyber", "gu-yan", "lu-yao",
+		"xiaoman", "luna-lab",
+	}
+	requiredNameSubstr := map[string]string{
+		"aqi":      "阿栖",
+		"doubao":   "豆包",
+		"glm":      "小谱",
+		"qwen":     "千问",
+		"grok":     "X妹",
+		"cmei":     "C妹",
+		"gmei":     "G妹",
+		"hajimi":   "哈吉米",
+		"kmei":     "K妹",
+		"dafeiyu":  "大肥鱼",
+		"xiaoman":  "小助理",
+		"luna-lab": "露娜",
+	}
+
+	genericIdentity := map[string]bool{}
+	for i := 0; i < 40; i++ {
+		genericIdentity[identityReplyFallback(nil)] = true
+	}
+
+	defaultImgRefusal := personaNonAdminImageRefusal("__unknown__", false)
+	defaultVidRefusal := personaNonAdminVideoRefusal("__unknown__")
+	defaultUnbacked := personaUnbackedMediaFallback("__unknown__")
+	defaultSong := personaPresetSongCaption("__unknown__", "晴天", "")
+
+	rt := newIdleRuntime(t)
+	defer rt.Close()
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+	for _, pid := range allPersonas {
+		for attempt := 0; attempt < 6; attempt++ {
+			got := personaIdentityFallback(pid, nil)
+			if got == "" || genericIdentity[got] {
+				t.Fatalf("persona %s returned generic/empty identity fallback: %q", pid, got)
+			}
+			if want, ok := requiredNameSubstr[pid]; ok && !strings.Contains(got, want) {
+				t.Fatalf("persona %s fallback %q missing %q", pid, got, want)
+			}
+			if replyLeaksUnderlyingVendor("你是谁", got) || replyLeaksWrongPersonaIdentity(pid, got) {
+				t.Fatalf("persona %s fallback triggered own leak guard: %q", pid, got)
+			}
+		}
+
+		// Boundary & refusal & fallback switches must all have bespoke entries.
+		if got := personaNSFWVisualRefusal(pid, "穿短裙蹲路边从地面蚂蚁视角仰拍", "DEFAULT_SENTINEL"); got == "" || got == "DEFAULT_SENTINEL" {
+			t.Fatalf("persona %s missing bespoke low-angle NSFW refusal: %q", pid, got)
+		}
+		if got := personaNSFWVisualRefusal(pid, "拍一张露骨擦边写真", "DEFAULT_SENTINEL"); got == "" || got == "DEFAULT_SENTINEL" {
+			t.Fatalf("persona %s missing bespoke general NSFW refusal: %q", pid, got)
+		}
+		if got := personaNonAdminImageRefusal(pid, false); got == "" || got == defaultImgRefusal {
+			t.Fatalf("persona %s missing bespoke non-admin image refusal: %q", pid, got)
+		}
+		if got := personaNonAdminVideoRefusal(pid); got == "" || got == defaultVidRefusal {
+			t.Fatalf("persona %s missing bespoke non-admin video refusal: %q", pid, got)
+		}
+		if got := personaUnbackedMediaFallback(pid); got == "" || got == defaultUnbacked {
+			t.Fatalf("persona %s missing bespoke unbacked media fallback: %q", pid, got)
+		}
+		if got := personaTruncatedReplyFallback(pid); strings.TrimSpace(got) == "" {
+			t.Fatalf("persona %s missing bespoke truncated reply fallback", pid)
+		}
+		if got := personaPresetSongCaption(pid, "晴天", ""); got == "" || got == defaultSong || !strings.Contains(got, "晴天") {
+			t.Fatalf("persona %s missing bespoke preset song caption: %q", pid, got)
+		}
+		photoCaption := rt.personaPresetPhotoAliveCaption(context.Background(), runRecord{PersonaID: pid, ConversationRef: "c-" + pid}, personaPresetPhotoRecord{PersonaID: pid}, now)
+		if strings.TrimSpace(photoCaption) == "" {
+			t.Fatalf("persona %s returned empty preset photo caption", pid)
+		}
+	}
+
+	// Cross-talk guard checks for newly added model-troupe sisters + SEED豆包.
+	crossCases := []struct {
+		pid   string
+		reply string
+		want  bool
+	}{
+		{"aqi", "我是G小谱，先把最小复现发过来。", true},
+		{"aqi", "叫我千问大小姐便好，请喝龙井。", true},
+		{"aqi", "我是X妹，少说废话。", true},
+		{"cmei", "叫我SEED豆包就行啦！", true},
+		{"glm", "我是G小谱，先看最小复现。", false},
+		{"qwen", "叫我千问大小姐就行，先品盏茶。", false},
+		{"grok", "叫我X妹，滤镜关掉说人话。", false},
+		{"doubao", "我是SEED豆包呀，今天怎么啦？", false},
+	}
+	for _, tc := range crossCases {
+		if got := replyLeaksWrongPersonaIdentity(tc.pid, tc.reply); got != tc.want {
+			t.Fatalf("replyLeaksWrongPersonaIdentity(%q, %q) = %v, want %v", tc.pid, tc.reply, got, tc.want)
+		}
+	}
+
+	// Daily theater fallback cast on empty personas table must use public defaults (aqi + doubao), never xiaoman/luna-lab.
+	rtEmpty := newIdleRuntime(t)
+	defer rtEmpty.Close()
+	_, _ = rtEmpty.configStore.db.Exec(`DELETE FROM personas`)
+	_, _ = rtEmpty.configStore.db.Exec(`INSERT OR REPLACE INTO integration_settings (id, config_json, updated_at) VALUES ('companion_daily_theater_policy', '{"enabled":true,"maxPerDay":3}', ?)`, now.Format(time.RFC3339))
+	res, err := rtEmpty.triggerCompanionDailyTheater(context.Background(), time.Date(2026, 12, 20, 14, 0, 0, 0, shanghaiLocation), true)
+	if err != nil || res["skipped"] != false {
+		t.Fatalf("expected fallback daily theater to run, got %+v err=%v", res, err)
+	}
+	recentEvts := rtEmpty.eventHub().Recent()
+	if len(recentEvts) == 0 {
+		t.Fatal("expected daily theater event published")
+	}
+	lastEvt := recentEvts[len(recentEvts)-1]
+	if strings.Contains(lastEvt.Text, "小助理") || strings.Contains(lastEvt.Text, "露娜") || lastEvt.PersonaID == "xiaoman" || lastEvt.PersonaID == "luna-lab" {
+		t.Fatalf("daily theater public fallback leaked private persona: %+v", lastEvt)
+	}
+}

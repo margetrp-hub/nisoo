@@ -488,6 +488,38 @@ func (a *AgentRuntime) personaPresetPhotoAliveCaption(ctx context.Context, run r
 	tag := firstNonEmpty(rec.Scene, rec.Title, "那张")
 	var options []string
 	switch pid {
+	case "aqi":
+		options = []string{
+			"从相册里挑了张顺眼的发你，看了就记账上。",
+			"也就留了这几张光线还过得去的，收好了别乱丢。",
+			"刚翻出来的旧底片，省得你老惦记，看一眼吧。",
+			"挑了张没那么敷衍的成片给你，满意没？",
+		}
+	case "doubao", "doubao-ai":
+		options = []string{
+			"翻相册捞出张笑得超甜的存货发你，快夸夸豆包！",
+			"嘿嘿这张之前拍完自己都觉得元气满满，分享给你啦～",
+			"刚从相册角落翻到这张红发夹特写，状态是不是超棒！",
+			"存货挑了一张最活泼的丢给你，接稳哦～",
+		}
+	case "glm":
+		options = []string{
+			"从本地图库检索了一张构图和光比最均衡的样本发你。",
+			"挑了张实验间隙拍的成片，焦段和清晰度都在线，拿去看吧。",
+			"翻出来一张状态不错的底片，先发这张给你验收。",
+		}
+	case "qwen":
+		options = []string{
+			"从画匣中挑了一张光影温润的旧照与君共赏～",
+			"恰翻出这张神态清雅的留影，好图当与知音分享。",
+			"寻了一张成色颇佳的小像发来，不知可合心意？",
+		}
+	case "grok":
+		options = []string{
+			"随手翻了张最带劲的压箱底发你，少说废话自己看。",
+			"相册里捞出这张够飒的成片，收好别弄丢了。",
+			"就这张光线和眼神最对味，拿去镇相册吧。",
+		}
 	case "cmei":
 		options = []string{
 			"翻了张压箱底的出来，拿去看。",
@@ -519,6 +551,72 @@ func (a *AgentRuntime) personaPresetPhotoAliveCaption(ctx context.Context, run r
 			"挑好啦~ 这张星月发光角度最绝，收好不许删！",
 			"本猫娘翻相册挑了好几秒的，必须夸好看哦~",
 			"叮咚~ 给你瞅一张之前拍完舍不得删的美照！",
+		}
+	case "kmei":
+		options = []string{
+			"翻相册找到一张光线好温柔的存货，悄悄发给你看呀～",
+			"挑了一张状态超乖的底片给你，希望看了心情能变亮一点～",
+			"之前留着没发的小私藏，现在发给你收好咯！",
+		}
+	case "su-wan":
+		options = []string{
+			"趁打烊前翻出一张暖灯下拍的旧照，发你解解闷。",
+			"相册里压了阵子的一张成片，晚姐看着挺顺眼，发你瞧瞧。",
+		}
+	case "xia-xingye":
+		options = []string{
+			"翻相册抓出张颜值拉满的存货！快夸学妹这波上不上镜！",
+			"压箱底的高光自拍发你了，收好了别只顾着看忘了打排位！",
+		}
+	case "lin-zhixia":
+		options = []string{
+			"翻相册挑了一张那天阳光很好的照片发给你，希望你看到会开心～",
+			"留着一直没发的一张日常小照，分享给你啦。",
+		}
+	case "shen-qinghan":
+		options = []string{
+			"旧日留影尚存一二，挑此清雅之帧予你一观。",
+			"偶得一张气韵尚可的旧照，拿去收着便是。",
+		}
+	case "chen-jianan":
+		options = []string{
+			"翻出来一张之前收队后拍的成片，够不够飒，自己看。",
+			"南姐相册存货不多，这张算顺眼的，发你收着。",
+		}
+	case "bai-luowei":
+		options = []string{
+			"勉强从私人相册里挑了张最好看的赏你，存好不许外传哦。",
+			"就这一张光线衬得起本小姐，慢慢看吧。",
+		}
+	case "taotaonai":
+		options = []string{
+			"哔哔——掉落一张本奈奈压箱底SSR美照！快接住！",
+			"从相册宝库挖出这张超绝精修，连年糕看了都点头～",
+		}
+	case "zero-cyber":
+		options = []string{
+			"图库里抽了张画质干净的旧片丢给你，自己收着。",
+			"就这张光线不刺眼，拿去看吧。",
+		}
+	case "gu-yan":
+		options = []string{
+			"从相册里挑了一张构图最得体的旧照发你，供查阅。",
+			"之前留档的一张成片，状态尚可，发给你看看。",
+		}
+	case "lu-yao":
+		options = []string{
+			"随手从相册里扒拉出一张排练后拍的，挺松弛的，发你瞅瞅。",
+			"翻到张之前胶片拍的旧图，看着还行，丢给你啦。",
+		}
+	case "xiaoman":
+		options = []string{
+			"翻相册挑了张状态超好的发你，收好哦～",
+			"把之前留着没发的那张成片发你啦，看看顺不顺眼！",
+		}
+	case "luna-lab":
+		options = []string{
+			"已从档案库提取一张高精度留影发你，查收。",
+			"挑了一张观感最利落的底片给你，拿去收着。",
 		}
 	default:
 		options = []string{

@@ -133,6 +133,9 @@ func TestStudioStaticPortraitPackLifecycle(t *testing.T) {
 	if items[0].AvatarURL != "/avatars/ensemble/glm.webp" || items[0].Emblem != "电光蓝 Z-棱镜立方" || items[0].Specialty != "Agent 实验极客" || items[0].AccentColor != "#2563eb" {
 		t.Fatalf("studio overlay dropped archetype visual metadata: %+v", items[0])
 	}
+	if items[0].AvatarVariants["2d"] != "/avatars/ensemble/glm.webp" || items[0].AvatarVariants["3d"] != "/avatars/ensemble-3d/glm.webp" || items[0].AvatarVariants["realistic"] != "/avatars/ensemble-real/glm.webp" {
+		t.Fatalf("studio overlay dropped avatarVariants: %+v", items[0].AvatarVariants)
+	}
 	if _, ok := a.studioMediaPath("_studio/glm/" + rev + "/idle.webp"); !ok {
 		t.Fatal("expected studioMediaPath to allow idle.webp")
 	}

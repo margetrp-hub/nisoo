@@ -3,7 +3,6 @@ import {
   UiBadge,
   UiButton,
   UiCopyButton,
-  UiPopconfirm,
   useToast,
 } from '@ai-design-system/react';
 import {
@@ -56,8 +55,28 @@ import {
 import { PuppetStageCanvas, type PuppetStageCanvasHandle } from './PuppetStageCanvas';
 import '../../styles/puppet-studio.css';
 
-const OFFICIAL_PORTRAITS: ReadonlyArray<{ id: string; label: string; emblem: string; group: '招牌看板' | '模型天团'; url: string }> = [
+type OfficialPortraitGroup = '招牌看板' | '模型天团' | '经典原创';
+type PortraitGroupFilter = 'all' | 'flagship' | 'classic';
+type PortraitStyleVariant = '2d' | '3d' | 'realistic';
+
+const PORTRAIT_STYLE_TABS: ReadonlyArray<{ id: PortraitStyleVariant; label: string }> = [
+  { id: '2d', label: '二次元' },
+  { id: '3d', label: '3D 形象' },
+  { id: 'realistic', label: '真人写实' },
+];
+
+type OfficialPortraitEntry = {
+  id: string;
+  label: string;
+  emblem: string;
+  group: OfficialPortraitGroup;
+  url: string;
+};
+
+const OFFICIAL_PORTRAITS: ReadonlyArray<OfficialPortraitEntry> = [
+  // 招牌看板 (1)
   { id: 'aqi', label: '阿栖', emblem: '招牌看板 · 暖灯双圆窗 oo', group: '招牌看板', url: '/avatars/ensemble/aqi.webp' },
+  // 模型天团 (9)
   { id: 'doubao', label: 'SEED豆包', emblem: '红围巾 · 萌芽种子', group: '模型天团', url: '/avatars/ensemble/doubao.webp' },
   { id: 'glm', label: 'G小谱', emblem: '电光蓝 Z-棱镜立方', group: '模型天团', url: '/avatars/ensemble/glm.webp' },
   { id: 'qwen', label: '千问大小姐', emblem: '紫蓝六瓣星结玉佩', group: '模型天团', url: '/avatars/ensemble/qwen.webp' },
@@ -67,7 +86,58 @@ const OFFICIAL_PORTRAITS: ReadonlyArray<{ id: string; label: string; emblem: str
   { id: 'hajimi', label: '哈吉米', emblem: '异色瞳猫耳 · ✦', group: '模型天团', url: '/avatars/ensemble/hajimi.webp' },
   { id: 'kmei', label: 'K妹', emblem: '银色弯月星轨', group: '模型天团', url: '/avatars/ensemble/kmei.webp' },
   { id: 'dafeiyu', label: '大肥鱼', emblem: '蓝白女仆 · 小蓝鲸', group: '模型天团', url: '/avatars/ensemble/dafeiyu.webp' },
+  // 经典原创 (10)
+  { id: 'su-wan', label: '苏晚', emblem: '暖黄灯笼 · 梅花木簪', group: '经典原创', url: '/avatars/archetypes/su-wan.webp' },
+  { id: 'xia-xingye', label: '夏星野', emblem: '白粉耳机 · 准星徽', group: '经典原创', url: '/avatars/archetypes/xia-xingye.webp' },
+  { id: 'lin-zhixia', label: '林知夏', emblem: '琥珀梨涡 · 茉莉花签', group: '经典原创', url: '/avatars/archetypes/lin-zhixia.webp' },
+  { id: 'shen-qinghan', label: '沈清寒', emblem: '霜雪玉冠 · 青云剑穗', group: '经典原创', url: '/avatars/archetypes/shen-qinghan.webp' },
+  { id: 'chen-jianan', label: '陈迦南', emblem: '卡其风衣 · 银盾警徽', group: '经典原创', url: '/avatars/archetypes/chen-jianan.webp' },
+  { id: 'bai-luowei', label: '白洛薇', emblem: '香槟丝缎 · 黑玫瑰珍珠', group: '经典原创', url: '/avatars/archetypes/bai-luowei.webp' },
+  { id: 'taotaonai', label: '桃桃奈', emblem: '樱粉双马尾 · 草莓星夹', group: '经典原创', url: '/avatars/archetypes/taotaonai.webp' },
+  { id: 'zero-cyber', label: '零', emblem: '暗金义眼 · 赛博蛇杖', group: '经典原创', url: '/avatars/archetypes/zero-cyber.webp' },
+  { id: 'gu-yan', label: '顾言', emblem: '细金丝镜 · 律政天平', group: '经典原创', url: '/avatars/archetypes/gu-yan.webp' },
+  { id: 'lu-yao', label: '陆遥', emblem: '灰褐狼尾 · 贝斯拨片', group: '经典原创', url: '/avatars/archetypes/lu-yao.webp' },
 ];
+
+const PORTRAIT_GROUP_TABS: ReadonlyArray<{ id: PortraitGroupFilter; label: string; count: number }> = [
+  { id: 'all', label: '全部', count: OFFICIAL_PORTRAITS.length },
+  {
+    id: 'flagship',
+    label: '招牌与天团',
+    count: OFFICIAL_PORTRAITS.filter((item) => item.group !== '经典原创').length,
+  },
+  {
+    id: 'classic',
+    label: '经典原创',
+    count: OFFICIAL_PORTRAITS.filter((item) => item.group === '经典原创').length,
+  },
+];
+
+function resolveOfficialPortraitUrl(item: OfficialPortraitEntry, style: PortraitStyleVariant): string {
+  if (item.group !== '经典原创') {
+    if (style === '3d') return `/avatars/ensemble-3d/${item.id}.webp`;
+    if (style === 'realistic') return `/avatars/ensemble-real/${item.id}.webp`;
+  }
+  return item.url;
+}
+
+function detectPortraitStyleFromUrl(url: string): PortraitStyleVariant {
+  const clean = (url || '').split('?')[0];
+  if (clean.includes('/avatars/ensemble-3d/')) return '3d';
+  if (clean.includes('/avatars/ensemble-real/')) return 'realistic';
+  return '2d';
+}
+
+function findOfficialPortraitByUrl(url: string): OfficialPortraitEntry | undefined {
+  const clean = (url || '').split('?')[0];
+  return OFFICIAL_PORTRAITS.find(
+    (item) =>
+      clean.endsWith(item.url) ||
+      (item.group !== '经典原创' &&
+        (clean.endsWith(`/avatars/ensemble-3d/${item.id}.webp`) ||
+          clean.endsWith(`/avatars/ensemble-real/${item.id}.webp`))),
+  );
+}
 
 function loadHtmlImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -150,6 +220,10 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
   const [masterImage, setMasterImage] = useState<HTMLImageElement | null>(null);
   const [masterFile, setMasterFile] = useState<File | null>(null);
   const [activePresetPortrait, setActivePresetPortrait] = useState<string>('');
+  const [portraitStyle, setPortraitStyle] = useState<PortraitStyleVariant>(() =>
+    initialPortraitUrl ? detectPortraitStyleFromUrl(initialPortraitUrl) : '2d',
+  );
+  const [portraitGroupFilter, setPortraitGroupFilter] = useState<PortraitGroupFilter>('all');
   const [partImages, setPartImages] = useState<Map<string, HTMLImageElement>>(() => new Map());
   const [partFiles, setPartFiles] = useState<Map<string, { file: File; relativePath: string }>>(() => new Map());
 
@@ -172,6 +246,7 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
   const [promptsOpen, setPromptsOpen] = useState(false);
 
   const [saving, setSaving] = useState(false);
+  const [pendingRemoveConfirm, setPendingRemoveConfirm] = useState(false);
   const [error, setError] = useState('');
 
   const registerObjectUrl = useCallback((file: Blob) => {
@@ -225,17 +300,20 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
   useEffect(() => {
     const controller = new AbortController();
     let alive = true;
+    setPendingRemoveConfirm(false);
 
     void fetchAvatarPack(personaId, controller.signal)
       .then(async (pack) => {
         if (!alive || controller.signal.aborted) return;
         setExistingPack(pack);
         if (initialPortraitUrl) {
-          const matchedSeed = OFFICIAL_PORTRAITS.find((e) => initialPortraitUrl.endsWith(e.url));
+          const matchedSeed = findOfficialPortraitByUrl(initialPortraitUrl);
+          const detectedStyle = detectPortraitStyleFromUrl(initialPortraitUrl);
+          setPortraitStyle(detectedStyle);
           await loadPortraitFromUrl(
             initialPortraitUrl,
             `${initialPortraitName || matchedSeed?.label || personaName || '角色'} · 2.5D`,
-            matchedSeed?.id || '',
+            matchedSeed ? `${detectedStyle}:${matchedSeed.id}` : '',
           );
           return;
         }
@@ -278,21 +356,23 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
           }
         }
         const matched = OFFICIAL_PORTRAITS.find((e) => e.id === personaId) || OFFICIAL_PORTRAITS[0];
-        await loadPortraitFromUrl(matched.url, `${personaName || matched.label} · 2.5D`, matched.id);
+        await loadPortraitFromUrl(matched.url, `${personaName || matched.label} · 2.5D`, `2d:${matched.id}`);
       })
       .catch(async () => {
         if (!alive || controller.signal.aborted) return;
         if (initialPortraitUrl) {
-          const matchedSeed = OFFICIAL_PORTRAITS.find((e) => initialPortraitUrl.endsWith(e.url));
+          const matchedSeed = findOfficialPortraitByUrl(initialPortraitUrl);
+          const detectedStyle = detectPortraitStyleFromUrl(initialPortraitUrl);
+          setPortraitStyle(detectedStyle);
           await loadPortraitFromUrl(
             initialPortraitUrl,
             `${initialPortraitName || matchedSeed?.label || personaName || '角色'} · 2.5D`,
-            matchedSeed?.id || '',
+            matchedSeed ? `${detectedStyle}:${matchedSeed.id}` : '',
           );
           return;
         }
         const matched = OFFICIAL_PORTRAITS.find((e) => e.id === personaId) || OFFICIAL_PORTRAITS[0];
-        await loadPortraitFromUrl(matched.url, `${personaName || matched.label} · 2.5D`, matched.id);
+        await loadPortraitFromUrl(matched.url, `${personaName || matched.label} · 2.5D`, `2d:${matched.id}`);
       });
 
     return () => {
@@ -646,6 +726,7 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
   };
 
   const handleRemovePuppet = async () => {
+    setPendingRemoveConfirm(false);
     setSaving(true);
     setError('');
     try {
@@ -659,6 +740,22 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
       setSaving(false);
     }
   };
+
+  const visibleOfficialPortraits = useMemo(() => {
+    if (portraitStyle !== '2d') {
+      return OFFICIAL_PORTRAITS.filter((item) => item.group !== '经典原创').map((item) => ({
+        ...item,
+        resolvedUrl: resolveOfficialPortraitUrl(item, portraitStyle),
+      }));
+    }
+    const base =
+      portraitGroupFilter === 'flagship'
+        ? OFFICIAL_PORTRAITS.filter((item) => item.group !== '经典原创')
+        : portraitGroupFilter === 'classic'
+          ? OFFICIAL_PORTRAITS.filter((item) => item.group === '经典原创')
+          : OFFICIAL_PORTRAITS;
+    return base.map((item) => ({ ...item, resolvedUrl: item.url }));
+  }, [portraitStyle, portraitGroupFilter]);
 
   const effectivePose = useMemo<Partial<PuppetPoseParams>>(
     () => ({
@@ -722,23 +819,64 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
           </UiButton>
         </div>
 
+        <div className="puppet-rail-head">
+          <div className="puppet-rail-head-left">
+            <span className="puppet-rail-label">官方立绘</span>
+            <div className="puppet-style-tabs" role="group" aria-label="切换官方立绘视觉形态">
+              {PORTRAIT_STYLE_TABS.map((styleTab) => (
+                <button
+                  key={styleTab.id}
+                  type="button"
+                  className={`puppet-group-pill${portraitStyle === styleTab.id ? ' is-active' : ''}`}
+                  aria-pressed={portraitStyle === styleTab.id}
+                  onClick={() => setPortraitStyle(styleTab.id)}
+                >
+                  {styleTab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {portraitStyle === '2d' ? (
+            <div className="puppet-group-tabs" role="group" aria-label="按角色分组筛选官方立绘">
+              {PORTRAIT_GROUP_TABS.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={`puppet-group-pill${portraitGroupFilter === tab.id ? ' is-active' : ''}`}
+                  aria-pressed={portraitGroupFilter === tab.id}
+                  onClick={() => setPortraitGroupFilter(tab.id)}
+                >
+                  <span>{tab.label}</span>
+                  <span className="puppet-group-count" aria-hidden="true">
+                    {tab.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <span className="puppet-rail-hint">核心 10 位 · {portraitStyle === '3d' ? '3D 渲染立绘' : '真人写实立绘'}</span>
+          )}
+        </div>
+
         <div className="puppet-ensemble-rail" aria-label="官方立绘">
-          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ui-muted)', flexShrink: 0 }}>官方立绘</span>
-          {OFFICIAL_PORTRAITS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`puppet-pick-chip${activePresetPortrait === item.id ? ' is-active' : ''}`}
-              title={`${item.label} · ${item.group} · ${item.emblem}`}
-              onClick={() => void loadPortraitFromUrl(item.url, `${item.label} · 2.5D`, item.id)}
-            >
-              <img src={item.url} alt="" className="puppet-pick-thumb" loading="lazy" />
-              <span className="puppet-pick-copy">
-                <strong>{item.label}</strong>
-                <small>{item.emblem}</small>
-              </span>
-            </button>
-          ))}
+          {visibleOfficialPortraits.map((item) => {
+            const presetKey = `${portraitStyle}:${item.id}`;
+            return (
+              <button
+                key={presetKey}
+                type="button"
+                className={`puppet-pick-chip${activePresetPortrait === presetKey ? ' is-active' : ''}`}
+                title={`${item.label} · ${item.group} · ${item.emblem}`}
+                onClick={() => void loadPortraitFromUrl(item.resolvedUrl, `${item.label} · 2.5D`, presetKey)}
+              >
+                <img src={item.resolvedUrl} alt="" className="puppet-pick-thumb" loading="lazy" />
+                <span className="puppet-pick-copy">
+                  <strong>{item.label}</strong>
+                  <small>{item.emblem}</small>
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -963,24 +1101,42 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
         </section>
       </div>
 
+      {pendingRemoveConfirm && existingPack?.puppet?.manifestUrl ? (
+        <UiAlert tone="warning" title="确认移除当前 2.5D 动效形象">
+          <p style={{ margin: '0 0 8px' }}>移除后将回退到默认或动态形象。</p>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <UiButton
+              size="sm"
+              variant="primary"
+              disabled={saving}
+              onClick={() => void handleRemovePuppet()}
+            >
+              确认移除
+            </UiButton>
+            <UiButton
+              size="sm"
+              variant="ghost"
+              disabled={saving}
+              onClick={() => setPendingRemoveConfirm(false)}
+            >
+              取消
+            </UiButton>
+          </div>
+        </UiAlert>
+      ) : null}
+
       {/* 3. 底部动作栏 */}
       <footer className="puppet-footer-bar">
         <div className="puppet-footer-actions">
           {existingPack?.puppet?.manifestUrl ? (
-            <UiPopconfirm
-              tone="danger"
-              title="移除当前 2.5D 动效形象？"
-              description="移除后将回退到默认或动态形象。"
-              confirmLabel="确认移除"
-              cancelLabel="取消"
+            <UiButton
+              size="sm"
+              variant="ghost"
               disabled={saving}
-              onConfirm={() => void handleRemovePuppet()}
-              trigger={
-                <UiButton size="sm" variant="ghost" disabled={saving}>
-                  <Trash2 size={14} /> 移除动效形象
-                </UiButton>
-              }
-            />
+              onClick={() => setPendingRemoveConfirm(true)}
+            >
+              <Trash2 size={14} /> 移除动效形象
+            </UiButton>
           ) : null}
           <UiButton size="sm" variant="outline" disabled={saving} onClick={handleExportManifest}>
             <Download size={14} /> 导出 puppet.json

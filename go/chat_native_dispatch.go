@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"erdai-agent-core/internal/textguard"
 	"erdai-agent-core/internal/workbench"
 	"nisoo/runner"
 )
@@ -28,6 +29,7 @@ type chatNativeTurnRequest struct {
 	ThreadID                string `json:"threadId"`
 	HandoffFromThread       string `json:"handoffFromThread"`
 	WorkID                  string `json:"workId"`
+	IntentID                string `json:"intentId"`
 }
 
 func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Request) error {
@@ -45,16 +47,17 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 	var req chatNativeTurnRequest
 	if _, err := decodeCoreObject(r, coreFieldSet(
 		"sessionId", "agent", "question", "projectId", "includeProjectRules",
-		"includeConfirmedResults", "newThread", "threadId", "handoffFromThread", "workId",
+		"includeConfirmedResults", "newThread", "threadId", "handoffFromThread", "workId", "intentId",
 	), "chat native turn", &req); err != nil {
 		return err
 	}
+	reqStart := time.Now().UTC()
 	agent := strings.ToLower(strings.TrimSpace(req.Agent))
 	manifest, hasManifest := a.lookupAdapterManifest(r.Context(), agent)
 	if !isKnownLocalAssistant(r.Context(), a, agent) || agent == "" {
 		return coreInvalid("原生助手仅支持 codex、dsh 或已验证的 ACP 助手清单")
 	}
-	question := strings.TrimSpace(req.Question)
+	question := strings.TrimSpace(textguard.NeutralizeControlTags(req.Question))
 	if question == "" || len([]rune(question)) > 4000 || sensitiveWorkText(question) {
 		return coreInvalid("问题为空、超过 4000 字或可能包含凭据，已阻止发送。")
 	}
@@ -80,6 +83,7 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 	// Evaluate project_client_grants BEFORE loading project rules/assets or mounting workDir.
 	// Fail closed on DB errors or revoked grants, and require an explicit grant for context/mount.
 	var ctxParts []string
+	var projectCtxParts []string
 	ctxParts = append(ctxParts, question)
 	sharedCount := 0
 	workDir := ""
@@ -118,7 +122,7 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 			}
 			if ok {
 				if req.IncludeProjectRules && strings.TrimSpace(proj.RulesMarkdown) != "" {
-					ctxParts = append(ctxParts, "【项目规则 · "+proj.Name+"】\n"+truncateRunes(strings.TrimSpace(proj.RulesMarkdown), 1600))
+					projectCtxParts = append(projectCtxParts, "【项目规则 · "+proj.Name+"】\n"+truncateRunes(strings.TrimSpace(proj.RulesMarkdown), 1600))
 					sharedCount++
 				}
 				if req.IncludeConfirmedResults {
@@ -135,7 +139,7 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 						}
 						rows.Close()
 						if len(confirmed) > 0 {
-							ctxParts = append(ctxParts, "【已确认项目成果】\n"+strings.Join(confirmed, "\n"))
+							projectCtxParts = append(projectCtxParts, "【已确认项目成果】\n"+strings.Join(confirmed, "\n"))
 						}
 					}
 				}
@@ -149,12 +153,25 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 			allowWorkspaceWrite = false
 		}
 	}
-	composedPrompt := strings.Join(ctxParts, "\n\n")
 
 	scopeKey := strings.TrimSpace(req.SessionID)
 	if scopeKey == "" {
 		scopeKey = "default-chat"
 	}
+	contextMode := "empty"
+	if len(projectCtxParts) > 0 {
+		rawProjCtx := strings.Join(projectCtxParts, "\n\n")
+		ctxScopeKey := fmt.Sprintf("%s|%s|%s", scopeKey, agent, strings.TrimSpace(req.ProjectID))
+		injectFull, mode := a.evaluateNativeContextDelta(r.Context(), ctxScopeKey, rawProjCtx, req.NewThread, time.Now().UTC())
+		contextMode = mode
+		if injectFull {
+			ctxParts = append(ctxParts, rawProjCtx)
+		} else {
+			ctxParts = append(ctxParts, "【项目上下文增量提示】项目规则与已确认成果与上轮一致（已启用增量节流保护缓存）。")
+		}
+	}
+	composedPrompt := strings.Join(ctxParts, "\n\n")
+	obsDoneAt := time.Now().UTC()
 	home := filepath.Join(filepath.Dir(a.configStore.dbPath), "native", agent, fmt.Sprintf("chat-%x", sha256.Sum256([]byte(scopeKey))))
 	threadID := strings.TrimSpace(req.ThreadID)
 	if req.NewThread {
@@ -189,13 +206,39 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 		sseMu.Unlock()
 	}
 
+	// Persist Write-Intent BEFORE dispatching to external CLI / ACP runner.
+	intent, isDuplicate, intentErr := a.prepareNativeDispatchIntent(r.Context(), nativeDispatchIntent{
+		IntentID:     strings.TrimSpace(req.IntentID),
+		WorkID:       strings.TrimSpace(req.WorkID),
+		SessionID:    strings.TrimSpace(req.SessionID),
+		ExecutorID:   "local_core",
+		AgentID:      agent,
+		PromptDigest: digestPromptText(composedPrompt),
+		ThreadID:     threadID,
+	})
+	if intentErr != nil {
+		return intentErr
+	}
+	if isDuplicate {
+		return &coreAPIError{
+			status:  http.StatusConflict,
+			code:    "intent_duplicate",
+			message: fmt.Sprintf("意图 %s 已登记（当前状态：%s），已阻止重复派发，请先核实原执行结果。", intent.IntentID, intent.State),
+		}
+	}
+
 	diffSeq := 1
 	streamedDelta := false
+	var firstDeltaAt time.Time
 	hooks := runner.ACPStreamHooks{
 		OnEvent: func(ev runner.ACPStreamEvent) {
 			switch ev.Kind {
 			case "delta":
+				if firstDeltaAt.IsZero() {
+					firstDeltaAt = time.Now().UTC()
+				}
 				streamedDelta = true
+				a.touchNativeDispatchIntentHeartbeat(r.Context(), intent.IntentID)
 				emitSSE("delta", map[string]any{"agent": agent, "text": ev.Text})
 			case "diff":
 				diffSeq++
@@ -249,6 +292,10 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 			}
 			ch := a.registerApprovalWaiter(rec.ID)
 			defer a.unregisterApprovalWaiter(rec.ID)
+			_ = a.updateNativeDispatchIntentState(ctx, intent.IntentID, "waiting_human", "", "", "")
+			defer func() {
+				_ = a.updateNativeDispatchIntentState(context.WithoutCancel(ctx), intent.IntentID, "running", "", "", "")
+			}()
 			emitSSE("receipt", rec)
 			timer := time.NewTimer(5 * time.Minute)
 			defer timer.Stop()
@@ -274,6 +321,7 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 	}
 
 	startedAt := time.Now().UTC()
+	_ = a.updateNativeDispatchIntentState(r.Context(), intent.IntentID, "dispatched", threadID, "", "")
 	var receipt runner.AssistantReceipt
 	switch agent {
 	case "dsh":
@@ -339,6 +387,12 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	finishedAt := time.Now().UTC()
+	finalIntentState := "completed"
+	if receipt.State == "failed" {
+		finalIntentState = "failed"
+	} else if receipt.State == "cancelled" || receipt.State == "local_stopped" {
+		finalIntentState = "cancelled"
+	}
 
 	// Persist dual-track command receipt (never rewritten by persona style prompt).
 	rCmd, boundedOut, truncated := sanitizeCommandReceipt(fmt.Sprintf("%s turn (thread=%s)", agent, receipt.Thread), receipt.Reply)
@@ -360,6 +414,8 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 		Payload: map[string]any{
 			"agent":             agent,
 			"device":            "local_core",
+			"intentId":          intent.IntentID,
+			"contextMode":       contextMode,
 			"redactedCommand":   rCmd,
 			"thread":            receipt.Thread,
 			"turn":              receipt.Turn,
@@ -371,6 +427,30 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 			"output":            boundedOut,
 			"truncated":         truncated,
 		},
+	})
+	_ = a.updateNativeDispatchIntentState(r.Context(), intent.IntentID, finalIntentState, receipt.Thread, storedReceipt.ID, "")
+	feedbackDoneAt := time.Now().UTC()
+
+	// Record six-clock telemetry for offline replay and latency regression tracking.
+	infMs := int64(0)
+	appMs := finishedAt.Sub(startedAt).Milliseconds()
+	if !firstDeltaAt.IsZero() && !firstDeltaAt.Before(startedAt) {
+		infMs = firstDeltaAt.Sub(startedAt).Milliseconds()
+		appMs = finishedAt.Sub(firstDeltaAt).Milliseconds()
+	}
+	_ = appendSixClockRecord(a.sixClockLogPath(), sixClockRecord{
+		Timestamp:     feedbackDoneAt.Format(time.RFC3339Nano),
+		Agent:         agent,
+		IntentID:      intent.IntentID,
+		ContextMode:   contextMode,
+		Outcome:       receipt.State,
+		ObservationMs: obsDoneAt.Sub(reqStart).Milliseconds(),
+		TransportMs:   0,
+		InferenceMs:   infMs,
+		DispatchMs:    startedAt.Sub(obsDoneAt).Milliseconds(),
+		AppResponseMs: appMs,
+		FeedbackMs:    feedbackDoneAt.Sub(finishedAt).Milliseconds(),
+		TotalMs:       feedbackDoneAt.Sub(reqStart).Milliseconds(),
 	})
 
 	// Record user + assistant turn in companion session if provided.
@@ -386,6 +466,8 @@ func (a *AgentRuntime) handleChatNativeTurn(w http.ResponseWriter, r *http.Reque
 	donePayload := map[string]any{
 		"sessionId":         strings.TrimSpace(req.SessionID),
 		"agent":             agent,
+		"intentId":          intent.IntentID,
+		"contextMode":       contextMode,
 		"state":             receipt.State,
 		"thread":            receipt.Thread,
 		"turn":              receipt.Turn,

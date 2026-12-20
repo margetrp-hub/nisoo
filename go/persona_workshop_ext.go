@@ -170,14 +170,30 @@ func inferWorkshopBlueprintForPersona(persona nativePersona, existingVoice perso
 		visID = "vis-round-whale"
 	case "hajimi":
 		visID = "vis-cat-sharp"
-	case "cmei":
-		visID = "vis-oblong-model"
-	case "gmei":
-		visID = "vis-ancient-jade"
-	case "kmei":
+	case "cmei", "glm", "gu-yan":
 		visID = "vis-diamond-glasses"
+	case "gmei":
+		visID = "vis-oblong-model"
+	case "kmei", "lin-zhixia":
+		visID = "vis-forest-healing"
 	case "aqi":
 		visID = "vis-teardrop-mole"
+	case "doubao":
+		visID = "vis-oval-scarf"
+	case "qwen", "shen-qinghan":
+		visID = "vis-ancient-jade"
+	case "grok", "zero-cyber":
+		visID = "vis-cyber-neon"
+	case "su-wan", "bai-luowei":
+		visID = "vis-dom-queen"
+	case "xia-xingye":
+		visID = "vis-spicy-gyaru"
+	case "chen-jianan":
+		visID = "vis-office-noir"
+	case "taotaonai":
+		visID = "vis-sweet-loli"
+	case "lu-yao":
+		visID = "vis-wolfcut-band"
 	}
 
 	traitIDs := make([]string, 0, 3)

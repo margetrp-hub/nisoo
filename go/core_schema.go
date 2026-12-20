@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// The v89 schema adds generalized local_assistant_providers and custom_adapter_manifests
-// so ACP 1 assistants (Antigravity, WorkBuddy Code, Claude Code, Gemini CLI, and user-registered
-// declarative manifests) share the same revisioned local provider & capability registry.
-const nativeCoreSchemaVersion = 89
+// The v90 schema adds native_dispatch_intents (Write-Intent crash recovery),
+// native_context_sync (incremental prompt throttling), swarm_delegations
+// (Agent Swarm P2 tracking), and extends execution_receipts for decision_card.
+const nativeCoreSchemaVersion = 90
 const coreSchemaMetaRev = 1
 
 const routingUndoSchema = `CREATE TABLE IF NOT EXISTS routing_undo (
@@ -217,7 +217,7 @@ CREATE TABLE IF NOT EXISTS execution_receipts (
   source TEXT NOT NULL,
   event_id TEXT NOT NULL,
   seq INTEGER NOT NULL DEFAULT 0,
-  kind TEXT NOT NULL CHECK (kind IN ('approval_card','diff_card','command_receipt')),
+  kind TEXT NOT NULL CHECK (kind IN ('approval_card','diff_card','command_receipt','decision_card')),
   state TEXT NOT NULL,
   action_version INTEGER NOT NULL DEFAULT 1,
   expires_at TEXT NOT NULL DEFAULT '',
@@ -227,6 +227,49 @@ CREATE TABLE IF NOT EXISTS execution_receipts (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(workspace_id, source, event_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS native_dispatch_intents (
+  intent_id TEXT PRIMARY KEY,
+  work_id TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  executor_id TEXT NOT NULL DEFAULT 'local_core',
+  agent_id TEXT NOT NULL,
+  action_version INTEGER NOT NULL DEFAULT 1,
+  state TEXT NOT NULL CHECK (state IN ('prepared','dispatched','running','waiting_human','completed','failed','cancelled','unknown_after_crash')),
+  prompt_digest TEXT NOT NULL DEFAULT '',
+  thread_id TEXT NOT NULL DEFAULT '',
+  result_ref TEXT NOT NULL DEFAULT '',
+  last_error TEXT NOT NULL DEFAULT '',
+  heartbeat_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS native_context_sync (
+  scope_key TEXT PRIMARY KEY,
+  context_digest TEXT NOT NULL,
+  turn_count INTEGER NOT NULL DEFAULT 0,
+  last_full_turn INTEGER NOT NULL DEFAULT 0,
+  last_full_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS swarm_delegations (
+  delegation_id TEXT PRIMARY KEY,
+  parent_run_id TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  work_id TEXT NOT NULL DEFAULT '',
+  from_agent TEXT NOT NULL,
+  to_agent TEXT NOT NULL,
+  hop_depth INTEGER NOT NULL DEFAULT 1,
+  goal TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('queued','running','waiting_human','completed','failed','cancelled','budget_blocked','unknown_after_crash')),
+  progress_count INTEGER NOT NULL DEFAULT 0,
+  result_summary TEXT NOT NULL DEFAULT '',
+  error_message TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS workspace_projects (
@@ -932,6 +975,14 @@ CREATE INDEX IF NOT EXISTS idx_execution_receipts_work_created
   ON execution_receipts(work_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_execution_receipts_created
   ON execution_receipts(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_native_dispatch_intents_state_updated
+  ON native_dispatch_intents(state, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_native_dispatch_intents_session_created
+  ON native_dispatch_intents(session_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_swarm_delegations_session_updated
+  ON swarm_delegations(session_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_swarm_delegations_state_updated
+  ON swarm_delegations(state, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_provider_conn_creds_conn
   ON provider_connection_credentials(connection_id, enabled, priority DESC, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_project_candidate_assets_project_status
@@ -1102,6 +1153,11 @@ func migrateCoreConfig(db *sql.DB) error {
 	}
 	if current > 0 && current < 57 {
 		if err = migratePersonaBindingsV57(tx); err != nil {
+			return err
+		}
+	}
+	if current > 0 && current < 90 {
+		if err = migrateExecutionReceiptsV90(tx); err != nil {
 			return err
 		}
 	}

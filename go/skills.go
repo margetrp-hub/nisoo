@@ -787,7 +787,8 @@ func isAdminBuiltInClawTool(name string) bool {
 	switch name {
 	case "manage_scheduled_job", "fetch_webpage", "fetch_rss_feed",
 		"workspace_note", "save_skill_file", "install_skill_from_url",
-		"manage_mcp_ecosystem", "manage_reply_style", "run_memory_dream", "delegate_subtask":
+		"manage_mcp_ecosystem", "manage_reply_style", "run_memory_dream", "delegate_subtask",
+		"swarm_invoke", "ask_human", "workspace_worktree":
 		return true
 	}
 	return false

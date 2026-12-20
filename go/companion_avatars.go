@@ -23,6 +23,7 @@ const (
 	avatarModeStates   = "states"
 	avatarModeLive2D   = "live2d"
 	avatarModePuppet   = "puppet"
+	avatarMode3D       = "3d"
 	maxCubismCoreBytes = 4 << 20
 )
 
@@ -65,6 +66,10 @@ var (
 		".mp3":  "audio/mpeg",
 		".ogg":  "audio/ogg",
 	}
+	valid3DModelExts = map[string]string{
+		".glb": "model/gltf-binary",
+		".vrm": "model/gltf-binary",
+	}
 )
 
 type avatarSkinConfig struct {
@@ -81,6 +86,7 @@ type avatarSkinConfig struct {
 type avatarManifest struct {
 	Mode          string           `json:"mode"`
 	Live2DModel   string           `json:"live2dModel,omitempty"`
+	Model3D       string           `json:"model3d,omitempty"`
 	Skin          avatarSkinConfig `json:"skin,omitempty"`
 	UpdatedAtUnix int64            `json:"updatedAtUnix,omitempty"`
 }
@@ -101,6 +107,13 @@ type avatarPuppetInfo struct {
 	FileCount       int    `json:"fileCount"`
 }
 
+type avatar3DInfo struct {
+	ModelURL string `json:"modelUrl,omitempty"`
+	Format   string `json:"format,omitempty"` // "glb" | "vrm" | "builtin-3d"
+	FileName string `json:"fileName,omitempty"`
+	FileSize int64  `json:"fileSize,omitempty"`
+}
+
 type avatarPackResponse struct {
 	PersonaID                string            `json:"personaId"`
 	Mode                     string            `json:"mode"`
@@ -109,6 +122,7 @@ type avatarPackResponse struct {
 	AssetSource              string            `json:"assetSource,omitempty"`
 	Live2D                   avatarLive2DInfo  `json:"live2d"`
 	Puppet                   *avatarPuppetInfo `json:"puppet,omitempty"`
+	Model3D                  *avatar3DInfo     `json:"model3d,omitempty"`
 	Skin                     avatarSkinConfig  `json:"skin"`
 }
 
@@ -220,10 +234,11 @@ func loadAvatarManifestWithPresence(personaDir string) (avatarManifest, bool) {
 	var parsed avatarManifest
 	if json.Unmarshal(raw, &parsed) == nil {
 		switch parsed.Mode {
-		case avatarModeBuiltin, avatarModeStates, avatarModeLive2D, avatarModePuppet:
+		case avatarModeBuiltin, avatarModeStates, avatarModeLive2D, avatarModePuppet, avatarMode3D:
 			m.Mode = parsed.Mode
 		}
 		m.Live2DModel = parsed.Live2DModel
+		m.Model3D = parsed.Model3D
 		m.Skin = clampAvatarSkinConfig(parsed.Skin)
 		m.UpdatedAtUnix = parsed.UpdatedAtUnix
 	}
@@ -274,7 +289,7 @@ func saveAvatarManifest(personaDir string, m avatarManifest) error {
 		return err
 	}
 	switch m.Mode {
-	case avatarModeBuiltin, avatarModeStates, avatarModeLive2D, avatarModePuppet:
+	case avatarModeBuiltin, avatarModeStates, avatarModeLive2D, avatarModePuppet, avatarMode3D:
 	default:
 		m.Mode = avatarModeBuiltin
 	}
@@ -642,6 +657,10 @@ func (a *AgentRuntime) buildAvatarPackResponse(personaID string) avatarPackRespo
 	if effectiveMode == avatarModePuppet && assetSource == "" {
 		assetSource = avatarModePuppet
 	}
+	model3dInfo := inspectAvatar3DInfo(personaID, personaDir, manifest.Model3D)
+	if effectiveMode == avatarMode3D && assetSource == "" {
+		assetSource = avatarMode3D
+	}
 
 	return avatarPackResponse{
 		PersonaID:                personaID,
@@ -651,6 +670,7 @@ func (a *AgentRuntime) buildAvatarPackResponse(personaID string) avatarPackRespo
 		AssetSource:              assetSource,
 		Live2D:                   live2dInfo,
 		Puppet:                   puppetInfo,
+		Model3D:                  model3dInfo,
 		Skin:                     manifest.Skin,
 	}
 }
@@ -733,12 +753,14 @@ func (a *AgentRuntime) handleCompanionAvatarModePost(w http.ResponseWriter, r *h
 		_ = os.RemoveAll(filepath.Join(personaDir, "states"))
 		_ = os.RemoveAll(filepath.Join(personaDir, "live2d"))
 		_ = os.RemoveAll(filepath.Join(personaDir, "puppet"))
+		_ = os.RemoveAll(filepath.Join(personaDir, "3d"))
 		manifest.Mode = avatarModeBuiltin
 		manifest.Live2DModel = ""
+		manifest.Model3D = ""
 		manifest.Skin = avatarSkinConfig{}
 	} else {
 		switch strings.TrimSpace(body.Mode) {
-		case avatarModeBuiltin, avatarModeStates, avatarModeLive2D, avatarModePuppet:
+		case avatarModeBuiltin, avatarModeStates, avatarModeLive2D, avatarModePuppet, avatarMode3D:
 			manifest.Mode = strings.TrimSpace(body.Mode)
 		default:
 			return coreInvalid("invalid avatar mode")
@@ -1174,6 +1196,8 @@ func (a *AgentRuntime) handleCompanionAvatarFileServe(w http.ResponseWriter, r *
 		if mt, ok := validStateMediaExts[ext]; ok {
 			mimeType = mt
 		} else if mt, ok := validLive2DFileExts[ext]; ok {
+			mimeType = mt
+		} else if mt, ok := valid3DModelExts[ext]; ok && strings.Contains(cleaned, "/3d/") {
 			mimeType = mt
 		} else if mt := mime.TypeByExtension(ext); mt != "" && (strings.HasPrefix(mt, "image/") || strings.HasPrefix(mt, "audio/") || strings.HasPrefix(mt, "video/")) {
 			mimeType = mt

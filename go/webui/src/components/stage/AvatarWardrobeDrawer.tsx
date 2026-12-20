@@ -10,6 +10,7 @@ import {
   type SwatchOption,
 } from '@ai-design-system/react';
 import {
+  Box,
   Check,
   Download,
   ExternalLink,
@@ -27,6 +28,9 @@ import {
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 const Live2DStageCanvas = lazy(() =>
   import('./Live2DStageCanvas').then((m) => ({ default: m.Live2DStageCanvas })),
+);
+const ThreeDStageCanvas = lazy(() =>
+  import('./ThreeDStageCanvas').then((m) => ({ default: m.ThreeDStageCanvas })),
 );
 import {
   SKIN_PRESETS,
@@ -55,12 +59,14 @@ interface CloudWorkshopSkinItem {
 }
 import {
   AVATAR_STATE_SLOTS,
+  delete3DModel,
   deleteStateAsset,
   fetchAvatarPack,
   inferSlotFromFilename,
   isVideoMediaURL,
   saveAvatarSkin,
   setAvatarPackMode,
+  upload3DModel,
   uploadLive2DFolder,
   uploadStateAsset,
   type AvatarPackInfo,
@@ -247,21 +253,27 @@ export function AvatarWardrobeDrawer({
     }
   }, []);
   const coreInputRef = useRef<HTMLInputElement | null>(null);
+  const model3dInputRef = useRef<HTMLInputElement | null>(null);
   const batchMediaInputRef = useRef<HTMLInputElement | null>(null);
   const importSkinInputRef = useRef<HTMLInputElement | null>(null);
+  const [threeDPreviewFailed, setThreeDPreviewFailed] = useState(false);
+  const [pending3DDeleteConfirm, setPending3DDeleteConfirm] = useState(false);
 
   useEffect(() => {
     if (!open) {
       setPendingLive2DConfirm(null);
+      setPending3DDeleteConfirm(false);
       return;
     }
     const controller = new AbortController();
     setError('');
     setPendingLive2DConfirm(null);
+    setPending3DDeleteConfirm(false);
     void fetchAvatarPack(personaId, controller.signal)
       .then((res) => {
         if (controller.signal.aborted || !mountedRef.current) return;
         setPack(res);
+        setThreeDPreviewFailed(false);
       })
       .catch((err: unknown) => {
         if (!controller.signal.aborted && mountedRef.current) {
@@ -442,6 +454,43 @@ export function AvatarWardrobeDrawer({
       pushSuccess(`已清除「${slot}」自定义素材。`);
     } catch (err) {
       setError(err instanceof Error ? err.message : '清除素材失败');
+    } finally {
+      setBusyMsg('');
+    }
+  };
+
+  const handle3DModelFile = async (file: File | undefined) => {
+    if (!file) return;
+    if (!/\.(glb|vrm)$/i.test(file.name)) {
+      setError('仅支持 .glb 或 .vrm 格式的 3D 模型文件。');
+      return;
+    }
+    setPending3DDeleteConfirm(false);
+    setBusyMsg(`正在上传 3D 模型「${file.name}」…`);
+    setError('');
+    try {
+      const next = await upload3DModel(personaId, file);
+      setPack(next);
+      setThreeDPreviewFailed(false);
+      pushSuccess(`已上传并启用 3D 模型「${file.name}」，聊天舞台与桌宠已同步。`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '上传 3D 模型失败');
+    } finally {
+      setBusyMsg('');
+    }
+  };
+
+  const handleDelete3DModel = async () => {
+    setPending3DDeleteConfirm(false);
+    setBusyMsg('正在移除自定义 3D 模型…');
+    setError('');
+    try {
+      const next = await delete3DModel(personaId);
+      setPack(next);
+      setThreeDPreviewFailed(false);
+      pushSuccess('已移除自定义 3D 模型，已回归内置 3D 角色形象。');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '移除自定义 3D 模型失败');
     } finally {
       setBusyMsg('');
     }
@@ -712,13 +761,17 @@ export function AvatarWardrobeDrawer({
           <span>{personaName} · 当前形象</span>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <UiBadge tone="info">
-              {pack?.mode === 'puppet'
-                ? '2.5D 动效形象'
-                : pack?.mode === 'live2d'
-                  ? pack.live2d?.hasCubismCore ? 'Live2D' : '等待 Cubism Core'
-                  : pack?.mode === 'states'
-                    ? '动态形象'
-                    : '默认形象'}
+              {pack?.mode === '3d'
+                ? pack.model3d?.modelUrl
+                  ? '3D 自定义模型'
+                  : '3D 形象'
+                : pack?.mode === 'puppet'
+                  ? '2.5D 动效形象'
+                  : pack?.mode === 'live2d'
+                    ? pack.live2d?.hasCubismCore ? 'Live2D' : '等待 Cubism Core'
+                    : pack?.mode === 'states'
+                      ? '动态形象'
+                      : '默认形象'}
             </UiBadge>
             {wallpaperUrl ? <UiBadge tone="accent">已设壁纸</UiBadge> : null}
             {startupUrl ? <UiBadge tone="success">自定义开机动画</UiBadge> : null}
@@ -736,7 +789,7 @@ export function AvatarWardrobeDrawer({
             { value: 'skin', label: '皮肤' },
             { value: 'states', label: '动作' },
             { value: 'startup', label: '开场' },
-            { value: 'engines', label: 'Live2D' },
+            { value: 'engines', label: '3D / Live2D' },
           ]}
         />
 
@@ -1243,6 +1296,98 @@ export function AvatarWardrobeDrawer({
 
         {activeTab === 'engines' ? (
           <>
+            <UiSettingsSection
+              title={`3D 形象 · ${personaName}`}
+              description="内置 22 角色专属 Three.js 3D 交互形象，支持拖拽旋转、视线跟随与上传 .glb / .vrm 模型。"
+            >
+              <input
+                ref={model3dInputRef}
+                type="file"
+                accept=".glb,.vrm"
+                hidden
+                onChange={(e) => {
+                  void handle3DModelFile(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+              {!threeDPreviewFailed ? (
+                <div className="studio-live-preview" aria-label="3D 形象实时预览">
+                  <Suspense fallback={null}>
+                    <ThreeDStageCanvas
+                      personaId={personaId}
+                      personaName={personaName}
+                      modelUrl={pack?.model3d?.modelUrl}
+                      format={pack?.model3d?.format}
+                      compact
+                      paused={!open || activeTab !== 'engines'}
+                      presenceState="idle"
+                      speakingLevel={0}
+                      isSpeaking={false}
+                      onError={setThreeDPreviewFailed}
+                    />
+                  </Suspense>
+                </div>
+              ) : null}
+              <div className="erdai-l2d-card">
+                <div>
+                  <strong>3D 引擎状态</strong>
+                  <span>
+                    {pack?.model3d?.modelUrl
+                      ? `${pack.model3d.fileName || '自定义模型'} · ${(pack.model3d.format || 'glb').toUpperCase()}${pack.model3d.fileSize ? ` (${(pack.model3d.fileSize / 1024 / 1024).toFixed(1)} MB)` : ''}`
+                      : '内置 22 角色 Three.js 3D 形象已就绪'}
+                  </span>
+                </div>
+              </div>
+              <div className="erdai-wardrobe-actions">
+                <UiButton
+                  variant={pack?.mode === '3d' ? 'secondary' : 'primary'}
+                  disabled={Boolean(busyMsg) || pack?.mode === '3d'}
+                  onClick={() => void handleModeSwitch('3d', false)}
+                >
+                  <Box size={14} /> {pack?.mode === '3d' ? '3D 形象使用中' : '启用 3D 形象'}
+                </UiButton>
+                <UiButton
+                  variant="outline"
+                  disabled={Boolean(busyMsg)}
+                  onClick={() => model3dInputRef.current?.click()}
+                >
+                  <Upload size={14} /> 上传 .glb / .vrm 模型
+                </UiButton>
+                {pack?.model3d?.modelUrl ? (
+                  <UiButton
+                    variant="ghost"
+                    disabled={Boolean(busyMsg)}
+                    onClick={() => setPending3DDeleteConfirm(true)}
+                  >
+                    <Trash2 size={14} /> 移除自定义模型
+                  </UiButton>
+                ) : null}
+              </div>
+              {pending3DDeleteConfirm && pack?.model3d?.modelUrl ? (
+                <UiAlert tone="warning" title="确认移除自定义 3D 模型">
+                  <p style={{ margin: '0 0 8px' }}>移除后将立即回归内置 22 角色 3D 形象。</p>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <UiButton
+                      size="sm"
+                      variant="primary"
+                      disabled={Boolean(busyMsg)}
+                      onClick={() => void handleDelete3DModel()}
+                    >
+                      确认移除
+                    </UiButton>
+                    <UiButton
+                      size="sm"
+                      variant="ghost"
+                      disabled={Boolean(busyMsg)}
+                      onClick={() => setPending3DDeleteConfirm(false)}
+                    >
+                      取消
+                    </UiButton>
+                  </div>
+                </UiAlert>
+              ) : null}
+            </UiSettingsSection>
+
             <UiSettingsSection title={`2.5D 动效工坊 · ${personaName}`}>
               <div className="erdai-l2d-card">
                 <div>

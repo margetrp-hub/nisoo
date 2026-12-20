@@ -261,7 +261,7 @@ func toolPermittedForRoute(
 			return taskOrQA || personaMemory
 		case "install_skill_from_url", "save_skill_file":
 			return isPrivate && taskOrQA
-		case "delegate_subtask":
+		case "delegate_subtask", "swarm_invoke", "ask_human", "workspace_worktree":
 			return true
 		}
 	}
@@ -316,8 +316,10 @@ func toolPermittedInConversation(tool runtimeTool, isAdmin bool, conversationKin
 			return explicit("回复风格", "说话风格", "换个风格", "语气风格", "风格模板", "说话语气", "reply style", "style preset")
 		case "run_memory_dream":
 			return explicit("梦境", "做梦", "整理记忆", "沉淀记忆", "memory dream", "dream")
-		case "delegate_subtask":
+		case "delegate_subtask", "swarm_invoke", "ask_human":
 			return true
+		case "workspace_worktree":
+			return explicit("worktree", "工作树", "分支隔离", "git worktree")
 		}
 	}
 	return false
@@ -412,6 +414,12 @@ func (a *AgentRuntime) executeBuiltInWithMessage(ctx context.Context, run runRec
 		return a.executeRunMemoryDreamTool(ctx, run, arguments)
 	case "delegate_subtask":
 		return a.executeDelegateSubtaskTool(ctx, run, arguments)
+	case "swarm_invoke":
+		return a.executeSwarmInvokeTool(ctx, run, arguments)
+	case "ask_human":
+		return a.executeAskHumanTool(ctx, run, arguments)
+	case "workspace_worktree":
+		return a.executeWorkspaceWorktreeTool(ctx, run, arguments)
 	default:
 		return toolResult{}, errors.New("tool adapter is not implemented")
 	}

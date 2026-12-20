@@ -80,6 +80,11 @@ import { MuseUnifiedSidebar } from '../components/chat/MuseUnifiedSidebar';
 import { MuseBottomSheetDialog, MuseNavDrawerDialog } from '../components/chat/MuseMobileDialogs';
 import type { InspectorTabId } from '../components/chat/PersonaInspectorPanel';
 import { type ExecutionReceiptItem } from '../components/chat/ExecutionReceiptCards';
+import {
+  CompanionTaskBanner,
+  deriveCompanionTaskPhase,
+  type SwarmDelegationItem,
+} from '../components/chat/CompanionTaskBanner';
 import type { WorkspaceProject } from '../components/MaterialsHubView';
 import type { MemoryDetailTarget } from '../components/MemoryDetailDialog';
 import type { UsedMemoryRef } from '../components/chat/types';
@@ -400,6 +405,8 @@ export function AssistantChatPage({
   const [includeProjectRules, setIncludeProjectRules] = useState(true);
   const [nativeThreads, setNativeThreads] = useState<Record<string, string>>({});
   const [sessionReceipts, setSessionReceipts] = useState<ExecutionReceiptItem[]>([]);
+  const [sessionDelegations, setSessionDelegations] = useState<SwarmDelegationItem[]>([]);
+  const [completionBannerDismissed, setCompletionBannerDismissed] = useState(false);
   const [activeMemoryDetail, setActiveMemoryDetail] = useState<MemoryDetailTarget | null>(null);
   const [sideChatAnchor, setSideChatAnchor] = useState<SideChatAnchor | null>(null);
   const [chatDragOver, setChatDragOver] = useState(false);
@@ -1925,8 +1932,10 @@ export function AssistantChatPage({
   }, []);
 
   useEffect(() => {
+    setCompletionBannerDismissed(false);
     if (!activeSessionId) {
       setSessionReceipts([]);
+      setSessionDelegations([]);
       return;
     }
     const controller = new AbortController();
@@ -1938,10 +1947,23 @@ export function AssistantChatPage({
         if (!controller.signal.aborted) setSessionReceipts(res.items || []);
       })
       .catch(() => {});
+    void apiRequest<{ items: SwarmDelegationItem[] }>(
+      `/api/v1/swarm/delegations?sessionId=${encodeURIComponent(activeSessionId)}`,
+      { signal: controller.signal },
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) setSessionDelegations(res.items || []);
+      })
+      .catch(() => {});
     return () => {
       controller.abort();
     };
   }, [activeSessionId]);
+
+  const companionTaskPhase = useMemo(
+    () => deriveCompanionTaskPhase(sessionDelegations, sessionReceipts),
+    [sessionDelegations, sessionReceipts],
+  );
 
   const handleQuickSwitchPersona = useCallback(async (nextPersonaId: string, stayHome = false) => {
     setPersonaMenuOpen(false);
@@ -3505,7 +3527,10 @@ export function AssistantChatPage({
                       isListening={listening || recordingAudio}
                       statusText={lastAssistant?.statusText}
                       sending={sending}
-                      hasPendingApproval={Boolean(pendingApproval)}
+                      hasPendingApproval={Boolean(pendingApproval) || companionTaskPhase.pendingApprovalCount > 0}
+                      hasPendingDecision={companionTaskPhase.pendingDecisionCount > 0}
+                      activeDelegationCount={companionTaskPhase.activeCount}
+                      batchCompleted={companionTaskPhase.batchCompleted && !completionBannerDismissed}
                       fallbackVideoUrl={visualCard.liveMediaIsVideo ? visualCard.liveMediaUrl : ''}
                       fallbackImageUrl={resolvedAvatarImageUrl}
                       draggableResizable
@@ -3517,6 +3542,13 @@ export function AssistantChatPage({
                   </Suspense>
 
                   <div className="erdai-presence-hud">
+                    <CompanionTaskBanner
+                      delegations={sessionDelegations}
+                      receipts={sessionReceipts}
+                      completionDismissed={completionBannerDismissed}
+                      onJumpToReceipts={() => setWorkspaceTab('chat')}
+                      onDismissCompletion={() => setCompletionBannerDismissed(true)}
+                    />
                     {pendingApproval ? (
                       <UiApprovalCard
                         title={pendingApproval.title}

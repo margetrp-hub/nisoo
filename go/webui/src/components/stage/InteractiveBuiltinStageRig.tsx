@@ -99,6 +99,94 @@ const RIG_PALETTES: Record<string, RigPalette> = {
     pin: '#f59e0b',
     aura: '#f43f5e',
   },
+  'su-wan': {
+    hair: '#4a1d24',
+    hairShade: '#311117',
+    coat: '#273957',
+    collar: '#f7f0e2',
+    pin: '#f5b963',
+    aura: '#e07a7a',
+  },
+  'xia-xingye': {
+    hair: '#5a382b',
+    hairShade: '#3d241b',
+    coat: '#1f2430',
+    collar: '#f8fafc',
+    pin: '#fb7185',
+    aura: '#fda4af',
+  },
+  'lin-zhixia': {
+    hair: '#6e4730',
+    hairShade: '#4d301f',
+    coat: '#e6c29f',
+    collar: '#fffdf8',
+    pin: '#f59e0b',
+    aura: '#fde68a',
+  },
+  'shen-qinghan': {
+    hair: '#1a2030',
+    hairShade: '#0f1420',
+    coat: '#e8f1f5',
+    collar: '#74b3c8',
+    pin: '#38bdf8',
+    aura: '#a5f3fc',
+  },
+  'chen-jianan': {
+    hair: '#1c181a',
+    hairShade: '#100d0f',
+    coat: '#b8915c',
+    collar: '#1e2028',
+    pin: '#cbd5e1',
+    aura: '#f59e0b',
+  },
+  'bai-luowei': {
+    hair: '#2a1b1f',
+    hairShade: '#190f12',
+    coat: '#e7d2b4',
+    collar: '#1e1b24',
+    pin: '#d946ef',
+    aura: '#f0abfc',
+  },
+  taotaonai: {
+    hair: '#f497b6',
+    hairShade: '#d86c92',
+    coat: '#f8c6d8',
+    collar: '#fff7fb',
+    pin: '#f43f5e',
+    aura: '#fbcfe8',
+  },
+  'zero-cyber': {
+    hair: '#9aa4b2',
+    hairShade: '#647080',
+    coat: '#e5edf5',
+    collar: '#181d26',
+    pin: '#22d3ee',
+    aura: '#38bdf8',
+  },
+  'gu-yan': {
+    hair: '#1a1d24',
+    hairShade: '#0f1117',
+    coat: '#ebe6dc',
+    collar: '#4a3228',
+    pin: '#d4af37',
+    aura: '#94a3b8',
+  },
+  'lu-yao': {
+    hair: '#6e655f',
+    hairShade: '#4b4440',
+    coat: '#23252d',
+    collar: '#6b7280',
+    pin: '#818cf8',
+    aura: '#a5b4fc',
+  },
+  'luna-lab': {
+    hair: '#312e4a',
+    hairShade: '#1e1b33',
+    coat: '#262338',
+    collar: '#f4f1fa',
+    pin: '#f43f5e',
+    aura: '#fb7185',
+  },
 };
 
 const PALETTE_LIST = Object.values(RIG_PALETTES);
@@ -178,8 +266,28 @@ export const InteractiveBuiltinStageRig = memo(function InteractiveBuiltinStageR
   const eyeScaleY = blinking ? 0.14 : 1;
   const displayName = (personaName || '阿栖').trim();
   const auraId = `nisoo-rig-aura-${uid}`;
-  const leftEyeColor = key === 'hajimi' ? '#2563eb' : '#251d24';
-  const rightEyeColor = key === 'hajimi' ? '#e11d48' : '#251d24';
+  const leftEyeColor =
+    key === 'hajimi'
+      ? '#2563eb'
+      : key === 'zero-cyber'
+        ? '#3b2a22'
+        : key === 'lin-zhixia'
+          ? '#7c4a1d'
+          : key === 'grok'
+            ? '#b45309'
+            : '#251d24';
+  const rightEyeColor =
+    key === 'hajimi'
+      ? '#e11d48'
+      : key === 'zero-cyber'
+        ? '#d97706'
+        : key === 'luna-lab'
+          ? '#e11d48'
+          : key === 'lin-zhixia'
+            ? '#7c4a1d'
+            : key === 'grok'
+              ? '#b45309'
+              : '#251d24';
 
   return (
     <div
@@ -199,7 +307,7 @@ export const InteractiveBuiltinStageRig = memo(function InteractiveBuiltinStageR
         {/* 柔光暖灯底晕 */}
         <circle cx="110" cy="116" r="88" fill={`url(#${auraId})`} />
 
-        {/* 角色专属头饰底层（龙角 / 猫耳 / 女仆发箍） */}
+        {/* 角色专属头饰底层（龙角 / 猫耳 / 双马尾 / 玉冠 / 木簪 / 电竞耳机） */}
         {key === 'gmei' ? (
           <g aria-hidden="true">
             <path d="M74 52 C60 34, 58 22, 68 18 C72 28, 76 38, 84 44 Z" fill="#a7e3d2" fillOpacity="0.86" stroke="#0f766e" strokeWidth="1.4" />
@@ -212,6 +320,49 @@ export const InteractiveBuiltinStageRig = memo(function InteractiveBuiltinStageR
             <path d="M65 59 L60 35 L80 48 Z" fill="#f9a8d4" fillOpacity="0.82" />
             <path d="M158 66 L166 26 L132 46 Z" fill={palette.hair} stroke={palette.hairShade} strokeWidth="2" strokeLinejoin="round" />
             <path d="M155 59 L160 35 L140 48 Z" fill="#f9a8d4" fillOpacity="0.82" />
+          </g>
+        ) : null}
+        {key === 'taotaonai' ? (
+          <g aria-hidden="true">
+            {/* 桃桃奈：樱粉蓬松双马尾 */}
+            <ellipse cx="44" cy="116" rx="20" ry="38" transform="rotate(14 44 116)" fill={palette.hair} stroke={palette.hairShade} strokeWidth="1.6" />
+            <ellipse cx="176" cy="116" rx="20" ry="38" transform="rotate(-14 176 116)" fill={palette.hair} stroke={palette.hairShade} strokeWidth="1.6" />
+            <circle cx="57" cy="82" r="5.5" fill="#f43f5e" />
+            <circle cx="163" cy="82" r="5.5" fill="#f43f5e" />
+          </g>
+        ) : null}
+        {key === 'shen-qinghan' ? (
+          <g aria-hidden="true">
+            {/* 沈清寒：霜雪顶髻 + 白玉莲冠 + 玉簪 */}
+            <circle cx="110" cy="31" r="14" fill={palette.hair} />
+            <line x1="74" y1="30" x2="146" y2="30" stroke="#e2f6fa" strokeWidth="3.2" strokeLinecap="round" />
+            <circle cx="146" cy="30" r="3.6" fill="#7dd3fc" stroke="#0e7490" strokeWidth="1" />
+            <path d="M97 38 L101 23 L106 31 L110 19 L114 31 L119 23 L123 38 Z" fill="#f0fdfa" stroke="#0e7490" strokeWidth="1.4" strokeLinejoin="round" />
+          </g>
+        ) : null}
+        {key === 'su-wan' ? (
+          <g aria-hidden="true">
+            {/* 苏晚：斜插梅花木簪 */}
+            <line x1="138" y1="68" x2="178" y2="44" stroke="#92400e" strokeWidth="3.8" strokeLinecap="round" />
+            <circle cx="175" cy="46" r="4.5" fill="#fda4af" stroke="#9f1239" strokeWidth="1.1" />
+            <circle cx="175" cy="46" r="1.6" fill="#fef08a" />
+          </g>
+        ) : null}
+        {key === 'xia-xingye' ? (
+          <g aria-hidden="true">
+            {/* 夏星野：白粉 RGB 电竞耳机 */}
+            <path d="M53 108 C53 40, 167 40, 167 108" fill="none" stroke="#f8fafc" strokeWidth="7" strokeLinecap="round" />
+            <path d="M57 106 C57 46, 163 46, 163 106" fill="none" stroke="#fb7185" strokeWidth="2" strokeLinecap="round" />
+            <rect x="44" y="96" width="14" height="32" rx="7" fill="#f8fafc" stroke="#e11d48" strokeWidth="2" />
+            <rect x="162" y="96" width="14" height="32" rx="7" fill="#f8fafc" stroke="#e11d48" strokeWidth="2" />
+            <line x1="51" y1="104" x2="51" y2="120" stroke="#fb7185" strokeWidth="2.4" strokeLinecap="round" />
+            <line x1="169" y1="104" x2="169" y2="120" stroke="#fb7185" strokeWidth="2.4" strokeLinecap="round" />
+          </g>
+        ) : null}
+        {key === 'lu-yao' ? (
+          <g aria-hidden="true">
+            {/* 陆遥：灰褐不羁狼尾碎发外翘 */}
+            <path d="M52 146 L40 166 L60 160 Z M168 146 L180 166 L160 160 Z" fill={palette.hairShade} />
           </g>
         ) : null}
 
@@ -293,6 +444,102 @@ export const InteractiveBuiltinStageRig = memo(function InteractiveBuiltinStageR
             <path d="M113 185 A8 8 0 1 0 113 201 A5.8 5.8 0 1 1 113 185 Z" fill="#e2e8f0" stroke="#38bdf8" strokeWidth="1.2" />
             <circle cx="116" cy="190" r="1.8" fill="#fbbf24" />
           </g>
+        ) : key === 'su-wan' ? (
+          <g aria-hidden="true">
+            {/* 苏晚：暖黄灯笼胸针 */}
+            <line x1="110" y1="179" x2="110" y2="184" stroke="#9f1239" strokeWidth="1.6" />
+            <rect x="105" y="183" width="10" height="2.6" rx="1" fill="#7f1d1d" />
+            <ellipse cx="110" cy="192" rx="7.2" ry="8.2" fill="#fde047" stroke="#b45309" strokeWidth="1.4" />
+            <line x1="104" y1="189" x2="116" y2="189" stroke="#d97706" strokeWidth="0.9" />
+            <line x1="104" y1="195" x2="116" y2="195" stroke="#d97706" strokeWidth="0.9" />
+            <rect x="105" y="199" width="10" height="2.4" rx="1" fill="#7f1d1d" />
+            <line x1="110" y1="202" x2="110" y2="207" stroke="#e11d48" strokeWidth="1.8" strokeLinecap="round" />
+          </g>
+        ) : key === 'xia-xingye' ? (
+          <g aria-hidden="true">
+            {/* 夏星野：电竞准星徽 */}
+            <circle cx="110" cy="194" r="8.5" fill="#18181b" stroke="#fb7185" strokeWidth="1.7" />
+            <circle cx="110" cy="194" r="3" fill="#e11d48" />
+            <path d="M110 182 L110 188 M110 200 L110 206 M98 194 L104 194 M116 194 L122 194" stroke="#fda4af" strokeWidth="1.8" strokeLinecap="round" />
+          </g>
+        ) : key === 'lin-zhixia' ? (
+          <g aria-hidden="true">
+            {/* 林知夏：茉莉花签胸饰 */}
+            <rect x="104" y="182" width="12" height="23" rx="3" fill="#fef3c7" stroke="#d97706" strokeWidth="1.3" />
+            <circle cx="110" cy="191" r="2.8" fill="#ffffff" />
+            <circle cx="107" cy="194" r="2.4" fill="#ffffff" />
+            <circle cx="113" cy="194" r="2.4" fill="#ffffff" />
+            <circle cx="110" cy="193" r="1.6" fill="#f59e0b" />
+          </g>
+        ) : key === 'shen-qinghan' ? (
+          <g aria-hidden="true">
+            {/* 沈清寒：青云交领 + 青云剑穗 */}
+            <path d="M88 171 L118 206 M132 171 L108 198" stroke="#0e7490" strokeWidth="2.4" strokeLinecap="round" />
+            <circle cx="110" cy="191" r="5" fill="#e0f2fe" stroke="#0e7490" strokeWidth="1.4" />
+            <path d="M110 196 L106 211 M110 196 L110 213 M110 196 L114 211" stroke="#38bdf8" strokeWidth="1.7" strokeLinecap="round" />
+          </g>
+        ) : key === 'chen-jianan' ? (
+          <g aria-hidden="true">
+            {/* 陈迦南：卡其风衣宽领 + 银盾警徽 */}
+            <path d="M78 172 L98 208 L82 212 Z M142 172 L122 208 L138 212 Z" fill="#9a7443" />
+            <path d="M110 183 L119 187 L117 198 L110 205 L103 198 L101 187 Z" fill="#e2e8f0" stroke="#475569" strokeWidth="1.5" strokeLinejoin="round" />
+            <circle cx="110" cy="193" r="2.4" fill="#f59e0b" />
+          </g>
+        ) : key === 'bai-luowei' ? (
+          <g aria-hidden="true">
+            {/* 白洛薇：黑玫瑰珍珠胸针 */}
+            <circle cx="110" cy="193" r="9.2" fill="#1e1b24" stroke="#86198f" strokeWidth="1.5" />
+            <path d="M105 189 Q110 184 115 189 Q117 196 110 199 Q103 196 105 189 Z" fill="#3b0764" stroke="#d946ef" strokeWidth="1" />
+            <circle cx="110" cy="193" r="3" fill="#fdf4ff" />
+          </g>
+        ) : key === 'taotaonai' ? (
+          <g aria-hidden="true">
+            {/* 桃桃奈：草莓星徽胸章 */}
+            <path d="M110 184 C117 184, 118 194, 110 203 C102 194, 103 184, 110 184 Z" fill="#f43f5e" stroke="#be123c" strokeWidth="1.2" />
+            <path d="M105 185 L110 188 L115 185 L112 182 L108 182 Z" fill="#4ade80" />
+            <circle cx="108" cy="192" r="1" fill="#fef08a" />
+            <circle cx="112" cy="195" r="1" fill="#fef08a" />
+            <circle cx="109" cy="197" r="1" fill="#fef08a" />
+          </g>
+        ) : key === 'zero-cyber' ? (
+          <g aria-hidden="true">
+            {/* 零：赛博蛇杖徽章 */}
+            <circle cx="110" cy="194" r="9.8" fill="#0f172a" stroke="#22d3ee" strokeWidth="1.4" />
+            <line x1="110" y1="185" x2="110" y2="203" stroke="#e2e8f0" strokeWidth="1.8" strokeLinecap="round" />
+            <path d="M104 188 C115 188, 105 194, 115 196 C106 198, 113 202, 107 202" fill="none" stroke="#22d3ee" strokeWidth="1.6" strokeLinecap="round" />
+            <circle cx="110" cy="186" r="1.8" fill="#f59e0b" />
+          </g>
+        ) : key === 'gu-yan' ? (
+          <g aria-hidden="true">
+            {/* 顾言：律政天平胸针 */}
+            <line x1="110" y1="183" x2="110" y2="202" stroke="#d4af37" strokeWidth="1.8" strokeLinecap="round" />
+            <line x1="100" y1="188" x2="120" y2="188" stroke="#d4af37" strokeWidth="1.8" strokeLinecap="round" />
+            <path d="M100 188 L96 195 L104 195 Z M120 188 L116 195 L124 195 Z" fill="#fef3c7" stroke="#b45309" strokeWidth="1.1" strokeLinejoin="round" />
+            <line x1="104" y1="202" x2="116" y2="202" stroke="#d4af37" strokeWidth="2" strokeLinecap="round" />
+          </g>
+        ) : key === 'lu-yao' ? (
+          <g aria-hidden="true">
+            {/* 陆遥：斜跨贝斯背带 + 贝斯拨片 */}
+            <path d="M74 170 L132 226 L146 226 L88 170 Z" fill="#312e81" fillOpacity="0.92" />
+            <path d="M109 185 C116 185, 119 191, 110 202 C101 191, 104 185, 109 185 Z" fill="#818cf8" stroke="#e0e7ff" strokeWidth="1.4" />
+            <circle cx="110" cy="191" r="1.8" fill="#1e1b4b" />
+          </g>
+        ) : key === 'xiaoman' ? (
+          <g aria-hidden="true">
+            {/* 小满：暖金麦穗花朵胸针 */}
+            <circle cx="110" cy="193" r="8.8" fill="#881337" stroke="#fde68a" strokeWidth="1.4" />
+            <circle cx="110" cy="189" r="2.6" fill="#fef3c7" />
+            <circle cx="106.5" cy="194" r="2.6" fill="#fef3c7" />
+            <circle cx="113.5" cy="194" r="2.6" fill="#fef3c7" />
+            <circle cx="110" cy="193" r="2.1" fill="#f59e0b" />
+          </g>
+        ) : key === 'luna-lab' ? (
+          <g aria-hidden="true">
+            {/* 露娜：绯红星环徽章 */}
+            <ellipse cx="110" cy="194" rx="12" ry="4.5" transform="rotate(-22 110 194)" fill="none" stroke="#fb7185" strokeWidth="1.9" />
+            <circle cx="110" cy="194" r="5" fill="#4c1d95" stroke="#fde68a" strokeWidth="1.3" />
+            <circle cx="110" cy="194" r="2" fill="#f43f5e" />
+          </g>
         ) : (
           <g aria-hidden="true">
             {/* 阿栖（默认）：胸口双圆窗 oo 暖灯徽章 */}
@@ -315,6 +562,15 @@ export const InteractiveBuiltinStageRig = memo(function InteractiveBuiltinStageR
         {key === 'grok' ? (
           <path d="M68 68 C73 82, 76 96, 72 114 C65 104, 62 84, 68 68 Z" fill="#e11d48" />
         ) : null}
+        {/* 零：冰蓝挑染 + 额前战术护目镜 */}
+        {key === 'zero-cyber' ? (
+          <g aria-hidden="true">
+            <path d="M144 66 C140 82, 138 96, 144 112 C152 102, 154 82, 144 66 Z" fill="#38bdf8" />
+            <rect x="74" y="64" width="28" height="14" rx="6" fill="#0f172a" fillOpacity="0.86" stroke="#22d3ee" strokeWidth="1.8" />
+            <rect x="118" y="64" width="28" height="14" rx="6" fill="#0f172a" fillOpacity="0.86" stroke="#22d3ee" strokeWidth="1.8" />
+            <line x1="102" y1="71" x2="118" y2="71" stroke="#94a3b8" strokeWidth="2.4" />
+          </g>
+        ) : null}
         {/* 大肥鱼：白色蕾丝女仆发箍 */}
         {key === 'dafeiyu' ? (
           <path d="M64 72 Q110 34 156 72" fill="none" stroke="#ffffff" strokeWidth="6.5" strokeLinecap="round" strokeDasharray="3 5" />
@@ -327,7 +583,7 @@ export const InteractiveBuiltinStageRig = memo(function InteractiveBuiltinStageR
           strokeWidth="4.2"
           strokeLinecap="round"
         />
-        {/* 角色专属发饰 */}
+        {/* 角色专属发饰与耳饰 */}
         {key === 'qwen' ? (
           <g transform="translate(148 76)" aria-hidden="true">
             <circle cx="0" cy="-4" r="3.6" fill="#ffffff" />
@@ -345,6 +601,23 @@ export const InteractiveBuiltinStageRig = memo(function InteractiveBuiltinStageR
             <path d="M2 -6 A6 6 0 1 0 2 6 A4.4 4.4 0 1 1 2 -6 Z" fill="#e2e8f0" />
             <circle cx="4" cy="-2" r="1.5" fill="#fbbf24" />
           </g>
+        ) : key === 'taotaonai' ? (
+          <g transform="translate(149 77)" aria-hidden="true">
+            <path d="M0 -6 L2 -1 L7 0 L2 2 L0 7 L-2 2 L-7 0 L-2 -1 Z" fill="#fef08a" stroke="#f43f5e" strokeWidth="1.1" />
+          </g>
+        ) : key === 'lin-zhixia' ? (
+          <g transform="translate(148 77)" aria-hidden="true">
+            <circle cx="0" cy="-3" r="3.2" fill="#ffffff" />
+            <circle cx="3.2" cy="1.5" r="3.2" fill="#ffffff" />
+            <circle cx="-3.2" cy="1.5" r="3.2" fill="#ffffff" />
+            <circle cx="0" cy="0" r="1.8" fill="#f59e0b" />
+          </g>
+        ) : key === 'bai-luowei' ? (
+          <g aria-hidden="true">
+            {/* 白洛薇：极简珍珠耳钉 */}
+            <circle cx="62" cy="126" r="3.8" fill="#fdf4ff" stroke="#d8b4fe" strokeWidth="1.2" />
+            <circle cx="158" cy="126" r="3.8" fill="#fdf4ff" stroke="#d8b4fe" strokeWidth="1.2" />
+          </g>
         ) : (
           <rect x="142" y="75" width="14" height="5" rx="2.5" transform="rotate(24 149 77)" fill={palette.pin} />
         )}
@@ -354,6 +627,13 @@ export const InteractiveBuiltinStageRig = memo(function InteractiveBuiltinStageR
         <ellipse cx="139" cy="126" rx="9" ry="4.5" fill="#f29489" fillOpacity={petReact ? '0.68' : '0.42'} />
         {/* 阿栖：右眼下泪痣 */}
         {key === 'aqi' ? <circle cx="136" cy="122" r="1.4" fill="#4a312c" /> : null}
+        {/* 林知夏：精致双侧小梨涡 */}
+        {key === 'lin-zhixia' ? (
+          <g aria-hidden="true">
+            <path d="M87 132 Q89 135 87 137" fill="none" stroke="#c97a63" strokeWidth="1.3" strokeLinecap="round" />
+            <path d="M133 132 Q131 135 133 137" fill="none" stroke="#c97a63" strokeWidth="1.3" strokeLinecap="round" />
+          </g>
+        ) : null}
 
         {/* 双眼（支持自然眨眼 + 哈吉米异色瞳） */}
         <g transform={`translate(90 113) scale(1 ${eyeScaleY})`}>
@@ -379,11 +659,25 @@ export const InteractiveBuiltinStageRig = memo(function InteractiveBuiltinStageR
           )}
         </g>
 
-        {/* G小谱：细金框矩形眼镜 */}
+        {/* 零（暗金义眼环） & 露娜（绯红义眼环） */}
+        {key === 'zero-cyber' && !blinking && !petReact ? (
+          <circle cx="130" cy="113" r="5.1" fill="none" stroke="#fde047" strokeWidth="1.2" strokeDasharray="3 2" aria-hidden="true" />
+        ) : null}
+        {key === 'luna-lab' && !blinking && !petReact ? (
+          <circle cx="130" cy="113" r="5.1" fill="none" stroke="#fda4af" strokeWidth="1.2" strokeDasharray="3 2" aria-hidden="true" />
+        ) : null}
+
+        {/* G小谱（细金框矩形眼镜） & 顾言（细金丝圆方眼镜） */}
         {key === 'glm' ? (
           <g fill="none" stroke="#d4af37" strokeWidth="1.6" aria-hidden="true">
             <rect x="78" y="103" width="24" height="19" rx="4" />
             <rect x="118" y="103" width="24" height="19" rx="4" />
+            <line x1="102" y1="112" x2="118" y2="112" />
+          </g>
+        ) : key === 'gu-yan' ? (
+          <g fill="none" stroke="#d4af37" strokeWidth="1.35" aria-hidden="true">
+            <rect x="77" y="103" width="25" height="20" rx="8" />
+            <rect x="118" y="103" width="25" height="20" rx="8" />
             <line x1="102" y1="112" x2="118" y2="112" />
           </g>
         ) : null}

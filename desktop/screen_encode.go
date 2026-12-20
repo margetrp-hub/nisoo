@@ -10,6 +10,69 @@ import (
 
 const defaultDesktopScreenMaxDimension = 1600
 
+var ErrPrivacyWindowBlocked = errors.New("privacy_window_blocked: 当前前台窗口属于受保护隐私应用，已阻止截屏与发帧")
+
+// MaskBGRAOutsideRect returns a copy of raw top-down 32-bit BGRA pixels with every
+// pixel outside target painted solid opaque black (0,0,0,255), so single-app focus
+// capture never leaks neighboring desktop windows to any vision model.
+func MaskBGRAOutsideRect(bgra []byte, width, height int, target image.Rectangle) ([]byte, error) {
+	if width <= 0 || height <= 0 || len(bgra) < width*height*4 {
+		return nil, errors.New("invalid BGRA screen buffer")
+	}
+	bounds := image.Rect(0, 0, width, height)
+	clamped := target.Canon().Intersect(bounds)
+	out := make([]byte, width*height*4)
+	rowBytes := width * 4
+	for y := 0; y < height; y++ {
+		rowStart := y * rowBytes
+		for x := 0; x < width; x++ {
+			off := rowStart + x*4
+			if x >= clamped.Min.X && x < clamped.Max.X && y >= clamped.Min.Y && y < clamped.Max.Y {
+				out[off] = bgra[off]
+				out[off+1] = bgra[off+1]
+				out[off+2] = bgra[off+2]
+				out[off+3] = bgra[off+3]
+			} else {
+				out[off] = 0
+				out[off+1] = 0
+				out[off+2] = 0
+				out[off+3] = 255
+			}
+		}
+	}
+	return out, nil
+}
+
+// CapturePrivacyGuardedPNGDataURI validates foreground window privacy BEFORE encoding:
+// 1. Sensitive windows (password managers, banking/payment, incognito, credentials)
+//    fail closed with ErrPrivacyWindowBlocked and zero pixels encoded.
+// 2. When focusRect is provided (single-app private focus mode), all non-target pixels
+//    are painted opaque black prior to downscaling and PNG encoding.
+func CapturePrivacyGuardedPNGDataURI(
+	bgra []byte,
+	width, height, maxDim int,
+	rawTitle, procPath string,
+	focusRect *image.Rectangle,
+) (string, ForegroundSnapshot, error) {
+	snap := SanitizeForegroundWindow(rawTitle, procPath)
+	if snap.Blocked {
+		return "", snap, ErrPrivacyWindowBlocked
+	}
+	buf := bgra
+	if focusRect != nil {
+		var err error
+		buf, err = MaskBGRAOutsideRect(bgra, width, height, *focusRect)
+		if err != nil {
+			return "", snap, err
+		}
+	}
+	uri, err := bgraBufferToPNGDataURI(buf, width, height, maxDim)
+	if err != nil {
+		return "", snap, err
+	}
+	return uri, snap, nil
+}
+
 func computeScaledDims(srcW, srcH, maxDim int) (int, int) {
 	if maxDim <= 0 || (srcW <= maxDim && srcH <= maxDim) {
 		return srcW, srcH

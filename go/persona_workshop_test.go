@@ -146,11 +146,41 @@ func TestPersonaWorkshopCatalogAndAuth(t *testing.T) {
 			if c.Level == "error" {
 				t.Fatalf("archetype preset %s has error conflict: %+v", preset.ArchetypeID, c)
 			}
+			if c.Level == "warn" && !strings.HasPrefix(preset.ArchetypeID, "starter-") {
+				t.Fatalf("curated archetype preset %s has warn conflict: %+v", preset.ArchetypeID, c)
+			}
 		}
 	}
-	for _, ensembleID := range []string{"aqi", "doubao", "qwen", "glm", "grok", "cmei", "gmei", "hajimi", "kmei", "dafeiyu"} {
-		if !presetIDs[ensembleID] {
-			t.Fatalf("expected presetsFromArchetypes to include ensemble member %q", ensembleID)
+	for _, archID := range []string{
+		"aqi", "doubao", "qwen", "glm", "grok", "cmei", "gmei", "hajimi", "kmei", "dafeiyu",
+		"su-wan", "xia-xingye", "lin-zhixia", "shen-qinghan", "chen-jianan", "bai-luowei", "taotaonai", "zero-cyber", "gu-yan", "lu-yao",
+	} {
+		if !presetIDs[archID] {
+			t.Fatalf("expected presetsFromArchetypes to include public archetype %q", archID)
+		}
+	}
+	wantExtVisual := map[string]string{
+		"cmei":         "vis-diamond-glasses",
+		"gmei":         "vis-oblong-model",
+		"kmei":         "vis-forest-healing",
+		"glm":          "vis-diamond-glasses",
+		"qwen":         "vis-ancient-jade",
+		"grok":         "vis-cyber-neon",
+		"su-wan":       "vis-dom-queen",
+		"xia-xingye":   "vis-spicy-gyaru",
+		"lin-zhixia":   "vis-forest-healing",
+		"shen-qinghan": "vis-ancient-jade",
+		"chen-jianan":  "vis-office-noir",
+		"bai-luowei":   "vis-dom-queen",
+		"taotaonai":    "vis-sweet-loli",
+		"zero-cyber":   "vis-cyber-neon",
+		"gu-yan":       "vis-diamond-glasses",
+		"lu-yao":       "vis-wolfcut-band",
+	}
+	for pid, wantVis := range wantExtVisual {
+		bp := inferWorkshopBlueprintForPersona(nativePersona{ID: pid, Name: pid}, personaVoiceRecord{}, nil)
+		if bp.VisualPresetID != wantVis {
+			t.Fatalf("inferWorkshopBlueprintForPersona(%q) visual=%q, want %q", pid, bp.VisualPresetID, wantVis)
 		}
 	}
 }

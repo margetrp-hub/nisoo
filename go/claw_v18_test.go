@@ -655,8 +655,18 @@ func TestReplyStylePresetsAndAgentStyleSwitch(t *testing.T) {
 
 func TestDelegateSubtaskRunsReadOnlyToolsConcurrentlyAndPreservesPartialResults(t *testing.T) {
 	var pageCalls atomic.Int32
+	var inFlight atomic.Int32
+	var maxConcurrent atomic.Int32
 	contentServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pageCalls.Add(1)
+		cur := inFlight.Add(1)
+		for {
+			prev := maxConcurrent.Load()
+			if cur <= prev || maxConcurrent.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		defer inFlight.Add(-1)
 		time.Sleep(120 * time.Millisecond)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if r.URL.Path == "/p1" {
@@ -757,8 +767,11 @@ func TestDelegateSubtaskRunsReadOnlyToolsConcurrentlyAndPreservesPartialResults(
 	if pageCalls.Load() != 2 {
 		t.Fatalf("expected 2 fetch_webpage calls, got %d", pageCalls.Load())
 	}
-	if elapsed := toolBatchElapsedMs.Load(); elapsed >= 220 {
-		t.Fatalf("expected concurrent fetch_webpage batch <220ms, got %dms", elapsed)
+	if maxConcurrent.Load() < 2 {
+		t.Fatalf("expected >=2 concurrent fetch_webpage calls in flight simultaneously, got maxConcurrent=%d", maxConcurrent.Load())
+	}
+	if elapsed := toolBatchElapsedMs.Load(); elapsed >= 1500 {
+		t.Fatalf("expected concurrent fetch_webpage batch <1500ms, got %dms", elapsed)
 	}
 	var decoded map[string]any
 	if jsonErr := json.Unmarshal([]byte(res.Content), &decoded); jsonErr != nil {

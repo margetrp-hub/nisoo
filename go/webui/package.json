@@ -11,11 +11,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ai-design-system/effects": "file:./vendor/ai-design-system-effects-1.24.0.tgz",
-    "@ai-design-system/react": "file:./vendor/ai-design-system-react-1.24.0.tgz",
-    "@ai-design-system/stream": "file:./vendor/ai-design-system-stream-1.24.0.tgz",
-    "@ai-design-system/styles": "file:./vendor/ai-design-system-styles-1.24.0.tgz",
-    "@ai-design-system/tokens": "file:./vendor/ai-design-system-tokens-1.24.0.tgz",
+    "@ai-design-system/effects": "file:./vendor/ai-design-system-effects-1.25.0.tgz",
+    "@ai-design-system/react": "file:./vendor/ai-design-system-react-1.25.0.tgz",
+    "@ai-design-system/stream": "file:./vendor/ai-design-system-stream-1.25.0.tgz",
+    "@ai-design-system/styles": "file:./vendor/ai-design-system-styles-1.25.0.tgz",
+    "@ai-design-system/tokens": "file:./vendor/ai-design-system-tokens-1.25.0.tgz",
     "@radix-ui/react-compose-refs": "file:./vendor/radix-ui-react-compose-refs-1.1.2.tgz",
     "@radix-ui/react-slot": "file:./vendor/radix-ui-react-slot-1.2.4.tgz",
     "lucide-react": "^1.31.0",
@@ -24,11 +24,11 @@
     "three": "^0.187.0"
   },
   "overrides": {
-    "@ai-design-system/effects": "file:./vendor/ai-design-system-effects-1.24.0.tgz",
-    "@ai-design-system/react": "file:./vendor/ai-design-system-react-1.24.0.tgz",
-    "@ai-design-system/stream": "file:./vendor/ai-design-system-stream-1.24.0.tgz",
-    "@ai-design-system/styles": "file:./vendor/ai-design-system-styles-1.24.0.tgz",
-    "@ai-design-system/tokens": "file:./vendor/ai-design-system-tokens-1.24.0.tgz",
+    "@ai-design-system/effects": "file:./vendor/ai-design-system-effects-1.25.0.tgz",
+    "@ai-design-system/react": "file:./vendor/ai-design-system-react-1.25.0.tgz",
+    "@ai-design-system/stream": "file:./vendor/ai-design-system-stream-1.25.0.tgz",
+    "@ai-design-system/styles": "file:./vendor/ai-design-system-styles-1.25.0.tgz",
+    "@ai-design-system/tokens": "file:./vendor/ai-design-system-tokens-1.25.0.tgz",
     "@radix-ui/react-compose-refs": "file:./vendor/radix-ui-react-compose-refs-1.1.2.tgz",
     "@radix-ui/react-slot": "file:./vendor/radix-ui-react-slot-1.2.4.tgz"
   },

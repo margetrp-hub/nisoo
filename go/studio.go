@@ -336,6 +336,7 @@ func (a *AgentRuntime) addStudioItems(items []personaArchetypeView) ([]personaAr
 		item := personaArchetypeView{ID: id, Name: p.Name, Tags: p.Tags, Description: p.Description, Personality: p.Personality, Scenario: p.Scenario, FirstMessage: p.FirstMessage, VisualDescription: p.VisualDescription, Installed: found, Category: "内测", Tagline: tagline}
 		if spec, ok := curatedPersonaArchetypeByID(id); ok {
 			item.AvatarURL = spec.AvatarURL
+			item.AvatarVariants = cloneStringMap(spec.AvatarVariants)
 			item.Emblem = spec.Emblem
 			item.Specialty = spec.Specialty
 			item.AccentColor = spec.AccentColor
