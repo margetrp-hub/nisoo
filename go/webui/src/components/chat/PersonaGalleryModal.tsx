@@ -1,4 +1,4 @@
-import { useToast } from '@ai-design-system/react';
+import { UiSkeleton, useToast } from '@ai-design-system/react';
 import {
   ArrowRight,
   Blocks,
@@ -9,6 +9,7 @@ import {
   Plus,
   RefreshCw,
   SlidersHorizontal,
+  Sparkles,
   Upload,
   Store,
   Search,
@@ -29,10 +30,12 @@ import {
   useState,
   type ReactNode,
   type ChangeEvent,
+  type CSSProperties,
   type DragEvent,
   type FormEvent,
 } from 'react';
 import { apiRequest, resolveMediaUrl, collectionItems, type Persona } from '../../lib/api';
+import { isVideoMediaURL } from '../stage/avatarPackApi';
 import { useStageVisibilityPaused } from '../stage/ChibiStateStageMedia';
 import type { PersonaWorkshopBlueprint } from './PersonaWorkshopPanel';
 
@@ -42,16 +45,23 @@ const NisooPackDialog = lazy(() =>
 const PersonaWorkshopPanel = lazy(() =>
   import('./PersonaWorkshopPanel').then((m) => ({ default: m.PersonaWorkshopPanel })),
 );
+const PuppetStudioPanel = lazy(() =>
+  import('../stage/PuppetStudioPanel').then((m) => ({ default: m.PuppetStudioPanel })),
+);
 
 export type WorkshopSection = 'archetypes' | 'home' | 'wardrobe';
-type GalleryTabId = WorkshopSection | 'import' | 'custom';
+type GalleryTabId = WorkshopSection | 'puppet' | 'import' | 'custom';
 
-type CategoryFilterId = '我的' | 'all' | '御姐清冷' | '甜妹活力' | '温柔治愈' | '赛博古风';
+type CategoryFilterId = '我的' | 'all' | '模型天团' | '御姐清冷' | '甜妹活力' | '温柔治愈' | '赛博古风';
 
 export type PersonaArchetypeItem = {
   id: string;
   personaId?: string;
   name: string;
+  avatarUrl?: string;
+  emblem?: string;
+  specialty?: string;
+  accentColor?: string;
   tagline?: string;
   category?: string;
   tags?: string[];
@@ -104,6 +114,18 @@ export type PersonaGalleryActivatedPayload = {
   isNew: boolean;
 };
 
+const MODEL_ENSEMBLE_IDS = new Set([
+  'doubao',
+  'qwen',
+  'glm',
+  'grok',
+  'cmei',
+  'gmei',
+  'hajimi',
+  'kmei',
+  'dafeiyu',
+]);
+
 const CATEGORY_FILTERS: Array<{
   id: CategoryFilterId;
   label: string;
@@ -111,6 +133,11 @@ const CATEGORY_FILTERS: Array<{
 }> = [
   { id: 'all', label: '全部', keywords: [] },
   { id: '我的', label: '已添加', keywords: [] },
+  {
+    id: '模型天团',
+    label: '模型天团',
+    keywords: ['模型天团', '豆包', '千问', 'g小谱', 'x妹', 'c妹', 'g妹', '哈吉米', 'k妹', '大肥鱼'],
+  },
   {
     id: '御姐清冷',
     label: '御姐清冷',
@@ -164,11 +191,20 @@ function matchesCategory(item: PersonaArchetypeItem, filterId: CategoryFilterId)
   if (filterId === 'all') return true;
   if (filterId === '我的') return !!item.installed;
   const cat = (item.category || '').trim();
+  if (filterId === '模型天团') {
+    const pid = (item.personaId || item.id || '').trim().toLowerCase();
+    if (pid === 'aqi') return false;
+    if (cat === '模型天团' || MODEL_ENSEMBLE_IDS.has(pid)) return true;
+    return Array.isArray(item.tags) && item.tags.some((t) => t.trim() === '模型天团');
+  }
   if (cat === filterId) return true;
   const filterDef = CATEGORY_FILTERS.find((c) => c.id === filterId);
   if (!filterDef) return true;
   const haystack = [
     cat,
+    item.name || '',
+    item.emblem || '',
+    item.specialty || '',
     item.tagline || '',
     item.description || '',
     ...(Array.isArray(item.tags) ? item.tags : []),
@@ -194,6 +230,29 @@ function resolveArchetypeGradient(id: string): string {
   return palettes[hash % palettes.length];
 }
 
+function ArchetypePortrait({ id, name, avatarUrl }: { id: string; name: string; avatarUrl?: string }) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    setBroken(false);
+  }, [avatarUrl]);
+  if (avatarUrl && !broken) {
+    return (
+      <img
+        className="muse-archetype-avatar-img"
+        src={resolveMediaUrl(avatarUrl)}
+        alt={name}
+        loading="lazy"
+        onError={() => setBroken(true)}
+      />
+    );
+  }
+  return (
+    <div className="muse-archetype-avatar" style={{ background: resolveArchetypeGradient(id) }} aria-hidden="true">
+      {name.slice(0, 1)}
+    </div>
+  );
+}
+
 function MotionPreview({name, src}: {name: string; src: string}) {
   const btnRef = useRef<HTMLButtonElement>(null);
   const ref = useRef<HTMLVideoElement>(null);
@@ -207,6 +266,9 @@ function MotionPreview({name, src}: {name: string; src: string}) {
     }
   }, [pausedByVisibility]);
 
+  if (!isVideoMediaURL(src)) {
+    return <ArchetypePortrait id={name} name={name} avatarUrl={src} />;
+  }
   if (failed) return <span className="muse-archetype-avatar" style={{background: resolveArchetypeGradient(name)}}>{name.slice(0,1)}</span>;
   return <button ref={btnRef} className="studio-motion" type="button" aria-label={`${playing ? '暂停' : '预览'}${name}动作`} onClick={() => {
     const el = ref.current;
@@ -244,6 +306,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
 
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<GalleryTabId>('archetypes');
+  const [puppetSeed, setPuppetSeed] = useState<{ url: string; name: string } | null>(null);
 
   // Tab 1: 精选角色库
   const [archetypes, setArchetypes] = useState<PersonaArchetypeItem[]>([]);
@@ -338,8 +401,21 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
     } else {
       setEditingPersonaId('');
       setImportedBlueprint(null);
+      setPuppetSeed(null);
     }
   }, [open, initialSection]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onOpenStudio = () => setTab('puppet');
+    window.addEventListener('erdai:open-puppet-studio', onOpenStudio);
+    return () => window.removeEventListener('erdai:open-puppet-studio', onOpenStudio);
+  }, [open]);
+
+  const activePersonaName = useMemo(() => {
+    const found = localPersonas.find((p) => p.id === activePersonaId);
+    return found?.name || activePersonaId || '阿栖';
+  }, [activePersonaId, localPersonas]);
 
   useEffect(() => {
     if (open && tab === 'archetypes') {
@@ -388,7 +464,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
       return [...archetypes, ...personal].filter(item => {
         if (!matchesCategory(item, categoryFilter)) return false;
         if (!needle) return true;
-        return [item.name, item.id, item.tagline, item.description, ...(item.tags || [])]
+        return [item.name, item.id, item.emblem, item.specialty, item.tagline, item.description, ...(item.tags || [])]
           .join(' ')
           .toLowerCase()
           .includes(needle);
@@ -635,7 +711,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
       className="muse-gallery-dialog"
       aria-label="创意工坊"
     >
-      <div className={`muse-gallery-frame${tab === 'custom' && customMode === 'workshop' ? ' is-workshop' : ''}`}>
+      <div className={`muse-gallery-frame${tab === 'puppet' || (tab === 'custom' && customMode === 'workshop') ? ' is-workshop' : ''}`}>
         <header className="muse-gallery-head">
           <div className="muse-gallery-title-wrap">
             <span className="muse-gallery-title-badge" aria-hidden="true">
@@ -643,7 +719,15 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
             </span>
             <div>
               <h2>创意工坊</h2>
-              <p>{tab === 'home' ? '选一件家具，带回家摆放。' : tab === 'wardrobe' ? '为当前伙伴换装，调整动态形象和主题。' : '挑选伙伴，或创作自己的角色。'}</p>
+              <p>
+                {tab === 'home'
+                  ? '选一件家具，带回家摆放。'
+                  : tab === 'wardrobe'
+                    ? '为当前伙伴换装，调整动态形象和主题。'
+                    : tab === 'puppet'
+                      ? '导入立绘或分层图，即时生成 2.5D 动效形象。'
+                      : '挑选伙伴，或创作自己的角色。'}
+              </p>
             </div>
           </div>
           <button
@@ -671,6 +755,16 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
           <button type="button" role="tab" aria-selected={tab === 'wardrobe'}
             className={`muse-gallery-tab${tab === 'wardrobe' ? ' is-active' : ''}`} onClick={() => setTab('wardrobe')}>
             <Palette size={14}/><span>装扮</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'puppet'}
+            className={`muse-gallery-tab${tab === 'puppet' ? ' is-active' : ''}`}
+            onClick={() => setTab('puppet')}
+          >
+            <Sparkles size={14} />
+            <span>动效工坊</span>
           </button>
           <button type="button" role="tab" aria-selected={tab === 'home'}
             className={`muse-gallery-tab${tab === 'home' ? ' is-active' : ''}`} onClick={() => setTab('home')}>
@@ -700,6 +794,19 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
 
         <div className="muse-gallery-body" key={tab}>
           {open && tab === 'wardrobe' && <div role="tabpanel" aria-label="装扮">{wardrobe}</div>}
+          {open && tab === 'puppet' && (
+            <div className="muse-gallery-pane" role="tabpanel" aria-label="动效工坊">
+              <Suspense fallback={<UiSkeleton lines={5} />}>
+                <PuppetStudioPanel
+                  personaId={activePersonaId || 'aqi'}
+                  personaName={activePersonaName}
+                  initialPortraitUrl={puppetSeed?.url}
+                  initialPortraitName={puppetSeed?.name}
+                  onApplied={() => onAssetsChanged(activePersonaId || 'aqi')}
+                />
+              </Suspense>
+            </div>
+          )}
           {open && tab === 'home' && <div role="tabpanel" aria-label="家居">{home}</div>}
           {tab === 'archetypes' ? (
             <div className="muse-gallery-pane" role="tabpanel" aria-label="精选角色库">
@@ -771,14 +878,24 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                     const installed = Boolean(item.installed) || existingIdSet.has(targetId);
                     const isCurrent = targetId === activePersonaId;
                     const isBusy = installingId === item.id;
+                    const puppetSourceUrl =
+                      item.avatarUrl ||
+                      (item.studio?.preview && !isVideoMediaURL(item.studio.preview) ? item.studio.preview : '');
+                    const cardStyle = item.accentColor
+                      ? ({ '--card-accent': item.accentColor } as CSSProperties)
+                      : undefined;
                     return (
                       <article
                         key={item.id}
-                        className={`muse-archetype-card${installed ? ' is-installed' : ''}`}
+                        className={`muse-archetype-card${installed ? ' is-installed' : ''}${item.avatarUrl ? ' has-portrait' : ''}`}
+                        style={cardStyle}
                       >
                         <div className="muse-archetype-card-top">
-                          {open && item.studio ? <MotionPreview name={item.name} src={resolveMediaUrl(item.studio.preview)}/> :
-                            <div className="muse-archetype-avatar" style={{ background: resolveArchetypeGradient(item.id) }} aria-hidden="true">{item.name.slice(0, 1)}</div>}
+                          {open && item.studio ? (
+                            <MotionPreview name={item.name} src={resolveMediaUrl(item.studio.preview)} />
+                          ) : (
+                            <ArchetypePortrait id={item.id} name={item.name} avatarUrl={item.avatarUrl} />
+                          )}
                           <div className="muse-archetype-head-meta">
                             <div className="muse-archetype-name-row">
                               <h3>{item.name}</h3>
@@ -791,6 +908,19 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                                 <span className="muse-archetype-cat-badge">{item.category}</span>
                               ) : null}
                             </div>
+                            {item.emblem || item.specialty ? (
+                              <div className="muse-archetype-emblem-row">
+                                {item.emblem ? (
+                                  <span className="muse-archetype-emblem-pill" title={`角色标识：${item.emblem}`}>
+                                    <Sparkles size={11} aria-hidden="true" />
+                                    <span>{item.emblem}</span>
+                                  </span>
+                                ) : null}
+                                {item.specialty ? (
+                                  <span className="muse-archetype-specialty-pill">{item.specialty}</span>
+                                ) : null}
+                              </div>
+                            ) : null}
                             {item.tagline ? (
                               <p className="muse-archetype-tagline">{item.studio ? item.tags?.slice(1, 4).join(' · ') || item.tagline : item.tagline}</p>
                             ) : null}
@@ -833,6 +963,21 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                           )}
                           {installed ? (
                             <div className="muse-archetype-footer-actions">
+                              {puppetSourceUrl ? (
+                                <button
+                                  type="button"
+                                  className="muse-soft-pill-sm"
+                                  disabled={Boolean(installingId)}
+                                  onClick={() => {
+                                    setPuppetSeed({ url: resolveMediaUrl(puppetSourceUrl), name: item.name });
+                                    setTab('puppet');
+                                  }}
+                                  title={`在动效工坊试玩 ${item.name} 2.5D 立绘`}
+                                >
+                                  <Sparkles size={12.5} />
+                                  <span>动效</span>
+                                </button>
+                              ) : null}
                               <button
                                 type="button"
                                 className="muse-soft-pill-sm"
@@ -868,24 +1013,41 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                               </button>
                             </div>
                           ) : (
-                            <button
-                              type="button"
-                              className="muse-primary-pill-sm"
-                              disabled={Boolean(installingId)}
-                              onClick={() => void handleInstallArchetype(item)}
-                            >
-                              {isBusy ? (
-                                <>
-                                  <LoaderCircle size={13} className="muse-spin" />
-                                  <span>添加中…</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Plus size={13} />
-                                  <span>{item.studio ? '安装角色' : '添加并开聊'}</span>
-                                </>
-                              )}
-                            </button>
+                            <div className="muse-archetype-footer-actions">
+                              {puppetSourceUrl ? (
+                                <button
+                                  type="button"
+                                  className="muse-soft-pill-sm"
+                                  disabled={Boolean(installingId)}
+                                  onClick={() => {
+                                    setPuppetSeed({ url: resolveMediaUrl(puppetSourceUrl), name: item.name });
+                                    setTab('puppet');
+                                  }}
+                                  title={`在动效工坊试玩 ${item.name} 2.5D 立绘`}
+                                >
+                                  <Sparkles size={12.5} />
+                                  <span>动效</span>
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                className="muse-primary-pill-sm"
+                                disabled={Boolean(installingId)}
+                                onClick={() => void handleInstallArchetype(item)}
+                              >
+                                {isBusy ? (
+                                  <>
+                                    <LoaderCircle size={13} className="muse-spin" />
+                                    <span>添加中…</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Plus size={13} />
+                                    <span>{item.studio ? '安装角色' : '添加并开聊'}</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
                           )}
                         </div>
                       </article>

@@ -13,7 +13,7 @@ You are free to use, modify, self-host, and commercially distribute software der
 The following **Official Content & Brand Assets** are **NOT** covered by the Apache 2.0 software grant unless you hold a separate written commercial license from **ohlao**:
 
 - **Brand & Marks**: The brand names **`Nisoo`** and **`Nisoo · 阿栖`**, and the official **"Warm-Window House (`oo`)"** emblem (`go/webui/public/favicon.svg`, `desktop/assets/nisoo.ico`, and derived application icons).
-- **Official Character Ensemble**: Official character profiles, lore/worldbooks, signature dialogue packs, visual reference anchors, animated live avatars, custom voice profiles, and 3D homestead scene/furniture assets (`art/`, `go/webui/public/avatars/`, `go/webui/public/models/homestead/`, and built-in official character definitions for **阿栖 / Aqi**, **豆包**, **小满**, **大肥鱼**, **哈吉米**, **C妹**, **G妹**, **K妹**, and **露娜 / Luna**).
+- **Official Character Ensemble**: Official character profiles, lore/worldbooks, signature dialogue packs, visual reference anchors, animated live avatars, custom voice profiles, and 3D homestead scene/furniture assets (`art/`, `go/webui/public/avatars/`, `go/webui/public/models/homestead/`, and built-in official character definitions for **阿栖 / Aqi**, **SEED豆包**, **千问大小姐**, **G小谱**, **X妹**, **C妹**, **G妹**, **哈吉米**, **K妹**, **大肥鱼**, **小满**, and **露娜 / Luna**).
 
 ### Permitted Uses of Official Content
 - Personal, non-commercial use, self-hosting, community showcases, and non-commercial derivative fan works under **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)**, with attribution to `Nisoo / ohlao`.

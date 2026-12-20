@@ -712,11 +712,13 @@ export function AvatarWardrobeDrawer({
           <span>{personaName} · 当前形象</span>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <UiBadge tone="info">
-              {pack?.mode === 'live2d'
-                ? pack.live2d?.hasCubismCore ? 'Live2D' : '等待 Cubism Core'
-                : pack?.mode === 'states'
-                  ? '动态形象'
-                  : '默认形象'}
+              {pack?.mode === 'puppet'
+                ? '2.5D 动效形象'
+                : pack?.mode === 'live2d'
+                  ? pack.live2d?.hasCubismCore ? 'Live2D' : '等待 Cubism Core'
+                  : pack?.mode === 'states'
+                    ? '动态形象'
+                    : '默认形象'}
             </UiBadge>
             {wallpaperUrl ? <UiBadge tone="accent">已设壁纸</UiBadge> : null}
             {startupUrl ? <UiBadge tone="success">自定义开机动画</UiBadge> : null}
@@ -1241,6 +1243,41 @@ export function AvatarWardrobeDrawer({
 
         {activeTab === 'engines' ? (
           <>
+            <UiSettingsSection title={`2.5D 动效工坊 · ${personaName}`}>
+              <div className="erdai-l2d-card">
+                <div>
+                  <strong>2.5D 动效状态</strong>
+                  <span>
+                    {pack?.puppet?.manifestUrl
+                      ? pack.puppet.hasLayeredParts
+                        ? `多层骨骼已就绪（${pack.puppet.partCount} 层）`
+                        : '单图 2.5D 网格已就绪'
+                      : '未配置'}
+                  </span>
+                </div>
+              </div>
+              <div className="erdai-wardrobe-actions">
+                <UiButton
+                  variant="primary"
+                  disabled={Boolean(busyMsg)}
+                  onClick={() => {
+                    window.dispatchEvent(new CustomEvent('erdai:open-puppet-studio'));
+                  }}
+                >
+                  打开动效工坊
+                </UiButton>
+                {pack?.puppet?.manifestUrl && pack.mode !== 'puppet' ? (
+                  <UiButton
+                    variant="secondary"
+                    disabled={Boolean(busyMsg)}
+                    onClick={() => void handleModeSwitch('puppet', false)}
+                  >
+                    启用 2.5D 动效
+                  </UiButton>
+                ) : null}
+              </div>
+            </UiSettingsSection>
+
             <UiSettingsSection
               title={`Live2D · ${personaName}`}
               description="需含 .model3.json、.moc3 与纹理，核心单独导入。"

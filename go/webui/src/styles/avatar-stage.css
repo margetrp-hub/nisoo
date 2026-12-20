@@ -849,3 +849,8 @@ html[data-erdai-theme="midnight"] .erdai-startup-core p {
   color: var(--ui-accent, var(--cyan));
   font-weight: 600;
 }
+
+.erdai-char-viewport .puppet-stage-canvas-host {
+  width: 100%;
+  height: 100%;
+}

@@ -7,10 +7,64 @@ import os
 from pathlib import Path
 
 # Explicit identity decisions. Never derive foreign keys from display names or Drive aliases.
-PREVIEW = {'kmei': 'K妹', 'cmei': 'C妹', 'gmei': 'G妹', 'dafeiyu': '大肥鱼', 'hajimi': '哈吉米'}
-HOLD = {'doubao': '旧 Gem 同 ID 指小助理', 'xiaoman': '小满和小助理身份待核',
-        'luna-lab': '红后与露娜身份待核', 'xia-tingwan': '实验角色'}
+PREVIEW = {
+    'kmei': 'K妹',
+    'cmei': 'C妹',
+    'gmei': 'G妹',
+    'dafeiyu': '大肥鱼',
+    'hajimi': '哈吉米',
+    'doubao': 'SEED豆包',
+    'glm': 'G小谱',
+    'qwen': '千问大小姐',
+    'grok': 'X妹',
+}
+HOLD = {
+    'xiaoman': '小满和小助理身份待核',
+    'luna-lab': '红后与露娜身份待核',
+    'xia-tingwan': '实验角色',
+}
 SLOTS = ('idle', 'talking', 'listening', 'thinking', 'working', 'happy', 'startup')
+STATIC_IDLE_EXTS = ('.webp', '.png', '.jpg')
+EDGE_VOICE_BY_PERSONA = {
+    'doubao': 'zh-CN-XiaoyiNeural',
+    'dafeiyu': 'zh-CN-XiaoxiaoNeural',
+    'hajimi': 'zh-TW-HsiaoChenNeural',
+    'cmei': 'zh-TW-HsiaoYuNeural',
+    'gmei': 'zh-CN-XiaoxiaoNeural',
+    'kmei': 'zh-CN-XiaoyiNeural',
+    'glm': 'zh-CN-XiaoyiNeural',
+    'qwen': 'zh-CN-XiaoxiaoNeural',
+    'grok': 'zh-TW-HsiaoYuNeural',
+    'xiaoman': 'zh-CN-XiaoxiaoNeural',
+    'luna-lab': 'zh-TW-HsiaoYuNeural',
+}
+GROK_TO_EDGE_VOICE = {
+    'una': 'zh-TW-HsiaoYuNeural',
+    'eve': 'zh-CN-XiaoyiNeural',
+    'ara': 'zh-CN-XiaoxiaoNeural',
+    'rex': 'zh-CN-YunxiNeural',
+    'sal': 'zh-CN-XiaoxiaoNeural',
+    'leo': 'zh-CN-YunyangNeural',
+}
+
+
+def resolve_edge_voice(pid, raw_voice):
+    cleaned = (raw_voice or '').strip()
+    if '-' in cleaned and cleaned.endswith('Neural'):
+        return cleaned
+    if pid in EDGE_VOICE_BY_PERSONA:
+        return EDGE_VOICE_BY_PERSONA[pid]
+    return GROK_TO_EDGE_VOICE.get(cleaned.lower(), 'zh-CN-XiaoxiaoNeural')
+
+
+def is_valid_static_image(ext, data):
+    if ext == '.webp':
+        return len(data) >= 12 and data[:4] == b'RIFF' and data[8:12] == b'WEBP'
+    if ext == '.png':
+        return len(data) >= 8 and data[:8] == b'\x89PNG\r\n\x1a\n'
+    if ext == '.jpg':
+        return len(data) >= 3 and data[:3] == b'\xff\xd8\xff'
+    return False
 
 
 def encode(value):
@@ -33,14 +87,36 @@ def normalize(card):
         for index, row in enumerate(rows):
             row.update(id=f'studio-{pid}-{kind}-{index}', source='nisoo-studio')
     voice = card.get('voiceProfile', {})
-    voices = [dict(personaId=pid, engine='edge', voiceId=voice['edgeVoice'],
+    raw_edge = (voice.get('edgeVoice') or '').strip()
+    voices = [dict(personaId=pid, engine='edge', voiceId=resolve_edge_voice(pid, raw_edge),
                    rate=voice.get('edgeRate', '+0%'), pitch=voice.get('edgePitch', '+0Hz'),
-                   stylePrompt=voice.get('geminiStyleHint', ''))] if voice.get('edgeVoice') else []
+                   stylePrompt=voice.get('geminiStyleHint', ''))] if raw_edge else []
     profile = card.get('runtimeProfile', {})
     runtime = {key: profile[key] for key in ('maxReplyChars', 'maxReplySentences', 'expressionPrompt',
                'visualPromptOverride', 'catchphrases') if key in profile}
     return dict(voices=voices, runtimeProfiles=[dict(personaId=pid, **runtime)] if runtime else [], format='nisoo-pack', formatVersion=1, contentLicense='internal-preview',
                 personas=[persona], samples=samples, traits=traits)
+
+
+def load_avatar_media(pid, avatars, rows):
+    states_dir = avatars / pid / 'states'
+    mp4_paths = {slot: states_dir / f'{slot}.mp4' for slot in SLOTS}
+    if all(p.is_file() for p in mp4_paths.values()):
+        expected = {(r['本机匹配（训练库与旧头像）'], r['MD5']) for r in rows
+                    if r['类别'] == '动态头像' and r['路径角色线索（未认定）'] == pid}
+        media = {slot: path.read_bytes() for slot, path in mp4_paths.items()}
+        actual = {(f'旧头像/{pid}/states/{slot}.mp4', hashlib.md5(data).hexdigest())
+                  for slot, data in media.items() if 0 < len(data) <= 64 << 20}
+        if len(actual) != len(SLOTS) or (expected and actual != expected):
+            raise ValueError(f'Unverified avatar set: {pid}')
+        return [(slot, f'{slot}.mp4', data) for slot, data in media.items()]
+    for ext in STATIC_IDLE_EXTS:
+        candidate = states_dir / f'idle{ext}'
+        if candidate.is_file():
+            data = candidate.read_bytes()
+            if 0 < len(data) <= 64 << 20 and is_valid_static_image(ext, data):
+                return [('idle', f'idle{ext}', data)]
+    raise ValueError(f'Unverified avatar set (missing 7 mp4 clips or static idle portrait): {pid}')
 
 
 def build(packs, avatars, drive, output):
@@ -50,6 +126,7 @@ def build(packs, avatars, drive, output):
         rows = list(csv.DictReader(f))
     index = {}
     inventory = [{'id': 'aqi', 'source': 'builtin', 'status': 'builtin'}]
+    total_assets = 0
     for file in sorted(packs.glob('*.json')):
         raw = file.read_bytes()
         card = json.loads(raw)
@@ -67,19 +144,13 @@ def build(packs, avatars, drive, output):
             continue
         if card['name'] != PREVIEW[pid]:
             raise ValueError(f'Name conflict: {pid}')
-        # Only include matched avatar clips. Never import Gem, chats or private runtime settings.
-        expected = {(r['本机匹配（训练库与旧头像）'], r['MD5']) for r in rows
-                    if r['类别'] == '动态头像' and r['路径角色线索（未认定）'] == pid}
-        media = {slot: (avatars / pid / 'states' / (slot + '.mp4')).read_bytes() for slot in SLOTS}
-        actual = {(f'旧头像/{pid}/states/{slot}.mp4', hashlib.md5(data).hexdigest())
-                  for slot, data in media.items() if 0 < len(data) <= 64 << 20}
-        if len(actual) != len(SLOTS) or actual != expected:
-            raise ValueError(f'Unverified avatar set: {pid}')
-        manifest = encode(dict(schema=1, pack=pack, states={k: hashlib.sha256(v).hexdigest() for k, v in media.items()}))
+        # Only include matched avatar clips or verified static portrait. Never import Gem, chats or private runtime settings.
+        media_items = load_avatar_media(pid, avatars, rows)
+        manifest = encode(dict(schema=1, pack=pack, states={slot: hashlib.sha256(data).hexdigest() for slot, _, data in media_items}))
         revision = hashlib.sha256(manifest).hexdigest()
         folder = output / revision
         folder.mkdir(parents=True, exist_ok=True)
-        for name, data in [('release.json', manifest)] + [(k+'.mp4', v) for k, v in media.items()]:
+        for name, data in [('release.json', manifest)] + [(fname, data) for _, fname, data in media_items]:
             target = folder / name
             if target.exists():
                 if target.read_bytes() != data:
@@ -88,14 +159,15 @@ def build(packs, avatars, drive, output):
                 with target.open('xb') as f:
                     f.write(data)
         index[pid] = revision
-        entry.update(revision=revision, states=len(media))
+        total_assets += len(media_items)
+        entry.update(revision=revision, states=len(media_items))
     if set(index) != set(PREVIEW):
         raise ValueError('Incomplete release, previous catalog unchanged')
     for name, data in [('inventory', inventory), ('catalog', index)]:
         temp = output / f'.{name}-{os.getpid()}.tmp'
         temp.write_bytes(encode(data))
         temp.replace(output / (name+'.json'))
-    print(f'{len(inventory)} identities, {len(index)} internal packs, {len(index)*len(SLOTS)} verified clips')
+    print(f'{len(inventory)} identities, {len(index)} internal packs, {total_assets} verified media assets')
 
 
 if __name__ == '__main__':

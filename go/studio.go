@@ -19,8 +19,49 @@ import (
 
 // The operator provisions immutable directories out of band. Clients can only
 // select a revision from this instance's catalog, never upload a release here.
-var studioNames = map[string]string{"kmei": "K妹", "cmei": "C妹", "gmei": "G妹", "hajimi": "哈吉米", "dafeiyu": "大肥鱼"}
+var studioNames = map[string]string{
+	"kmei":    "K妹",
+	"cmei":    "C妹",
+	"gmei":    "G妹",
+	"hajimi":  "哈吉米",
+	"dafeiyu": "大肥鱼",
+	"doubao":  "SEED豆包",
+	"glm":     "G小谱",
+	"qwen":    "千问大小姐",
+	"grok":    "X妹",
+}
+var studioAllowedMediaExts = []string{".mp4", ".webp", ".png", ".jpg"}
 var studioDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func studioMediaSlotFromFilename(filename string) (string, bool) {
+	lower := strings.ToLower(strings.TrimSpace(filename))
+	for _, ext := range studioAllowedMediaExts {
+		if strings.HasSuffix(lower, ext) {
+			slot := strings.TrimSuffix(lower, ext)
+			if validAvatarSlots[slot] {
+				return slot, true
+			}
+			return "", false
+		}
+	}
+	return "", false
+}
+
+func resolveStudioSlotFilename(dir *os.Root, slot string) (string, bool) {
+	for _, ext := range studioAllowedMediaExts {
+		name := slot + ext
+		f, err := dir.Open(name)
+		if err != nil {
+			continue
+		}
+		st, statErr := f.Stat()
+		_ = f.Close()
+		if statErr == nil && st.Mode().IsRegular() && st.Size() > 0 {
+			return name, true
+		}
+	}
+	return "", false
+}
 
 type studioRelease struct {
 	Schema int               `json:"schema"`
@@ -194,7 +235,11 @@ func (a *AgentRuntime) readStudioRelease(pid, rev string, verifyMedia bool) (stu
 		if !verifyMedia {
 			continue
 		}
-		file, err := dir.Open(slot + ".mp4")
+		fileName, ok := resolveStudioSlotFilename(dir, slot)
+		if !ok {
+			return rel, invalid
+		}
+		file, err := dir.Open(fileName)
 		if err != nil {
 			return rel, invalid
 		}
@@ -277,8 +322,31 @@ func (a *AgentRuntime) addStudioItems(items []personaArchetypeView) ([]personaAr
 			continue
 		}
 		p := rel.Pack.Personas[0]
-		item := personaArchetypeView{ID: id, Name: p.Name, Tags: p.Tags, Description: p.Description, FirstMessage: p.FirstMessage, Installed: found, Category: "内测", Tagline: "动态形象与专属对白"}
-		item.Studio = &studioItem{rev, active, previous, len(rel.Pack.Samples), len(rel.States), encodeAvatarFileURL("_studio/"+id+"/"+rev+"/idle.mp4", 1)}
+		idleFile := "idle.mp4"
+		if revRoot, rootErr := os.OpenRoot(filepath.Join(a.studioDir(), rev)); rootErr == nil {
+			if resolved, ok := resolveStudioSlotFilename(revRoot, "idle"); ok {
+				idleFile = resolved
+			}
+			_ = revRoot.Close()
+		}
+		tagline := "动态形象与专属对白"
+		if !strings.HasSuffix(idleFile, ".mp4") {
+			tagline = "立绘形象与专属对白"
+		}
+		item := personaArchetypeView{ID: id, Name: p.Name, Tags: p.Tags, Description: p.Description, Personality: p.Personality, Scenario: p.Scenario, FirstMessage: p.FirstMessage, VisualDescription: p.VisualDescription, Installed: found, Category: "内测", Tagline: tagline}
+		if spec, ok := curatedPersonaArchetypeByID(id); ok {
+			item.AvatarURL = spec.AvatarURL
+			item.Emblem = spec.Emblem
+			item.Specialty = spec.Specialty
+			item.AccentColor = spec.AccentColor
+			if item.VoiceHint == "" {
+				item.VoiceHint = spec.VoiceHint
+			}
+			if item.VisualDescription == "" {
+				item.VisualDescription = spec.VisualDescription
+			}
+		}
+		item.Studio = &studioItem{rev, active, previous, len(rel.Pack.Samples), len(rel.States), encodeAvatarFileURL("_studio/"+id+"/"+rev+"/"+idleFile, 1)}
 		entries = append(entries, item)
 		items = slices.DeleteFunc(items, func(v personaArchetypeView) bool { return v.ID == id })
 	}
@@ -431,7 +499,11 @@ func (a *AgentRuntime) handleStudio(w http.ResponseWriter, r *http.Request) erro
 
 func (a *AgentRuntime) studioMediaPath(cleaned string) (string, bool) {
 	parts := strings.Split(cleaned, "/")
-	if len(parts) != 4 || !strings.HasSuffix(parts[3], ".mp4") {
+	if len(parts) != 4 {
+		return "", false
+	}
+	slot, ok := studioMediaSlotFromFilename(parts[3])
+	if !ok {
 		return "", false
 	}
 	pid, rev := parts[1], parts[2]
@@ -443,7 +515,7 @@ func (a *AgentRuntime) studioMediaPath(cleaned string) (string, bool) {
 		}
 	}
 	rel, err := a.readStudioRelease(pid, rev, false)
-	if err != nil || rel.States[strings.TrimSuffix(parts[3], ".mp4")] == "" {
+	if err != nil || rel.States[slot] == "" {
 		return "", false
 	}
 	return rev + "/" + parts[3], true

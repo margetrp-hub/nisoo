@@ -22,6 +22,7 @@ const (
 	avatarModeBuiltin  = "builtin"
 	avatarModeStates   = "states"
 	avatarModeLive2D   = "live2d"
+	avatarModePuppet   = "puppet"
 	maxCubismCoreBytes = 4 << 20
 )
 
@@ -91,6 +92,15 @@ type avatarLive2DInfo struct {
 	FileCount     int    `json:"fileCount"`
 }
 
+type avatarPuppetInfo struct {
+	ManifestURL     string `json:"manifestUrl,omitempty"`
+	MasterURL       string `json:"masterUrl,omitempty"`
+	PartCount       int    `json:"partCount"`
+	HasLayeredParts bool   `json:"hasLayeredParts"`
+	RigMode         string `json:"rigMode,omitempty"`
+	FileCount       int    `json:"fileCount"`
+}
+
 type avatarPackResponse struct {
 	PersonaID                string            `json:"personaId"`
 	Mode                     string            `json:"mode"`
@@ -98,6 +108,7 @@ type avatarPackResponse struct {
 	AvailableCharacterStates int               `json:"availableCharacterStates"`
 	AssetSource              string            `json:"assetSource,omitempty"`
 	Live2D                   avatarLive2DInfo  `json:"live2d"`
+	Puppet                   *avatarPuppetInfo `json:"puppet,omitempty"`
 	Skin                     avatarSkinConfig  `json:"skin"`
 }
 
@@ -209,7 +220,7 @@ func loadAvatarManifestWithPresence(personaDir string) (avatarManifest, bool) {
 	var parsed avatarManifest
 	if json.Unmarshal(raw, &parsed) == nil {
 		switch parsed.Mode {
-		case avatarModeBuiltin, avatarModeStates, avatarModeLive2D:
+		case avatarModeBuiltin, avatarModeStates, avatarModeLive2D, avatarModePuppet:
 			m.Mode = parsed.Mode
 		}
 		m.Live2DModel = parsed.Live2DModel
@@ -263,7 +274,7 @@ func saveAvatarManifest(personaDir string, m avatarManifest) error {
 		return err
 	}
 	switch m.Mode {
-	case avatarModeBuiltin, avatarModeStates, avatarModeLive2D:
+	case avatarModeBuiltin, avatarModeStates, avatarModeLive2D, avatarModePuppet:
 	default:
 		m.Mode = avatarModeBuiltin
 	}
@@ -627,6 +638,11 @@ func (a *AgentRuntime) buildAvatarPackResponse(personaID string) avatarPackRespo
 		live2dInfo.ModelJSONURL = encodeAvatarFileURL(pathpkg.Join(personaID, "live2d", detectedModel), modelModTime)
 	}
 
+	puppetInfo := inspectAvatarPuppetInfo(personaID, personaDir)
+	if effectiveMode == avatarModePuppet && assetSource == "" {
+		assetSource = avatarModePuppet
+	}
+
 	return avatarPackResponse{
 		PersonaID:                personaID,
 		Mode:                     effectiveMode,
@@ -634,6 +650,7 @@ func (a *AgentRuntime) buildAvatarPackResponse(personaID string) avatarPackRespo
 		AvailableCharacterStates: charStateCount,
 		AssetSource:              assetSource,
 		Live2D:                   live2dInfo,
+		Puppet:                   puppetInfo,
 		Skin:                     manifest.Skin,
 	}
 }
@@ -715,12 +732,13 @@ func (a *AgentRuntime) handleCompanionAvatarModePost(w http.ResponseWriter, r *h
 	if body.Reset {
 		_ = os.RemoveAll(filepath.Join(personaDir, "states"))
 		_ = os.RemoveAll(filepath.Join(personaDir, "live2d"))
+		_ = os.RemoveAll(filepath.Join(personaDir, "puppet"))
 		manifest.Mode = avatarModeBuiltin
 		manifest.Live2DModel = ""
 		manifest.Skin = avatarSkinConfig{}
 	} else {
 		switch strings.TrimSpace(body.Mode) {
-		case avatarModeBuiltin, avatarModeStates, avatarModeLive2D:
+		case avatarModeBuiltin, avatarModeStates, avatarModeLive2D, avatarModePuppet:
 			manifest.Mode = strings.TrimSpace(body.Mode)
 		default:
 			return coreInvalid("invalid avatar mode")
@@ -1150,7 +1168,7 @@ func (a *AgentRuntime) handleCompanionAvatarFileServe(w http.ResponseWriter, r *
 		mimeType = "application/javascript; charset=utf-8"
 	} else {
 		ext := strings.ToLower(pathpkg.Ext(cleaned))
-		if ext == ".json" && !strings.Contains(cleaned, "/live2d/") {
+		if ext == ".json" && !strings.Contains(cleaned, "/live2d/") && !strings.Contains(cleaned, "/puppet/") {
 			return mgmtNotFound("avatar file")
 		}
 		if mt, ok := validStateMediaExts[ext]; ok {

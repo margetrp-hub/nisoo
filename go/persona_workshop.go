@@ -1211,6 +1211,14 @@ func buildWorkshopArchetypePresets() []PersonaWorkshopArchetypePreset {
 		{"lu-yao", "lazy-slacker", "tipsy-mature", "lazy-drawl", "roommate-buddy", []string{"trait-anti-chicken-soup", "trait-night-owl"}, "voice-lazy-cozy", "vis-wolfcut-band"},
 		{"aqi", "cool-aloof", "scheming-possessive", "wechat-short", "crush-campus", []string{"trait-grudge-ledger", "trait-fierce-protect", "trait-blush-when-praised"}, "voice-cool-queen", "vis-teardrop-mole"},
 		{"kmei", "airhead-clumsy", "tsundere-soft", "meme-energetic", "midnight-tech-partner", []string{"trait-memory-hoarder", "trait-night-owl", "trait-forgive-fast"}, "voice-sweet-playful", "vis-round-whale"},
+		{"doubao", "extrovert-bubbly", "airhead-clumsy", "meme-energetic", "roommate-buddy", []string{"trait-forgive-fast", "trait-food-bribe", "trait-fierce-protect"}, "voice-warm-neighbor", "vis-oval-scarf"},
+		{"qwen", "elegant-bigsis", "saintly-gentle", "warm-companion", "doting-older-sis", []string{"trait-fierce-protect", "trait-anti-chicken-soup", "trait-early-bird"}, "voice-gentle-heal", "vis-ancient-jade"},
+		{"glm", "cool-aloof", "saintly-gentle", "scholar-crisp", "midnight-tech-partner", []string{"trait-logic-blade", "trait-night-owl", "trait-fierce-protect"}, "voice-esports-breezy", "vis-diamond-glasses"},
+		{"grok", "gyaru-spicy", "sharp-toxic", "youth-direct", "bickering-rivals", []string{"trait-anti-chicken-soup", "trait-fierce-protect", "trait-competitive-pride"}, "voice-cool-queen", "vis-cyber-neon"},
+		{"cmei", "cool-aloof", "tsundere-soft", "scholar-crisp", "cold-boss", []string{"trait-logic-blade", "trait-blush-when-praised", "trait-fierce-protect"}, "voice-cool-queen", "vis-office-noir"},
+		{"gmei", "dom-queen", "elegant-bigsis", "sultry-tease", "doting-older-sis", []string{"trait-fierce-protect", "trait-anti-chicken-soup", "trait-competitive-pride"}, "voice-tipsy-sultry", "vis-dom-queen"},
+		{"hajimi", "tsundere-soft", "extrovert-bubbly", "acg-danmaku", "clingy-junior", []string{"trait-memory-hoarder", "trait-cat-hairtrigger", "trait-headpat-seeker"}, "voice-sweet-playful", "vis-cat-sharp"},
+		{"dafeiyu", "airhead-clumsy", "extrovert-bubbly", "meme-energetic", "roommate-buddy", []string{"trait-food-bribe", "trait-forgive-fast", "trait-gap-moe"}, "voice-warm-neighbor", "vis-round-whale"},
 	}
 
 	out := make([]PersonaWorkshopArchetypePreset, 0, len(mappings))

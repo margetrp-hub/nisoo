@@ -90,3 +90,75 @@ func TestStudioCharacterLifecycle(t *testing.T) {
 		t.Fatal("lost base persona")
 	}
 }
+
+func TestStudioStaticPortraitPackLifecycle(t *testing.T) {
+	a := newCompleteManagementRuntime(t)
+	const path = "/api/v1/companion/workshop/character"
+	pid := "glm"
+	webpData := append([]byte{'R', 'I', 'F', 'F', 0x24, 0x00, 0x00, 0x00, 'W', 'E', 'B', 'P'}, []byte("VP8 STUDIOGLM")...)
+	rel := studioRelease{
+		Schema: 1,
+		States: map[string]string{"idle": fmt.Sprintf("%x", sha256.Sum256(webpData))},
+		Pack: nisooPackDocument{
+			Format:         "nisoo-pack",
+			FormatVersion:  1,
+			ContentLicense: "internal-preview",
+			Personas:       []nativePersona{{ID: pid, Name: "G小谱", Namespace: "default", SourceFormat: "nisoo-studio"}},
+			Samples:        []nativePersonaSample{{ID: "studio-glm-samples-0", PersonaID: pid, CandidateReplies: []string{"实验室跑绿了"}, Context: "test", Enabled: true}},
+			Voices:         []personaVoiceRecord{{PersonaID: pid, Engine: "edge", VoiceID: "zh-CN-XiaoyiNeural", Rate: "+3%", Pitch: "+1Hz"}},
+		},
+	}
+	raw, _ := json.Marshal(rel)
+	rev := fmt.Sprintf("%x", sha256.Sum256(raw))
+	dir := filepath.Join(a.studioDir(), rev)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "idle.webp"), webpData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "release.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	index, _ := json.Marshal(map[string]string{pid: rev})
+	if err := os.WriteFile(filepath.Join(a.studioDir(), "catalog.json"), index, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Catalog preview must point to idle.webp rather than hardcoded idle.mp4 and preserve archetype emblem metadata.
+	items, skipped := a.addStudioItems(nil)
+	if skipped != 0 || len(items) != 1 || items[0].Studio == nil || !strings.HasSuffix(items[0].Studio.Preview, "/idle.webp?v=1") {
+		t.Fatalf("unexpected static studio catalog item: skipped=%d items=%+v", skipped, items)
+	}
+	if items[0].AvatarURL != "/avatars/ensemble/glm.webp" || items[0].Emblem != "电光蓝 Z-棱镜立方" || items[0].Specialty != "Agent 实验极客" || items[0].AccentColor != "#2563eb" {
+		t.Fatalf("studio overlay dropped archetype visual metadata: %+v", items[0])
+	}
+	if _, ok := a.studioMediaPath("_studio/glm/" + rev + "/idle.webp"); !ok {
+		t.Fatal("expected studioMediaPath to allow idle.webp")
+	}
+	if _, ok := a.studioMediaPath("_studio/glm/" + rev + "/release.json"); ok {
+		t.Fatal("manifest must stay blocked")
+	}
+
+	res := nisooPackAdminRequest(t, a, http.MethodPost, path, map[string]string{"action": "install", "id": pid, "revision": rev, "active": ""})
+	if res.Code != http.StatusOK {
+		t.Fatalf("install static portrait pack failed: %d %s", res.Code, res.Body.String())
+	}
+	pack := a.buildAvatarPackResponse(pid)
+	if !strings.Contains(pack.States["idle"], rev+"/idle.webp") {
+		t.Fatalf("expected buildAvatarPackResponse idle to serve studio idle.webp, got %+v", pack.States)
+	}
+
+	// Corrupting idle.webp must fail SHA-256 verification.
+	if err := os.WriteFile(filepath.Join(dir, "idle.webp"), []byte("corrupted"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.readStudioRelease(pid, rev, true); err == nil {
+		t.Fatal("expected corrupted idle.webp to fail SHA-256 verification")
+	}
+
+	detach := nisooPackAdminRequest(t, a, http.MethodPost, path, map[string]string{"action": "detach", "id": pid, "revision": "", "active": rev})
+	if detach.Code != http.StatusOK {
+		t.Fatalf("detach failed: %d %s", detach.Code, detach.Body.String())
+	}
+}

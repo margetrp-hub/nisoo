@@ -261,6 +261,28 @@ func (a *AgentRuntime) handleCompanionManagement(w http.ResponseWriter, r *http.
 		}
 		return a.handleCompanionAvatarLive2DUpload(w, r)
 
+	case path == "/api/v1/companion/avatar-pack/puppet":
+		switch r.Method {
+		case http.MethodPost:
+			return a.handleCompanionAvatarPuppetUpload(w, r)
+		case http.MethodDelete:
+			return a.handleCompanionAvatarPuppetDelete(w, r)
+		default:
+			return mgmtMethodNotAllowed()
+		}
+
+	case path == "/api/v1/companion/avatar-pack/puppet/decompose":
+		if r.Method != http.MethodPost {
+			return mgmtMethodNotAllowed()
+		}
+		return a.handleCompanionPuppetDecompose(w, r)
+
+	case path == "/api/v1/companion/puppet-prompts":
+		if r.Method != http.MethodGet {
+			return mgmtMethodNotAllowed()
+		}
+		return a.handleCompanionPuppetPrompts(w, r)
+
 	case strings.HasPrefix(path, "/api/v1/companion/avatar-files/"):
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			return mgmtMethodNotAllowed()

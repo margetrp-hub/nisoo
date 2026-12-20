@@ -566,6 +566,54 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   gap: 11px;
 }
 
+.muse-archetype-avatar-img {
+  width: 72px;
+  height: 90px;
+  border-radius: 14px;
+  object-fit: cover;
+  object-position: 50% 14%;
+  flex-shrink: 0;
+  border: 1.5px solid color-mix(in srgb, var(--card-accent, var(--ui-accent)) 36%, var(--ui-border, var(--muse-border)));
+  background: var(--ui-surface-2, var(--muse-surface-muted));
+}
+
+.muse-archetype-card.has-portrait {
+  border-color: color-mix(in srgb, var(--card-accent, var(--ui-accent)) 22%, var(--ui-border, var(--muse-border)));
+}
+
+.muse-archetype-emblem-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.muse-archetype-emblem-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--card-accent, var(--ui-accent));
+  background: color-mix(in srgb, var(--card-accent, var(--ui-accent)) 12%, var(--ui-surface, var(--muse-surface)));
+  border: 1px solid color-mix(in srgb, var(--card-accent, var(--ui-accent)) 30%, transparent);
+}
+
+.muse-archetype-specialty-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ui-muted, var(--muse-text-secondary));
+  background: var(--ui-surface-2, var(--muse-surface-muted));
+  border: 1px solid var(--ui-border, var(--muse-border));
+}
+
 .muse-archetype-avatar.is-lg {
   width: 56px;
   height: 56px;

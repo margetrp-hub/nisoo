@@ -28,6 +28,9 @@ import { useSpeakingLevel } from '../chat/speakingLevelStore';
 const Live2DStageCanvas = lazy(() =>
   import('./Live2DStageCanvas').then((m) => ({ default: m.Live2DStageCanvas })),
 );
+const PuppetStageCanvas = lazy(() =>
+  import('./PuppetStageCanvas').then((m) => ({ default: m.PuppetStageCanvas })),
+);
 
 const EMPTY_STATES: Record<string, string> = {};
 
@@ -151,6 +154,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
   const [petReact, setPetReact] = useState(false);
   const [dropActive, setDropActive] = useState(false);
   const [live2dFailed, setLive2dFailed] = useState(false);
+  const [puppetFailed, setPuppetFailed] = useState(false);
 
   const [stageBox, setStageBox] = useState<StageBoxState>(() =>
     loadStageBox(persistKey, defaultSize, roamEnabled),
@@ -221,6 +225,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
           setPack(res);
           setFailedStateUrls(new Set());
           setLive2dFailed(false);
+          setPuppetFailed(false);
         }
       })
       .catch(() => {});
@@ -230,6 +235,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
         setPack(detail);
         setFailedStateUrls(new Set());
         setLive2dFailed(false);
+        setPuppetFailed(false);
       }
     };
     window.addEventListener(AVATAR_PACK_UPDATED_EVENT, onUpdated);
@@ -497,12 +503,16 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     () => resolveStateMediaURL(safeStates, presence.state, failedStateUrls),
     [safeStates, presence.state, failedStateUrls],
   );
-  const useLive2D = !live2dFailed && pack?.mode === 'live2d' && pack.live2d?.hasCubismCore && Boolean(pack?.live2d?.modelJsonUrl);
-  const useStates = (pack?.mode === 'states' || (pack?.mode === 'live2d' && !useLive2D)) && Boolean(activeStateUrl);
-  const useFallbackVideo = !useLive2D && !useStates && Boolean(fallbackVideoUrl) && !failedStateUrls.has(fallbackVideoUrl || '');
+  const usePuppet = !puppetFailed && pack?.mode === 'puppet' && Boolean(pack.puppet?.manifestUrl);
+  const useLive2D = !usePuppet && !live2dFailed && pack?.mode === 'live2d' && pack.live2d?.hasCubismCore && Boolean(pack?.live2d?.modelJsonUrl);
+  const useStates =
+    !usePuppet &&
+    (pack?.mode === 'states' || (pack?.mode === 'live2d' && !useLive2D) || (pack?.mode === 'puppet' && puppetFailed)) &&
+    Boolean(activeStateUrl);
+  const useFallbackVideo = !usePuppet && !useLive2D && !useStates && Boolean(fallbackVideoUrl) && !failedStateUrls.has(fallbackVideoUrl || '');
   const useFallbackImage =
-    !useLive2D && !useStates && !useFallbackVideo && Boolean(fallbackImageUrl) && !failedStateUrls.has(fallbackImageUrl || '');
-  const hasVisualMedia = useStates || useFallbackVideo || useFallbackImage;
+    !usePuppet && !useLive2D && !useStates && !useFallbackVideo && Boolean(fallbackImageUrl) && !failedStateUrls.has(fallbackImageUrl || '');
+  const hasVisualMedia = usePuppet || useStates || useFallbackVideo || useFallbackImage;
 
   const handleStateMediaError = useCallback((badUrl: string) => {
     setFailedStateUrls((prev) => {
@@ -634,7 +644,21 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
         <div className="erdai-char-breathe-layer">
           <div ref={gazeTiltLayerRef} className="erdai-char-gaze-layer">
             <div className="erdai-char-viewport">
-              {useLive2D && pack.live2d?.modelJsonUrl ? (
+              {usePuppet && pack.puppet?.manifestUrl ? (
+                <Suspense fallback={<div className="erdai-stage-loading">唤醒 2.5D 动效…</div>}>
+                  <PuppetStageCanvas
+                    manifestUrl={pack.puppet.manifestUrl}
+                    masterUrlFallback={pack.puppet.masterUrl}
+                    presenceState={presence.state}
+                    speakingLevel={speakingLevel}
+                    isSpeaking={isSpeaking}
+                    compact={compact}
+                    paused={isStagePaused}
+                    onLoadFailure={setPuppetFailed}
+                    ariaLabel={`${personaName || '阿栖'} 2.5D 动效形象（${presence.label}）`}
+                  />
+                </Suspense>
+              ) : useLive2D && pack.live2d?.modelJsonUrl ? (
                 <Suspense fallback={<div className="erdai-stage-loading">唤醒 Live2D…</div>}>
                   <Live2DStageCanvas
                     modelJsonUrl={pack.live2d.modelJsonUrl}

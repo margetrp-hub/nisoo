@@ -1,7 +1,7 @@
 import { apiRequest, resolveMediaUrl } from '../../lib/api';
 import type { CompanionActivityItem } from '../chat/types';
 
-export type AvatarPackMode = 'builtin' | 'states' | 'live2d';
+export type AvatarPackMode = 'builtin' | 'states' | 'live2d' | 'puppet';
 
 export type PresenceStateCode =
   | 'idle'
@@ -37,6 +37,40 @@ export type AvatarSkinConfig = {
   startupMaxSec?: number;
 };
 
+export type AvatarPuppetInfo = {
+  manifestUrl?: string;
+  masterUrl?: string;
+  partCount: number;
+  hasLayeredParts: boolean;
+  rigMode?: string;
+  fileCount: number;
+};
+
+export type PuppetPromptPartSpec = {
+  id: string;
+  label: string;
+  role: string;
+  z: number;
+  depth: number;
+  group: string;
+  prompt: string;
+};
+
+export type PuppetPromptsResponse = {
+  masterPromptTemplate: string;
+  parts: PuppetPromptPartSpec[];
+};
+
+export type PuppetDecomposeResponse = {
+  ok: boolean;
+  mode: 'layered' | 'portrait-mesh' | string;
+  fallbackToPortraitMesh?: boolean;
+  notice?: string;
+  suggestedManifest?: Record<string, unknown>;
+  generatedParts?: Record<string, string>;
+  prompts?: PuppetPromptPartSpec[];
+};
+
 export type AvatarPackInfo = {
   personaId: string;
   mode: AvatarPackMode;
@@ -49,6 +83,7 @@ export type AvatarPackInfo = {
     cubismCoreUrl?: string;
     fileCount: number;
   };
+  puppet?: AvatarPuppetInfo;
   skin?: AvatarSkinConfig;
 };
 
@@ -376,10 +411,18 @@ function normalizeAvatarPackMediaUrls(pack: AvatarPackInfo): AvatarPackInfo {
         modelJsonUrl: pack.live2d.modelJsonUrl ? resolveMediaUrl(pack.live2d.modelJsonUrl) : pack.live2d.modelJsonUrl,
       }
     : pack.live2d;
+  const nextPuppet = pack.puppet
+    ? {
+        ...pack.puppet,
+        manifestUrl: pack.puppet.manifestUrl ? resolveMediaUrl(pack.puppet.manifestUrl) : pack.puppet.manifestUrl,
+        masterUrl: pack.puppet.masterUrl ? resolveMediaUrl(pack.puppet.masterUrl) : pack.puppet.masterUrl,
+      }
+    : pack.puppet;
   return {
     ...pack,
     states: pack.states ? nextStates : pack.states,
     live2d: nextLive2d,
+    puppet: nextPuppet,
   };
 }
 
@@ -544,4 +587,65 @@ export async function uploadLive2DFolder(
   const pack = normalizeAvatarPackMediaUrls(raw);
   emitAvatarPackUpdated(pack);
   return pack;
+}
+
+export async function fetchPuppetPrompts(signal?: AbortSignal): Promise<PuppetPromptsResponse> {
+  return apiRequest<PuppetPromptsResponse>('/api/v1/companion/puppet-prompts', { signal });
+}
+
+export async function uploadPuppetPack({
+  personaId,
+  manifest,
+  masterFile,
+  partFiles,
+}: {
+  personaId: string;
+  manifest: Record<string, unknown>;
+  masterFile?: File | null;
+  partFiles?: Array<{ file: File; relativePath: string }>;
+}): Promise<AvatarPackInfo> {
+  const form = new FormData();
+  form.append('personaId', personaId || DEFAULT_AVATAR_PERSONA_ID);
+  form.append('manifest', JSON.stringify(manifest));
+  if (masterFile) {
+    form.append('master', masterFile, masterFile.name);
+  }
+  if (partFiles && partFiles.length > 0) {
+    for (const item of partFiles) {
+      form.append('paths', item.relativePath || item.file.name);
+      form.append('files', item.file, item.file.name);
+    }
+  }
+  const raw = await apiRequest<AvatarPackInfo>('/api/v1/companion/avatar-pack/puppet', {
+    method: 'POST',
+    body: form,
+  });
+  const pack = normalizeAvatarPackMediaUrls(raw);
+  emitAvatarPackUpdated(pack);
+  return pack;
+}
+
+export async function deletePuppetPack(personaId: string): Promise<AvatarPackInfo> {
+  const pid = encodeURIComponent(personaId || DEFAULT_AVATAR_PERSONA_ID);
+  const raw = await apiRequest<AvatarPackInfo>(`/api/v1/companion/avatar-pack/puppet?personaId=${pid}`, {
+    method: 'DELETE',
+  });
+  const pack = normalizeAvatarPackMediaUrls(raw);
+  emitAvatarPackUpdated(pack);
+  return pack;
+}
+
+export async function decomposePuppetPortrait(params: {
+  personaId: string;
+  imageDataUri: string;
+  parts?: string[];
+  preset?: string;
+}): Promise<PuppetDecomposeResponse> {
+  return apiRequest<PuppetDecomposeResponse>('/api/v1/companion/avatar-pack/puppet/decompose', {
+    method: 'POST',
+    body: JSON.stringify({
+      ...params,
+      personaId: params.personaId || DEFAULT_AVATAR_PERSONA_ID,
+    }),
+  });
 }

@@ -25,6 +25,7 @@ func (a *AgentRuntime) handleNativeManagement(w http.ResponseWriter, r *http.Req
 		strings.HasPrefix(path, "/api/v1/workbench/") ||
 		strings.HasPrefix(path, "/api/v1/companion/theater/") ||
 		strings.HasPrefix(path, "/api/v1/companion/avatar-") ||
+		path == "/api/v1/companion/puppet-prompts" ||
 		path == "/api/v1/companion/state" || path == "/api/v1/companion/voice-mode" || path == "/api/v1/companion/activity" || path == "/api/v1/companion/persona-archetypes" || path == "/api/v1/companion/persona-card-v4" || strings.HasPrefix(path, "/api/v1/companion/persona-feedback") || strings.HasPrefix(path, "/api/v1/companion/persona-workshop/") || strings.HasPrefix(path, "/api/v1/companion/media/") ||
 		path == "/api/v1/companion/reminders" || strings.HasPrefix(path, "/api/v1/companion/reminders/") ||
 		path == "/api/v1/companion/vault" || strings.HasPrefix(path, "/api/v1/companion/vault/") ||
@@ -104,6 +105,7 @@ func isNativeManagementPath(path string) bool {
 		"/api/v1/stickers", "/api/v1/preset-videos", "/api/v1/preset-photos", "/api/v1/preset-songs", "/api/v1/group-slang",
 		"/api/v1/companion/state", "/api/v1/companion/voice-mode", "/api/v1/companion/activity", "/api/v1/companion/persona-archetypes", "/api/v1/companion/persona-archetypes/install", "/api/v1/companion/persona-card-v4", "/api/v1/companion/persona-feedback", "/api/v1/companion/persona-feedback/export", "/api/v1/companion/persona-workshop/catalog", "/api/v1/companion/persona-workshop/preview", "/api/v1/companion/persona-workshop/create", "/api/v1/companion/export", "/api/v1/companion/import",
 		"/api/v1/companion/avatar-pack",
+		"/api/v1/companion/puppet-prompts",
 		"/api/v1/companion/events", "/api/v1/companion/events/publish",
 		"/api/v1/companion/reminders",
 		"/api/v1/companion/theater/policy", "/api/v1/companion/theater/trigger",
@@ -308,6 +310,7 @@ func (s *coreConfigStore) dispatchNativeManagement(a *AgentRuntime, w http.Respo
 		strings.HasPrefix(path, "/api/v1/companion/persona-workshop/export/") ||
 		path == "/api/v1/companion/export" || path == "/api/v1/companion/import" ||
 		path == "/api/v1/companion/avatar-pack" ||
+		path == "/api/v1/companion/puppet-prompts" ||
 		strings.HasPrefix(path, "/api/v1/companion/avatar-pack/") ||
 		strings.HasPrefix(path, "/api/v1/companion/avatar-files/") ||
 		strings.HasPrefix(path, "/api/v1/companion/media/") ||

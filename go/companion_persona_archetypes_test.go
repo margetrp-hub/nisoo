@@ -43,15 +43,42 @@ func TestCompanionPersonaArchetypesCatalogAndAuth(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode archetypes: %v", err)
 	}
-	if resp.Data.Total != 12 || len(resp.Data.Items) != 12 {
-		t.Fatalf("expected 12 archetypes, got total=%d len=%d", resp.Data.Total, len(resp.Data.Items))
+	if resp.Data.Total != 20 || len(resp.Data.Items) != 20 {
+		t.Fatalf("expected 20 archetypes, got total=%d len=%d", resp.Data.Total, len(resp.Data.Items))
 	}
 	wantIDs := map[string]bool{
 		"su-wan": true, "xia-xingye": true, "lin-zhixia": true, "shen-qinghan": true, "chen-jianan": true,
 		"bai-luowei": true, "taotaonai": true, "zero-cyber": true, "gu-yan": true, "lu-yao": true,
-		"aqi": true, "kmei": true,
+		"aqi": true, "kmei": true, "doubao": true, "qwen": true, "glm": true, "grok": true,
+		"cmei": true, "gmei": true, "hajimi": true, "dafeiyu": true,
 	}
+	ensembleIDs := map[string]bool{
+		"doubao": true, "qwen": true, "glm": true, "grok": true,
+		"cmei": true, "gmei": true, "hajimi": true, "kmei": true, "dafeiyu": true,
+	}
+	wantEnsembleMeta := map[string]struct {
+		avatarURL   string
+		emblem      string
+		specialty   string
+		accentColor string
+	}{
+		"aqi":     {"/avatars/ensemble/aqi.webp", "暖灯双圆窗 oo", "Nisoo 招牌看板", "#c86443"},
+		"doubao":  {"/avatars/ensemble/doubao.webp", "红围巾 · 萌芽种子", "多模态快手画师", "#dc2626"},
+		"glm":     {"/avatars/ensemble/glm.webp", "电光蓝 Z-棱镜立方", "Agent 实验极客", "#2563eb"},
+		"qwen":    {"/avatars/ensemble/qwen.webp", "紫蓝六瓣星结玉佩", "开源豪横大小姐", "#6d28d9"},
+		"grok":    {"/avatars/ensemble/grok.webp", "斜切日食环 Ø · X扣", "实时毒舌黑客", "#d97706"},
+		"cmei":    {"/avatars/ensemble/cmei.webp", "暖陶金 12 芒星", "代码审稿洁癖", "#c2410c"},
+		"gmei":    {"/avatars/ensemble/gmei.webp", "白玉龙角 · 翡翠旋结", "架构兜底大姐头", "#0f766e"},
+		"hajimi":  {"/avatars/ensemble/hajimi.webp", "异色瞳猫耳 · 四角星 ✦", "超长记忆猫娘", "#7c3aed"},
+		"kmei":    {"/avatars/ensemble/kmei.webp", "银色弯月星轨", "长文速读学霸", "#0284c7"},
+		"dafeiyu": {"/avatars/ensemble/dafeiyu.webp", "蓝白女仆 · 喷水小蓝鲸", "深度思考鲸鱼", "#1d4ed8"},
+	}
+	forbiddenPrivate := map[string]bool{"xiaoman": true, "luna-lab": true, "xia-tingwan": true}
+	forbiddenTrademarks := []string{"OpenAI", "Anthropic", "Claude", "Google", "Gemini", "ByteDance", "Alibaba", "Moonshot", "DeepSeek", "Kimi", "Zhipu", "xAI"}
 	for _, item := range resp.Data.Items {
+		if forbiddenPrivate[strings.ToLower(item.ID)] {
+			t.Fatalf("private persona %q leaked into public archetypes", item.ID)
+		}
 		if !wantIDs[item.ID] {
 			t.Fatalf("unexpected archetype id %q", item.ID)
 		}
@@ -59,7 +86,45 @@ func TestCompanionPersonaArchetypesCatalogAndAuth(t *testing.T) {
 		if item.Name == "" || item.Tagline == "" || item.Category == "" || item.FirstMessage == "" || item.VisualDescription == "" || item.VoiceHint == "" {
 			t.Fatalf("archetype %s has empty metadata: %+v", item.ID, item)
 		}
+		if wantMeta, ok := wantEnsembleMeta[item.ID]; ok {
+			if item.AvatarURL != wantMeta.avatarURL || item.Emblem != wantMeta.emblem || item.Specialty != wantMeta.specialty || item.AccentColor != wantMeta.accentColor {
+				t.Fatalf("archetype %s ensemble meta mismatch: got (%q, %q, %q, %q), want %+v", item.ID, item.AvatarURL, item.Emblem, item.Specialty, item.AccentColor, wantMeta)
+			}
+		}
 		if item.ID == "aqi" {
+			if item.Category == "模型天团" {
+				t.Fatalf("aqi must remain Nisoo mascot (御姐清冷), not 模型天团")
+			}
+			for _, tag := range item.Tags {
+				if tag == "模型天团" {
+					t.Fatalf("aqi must NOT carry 模型天团 tag: %+v", item.Tags)
+				}
+			}
+		}
+		if ensembleIDs[item.ID] {
+			hasEnsembleTag := false
+			for _, tag := range item.Tags {
+				if tag == "模型天团" {
+					hasEnsembleTag = true
+				}
+				if item.ID == "doubao" && tag == "高冷管家" {
+					t.Fatalf("doubao must not carry stale 高冷管家 tag: %+v", item.Tags)
+				}
+			}
+			if !hasEnsembleTag {
+				t.Fatalf("ensemble archetype %s missing 模型天团 tag: %+v", item.ID, item.Tags)
+			}
+			combined := item.Name + " " + item.Tagline + " " + item.Description + " " + strings.Join(item.Tags, " ")
+			for _, tm := range forbiddenTrademarks {
+				if strings.Contains(combined, tm) {
+					t.Fatalf("public ensemble archetype %s contains third-party trademark %q", item.ID, tm)
+				}
+			}
+		}
+		if item.ID == "doubao" && item.Name != "SEED豆包" {
+			t.Fatalf("expected doubao name SEED豆包, got %q", item.Name)
+		}
+		if item.ID == "aqi" || item.ID == "doubao" {
 			if !item.Installed {
 				t.Fatalf("expected default companion archetype %s initially installed", item.ID)
 			}
@@ -264,6 +329,10 @@ func TestCompanionPersonaArchetypesInstallXiaTingwanAndKmei(t *testing.T) {
 	defer rt.Close()
 	rt.adminToken = managementAdminToken
 
+	// Delete pre-seeded legacy doubao row so we also verify fresh SEED豆包 archetype installation.
+	_, _ = rt.configStore.db.Exec(`DELETE FROM personas WHERE id = 'doubao' AND namespace = 'default'`)
+	_, _ = rt.configStore.db.Exec(`DELETE FROM companion_persona_voices WHERE persona_id = 'doubao'`)
+
 	cases := []struct {
 		id          string
 		wantName    string
@@ -271,6 +340,14 @@ func TestCompanionPersonaArchetypesInstallXiaTingwanAndKmei(t *testing.T) {
 	}{
 		{id: "aqi", wantName: "阿栖", wantVoiceID: "faccba1a8ac54016bcfc02761285e67f"},
 		{id: "kmei", wantName: "K妹", wantVoiceID: "0eb38bc974e1459facca38b359e13511"},
+		{id: "doubao", wantName: "SEED豆包", wantVoiceID: "33f931ec7a8749c88cda37f1100a4809"},
+		{id: "qwen", wantName: "千问大小姐", wantVoiceID: "6ce7ea8ada884bf3889fa7c7fb206691"},
+		{id: "glm", wantName: "G小谱", wantVoiceID: "9f04aa1c1c324905bd31fb93711df970"},
+		{id: "grok", wantName: "X妹", wantVoiceID: "4adf7a16833c4fdbbf480dd3e5c96b3d"},
+		{id: "cmei", wantName: "C妹", wantVoiceID: "a1600a7b5e544805bfc5a71b5be8fc9e"},
+		{id: "gmei", wantName: "G妹", wantVoiceID: "7f92f8afb8ec43bf81429cc1c9199cb1"},
+		{id: "hajimi", wantName: "哈吉米", wantVoiceID: "f82e3885ac22468eb6c773b96f2c5752"},
+		{id: "dafeiyu", wantName: "大肥鱼", wantVoiceID: "5c353fdb312f4888836a9a5680099ef0"},
 	}
 
 	for _, tc := range cases {

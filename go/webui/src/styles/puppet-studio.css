@@ -1,0 +1,435 @@
+/* =========================================================================
+   Online 2.5D Puppet / Live2D Studio (`PuppetStudioPanel`)
+   100% Semantic OHLao Craft UI v1.24.0 tokens:
+   - Zero hardcoded colors, zero !important, zero backdrop-filter, zero linear UI transitions
+   ========================================================================= */
+
+.puppet-studio-root {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.puppet-source-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--ui-border, var(--muse-border));
+  background: var(--ui-surface-2, var(--muse-surface-muted));
+}
+
+.puppet-source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.puppet-ensemble-rail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.puppet-pick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px 4px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border, var(--muse-border));
+  background: var(--ui-surface, var(--muse-surface));
+  color: var(--ui-text, var(--muse-text));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 140ms var(--ui-ease-out), background-color 140ms var(--ui-ease-out);
+}
+
+.puppet-pick-chip:hover {
+  border-color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 8%, var(--ui-surface, var(--muse-surface)));
+}
+
+.puppet-pick-chip.is-active {
+  border-color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 14%, var(--ui-surface, var(--muse-surface)));
+  color: var(--ui-accent);
+}
+
+.puppet-pick-thumb {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  object-fit: cover;
+  object-position: 50% 16%;
+  flex-shrink: 0;
+}
+
+.puppet-pick-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+}
+
+.puppet-pick-copy strong {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.puppet-pick-copy small {
+  font-size: 10px;
+  color: var(--ui-muted, var(--muse-text-secondary));
+  max-width: 104px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.puppet-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 1.05fr) minmax(280px, 1fr);
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+
+.puppet-stage-card,
+.puppet-inspector-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid var(--ui-border, var(--muse-border));
+  background: var(--ui-surface, var(--muse-surface));
+  min-width: 0;
+}
+
+.puppet-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.puppet-card-head strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ui-text, var(--muse-text));
+}
+
+.puppet-stage-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.puppet-canvas-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  max-height: 440px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--ui-border, var(--muse-border));
+  background: radial-gradient(
+    circle at 50% 35%,
+    color-mix(in srgb, var(--ui-accent) 10%, var(--ui-surface-2, var(--muse-surface-muted))),
+    var(--ui-surface-2, var(--muse-surface-muted)) 72%
+  );
+  user-select: none;
+  touch-action: none;
+}
+
+.puppet-stage-canvas-host {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.puppet-stage-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.puppet-pins-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.puppet-pin-handle {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px 2px 5px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-surface, var(--muse-surface)) 92%, transparent);
+  color: var(--ui-text, var(--muse-text));
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: grab;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ui-text, var(--muse-text)) 16%, transparent);
+  transition: transform 140ms var(--ui-ease-out), border-color 140ms var(--ui-ease-out);
+}
+
+.puppet-pin-handle:active {
+  cursor: grabbing;
+  transform: translate(-50%, -50%) scale(1.06);
+}
+
+.puppet-pin-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ui-accent);
+  flex-shrink: 0;
+}
+
+.puppet-stage-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.puppet-stage-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.puppet-qa-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border, var(--muse-border));
+  background: var(--ui-surface-2, var(--muse-surface-muted));
+  font-size: 12px;
+  color: var(--ui-muted, var(--muse-text-secondary));
+}
+
+.puppet-qa-strip strong {
+  color: var(--ui-text, var(--muse-text));
+}
+
+.puppet-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.puppet-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border, var(--muse-border));
+  background: var(--ui-surface-2, var(--muse-surface-muted));
+  color: var(--ui-text, var(--muse-text));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms var(--ui-ease-out), background-color 140ms var(--ui-ease-out);
+}
+
+.puppet-preset-btn:hover {
+  border-color: var(--ui-accent);
+}
+
+.puppet-preset-btn.is-active {
+  border-color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 16%, var(--ui-surface, var(--muse-surface)));
+  color: var(--ui-accent);
+}
+
+.puppet-sliders-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.puppet-slider-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.puppet-slider-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ui-muted, var(--muse-text-secondary));
+}
+
+.puppet-slider-label strong {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--ui-text, var(--muse-text));
+}
+
+.puppet-slider-field input[type='range'] {
+  width: 100%;
+  accent-color: var(--ui-accent);
+  cursor: pointer;
+}
+
+.puppet-layers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.puppet-layer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border, var(--muse-border));
+  background: var(--ui-surface-2, var(--muse-surface-muted));
+  font-size: 12px;
+}
+
+.puppet-layer-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.puppet-layer-depth {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ui-muted, var(--muse-text-secondary));
+  font-size: 11px;
+}
+
+.puppet-layer-depth input[type='range'] {
+  width: 72px;
+  accent-color: var(--ui-accent);
+}
+
+.puppet-prompt-kit {
+  border-radius: 12px;
+  border: 1px solid var(--ui-border, var(--muse-border));
+  background: var(--ui-surface-2, var(--muse-surface-muted));
+  padding: 10px 12px;
+}
+
+.puppet-prompt-kit summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-text, var(--muse-text));
+}
+
+.puppet-prompt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.puppet-prompt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border, var(--muse-border));
+  background: var(--ui-surface, var(--muse-surface));
+}
+
+.puppet-prompt-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.puppet-prompt-meta strong {
+  font-size: 12px;
+  color: var(--ui-text, var(--muse-text));
+}
+
+.puppet-prompt-meta small {
+  font-size: 11px;
+  color: var(--ui-muted, var(--muse-text-secondary));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.puppet-footer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ui-border, var(--muse-border));
+}
+
+.puppet-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 820px) {
+  .puppet-ensemble-rail {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+
+  .puppet-studio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .puppet-canvas-frame {
+    max-height: 360px;
+  }
+
+  .puppet-sliders-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

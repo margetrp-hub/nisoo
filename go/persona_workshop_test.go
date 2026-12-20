@@ -135,7 +135,9 @@ func TestPersonaWorkshopCatalogAndAuth(t *testing.T) {
 	if len(cat.PresetsFromArchetypes) == 0 {
 		t.Fatal("expected non-empty presetsFromArchetypes")
 	}
+	presetIDs := map[string]bool{}
 	for _, preset := range cat.PresetsFromArchetypes {
+		presetIDs[preset.ArchetypeID] = true
 		res, err := compilePersonaWorkshopBlueprint(preset.Blueprint, true)
 		if err != nil {
 			t.Fatalf("archetype preset %s blueprint invalid: %v", preset.ArchetypeID, err)
@@ -144,6 +146,11 @@ func TestPersonaWorkshopCatalogAndAuth(t *testing.T) {
 			if c.Level == "error" {
 				t.Fatalf("archetype preset %s has error conflict: %+v", preset.ArchetypeID, c)
 			}
+		}
+	}
+	for _, ensembleID := range []string{"aqi", "doubao", "qwen", "glm", "grok", "cmei", "gmei", "hajimi", "kmei", "dafeiyu"} {
+		if !presetIDs[ensembleID] {
+			t.Fatalf("expected presetsFromArchetypes to include ensemble member %q", ensembleID)
 		}
 	}
 }

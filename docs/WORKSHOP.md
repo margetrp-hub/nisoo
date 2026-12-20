@@ -10,10 +10,10 @@
 python scripts/build-character-library.py --packs $packs --avatars $avatars --drive $csv --output $out
 ```
 
-- `$packs` 每个文件命名为 `<personaId>.json`。脚本按固定 ID 和名字核对首批试点，保留来源摘要。新增角色要同步核对脚本的 `PREVIEW` 和内核的 `studioNames`。
-- `$avatars` 采用 `<personaId>/states/<slot>.mp4`，包括 idle、talking、listening、thinking、working、happy 和 startup。每个文件最大 64 MiB。
-- `$csv` 使用 UTF-8 的 Drive 清单，列名包括 `类别`、`路径角色线索（未认定）`、`本机匹配（训练库与旧头像）`、`MD5`。按角色、动作文件路径及摘要匹配。来源匹配不能证明使用授权。
-- `$out` 存放私有 `inventory.json`、`catalog.json` 和以 `release.json` 的 SHA256 命名的不可变目录。每个目录包含一份 `schema=1` 的清单和动作视频。清单内的 `pack` 沿用 Nisoo Pack v1，`states` 记录各视频 SHA256。旧目录内容不一致时停止构建。全部试点通过后才替换目录索引。
+- `$packs` 每个文件命名为 `<personaId>.json`。脚本按固定 ID 和名字核对模型天团内测目录（`kmei`、`cmei`、`gmei`、`dafeiyu`、`hajimi`、`doubao`、`glm`、`qwen`、`grok`），保留来源摘要；并自动将非 Edge Neural 格式声线（如旧包中误填的 `una`/`eve`/`ara`）规范映射为标准 Edge Neural 声线 ID。新增角色要同步核对脚本的 `PREVIEW` 和内核的 `studioNames`。
+- `$avatars` 同时支持两类形象包：7 槽位动态视频包 `<personaId>/states/<slot>.mp4`（`idle`、`talking`、`listening`、`thinking`、`working`、`happy`、`startup`），以及单张静态立绘包 `<personaId>/states/idle.{webp,png,jpg}`。每个文件最大 64 MiB。
+- `$csv` 使用 UTF-8 的 Drive 清单，列名包括 `类别`、`路径角色线索（未认定）`、`本机匹配（训练库与旧头像）`、`MD5`。7 槽位动态视频包按角色、动作文件路径及摘要核验；静态立绘包核验图像魔数头与 SHA256 完整性。来源匹配不能证明使用授权。
+- `$out` 存放私有 `inventory.json`、`catalog.json` 和以 `release.json` 的 SHA256 命名的不可变目录。每个目录包含一份 `schema=1` 的清单和对应媒体文件（`.mp4` 或 `idle.{webp,png,jpg}`）。清单内的 `pack` 沿用 Nisoo Pack v1，`states` 记录各媒体文件 SHA256。旧目录内容不一致时停止构建。全部角色通过后才替换目录索引。
 
 ## 分发与回退
 

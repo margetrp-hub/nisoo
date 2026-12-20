@@ -14,7 +14,8 @@ func TestCanonicalPersonasHaveDistinctGeminiVoicesAndHints(t *testing.T) {
 
 	seenGemini := map[string]string{}
 	seenFish := map[string]string{}
-	for _, pid := range []string{"doubao", "dafeiyu", "hajimi", "cmei", "gmei", "xiaoman", "luna-lab", "kmei", "aqi"} {
+	allCanonical := []string{"doubao", "dafeiyu", "hajimi", "cmei", "gmei", "xiaoman", "luna-lab", "kmei", "aqi", "glm", "qwen", "grok"}
+	for _, pid := range allCanonical {
 		prof := DefaultPersonaVoiceProfile(pid)
 		if !IsValidFishVoice(prof.FishVoice) {
 			t.Fatalf("persona %s invalid FishVoice %q", pid, prof.FishVoice)
@@ -40,8 +41,31 @@ func TestCanonicalPersonasHaveDistinctGeminiVoicesAndHints(t *testing.T) {
 			t.Fatalf("persona %s invalid Edge profile: %+v", pid, prof)
 		}
 	}
-	if legacy := DefaultPersonaVoiceProfile("doubao-ai"); legacy.GeminiVoice != DefaultPersonaVoiceProfile("doubao").GeminiVoice {
-		t.Fatalf("expected legacy doubao-ai to map cleanly to doubao voice profile, got %+v", legacy)
+	if len(seenGemini) != 12 || len(seenFish) != 12 {
+		t.Fatalf("expected 12 unique Gemini & Fish voices, got %d / %d", len(seenGemini), len(seenFish))
+	}
+	aliasCases := map[string]string{
+		"doubao-ai": "doubao",
+		"SEED豆包":    "doubao",
+		"seed":      "doubao",
+		"G小谱":       "glm",
+		"小谱":        "glm",
+		"GLM":       "glm",
+		"智谱":        "glm",
+		"清言":        "glm",
+		"千问大小姐":     "qwen",
+		"千问":        "qwen",
+		"Qwen":      "qwen",
+		"通义":        "qwen",
+		"X妹":        "grok",
+		"Grok":      "grok",
+	}
+	for alias, wantKey := range aliasCases {
+		got := DefaultPersonaVoiceProfile(alias)
+		want := DefaultPersonaVoiceProfile(wantKey)
+		if got.PersonaID != want.PersonaID || got.GeminiVoice != want.GeminiVoice || got.FishVoice != want.FishVoice {
+			t.Fatalf("alias %q resolved to %+v, want %+v", alias, got, want)
+		}
 	}
 	fishList := FishChineseVoices()
 	for _, pid := range []string{"doubao", "dafeiyu", "hajimi", "cmei", "gmei", "xiaoman", "luna-lab", "kmei", "aqi"} {
@@ -166,7 +190,7 @@ func TestInferPersonaVoiceProfileDifferentiatesArchetypes(t *testing.T) {
 	if customSolo.PersonaID != "solo-doubao-fan" || customSolo.GeminiVoice != defaultFallbackVoiceProfile.GeminiVoice {
 		t.Fatalf("expected custom solo-doubao-fan not to hijack doubao voice preset, got %+v", customSolo)
 	}
-	for _, pid := range []string{"doubao", "dafeiyu", "hajimi", "cmei", "gmei", "xiaoman", "luna-lab", "kmei", "aqi"} {
+	for _, pid := range []string{"doubao", "dafeiyu", "hajimi", "cmei", "gmei", "xiaoman", "luna-lab", "kmei", "aqi", "glm", "qwen", "grok"} {
 		prof := DefaultPersonaVoiceProfile(pid)
 		if prof.FishTemperature <= 0 || prof.FishTopP <= 0 || prof.FishRepetitionPenalty <= 0 || prof.FishSpeed <= 0 {
 			t.Fatalf("expected persona %s to expose tuned Fish acoustic parameters, got %+v", pid, prof)
