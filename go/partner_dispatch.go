@@ -30,6 +30,8 @@ import (
 	"time"
 )
 
+const partnerHTTPTimeout = 180 * time.Second
+
 const (
 	partnersPath         = "/api/v1/partners"
 	partnersDispatchPath = "/api/v1/partners/dispatch"
@@ -74,8 +76,11 @@ func partnerLoadRegistry() ([]partnerConfig, error) {
 	if raw == "" {
 		// Single-endpoint convenience: one bot2api gateway as one partner.
 		if base := strings.TrimSpace(os.Getenv("NISOO_BOT2API_BASE_URL")); base != "" {
+			if err := validatePartnerBaseURL(base); err != nil {
+				return nil, err
+			}
 			return []partnerConfig{{
-				ID: "bot2api", Name: "bot2api 伙伴", BaseURL: base,
+				ID: "bot2api", Name: "bot2api 伙伴", BaseURL: strings.TrimRight(base, "/"),
 				Model:     firstNonEmpty(strings.TrimSpace(os.Getenv("NISOO_BOT2API_MODEL")), "muse-spark"),
 				APIKeyEnv: "NISOO_BOT2API_API_KEY",
 			}}, nil
@@ -94,12 +99,15 @@ func partnerLoadRegistry() ([]partnerConfig, error) {
 		if partners[i].Name == "" {
 			partners[i].Name = partners[i].ID
 		}
+		if err := validatePartnerBaseURL(partners[i].BaseURL); err != nil {
+			return nil, err
+		}
 	}
 	return partners, nil
 }
 
 func partnerHTTPClient() *http.Client {
-	return &http.Client{Timeout: 180 * time.Second}
+	return partnerHardenedClient()
 }
 
 func partnerRequest(ctx context.Context, p partnerConfig, method, path string, body []byte) (*http.Response, error) {
@@ -191,6 +199,11 @@ type partnerDispatchRequest struct {
 	Capability string `json:"capability"`
 	PersonaID  string `json:"personaId"`
 	Stream     bool   `json:"stream"`
+	// Mode: "propose" (default, read-only: partner returns text/proposal,
+	// nisoo executes nothing) or "write" (partner may cause side effects;
+	// timeout then means unknown, never auto-redispatch).
+	Mode           string `json:"mode,omitempty"`
+	IdempotencyKey string `json:"idempotencyKey,omitempty"`
 }
 
 type partnerAttempt struct {
@@ -212,6 +225,8 @@ type partnerDispatchResult struct {
 	Usage        map[string]any   `json:"usage,omitempty"`
 	DurationMs   int64            `json:"durationMs"`
 	StreamChunks int              `json:"streamChunks,omitempty"`
+	Mode         string           `json:"mode,omitempty"`
+	ResultHash   string           `json:"resultHash,omitempty"`
 	Attempts     []partnerAttempt `json:"attempts"`
 	Error        string           `json:"error,omitempty"`
 }
@@ -276,7 +291,7 @@ func selectPartners(partners []partnerConfig, req partnerDispatchRequest) ([]par
 // partnerChat calls bot2api's OpenAI-compatible POST /v1/chat/completions.
 // She assembles the dispatch context; the partner only sees the task brief.
 func partnerChat(ctx context.Context, p partnerConfig, persona, goal, contextHint string, stream bool) (string, map[string]any, int, error) {
-	brief := "你是 nisoo 的伙伴 Bot，由陪伴角色「" + persona + "」派单。只完成下面这一单，结论先行，简洁可核查。\n任务：" + goal
+	brief := "你是 nisoo 的伙伴 Bot，由陪伴角色「" + persona + "」派单。只完成下面这一单，结论先行，简洁可核查。默认只产出结果文本/提案，不要声称已执行任何写操作，落地由用户批准后决定。\n任务：" + goal
 	if strings.TrimSpace(contextHint) != "" {
 		brief += "\n背景：" + contextHint
 	}
@@ -383,9 +398,19 @@ func partnerChat(ctx context.Context, p partnerConfig, persona, goal, contextHin
 }
 
 func (a *AgentRuntime) dispatchToPartner(ctx context.Context, req partnerDispatchRequest) partnerDispatchResult {
+	if err := validatePartnerBrief(req); err != nil {
+		return partnerDispatchResult{State: "failed", Error: err.Error()}
+	}
+	return dispatchIdempotent(req.IdempotencyKey, func() partnerDispatchResult {
+		return a.dispatchToPartnerOnce(ctx, req)
+	})
+}
+
+func (a *AgentRuntime) dispatchToPartnerOnce(ctx context.Context, req partnerDispatchRequest) partnerDispatchResult {
 	start := time.Now()
 	persona := firstNonEmpty(strings.TrimSpace(req.PersonaID), "她")
-	result := partnerDispatchResult{State: "failed"}
+	mode := firstNonEmpty(strings.TrimSpace(req.Mode), "propose")
+	result := partnerDispatchResult{State: "failed", Mode: mode}
 	partners, err := partnerLoadRegistry()
 	if err != nil || len(partners) == 0 {
 		result.Error = "伙伴注册表为空：设置 NISOO_PARTNERS_JSON/FILE 或 NISOO_BOT2API_BASE_URL"
@@ -417,7 +442,16 @@ func (a *AgentRuntime) dispatchToPartner(ctx context.Context, req partnerDispatc
 		}
 		result.Attempts = append(result.Attempts, attempt)
 		if callErr != nil {
-			continue // 改派下一位伙伴
+			if mode == "write" && partnerCallTimedOut(callErr) {
+				// Timeout != not executed. A write-class task may already
+				// have landed; redispatching could double-execute. Park it
+				// as unknown for human verification instead.
+				result.PartnerID = p.ID
+				result.PartnerName = p.Name
+				result.State = "unknown"
+				break
+			}
+			continue // 只读/提案单失败改派下一位伙伴
 		}
 		result.PartnerID = p.ID
 		result.PartnerName = p.Name
@@ -426,12 +460,15 @@ func (a *AgentRuntime) dispatchToPartner(ctx context.Context, req partnerDispatc
 		result.Usage = usage
 		result.StreamChunks = chunks
 		result.State = "awaiting_decision"
+		result.ResultHash = partnerResultHash(content)
 		first := strings.TrimSpace(strings.SplitN(content, "\n", 2)[0])
 		result.Summary = persona + "：这单我派给了 " + p.Name + "，它交回来了。结论是「" + truncateRunes(first, 120) + "」。你批准我就记账落地，打回我让它重做或换一位。"
 		break
 	}
 	result.DurationMs = time.Since(start).Milliseconds()
-	if result.State != "awaiting_decision" && lastErr != nil {
+	if result.State == "unknown" {
+		result.Error = "写类任务超时，结果未知（可能已执行），未自动改派，需人工核查: " + truncateRunes(lastErr.Error(), 300)
+	} else if result.State != "awaiting_decision" && lastErr != nil {
 		result.Error = truncateRunes(lastErr.Error(), 400)
 	}
 	ledger, _ := json.Marshal(map[string]any{
@@ -439,17 +476,18 @@ func (a *AgentRuntime) dispatchToPartner(ctx context.Context, req partnerDispatc
 		"selectionWhy": result.SelectionWhy, "durationMs": result.DurationMs,
 		"usage": result.Usage, "attempts": result.Attempts,
 		"summary": result.Summary, "result": truncateRunes(result.Result, 2000),
+		"mode": mode, "resultHash": result.ResultHash, "idempotencyKey": req.IdempotencyKey,
 	})
 	rec.ToAgent = firstNonEmpty(result.PartnerID, candidates[0].ID)
 	// swarm_delegations.state has a CHECK constraint; map our decision-gate
 	// states onto its vocabulary (awaiting_decision -> waiting_human).
-	rec.State = map[string]string{"awaiting_decision": "waiting_human", "failed": "failed"}[result.State]
+	rec.State = map[string]string{"awaiting_decision": "waiting_human", "failed": "failed", "unknown": "unknown_after_crash"}[result.State]
 	if rec.State == "" {
 		rec.State = "failed"
 	}
 	rec.ResultSummary = truncateRunes(string(ledger), 4000)
 	rec.ErrorMessage = result.Error
-	if _, err := a.upsertSwarmDelegation(ctx, rec); err != nil && result.Error == "" {
+	if _, err := a.upsertSwarmDelegation(context.WithoutCancel(ctx), rec); err != nil && result.Error == "" {
 		result.Error = "台账落库失败: " + err.Error()
 	}
 	return result
@@ -461,11 +499,14 @@ func (a *AgentRuntime) handlePartnerDispatch(w http.ResponseWriter, r *http.Requ
 		return mgmtMethodNotAllowed()
 	}
 	var req partnerDispatchRequest
-	if _, err := decodeCoreObject(r, coreFieldSet("goal", "context", "partnerId", "capability", "personaId", "stream"), "partner dispatch", &req); err != nil {
+	if _, err := decodeCoreObject(r, coreFieldSet("goal", "context", "partnerId", "capability", "personaId", "stream", "mode", "idempotencyKey"), "partner dispatch", &req); err != nil {
 		return err
 	}
 	if strings.TrimSpace(req.Goal) == "" {
 		return coreInvalid("缺少 goal")
+	}
+	if err := validatePartnerBrief(req); err != nil {
+		return err
 	}
 	mgmtWriteData(w, http.StatusOK, a.dispatchToPartner(r.Context(), req))
 	return nil
@@ -487,6 +528,14 @@ func (a *AgentRuntime) handlePartnerDispatchBatch(w http.ResponseWriter, r *http
 	if len(body.Tasks) == 0 || len(body.Tasks) > 16 {
 		return coreInvalid("tasks 需为 1-16 单")
 	}
+	for _, task := range body.Tasks {
+		if strings.TrimSpace(task.Goal) == "" {
+			return coreInvalid("缺少 goal")
+		}
+		if err := validatePartnerBrief(task); err != nil {
+			return err
+		}
+	}
 	start := time.Now()
 	results := make([]partnerDispatchResult, len(body.Tasks))
 	var wg sync.WaitGroup
@@ -505,23 +554,48 @@ func (a *AgentRuntime) handlePartnerDispatchBatch(w http.ResponseWriter, r *http
 }
 
 // Decision gate: nothing a partner returns is final until the user approves.
+// Only the user side may decide: management auth (admin token) is enforced
+// upstream, and a partner's own API key is explicitly refused so a partner
+// can never approve its own work. Approval binds delegationId + resultHash;
+// the conditional UPDATE makes repeat/concurrent decisions succeed once.
 func (a *AgentRuntime) handlePartnerDecide(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodPost {
 		return mgmtMethodNotAllowed()
 	}
+	if partnerCredentialPresented(r) && !tokenMatches(r.Header.Get(adminTokenHeader), a.adminToken) {
+		return &coreAPIError{status: http.StatusForbidden, code: "partner_cannot_decide", message: "伙伴凭证不能调用决策门，批准只能由用户侧完成"}
+	}
 	var body struct {
 		DelegationID string `json:"delegationId"`
 		Decision     string `json:"decision"` // approve | reject
 		Note         string `json:"note"`
+		ResultHash   string `json:"resultHash,omitempty"`
 	}
-	if _, err := decodeCoreObject(r, coreFieldSet("delegationId", "decision", "note"), "partner decide", &body); err != nil {
+	if _, err := decodeCoreObject(r, coreFieldSet("delegationId", "decision", "note", "resultHash"), "partner decide", &body); err != nil {
 		return err
 	}
 	state := map[string]string{"approve": "completed", "reject": "cancelled"}[body.Decision]
 	publicState := map[string]string{"approve": "approved", "reject": "rejected"}[body.Decision]
 	if body.DelegationID == "" || state == "" {
 		return coreInvalid("需要 delegationId 与 decision=approve|reject")
+	}
+	var currentState, resultSummary string
+	err := a.configStore.db.QueryRowContext(r.Context(),
+		`SELECT state, result_summary FROM swarm_delegations WHERE delegation_id=?`, body.DelegationID).
+		Scan(&currentState, &resultSummary)
+	if err != nil {
+		return &coreAPIError{status: http.StatusNotFound, code: "not_found", message: "该单不存在"}
+	}
+	var ledger struct {
+		ResultHash string `json:"resultHash"`
+	}
+	_ = json.Unmarshal([]byte(resultSummary), &ledger)
+	if body.ResultHash != "" && ledger.ResultHash != "" && !tokenMatches(body.ResultHash, ledger.ResultHash) {
+		return &coreAPIError{status: http.StatusConflict, code: "result_hash_mismatch", message: "结果已变化，批准绑定的 resultHash 不匹配，请重新查看后再批"}
+	}
+	if currentState != "waiting_human" {
+		return &coreAPIError{status: http.StatusConflict, code: "already_decided", message: "该单已决策或不在待决策状态"}
 	}
 	res, err := a.configStore.db.ExecContext(r.Context(),
 		`UPDATE swarm_delegations SET state=?, error_message=?, updated_at=?
@@ -531,10 +605,12 @@ func (a *AgentRuntime) handlePartnerDecide(w http.ResponseWriter, r *http.Reques
 		return err
 	}
 	n, _ := res.RowsAffected()
-	if n == 0 {
-		return coreInvalid("该单不存在或不在待决策状态")
+	if n == 0 { // lost a concurrent decide race
+		return &coreAPIError{status: http.StatusConflict, code: "already_decided", message: "该单已被并发决策"}
 	}
-	mgmtWriteData(w, http.StatusOK, map[string]any{"delegationId": body.DelegationID, "state": publicState})
+	mgmtWriteData(w, http.StatusOK, map[string]any{
+		"delegationId": body.DelegationID, "state": publicState, "resultHash": ledger.ResultHash,
+	})
 	return nil
 }
 

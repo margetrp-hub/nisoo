@@ -34,9 +34,9 @@ API Key 只从 `apiKeyEnv` 指名的环境变量读取，调用时带
 | 接口 | 说明 |
 |---|---|
 | `GET /api/v1/partners` | 发现：逐个探活 `GET {baseUrl}/v1/models`，报告可用性与在途数 |
-| `POST /api/v1/partners/dispatch` | 派一单：`{goal, context?, partnerId?, capability?, personaId?, stream?}` |
+| `POST /api/v1/partners/dispatch` | 派一单：`{goal, context?, partnerId?, capability?, personaId?, stream?, mode?, idempotencyKey?}` |
 | `POST /api/v1/partners/dispatch/batch` | 并行派多单：`{tasks:[…]}`，并发执行不串行排队 |
-| `POST /api/v1/partners/decide` | 决策门：`{delegationId, decision: approve\|reject, note?}` |
+| `POST /api/v1/partners/decide` | 决策门：`{delegationId, decision: approve\|reject, note?, resultHash?}` |
 | `GET /api/v1/partners/ledger` | 台账：谁干的、状态、耗时、用量、每次尝试（含改派） |
 
 选伙伴规则（可解释，响应里带 `selectionWhy`）：
@@ -65,6 +65,52 @@ API Key 只从 `apiKeyEnv` 指名的环境变量读取，调用时带
    不无限重试烧额度。
 6. **额度纪律**：优先花快到期的订阅额度；昂贵长任务留给对口伙伴；
    失败不静默切到付费 API（那是付两次钱）。
+
+## 硬化（2026-12-28 真实伙伴审查后补齐）
+
+审查指出三处硬伤，本节是落地状态；未落地的明确标「后续」。
+
+### 1. 接口鉴权与职责分离
+
+- 五个伙伴接口全部走管理面鉴权：`GET partners/ledger` 已加入敏感读清单，
+  写接口（dispatch/batch/decide）本来就要求 admin token；无鉴权一律 401。
+- 伙伴凭证（注册表里任一伙伴的 API Key 以 Bearer/x-api-key 呈现）调用
+  decide 直接 403——伙伴永远不能批准自己的活。
+- 批准绑定 `delegationId + resultHash`：派单响应与台账都带结果的
+  SHA-256 `resultHash`，decide 带上时校验，不匹配 409
+  （`result_hash_mismatch`）；前端应回传派单时看到的 hash。
+- 决策只能成功一次：条件 UPDATE 保证重复批准、批准后打回、并发批准
+  只有一个成功，其余 409（`already_decided`）；不存在的 id 404。
+
+### 2. 副作用隔离
+
+- 默认 `mode:"propose"`：伙伴只产出结果文本/提案，nisoo 不因伙伴输出
+  自动执行任何写操作；批准只是记账，落地动作由用户/后续流程决定。
+  简报里也明示伙伴不要声称已执行写操作。
+- `mode:"write"` 表示伙伴可能产生副作用：这类单**超时不自动改派**
+  （超时≠未执行），进 `unknown` 状态（台账 `unknown_after_crash`）
+  待人工核查；只读/提案单失败仍自动改派。
+- `idempotencyKey` 防重复派单：同 key 重复/并发调用返回原单结果，
+  不重复花额度（进程内去重；跨重启的持久幂等是后续项）。
+- 后续（接口已预留 mode）：隔离 worktree/沙箱执行、文件租约锁、
+  批准后按 diff hash 落地——涉及执行层改造，不在本批。
+
+### 3. 上下文外发与身份
+
+- 简报出站前扫描凭据形态（私钥、Bearer、api_key/password/cookie 赋值、
+  sk-/m2a_/ghp_/AKIA/AIza/xox/JWT 等），命中 fail-closed 拒绝派单，
+  只报类型不回显值。扫描是形态匹配，不是完备 DLP；字段级数据分级与
+  外发清单确认是后续项。
+- `baseUrl` 策略：公网只允许 HTTPS；明文 HTTP 仅限 loopback、私网、
+  tailnet（100.64.0.0/10 与 *.ts.net）；URL 内嵌凭据拒绝。注册表加载时
+  即校验，违规伙伴整体拒绝加载。
+- 出站请求禁止跨主机重定向（Authorization 不跟随）、禁止 https→http
+  降级、最多 5 跳。
+- 伙伴输出按不可信数据处理：她汇总只引用结果首行、不新增动作，
+  决策数据含 `resultHash` 供核对原文。
+- 探活身份限制：`GET /v1/models` 只能证明端点活着且有该模型，
+  不能证明池内是哪个账号、是否被替换；bot2api 无身份指纹接口，
+  按账号钉选/指纹校验需 bot2api 侧新增能力（后续）。
 
 ## 真接两个 Muse 还差什么
 

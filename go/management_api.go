@@ -39,7 +39,8 @@ func (a *AgentRuntime) handleNativeManagement(w http.ResponseWriter, r *http.Req
 		strings.HasPrefix(path, "/api/v1/nisoo-pack/") ||
 		path == transcriptionRoutePath || path == synthesisRoutePath || path == memoryRoutePath || path == effectiveSlotsPath || path == usageBudgetPath || path == nativeAssistantsPath || path == systemCapabilitiesPath || path == executionReceiptsPath || path == adapterManifestsPath || path == workspaceProjectsPath || strings.HasPrefix(path, workspaceProjectsPath+"/") || path == "/api/v1/system/local-engines" ||
 		path == "/api/v1/mcp/registry/search" ||
-		path == "/api/v1/observability/visual-history")
+		path == "/api/v1/observability/visual-history" ||
+		path == partnersPath || path == partnersLedgerPath)
 	if sensitiveRead && !tokenMatches(r.Header.Get(adminTokenHeader), a.adminToken) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{
 			"error": map[string]string{"code": "unauthorized", "message": "administrator service token required"},
