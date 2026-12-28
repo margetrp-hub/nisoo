@@ -761,6 +761,8 @@ export function MuseSettingsModal({
                   ) : null}
                 </div>
 
+                <details className="muse-settings-stack">
+                  <summary className="muse-settings-group-label">使用情况与已配置端点（展开查看）</summary>
                 <div className="muse-settings-group-label">使用情况（最近 24 小时）</div>
                 <div className="muse-settings-card">
                   <div className="muse-settings-card-row">
@@ -807,6 +809,7 @@ export function MuseSettingsModal({
                     <UiEmptyState illustration="empty" title="尚未连接模型" description="点击上方连接模型或前往控制台添加。" />
                   ) : null}
                 </div>
+                </details>
               </div>
             ) : null}
 
@@ -1067,6 +1070,8 @@ export function MuseSettingsModal({
                   />
                 </Suspense>
 
+                <details className="muse-settings-stack">
+                  <summary className="muse-settings-group-label">配置备份、迁移与对话记录（展开查看）</summary>
                 <div className="muse-settings-group-label">配置备份与迁移</div>
                 <div className="muse-settings-card">
                   <div className="muse-settings-card-row">
@@ -1150,6 +1155,7 @@ export function MuseSettingsModal({
                     </button>
                   </div>
                 </div>
+                </details>
               </div>
             ) : null}
           </div>

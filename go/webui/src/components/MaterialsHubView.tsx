@@ -57,7 +57,7 @@ type MemoryItem = {
   updatedAt: string;
 };
 
-type HubTab = 'projects' | 'rules' | 'knowledge' | 'artifacts' | 'memories';
+type HubTab = 'projects' | 'grants' | 'rules' | 'knowledge' | 'artifacts' | 'memories';
 
 export function MaterialsHubView({
   activeProjectId,
@@ -227,7 +227,8 @@ export function MaterialsHubView({
         <div className="nisoo-materials-tabs" role="tablist" aria-label="资料分类">
           {(
             [
-              ['projects', '项目与外部会话'],
+              ['projects', '项目'],
+              ['grants', '外部会话'],
               ['rules', '规则与流程'],
               ['knowledge', '知识与文件'],
               ['artifacts', '成果'],
@@ -279,7 +280,11 @@ export function MaterialsHubView({
               </button>
             </div>
           </section>
+        </div>
+      ) : null}
 
+      {tab === 'grants' ? (
+        <div className="nisoo-hub-grid">
           <section className="nisoo-hub-card" aria-label="外部会话访问治理">
             <h3>外部客户端连接与授权证据（/mcp）</h3>
             <p className="nisoo-muted-note">

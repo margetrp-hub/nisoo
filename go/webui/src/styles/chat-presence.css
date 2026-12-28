@@ -449,7 +449,6 @@
    先收常用角色与文字标签，形态/日记退为图标段，上下文只留她。
    用中央栏容器查询，检查器展开挤压时同样生效，不只看视口。 */
 @container muse-center (max-width: 860px) {
-  .muse-floating-header .nisoo-frequent-roles { display: none; }
 }
 @container muse-center (max-width: 760px) {
   .muse-floating-header { padding-inline: 12px; gap: 6px; }

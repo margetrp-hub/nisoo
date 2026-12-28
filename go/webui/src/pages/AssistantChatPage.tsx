@@ -3365,27 +3365,6 @@ export function AssistantChatPage({
                     ) : null}
                   </div>
 
-                  {personas.length > 1 ? (
-                    <div className="nisoo-frequent-roles" aria-label="常用角色快捷切换">
-                      {personas.slice(0, 4).map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          className={`nisoo-role-avatar-chip${p.id === personaId ? ' is-active' : ''}`}
-                          onClick={() => void handleQuickSwitchPersona(p.id)}
-                          title={`快速切换至 ${p.name || p.id}`}
-                          aria-label={`切换到 ${p.name || p.id}`}
-                        >
-                          {p.avatarDataUri ? (
-                            <img src={p.avatarDataUri} alt="" />
-                          ) : (
-                            <span>{(p.name || p.id).slice(0, 1)}</span>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-
                 </>
               ) : (
                 <button

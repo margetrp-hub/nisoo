@@ -166,17 +166,21 @@ function breathClassForTone(tone: 'ok' | 'warn' | 'bad' | 'idle'): string {
 
 export function OverviewPage({
   data,
+  section,
   activeInstanceId,
   onNavigate,
   onOpenChat,
   onRefresh,
 }: {
   data: DashboardData;
+  /** 控制台总览页签（consoleNav: signal 运行状态 / action 待处理 / activity 最近运行），一屏一焦点分开渲染。 */
+  section?: string;
   activeInstanceId?: string;
   onNavigate: Navigate;
   onOpenChat?: () => void;
   onRefresh?: () => Promise<void> | void;
 }) {
+  const overviewSection = section === 'action' || section === 'activity' ? section : 'signal';
   const [dialogOpen, setDialogOpen] = useState(false);
   const [quickSetupOpen, setQuickSetupOpen] = useState(false);
   const [checkDialog, setCheckDialog] = useState<InstallationCheck | null>(null);
@@ -457,6 +461,7 @@ export function OverviewPage({
         </div>
       </header>
 
+      {overviewSection !== 'activity' ? (<>
       {/* 场景切换分段带（去外框，直接平铺于命令头下方） */}
       <div className="bento-scene-bar">
         <UiTabs
@@ -547,6 +552,9 @@ export function OverviewPage({
         </section>
       ) : null}
 
+      </>) : null}
+
+      {overviewSection === 'signal' ? (<>
       {/* 4. 四枚核心状态脉搏卡（接入设计库 v1.6.0 UiStatCard） */}
       {sceneMode === 'personal' ? (
         <section className="bento-pulse-grid" aria-label="个人桌面智能体核心状态">
@@ -823,9 +831,13 @@ export function OverviewPage({
         </div>
       </section>
 
-      {/* 6. 主次分明双栏 Bento 核心区 */}
-      <section className="bento-main-split">
+      </>) : null}
+
+      {/* 6. 按页签分开：最近任务→activity，形象/群内接话→signal，就绪/语义/直达→action */}
+      <section className="bento-main-split" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
+        {overviewSection !== 'action' ? (
         <div className="bento-main-primary">
+          {overviewSection === 'activity' ? (
           <article className="bento-card">
             <div className="bento-card-head">
               <div>
@@ -878,8 +890,9 @@ export function OverviewPage({
               </div>
             )}
           </article>
+          ) : null}
 
-          {sceneMode === 'personal' ? (
+          {overviewSection === 'signal' ? (sceneMode === 'personal' ? (
             <article className="bento-card bento-persona-showcase">
               <div className="bento-card-head">
                 <div>
@@ -995,9 +1008,11 @@ export function OverviewPage({
                 </div>
               )}
             </article>
-          )}
+          )) : null}
         </div>
+        ) : null}
 
+        {overviewSection === 'action' ? (
         <div className="bento-main-secondary">
           <article className="bento-card">
             <div className="bento-card-head">
@@ -1281,8 +1296,11 @@ export function OverviewPage({
             )}
           </article>
         </div>
+        ) : null}
       </section>
 
+      {overviewSection === 'signal' ? (
+      <>
       {/* 7. 底部详情与治理双标签页 */}
       <section className="bento-tabs-section" aria-label="系统运行详情与管理记录">
         <div className="bento-tabs-bar">
@@ -1368,6 +1386,8 @@ export function OverviewPage({
           </div>
         )}
       </section>
+      </>
+      ) : null}
 
       <InfoDialog
         open={dialogOpen}

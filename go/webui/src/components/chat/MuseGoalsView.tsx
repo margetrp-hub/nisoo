@@ -181,6 +181,8 @@ export const MuseGoalsView = memo(function MuseGoalsView({
   const [showSkeleton, setShowSkeleton] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  // 一屏一焦点：我的事务（工作记录）与目标提醒分开，创建目标归目标页签。
+  const [goalsTab, setGoalsTab] = useState<'work' | 'tracking'>('work');
   const [showCompleted, setShowCompleted] = useState(false);
 
   const [workbenchGoals, setWorkbenchGoals] = useState<WorkbenchGoal[]>([]);
@@ -463,6 +465,7 @@ export const MuseGoalsView = memo(function MuseGoalsView({
   };
 
   const openCategoryEditor = (cat: GoalCategoryDef) => {
+    setGoalsTab('tracking');
     setActiveCategory(cat);
     setDraftTitle('');
     setDraftDesc('');
@@ -702,7 +705,14 @@ export const MuseGoalsView = memo(function MuseGoalsView({
           </div>
         </header>
 
-        <WorkRecords {...workProps} />
+        <div className="nisoo-materials-tabs" role="tablist" aria-label="事务分类">
+          <button type="button" role="tab" aria-selected={goalsTab === 'work'} className={`nisoo-hub-tab${goalsTab === 'work' ? ' is-active' : ''}`} onClick={() => setGoalsTab('work')}>我的事务</button>
+          <button type="button" role="tab" aria-selected={goalsTab === 'tracking'} className={`nisoo-hub-tab${goalsTab === 'tracking' ? ' is-active' : ''}`} onClick={() => setGoalsTab('tracking')}>目标与提醒{activeCount > 0 ? `（${activeCount}）` : ''}</button>
+        </div>
+
+        {/* 保持挂载：切页签不丢事务详情/草稿状态，仅隐藏 */}
+        <div hidden={goalsTab !== 'work'}><WorkRecords {...workProps} /></div>
+        {goalsTab === 'tracking' ? (<>
 
         {/* 1. 追踪分栏（绿色呼吸灯状态提醒） */}
         <section className="muse-goals-section" aria-label="正在追踪的目标">
@@ -996,6 +1006,7 @@ export const MuseGoalsView = memo(function MuseGoalsView({
             })}
           </div>
         </section>
+        </>) : null}
       </div>
     </div>
   );

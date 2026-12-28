@@ -1,6 +1,6 @@
 import { createRovingTabindex, trackDualSpringIndicator } from '@ai-design-system/effects';
 import { UiTooltip } from '@ai-design-system/react';
-import { Bell, FolderOpen, History, MessageCircle, PanelLeftOpen, PawPrint, Plus, Search, Settings, Users } from 'lucide-react';
+import { Bell, FolderOpen, History, MessageCircle, PanelLeftOpen, PawPrint, Plus, Search, Settings, Sparkles, Users } from 'lucide-react';
 import { memo, useEffect, useRef } from 'react';
 import { NisooBrandMark } from '../NisooBrandMark';
 export type MuseWorkspaceTab = 'chat' | 'homestead' | 'presence' | 'space' | 'goals' | 'partners';
@@ -24,6 +24,7 @@ export const MuseIconRail = memo(function MuseIconRail({
   onToggleSearch,
   onSelectGoals,
   onSelectPartners,
+  onPersonas,
   onCreateNewSession,
   onTogglePetMode,
   onOpenSettings,
@@ -159,8 +160,21 @@ export const MuseIconRail = memo(function MuseIconRail({
         </button>
       </div>
 
-      {/* 左下收纳：伙伴（单一入口）/ 设置 / 桌面宠物 */}
+      {/* 左下收纳：工坊直达（折叠态与展开侧栏头像菜单同入口）/ 伙伴 / 设置 / 桌面宠物 */}
       <div className="muse-rail-group muse-rail-bottom">
+        {onPersonas ? (
+          <UiTooltip text="创意工坊：角色、装扮、动效与家居" side="right">
+            <button
+              type="button"
+              className="muse-rail-btn"
+              onClick={onPersonas}
+              aria-label="创意工坊"
+            >
+              <span className="nisoo-ic nisoo-ic-workshop"><Sparkles size={18} strokeWidth={1.85} /></span><span>创意工坊</span>
+            </button>
+          </UiTooltip>
+        ) : null}
+
         <UiTooltip text="伙伴：她带着帮手干活，账本也在这" side="right">
           <button
             type="button"

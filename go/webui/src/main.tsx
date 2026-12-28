@@ -329,7 +329,7 @@ function App() {
         >
           <Suspense fallback={<div className="admin-inline-loading"><LoaderCircle className="spin" size={18} /><span>切换模块…</span></div>}>
             {activeView === 'overview' ? (
-              <OverviewPage data={data} activeInstanceId={activeInstanceId} onNavigate={navigate} onOpenChat={openChat} onRefresh={refreshAll} />
+              <OverviewPage data={data} section={activeSection} activeInstanceId={activeInstanceId} onNavigate={navigate} onOpenChat={openChat} onRefresh={refreshAll} />
             ) : (
               <ModulePage
                 key={activeView}
