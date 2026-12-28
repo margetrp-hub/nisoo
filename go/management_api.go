@@ -81,6 +81,7 @@ func isNativeManagementPath(path string) bool {
 		executionReceiptsPath, approvalsDecidePath, decisionsAskPath, decisionsAnswerPath,
 		nativeIntentsPath, nativeIntentsReconcilePath,
 		swarmDelegationsPath, swarmBudgetExtendPath, sixClockObservabilityPath,
+		partnersPath, partnersDispatchPath, partnersBatchPath, partnersDecidePath, partnersLedgerPath,
 		adapterManifestsPath, adapterManifestsValidatePath, chatNativeTurnPath,
 		workspaceProjectsPath,
 		"/api/v1/config/layers",
@@ -206,6 +207,16 @@ func (s *coreConfigStore) dispatchNativeManagement(a *AgentRuntime, w http.Respo
 		return a.handleSwarmDelegations(w, r)
 	case path == swarmBudgetExtendPath:
 		return a.handleSwarmBudgetExtend(w, r)
+	case path == partnersPath:
+		return a.handlePartners(w, r)
+	case path == partnersDispatchPath:
+		return a.handlePartnerDispatch(w, r)
+	case path == partnersBatchPath:
+		return a.handlePartnerDispatchBatch(w, r)
+	case path == partnersDecidePath:
+		return a.handlePartnerDecide(w, r)
+	case path == partnersLedgerPath:
+		return a.handlePartnerLedger(w, r)
 	case path == sixClockObservabilityPath:
 		return a.handleSixClockObservability(w, r)
 	case path == adapterManifestsPath || path == adapterManifestsValidatePath:
