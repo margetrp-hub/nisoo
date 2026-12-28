@@ -9,15 +9,18 @@ import {
   Eye,
   EyeOff,
   FileUp,
+  Home,
+  KeyRound,
   Laptop,
   LoaderCircle,
   Package,
   ShieldCheck,
   Sparkles,
   TriangleAlert,
+  Users,
   Wifi,
 } from 'lucide-react';
-import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
 import {
   apiRequest,
   getCloudConnectionConfig,
@@ -29,12 +32,18 @@ import {
   saveDesktopConnectionMode,
   testDesktopRemoteServer,
 } from '../lib/desktopBridge';
+import {
+  OnboardingChooseUnavailable, chooseOnboarding, fetchOnboardingStatus, onboardingModeCards,
+  onboardingReady, type OnboardingMode, type OnboardingStatus,
+} from '../lib/onboarding';
 import { DesktopWindowControls } from './DesktopWindowControls';
+import { fetchPartners, type Partner } from '../lib/partners';
+import { MemoryImportPanel } from './MemoryImportPanel';
 import { NisooBrandMark } from './NisooBrandMark';
 import { Button } from './ui';
 import './first-launch-setup.css';
 
-type LaunchView = 'choose' | 'local' | 'cloud' | 'import';
+type LaunchView = 'choose' | 'local' | 'partner' | 'memory' | 'cloud' | 'import';
 type PresetId = 'deepseek' | 'siliconflow' | 'gemini' | 'openrouter' | 'dashscope' | 'ollama' | 'custom';
 type ImportKind = 'pack' | 'ccv3';
 
@@ -118,6 +127,10 @@ const cleanToken = (raw: string) =>
 
 type FirstLaunchSetupProps = {
   needsModelSetup?: boolean;
+  personaId?: string;
+  personaName?: string;
+  /* 已有配置（status ready）时自动收起不打扰；用户主动打开时传 false */
+  autoDismissWhenReady?: boolean;
   mode?: 'page' | 'dialog';
   initialView?: LaunchView;
   open?: boolean;
@@ -134,6 +147,9 @@ export function FirstLaunchSetupPage(props: FirstLaunchSetupProps) {
 
 function FirstLaunchSetupContent({
   needsModelSetup = false,
+  personaId,
+  personaName,
+  autoDismissWhenReady = true,
   mode = 'page',
   initialView = 'choose',
   onOpenChange,
@@ -153,6 +169,80 @@ function FirstLaunchSetupContent({
   const handleDismiss = () => {
     onSkip?.();
     onOpenChange?.(false);
+  };
+
+  /* 入住状态：undefined=还在确认，null=接口没就绪/拉不到（按默认三选一展示，
+     点下去失败会诚实报错）。已有配置 ready 时自动收起，不打扰。 */
+  const [onboardingStatus, setOnboardingStatus] = useState<OnboardingStatus | null | undefined>(undefined);
+  const [chooseBusy, setChooseBusy] = useState<OnboardingMode | ''>('');
+  const [chooseError, setChooseError] = useState('');
+  const [memoryImported, setMemoryImported] = useState(false);
+  const autoDismissedRef = useRef(false);
+  useEffect(() => {
+    let alive = true;
+    void fetchOnboardingStatus().then((status) => {
+      if (!alive) return;
+      setOnboardingStatus(status);
+      if (mode === 'page' && autoDismissWhenReady && onboardingReady(status)
+        && !autoDismissedRef.current) {
+        autoDismissedRef.current = true;
+        onSkip?.();
+      }
+    });
+    return () => { alive = false; };
+    // 只在挂载时确认一次入住状态
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const afterMoveIn = () => {
+    // 入住完成先给一步带记忆进来（可跳过）；dialog 是主动改配置，直接收起
+    if (mode === 'dialog') void finishAndClose();
+    else setView('memory');
+  };
+  const chooseMoveIn = async (moveInMode: 'local' | 'partner', extra?: { partnerId?: string }) => {
+    if (chooseBusy) return false;
+    setChooseBusy(moveInMode);
+    setChooseError('');
+    try {
+      await chooseOnboarding({ mode: moveInMode, ...extra });
+      afterMoveIn();
+      return true;
+    } catch (cause) {
+      setChooseError(cause instanceof OnboardingChooseUnavailable
+        ? (moveInMode === 'local'
+          ? '本地脑子这一步还没开通（本地 core 还没就绪）。可以先填一个 Key、复用已有伙伴，或者先体验角色和家园。'
+          : '复用伙伴这一步还没开通（本地 core 还没就绪）。伙伴也可以之后在伙伴墙里接，先填一个 Key 就能聊。')
+        : cause instanceof Error ? `没住进来：${cause.message}` : '没住进来，稍后再试。');
+      return false;
+    } finally {
+      setChooseBusy('');
+    }
+  };
+
+  // 复用已有伙伴：从已注册的伙伴里选一位（端点/Key 在注册表与环境变量里，
+  // 不在界面里填）。undefined=还没拉，null=拉不到。
+  const [partnerList, setPartnerList] = useState<Partner[] | null | undefined>(undefined);
+  const [selectedPartnerId, setSelectedPartnerId] = useState('');
+  useEffect(() => {
+    if (view !== 'partner' || partnerList !== undefined) return;
+    let alive = true;
+    void fetchPartners()
+      .then((list) => {
+        if (!alive) return;
+        setPartnerList(list);
+        const firstOnline = list.find((p) => p.available) || list[0];
+        if (firstOnline) setSelectedPartnerId(firstOnline.id);
+      })
+      .catch(() => { if (alive) setPartnerList(null); });
+    return () => { alive = false; };
+  }, [view, partnerList]);
+  const handleSubmitPartner = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selectedPartnerId) {
+      setChooseError('先选一位已接好的伙伴。');
+      return;
+    }
+    await chooseMoveIn('partner', { partnerId: selectedPartnerId });
   };
 
   // Local mode state
@@ -242,19 +332,31 @@ function FirstLaunchSetupContent({
     setLocalSaving(true);
     setLocalStatus(null);
     try {
-      const payload: Record<string, string> = {
-        providerPreset: preset,
-        apiBase: cleanedBase,
-        model: cleanedModel,
-        replyStylePresetId: 'lively-natural',
-      };
-      if (cleanedKey) payload.apiKey = cleanedKey;
-      await apiRequest('/api/v1/quick-setup', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
+      try {
+        // 入住选择优先走 onboarding/choose（Ollama 是本地脑子模式）；
+        // 旧 core 没这个接口时回落到原有 quick-setup，行为不变。
+        await chooseOnboarding(preset === 'ollama'
+          ? { mode: 'local', apiBase: cleanedBase, model: cleanedModel }
+          : {
+              mode: 'key', providerPreset: preset, apiBase: cleanedBase,
+              model: cleanedModel, ...(cleanedKey ? { apiKey: cleanedKey } : {}),
+            });
+      } catch (cause) {
+        if (!(cause instanceof OnboardingChooseUnavailable)) throw cause;
+        const payload: Record<string, string> = {
+          providerPreset: preset,
+          apiBase: cleanedBase,
+          model: cleanedModel,
+          replyStylePresetId: 'lively-natural',
+        };
+        if (cleanedKey) payload.apiKey = cleanedKey;
+        await apiRequest('/api/v1/quick-setup', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      }
       setApiKey('');
-      await finishAndClose();
+      afterMoveIn();
     } catch (cause) {
       setLocalStatus({ tone: 'err', text: cause instanceof Error ? cause.message : '保存本地配置失败，请检查地址和密钥' });
     } finally {
@@ -437,25 +539,33 @@ function FirstLaunchSetupContent({
             <div>
               <h1>
                 {view === 'choose'
-                  ? '欢迎来到 Nisoo'
+                  ? '住进来，和她一起成长'
                   : view === 'local'
-                    ? '连接对话模型'
-                    : view === 'cloud'
-                      ? '连接已有云端'
-                      : '导入已有配置或角色卡'}
+                    ? '填一个 Key 就住进来'
+                    : view === 'partner'
+                      ? '复用已有伙伴'
+                      : view === 'memory'
+                        ? '她已经住进来了'
+                        : view === 'cloud'
+                          ? '连接已有云端'
+                          : '导入已有配置或角色卡'}
               </h1>
               <p>
                 {view === 'choose'
-                  ? '体验角色与家园，或连接模型开聊。'
+                  ? '她住在这台设备上，记得你、陪你成长。选一种方式住进来，马上就能聊——配置以后慢慢调。'
                   : view === 'local'
-                    ? '记录保存在本机；在线模型请求仅发往所选服务商。'
-                    : view === 'cloud'
-                      ? '输入已有服务地址与管理员密钥。'
-                      : '支持 Nisoo Pack 整包迁移或 CCv3 角色卡。'}
+                    ? 'Key 只保存在本机；在线模型请求仅发往所选服务商。'
+                    : view === 'partner'
+                      ? '她在本地当主、记得你们的事，伙伴是可替换的手脚。'
+                      : view === 'memory'
+                        ? '最后一步可选：把她已经认识你的事带进来，第一句话就不是陌生人。'
+                        : view === 'cloud'
+                          ? '输入已有服务地址与管理员密钥。'
+                          : '支持 Nisoo Pack 整包迁移或 CCv3 角色卡。'}
               </p>
             </div>
           </div>
-          {view !== 'choose' ? (
+          {view !== 'choose' && view !== 'memory' ? (
             <button type="button" className="nisoo-welcome-back" onClick={() => setView('choose')}>
               <ArrowLeft size={14} /> 返回
             </button>
@@ -463,81 +573,69 @@ function FirstLaunchSetupContent({
         </header>
 
         {view === 'choose' ? (
-          <div className="nisoo-choice-grid" role="list">
-            <button
-              type="button"
-              className="nisoo-choice-card is-featured"
-              onClick={() => setView('local')}
-            >
-              <div className="nisoo-choice-card-top">
-                <span className="nisoo-choice-icon"><Laptop size={20} /></span>
-                <span className="nisoo-choice-badge">本机保存</span>
+          <>
+            <div className="nisoo-choice-grid" role="list" aria-label="入住方式三选一">
+              {onboardingModeCards(onboardingStatus ?? null).map((card) => {
+                const Icon = card.mode === 'local' ? Home : card.mode === 'key' ? KeyRound : Users;
+                const busy = chooseBusy === card.mode;
+                return (
+                  <button
+                    key={card.mode}
+                    type="button"
+                    className={`nisoo-choice-card${card.recommended ? ' is-featured' : ''}`}
+                    disabled={!card.available || Boolean(chooseBusy)}
+                    aria-disabled={!card.available}
+                    onClick={() => {
+                      setChooseError('');
+                      if (card.mode === 'local') void chooseMoveIn('local');
+                      else if (card.mode === 'key') setView('local');
+                      else setView('partner');
+                    }}
+                  >
+                    <div className="nisoo-choice-card-top">
+                      <span className="nisoo-choice-icon"><Icon size={20} /></span>
+                      <span className={`nisoo-choice-badge${card.recommended ? '' : ' is-neutral'}`}>{card.badge}</span>
+                    </div>
+                    <h2>{card.title}</h2>
+                    <p>{card.description}</p>
+                    <span className="nisoo-choice-cta">
+                      {busy ? <LoaderCircle size={14} className="spin" /> : null}
+                      {busy ? '正在住进来…' : card.cta} <ArrowRight size={14} />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {chooseError ? (
+              <div className="nisoo-welcome-status is-err" role="alert">
+                <TriangleAlert size={16} /><span>{chooseError}</span>
               </div>
-              <h2>在这台设备上使用</h2>
-              <p>使用自己的模型密钥，或连接本机已安装的 Ollama。</p>
-              <span className="nisoo-choice-cta">连接模型 <ArrowRight size={14} /></span>
-            </button>
-
-            <button
-              type="button"
-              className="nisoo-choice-card"
-              onClick={() => setView('cloud')}
-            >
-              <div className="nisoo-choice-card-top">
-                <span className="nisoo-choice-icon"><Cloud size={20} /></span>
-                <span className="nisoo-choice-badge is-neutral">跨设备</span>
-              </div>
-              <h2>连接已有云端</h2>
-              <p>输入服务器地址和访问凭据，继续云端的对话与记忆。</p>
-              <span className="nisoo-choice-cta">填写地址 <ArrowRight size={14} /></span>
-            </button>
-
-            <button
-              type="button"
-              className="nisoo-choice-card"
-              onClick={() => setView('import')}
-            >
-              <div className="nisoo-choice-card-top">
-                <span className="nisoo-choice-icon"><Package size={20} /></span>
-                <span className="nisoo-choice-badge is-neutral">迁移</span>
-              </div>
-              <h2>带回角色与配置</h2>
-              <p>从 Nisoo Pack 或 CCv3 角色卡导入，确认前可预览内容。</p>
-              <span className="nisoo-choice-cta">选择导入文件 <ArrowRight size={14} /></span>
-            </button>
-          </div>
+            ) : null}
+            <div className="nisoo-welcome-secondary">
+              <span>已经有别的安排？</span>
+              <button type="button" className="nisoo-welcome-secondary-btn" onClick={() => setView('cloud')}>
+                <Cloud size={13} /> 连接已有云端
+              </button>
+              <button type="button" className="nisoo-welcome-secondary-btn" onClick={() => setView('import')}>
+                <Package size={13} /> 带回角色与配置包
+              </button>
+            </div>
+          </>
         ) : null}
 
         {view === 'local' ? (
           <form className="nisoo-welcome-panel" onSubmit={(e) => void handleSubmitLocal(e)}>
-            <div className="nisoo-welcome-field">
-              <span>1. 选择你顺手的大模型来源</span>
-              <div className="nisoo-preset-pills">
-                {(Object.keys(LOCAL_PRESETS) as PresetId[]).map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`nisoo-preset-pill${preset === id ? ' is-active' : ''}`}
-                    onClick={() => selectPreset(id)}
-                  >
-                    <span>{LOCAL_PRESETS[id].label}</span>
-                    {LOCAL_PRESETS[id].badge ? <small>{LOCAL_PRESETS[id].badge}</small> : null}
-                  </button>
-                ))}
-              </div>
-              <p className="nisoo-welcome-field-hint">{LOCAL_PRESETS[preset].hint}</p>
-            </div>
-
             <label className="nisoo-welcome-field">
-              <span>2. 粘贴 API Key{LOCAL_PRESETS[preset].optionalKey ? '（本地 Ollama 可留空）' : ''}</span>
+              <span>粘贴你的 API Key{LOCAL_PRESETS[preset].optionalKey ? '（本地 Ollama 可留空）' : ''}</span>
               <div className="nisoo-welcome-input-row">
                 <input
                   type={showKey ? 'text' : 'password'}
                   className="nisoo-welcome-input"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={LOCAL_PRESETS[preset].optionalKey ? '本地运行无需填写，直接点下方唤醒即可' : '粘贴 sk-... 或供应商 API Key（仅保存在本机受管凭据）'}
+                  placeholder={LOCAL_PRESETS[preset].optionalKey ? '本地运行无需填写，直接点下方住进来即可' : '粘贴 sk-... 或供应商 API Key（仅保存在本机受管凭据）'}
                   autoComplete="off"
+                  autoFocus
                   style={{ paddingRight: 38 }}
                 />
                 <button
@@ -549,38 +647,62 @@ function FirstLaunchSetupContent({
                   {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
               </div>
+              <p className="nisoo-welcome-field-hint">
+                默认按 {LOCAL_PRESETS[preset].label} · {model} 接入，填完就能聊。
+                Key 不是这个来源的？在 Pro 里换。
+              </p>
             </label>
 
             <button
               type="button"
               className="nisoo-welcome-advanced-toggle"
+              aria-expanded={showAdvancedLocal}
               onClick={() => setShowAdvancedLocal((v) => !v)}
             >
               {showAdvancedLocal ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-              <span>{showAdvancedLocal ? '收起高级地址与模型名' : `高级选项（默认已配好：${model}）`}</span>
+              <span>{showAdvancedLocal ? '收起 Pro / 高级' : 'Pro / 高级：换来源、接口地址与模型名'}</span>
             </button>
 
             {showAdvancedLocal ? (
-              <div className="nisoo-welcome-two-col">
-                <label className="nisoo-welcome-field">
-                  <span>接口地址 (API Base)</span>
-                  <input
-                    type="url"
-                    className="nisoo-welcome-input"
-                    value={apiBase}
-                    onChange={(e) => setApiBase(e.target.value)}
-                  />
-                </label>
-                <label className="nisoo-welcome-field">
-                  <span>主力对话模型</span>
-                  <input
-                    type="text"
-                    className="nisoo-welcome-input"
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                  />
-                </label>
-              </div>
+              <>
+                <div className="nisoo-welcome-field">
+                  <span>大模型来源</span>
+                  <div className="nisoo-preset-pills">
+                    {(Object.keys(LOCAL_PRESETS) as PresetId[]).map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`nisoo-preset-pill${preset === id ? ' is-active' : ''}`}
+                        onClick={() => selectPreset(id)}
+                      >
+                        <span>{LOCAL_PRESETS[id].label}</span>
+                        {LOCAL_PRESETS[id].badge ? <small>{LOCAL_PRESETS[id].badge}</small> : null}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="nisoo-welcome-field-hint">{LOCAL_PRESETS[preset].hint}</p>
+                </div>
+                <div className="nisoo-welcome-two-col">
+                  <label className="nisoo-welcome-field">
+                    <span>接口地址 (API Base)</span>
+                    <input
+                      type="url"
+                      className="nisoo-welcome-input"
+                      value={apiBase}
+                      onChange={(e) => setApiBase(e.target.value)}
+                    />
+                  </label>
+                  <label className="nisoo-welcome-field">
+                    <span>主力对话模型</span>
+                    <input
+                      type="text"
+                      className="nisoo-welcome-input"
+                      value={model}
+                      onChange={(e) => setModel(e.target.value)}
+                    />
+                  </label>
+                </div>
+              </>
             ) : null}
 
             {localStatus ? (
@@ -606,10 +728,98 @@ function FirstLaunchSetupContent({
                 disabled={localSaving || localTesting}
                 icon={localSaving ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}
               >
-                {localSaving ? '正在连接…' : '保存并开始对话'}
+                {localSaving ? '正在住进来…' : '保存并住进来'}
               </Button>
             </div>
           </form>
+        ) : null}
+
+        {view === 'partner' ? (
+          <form className="nisoo-welcome-panel" onSubmit={(e) => void handleSubmitPartner(e)}>
+            <p className="nisoo-welcome-field-hint">
+              你已经付费的 Bot 不用浪费：选一位已接好的伙伴，她在本地当主安排、记得你们聊过做过的事，
+              伙伴只是可替换的手脚。伙伴的端点和 Key 在注册表与环境变量里，不经过界面。
+            </p>
+            {partnerList === undefined ? (
+              <p className="nisoo-welcome-field-hint" role="status">
+                <LoaderCircle size={14} className="spin" /> 正在看看有哪些伙伴已接好…
+              </p>
+            ) : partnerList === null ? (
+              <div className="nisoo-welcome-status is-err" role="alert">
+                <TriangleAlert size={16} />
+                <span>伙伴名单暂时拉不到。可以先填一个 Key 或用本地脑子住进来，伙伴之后在伙伴墙里接。</span>
+              </div>
+            ) : partnerList.length === 0 ? (
+              <div className="nisoo-welcome-status is-info" role="status">
+                <ShieldCheck size={16} />
+                <span>
+                  还没有伙伴接进来。启动 nisoo 前设置环境变量 NISOO_PARTNERS_FILE（伙伴注册表 JSON）
+                  或 NISOO_BOT2API_BASE_URL，Key 只放环境变量、不进界面；接好后回这里选一位就行。
+                  现在可以先用本地脑子或填一个 Key 住进来。
+                </span>
+              </div>
+            ) : (
+              <div className="nisoo-welcome-field">
+                <span>选一位伙伴</span>
+                <div className="nisoo-preset-pills" role="radiogroup" aria-label="选一位已接好的伙伴">
+                  {partnerList.map((partner) => (
+                    <button
+                      key={partner.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selectedPartnerId === partner.id}
+                      className={`nisoo-preset-pill${selectedPartnerId === partner.id ? ' is-active' : ''}`}
+                      onClick={() => setSelectedPartnerId(partner.id)}
+                    >
+                      <span>{partner.name}</span>
+                      <small>{partner.available ? '在线' : '暂时联系不上'}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {chooseError ? (
+              <div className="nisoo-welcome-status is-err" role="alert">
+                <TriangleAlert size={16} /><span>{chooseError}</span>
+              </div>
+            ) : null}
+            <div className="nisoo-welcome-actions">
+              {partnerList !== undefined && !(partnerList && partnerList.length) ? (
+                <Button type="button" variant="secondary" icon={<Home size={14} />}
+                  onClick={() => { setChooseError(''); void chooseMoveIn('local'); }}>
+                  先用本地脑子住进来
+                </Button>
+              ) : null}
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={chooseBusy === 'partner' || !selectedPartnerId}
+                icon={chooseBusy === 'partner' ? <LoaderCircle size={14} className="spin" /> : <Users size={14} />}
+              >
+                {chooseBusy === 'partner' ? '正在住进来…' : '就用这位伙伴住进来'}
+              </Button>
+            </div>
+          </form>
+        ) : null}
+
+        {view === 'memory' ? (
+          <>
+            <MemoryImportPanel
+              personaId={personaId}
+              personaName={personaName}
+              onImported={() => setMemoryImported(true)}
+            />
+            <div className="nisoo-welcome-actions">
+              <Button type="button" variant="secondary" onClick={() => void finishAndClose()}>
+                {memoryImported ? '先去聊天，之后再带' : '跳过，先去和她聊'}
+              </Button>
+              {memoryImported ? (
+                <Button type="button" variant="primary" icon={<Sparkles size={14} />} onClick={() => void finishAndClose()}>
+                  带着她的第一句话去聊天
+                </Button>
+              ) : null}
+            </div>
+          </>
         ) : null}
 
         {view === 'cloud' ? (
@@ -830,7 +1040,7 @@ function FirstLaunchSetupContent({
         <footer className="nisoo-welcome-footer">
           <span>
             <ShieldCheck size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
-            稍后可在「设置」中连接模型或云端
+            入住方式、记忆导入之后都能在「设置」和记忆里改
           </span>
           <button type="button" className="nisoo-welcome-skip" onClick={handleDismiss}>
             {mode === 'dialog' ? '返回草稿' : '先体验角色和家园'}

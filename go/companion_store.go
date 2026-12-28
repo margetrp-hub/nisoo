@@ -633,7 +633,7 @@ func relationshipTitleHash(title string) string {
 
 func normalizeRelationshipCategory(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "nickname", "preference", "routine", "milestone", "recent":
+	case "nickname", "preference", "routine", "milestone", "recent", "partner_chat":
 		return strings.ToLower(strings.TrimSpace(raw))
 	default:
 		return "preference"

@@ -1,0 +1,143 @@
+/* 入住层：记忆导入 / 本地私密。颜色只走 --nisoo-* token，
+   明暗两套主题自动跟随；不新增硬编码颜色与 backdrop。 */
+
+.ob-panel {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--nisoo-r-lg);
+  background: var(--nisoo-surface-1);
+  box-shadow: inset 0 0 0 1px var(--nisoo-glass-edge), inset 0 1px 0 var(--nisoo-glass-highlight);
+  color: var(--nisoo-text-body);
+  text-align: left;
+}
+.ob-panel-head { display: grid; gap: 4px; }
+.ob-panel-head strong { font-size: 14.5px; color: var(--nisoo-text-strong); }
+.ob-panel-head p, .ob-muted { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--nisoo-text-muted); }
+.ob-local-note {
+  display: flex; gap: 8px; align-items: flex-start;
+  padding: 10px 12px; border-radius: var(--nisoo-r-md);
+  background: color-mix(in srgb, var(--ui-success, var(--green)) 10%, transparent);
+  color: var(--nisoo-text-body); font-size: 12.5px; line-height: 1.6;
+}
+.ob-local-note svg { flex: none; margin-top: 2px; color: var(--ui-success-ink, var(--green)); }
+
+.ob-dropzone {
+  display: grid; justify-items: center; gap: 6px; text-align: center;
+  padding: 22px 16px; border-radius: var(--nisoo-r-md); cursor: pointer;
+  border: 1.5px dashed var(--nisoo-glass-edge);
+  background: var(--nisoo-surface-2); color: var(--nisoo-text-body);
+  transition: border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), background var(--nisoo-dur-quick) var(--nisoo-ease-soft);
+}
+.ob-dropzone:hover, .ob-dropzone.is-drag {
+  border-color: var(--nisoo-text-body);
+  background: color-mix(in srgb, var(--nisoo-text-body) 3%, var(--nisoo-surface-2));
+}
+.ob-dropzone strong { font-size: 13.5px; overflow-wrap: anywhere; }
+.ob-dropzone span { font-size: 12px; color: var(--nisoo-text-muted); line-height: 1.55; }
+
+.ob-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.ob-field { display: grid; gap: 6px; flex: 1 1 180px; font-size: 12.5px; font-weight: 600; color: var(--nisoo-text-body); }
+.ob-field select, .ob-field textarea {
+  width: 100%; box-sizing: border-box; padding: 10px 12px;
+  border-radius: var(--nisoo-r-md); border: 1px solid var(--nisoo-glass-edge);
+  background: var(--nisoo-surface-2); color: var(--nisoo-text-body);
+  font: inherit; font-size: 13px; font-weight: 400; resize: vertical;
+}
+.ob-field select:focus, .ob-field textarea:focus {
+  outline: none; border-color: var(--accent, var(--cyan));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, var(--cyan)) 16%, transparent);
+}
+.ob-detected {
+  display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  font-size: 12px; color: var(--nisoo-text-muted); line-height: 1.55;
+}
+.ob-detected em {
+  font-style: normal; font-weight: 650; color: var(--nisoo-text-strong);
+  padding: 2px 9px; border-radius: var(--nisoo-r-pill);
+  background: var(--accent-soft, var(--nisoo-glass-bg-strong));
+  box-shadow: inset 0 0 0 1px var(--nisoo-glass-edge);
+}
+
+.ob-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: flex-end; }
+.ob-primary-btn, .ob-ghost-btn {
+  display: inline-flex; align-items: center; gap: 7px; border: 0; cursor: pointer;
+  padding: 10px 16px; border-radius: var(--nisoo-r-pill); font: inherit; font-size: 13px;
+  transition: background var(--nisoo-dur-quick) var(--nisoo-ease-soft), transform var(--nisoo-dur-instant) var(--nisoo-ease-soft);
+}
+.ob-primary-btn:active:not(:disabled), .ob-ghost-btn:active:not(:disabled) { transform: scale(0.97); }
+.ob-primary-btn {
+  color: var(--theme-button-text, var(--nisoo-text-strong)); font-weight: 600;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent, var(--cyan)) 82%, transparent), color-mix(in srgb, var(--accent, var(--cyan)) 55%, transparent));
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight), var(--nisoo-glass-shadow);
+}
+.ob-ghost-btn { color: var(--nisoo-text-body); background: var(--nisoo-glass-bg); box-shadow: inset 0 0 0 1px var(--nisoo-glass-edge); }
+.ob-ghost-btn:hover:not(:disabled) { background: var(--nisoo-glass-bg-hover); }
+.ob-primary-btn:disabled, .ob-ghost-btn:disabled { opacity: .5; cursor: default; }
+.ob-primary-btn:focus-visible, .ob-ghost-btn:focus-visible, .ob-dropzone:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent, var(--cyan)) 55%, transparent); outline-offset: 2px;
+}
+.ob-spin { animation: ob-spin 1s linear infinite; vertical-align: -3px; }
+@keyframes ob-spin { to { transform: rotate(360deg); } }
+
+.ob-status { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: var(--nisoo-r-md); font-size: 12.5px; line-height: 1.6; }
+.ob-status.is-err { background: color-mix(in srgb, var(--ui-danger, var(--danger)) 10%, transparent); color: var(--ui-danger, var(--danger)); }
+.ob-status.is-ok { background: color-mix(in srgb, var(--ui-success, var(--green)) 12%, transparent); color: var(--ui-success-ink, var(--green)); }
+.ob-status svg { flex: none; margin-top: 2px; }
+
+.ob-result { display: grid; gap: 10px; }
+.ob-greeting {
+  padding: 14px 16px; border-radius: var(--nisoo-r-lg);
+  background: linear-gradient(160deg, var(--nisoo-glass-bg-strong), var(--nisoo-glass-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent, var(--cyan)) 30%, var(--nisoo-glass-edge)), inset 0 1px 0 var(--nisoo-glass-highlight);
+  font-size: 14px; line-height: 1.7; color: var(--nisoo-text-body);
+}
+.ob-greeting small { display: block; margin-bottom: 4px; font-size: 11.5px; font-weight: 650; color: var(--nisoo-text-muted); }
+.ob-memory-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 320px; overflow-y: auto; }
+.ob-memory-list li {
+  padding: 10px 12px; border-radius: var(--nisoo-r-md);
+  background: var(--nisoo-surface-2); box-shadow: inset 0 0 0 1px var(--nisoo-glass-edge);
+  font-size: 12.5px; line-height: 1.6; color: var(--nisoo-text-body); overflow-wrap: anywhere;
+}
+.ob-memory-list strong { display: block; font-size: 12.5px; color: var(--nisoo-text-strong); margin-bottom: 2px; }
+
+/* 本地私密状态卡 */
+.ob-privacy-folders { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ob-privacy-folders li {
+  display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline;
+  padding: 10px 12px; border-radius: var(--nisoo-r-md);
+  background: var(--nisoo-surface-2); box-shadow: inset 0 0 0 1px var(--nisoo-glass-edge);
+  font-size: 12.5px; line-height: 1.55;
+}
+.ob-privacy-path { font-weight: 650; color: var(--nisoo-text-strong); overflow-wrap: anywhere; }
+.ob-privacy-purpose { color: var(--nisoo-text-muted); flex: 1 1 140px; }
+.ob-upload-badge {
+  flex: none; padding: 2px 9px; border-radius: var(--nisoo-r-pill);
+  font-size: 11px; font-weight: 650; color: var(--nisoo-text-body);
+  background: var(--nisoo-glass-bg); box-shadow: inset 0 0 0 1px var(--nisoo-glass-edge);
+}
+.ob-upload-badge.is-never { background: color-mix(in srgb, var(--ui-success, var(--green)) 16%, transparent); color: var(--ui-success-ink, var(--green)); }
+.ob-upload-badge.is-uploads { background: color-mix(in srgb, var(--ui-warning, var(--amber)) 18%, transparent); color: var(--ui-warning-ink, var(--amber)); }
+.ob-rules { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 12.5px; line-height: 1.6; color: var(--nisoo-text-body); }
+.ob-privacy-compact { padding: 12px 14px; }
+.ob-privacy-compact summary { cursor: pointer; font-size: 13px; font-weight: 650; color: var(--nisoo-text-strong); }
+.ob-privacy-compact .ob-privacy-body { display: grid; gap: 10px; margin-top: 10px; }
+
+@media (max-width: 560px) {
+  .ob-panel { padding: 14px; }
+  .ob-actions > * { flex: 1 1 auto; justify-content: center; }
+  .ob-field { flex-basis: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ob-primary-btn, .ob-ghost-btn, .ob-dropzone { transition: none; }
+}
+
+/* 记忆抽屉里的导入入口：默认折叠，不抢记忆列表的焦点 */
+.memory-import-entry { margin: 10px 0; }
+.memory-import-entry > summary {
+  cursor: pointer; font-size: 13px; font-weight: 600; color: var(--nisoo-text-strong);
+  padding: 10px 12px; border-radius: var(--nisoo-r-md);
+  background: var(--nisoo-surface-1);
+  box-shadow: inset 0 0 0 1px var(--nisoo-glass-edge), inset 0 1px 0 var(--nisoo-glass-highlight);
+}
+.memory-import-entry[open] > summary { margin-bottom: 10px; }

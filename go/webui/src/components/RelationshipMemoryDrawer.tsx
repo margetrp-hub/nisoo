@@ -2,6 +2,7 @@ import { createDelayedLoading, createScrollRestoration, findZeroResultSuggestion
 import { UiEmptyState, UiSkeleton, UiTabs, useToast } from '@ai-design-system/react';
 import { BellRing, BookHeart, History, Layers, List, LoaderCircle, Network, Pin, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MemoryImportPanel } from './MemoryImportPanel';
 import { Button, InfoDialog, pushUndoableToast } from './ui';
 import { apiRequest } from '../lib/api';
 
@@ -553,6 +554,15 @@ export function RelationshipMemoryDrawer({
         </div>
       </div>
       {careFeedback ? <p className="muse-care-feedback">{careFeedback}</p> : null}
+
+      <details className="memory-import-entry">
+        <summary>把她已经认识你的事带进来（ChatGPT / Claude / Gemini 导出，本地解析不上传）</summary>
+        <MemoryImportPanel
+          personaId={personaId}
+          personaName={personaName}
+          onImported={() => { void loadMemories(); }}
+        />
+      </details>
 
       <div className="memory-mode-bar">
         <UiTabs

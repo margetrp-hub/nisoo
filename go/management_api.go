@@ -40,7 +40,9 @@ func (a *AgentRuntime) handleNativeManagement(w http.ResponseWriter, r *http.Req
 		path == transcriptionRoutePath || path == synthesisRoutePath || path == memoryRoutePath || path == effectiveSlotsPath || path == usageBudgetPath || path == nativeAssistantsPath || path == systemCapabilitiesPath || path == executionReceiptsPath || path == adapterManifestsPath || path == workspaceProjectsPath || strings.HasPrefix(path, workspaceProjectsPath+"/") || path == "/api/v1/system/local-engines" ||
 		path == "/api/v1/mcp/registry/search" ||
 		path == "/api/v1/observability/visual-history" ||
-		path == partnersPath || path == partnersLedgerPath)
+		path == partnersPath || path == partnersLedgerPath ||
+		path == onboardingStatusPath || path == privacyStatusPath ||
+		path == partnersChatsPath || strings.HasPrefix(path, partnersChatsPath+"/"))
 	if sensitiveRead && !tokenMatches(r.Header.Get(adminTokenHeader), a.adminToken) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{
 			"error": map[string]string{"code": "unauthorized", "message": "administrator service token required"},
@@ -82,7 +84,8 @@ func isNativeManagementPath(path string) bool {
 		executionReceiptsPath, approvalsDecidePath, decisionsAskPath, decisionsAnswerPath,
 		nativeIntentsPath, nativeIntentsReconcilePath,
 		swarmDelegationsPath, swarmBudgetExtendPath, sixClockObservabilityPath,
-		partnersPath, partnersDispatchPath, partnersBatchPath, partnersDecidePath, partnersLedgerPath,
+		partnersPath, partnersDispatchPath, partnersBatchPath, partnersDecidePath, partnersLedgerPath, partnersChatsPath,
+		memoryImportPath, onboardingStatusPath, onboardingChoosePath, privacyStatusPath,
 		adapterManifestsPath, adapterManifestsValidatePath, chatNativeTurnPath,
 		workspaceProjectsPath,
 		"/api/v1/config/layers",
@@ -154,6 +157,7 @@ func isNativeManagementPath(path string) bool {
 		"/api/v1/jobs/",
 		"/api/v1/durable-tasks/",
 		workspaceProjectsPath + "/",
+		partnersChatsPath + "/",
 	} {
 		if strings.HasPrefix(path, prefix) {
 			return true
@@ -218,6 +222,16 @@ func (s *coreConfigStore) dispatchNativeManagement(a *AgentRuntime, w http.Respo
 		return a.handlePartnerDecide(w, r)
 	case path == partnersLedgerPath:
 		return a.handlePartnerLedger(w, r)
+	case path == partnersChatsPath || strings.HasPrefix(path, partnersChatsPath+"/"):
+		return a.handlePartnerChats(w, r, path)
+	case path == memoryImportPath:
+		return a.handleMemoryImport(w, r)
+	case path == onboardingStatusPath:
+		return a.handleOnboardingStatus(w, r)
+	case path == onboardingChoosePath:
+		return a.handleOnboardingChoose(w, r)
+	case path == privacyStatusPath:
+		return a.handlePrivacyStatus(w, r)
 	case path == sixClockObservabilityPath:
 		return a.handleSixClockObservability(w, r)
 	case path == adapterManifestsPath || path == adapterManifestsValidatePath:

@@ -1,4 +1,4 @@
-/* 伙伴墙 / 派单 / 决策门 / 账本：批次 A 对齐 --nisoo-* 液态玻璃 token。
+/* 伙伴墙 / 聊天 / 派活 / 拍板 / 账本：批次 A 对齐 --nisoo-* 液态玻璃 token。
    真透明玻璃、无硬线白边、视觉重量分层；颜色只走 token，不新增 backdrop。 */
 .partner-wall { height: 100%; overflow-y: auto; padding: 20px clamp(16px, 4vw, 40px) 96px; display: grid; gap: 18px; align-content: start; color: var(--nisoo-text-body); }
 .pw-head { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
@@ -126,8 +126,11 @@
 .pw-growth-note { margin-left: auto; font-size: 12px; color: var(--nisoo-text-faint); }
 @media (max-width: 560px) { .pw-growth-note { margin-left: 0; flex-basis: 100%; } }
 
-/* 定位：家是主空间，伙伴/派单/账本是后台机制层——本页视觉权重降一档，不抢她与家园 */
+/* 定位：家是主空间，伙伴与派活是后台机制层——本页视觉权重降一档，不抢她与家园 */
 .pw-her-avatar { width: 56px; height: 56px; }
 .pw-her h2 { font-size: 19px; }
 .pw-dispatch, .pw-ledger { box-shadow: inset 0 0 0 1px var(--nisoo-glass-edge), inset 0 1px 0 var(--nisoo-glass-highlight); }
 @media (max-width: 767px) { .pw-her-avatar { width: 48px; height: 48px; } }
+
+/* 账本每笔的用量/费用行：费用未知就明说，不编造数字 */
+.pw-ledger-billing { flex-basis: 100%; font-size: 12px; color: var(--nisoo-text-muted); }

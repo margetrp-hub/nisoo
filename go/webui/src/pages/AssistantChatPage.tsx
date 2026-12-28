@@ -3048,6 +3048,9 @@ export function AssistantChatPage({
         <Suspense fallback={null}>
           <FirstLaunchSetupPage
             needsModelSetup={data.installation?.lifecycle === 'setup_required'}
+            personaId={personaId}
+            personaName={currentPersona?.name}
+            autoDismissWhenReady={!firstLaunchOpen}
             onCompleted={async () => {
               try {
                 window.localStorage.setItem('nisoo.firstLaunch.dismissed.v1', '1');

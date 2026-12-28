@@ -223,6 +223,7 @@ type partnerDispatchResult struct {
 	Result       string           `json:"result,omitempty"`
 	Summary      string           `json:"summary,omitempty"`
 	Usage        map[string]any   `json:"usage,omitempty"`
+	Model        string           `json:"model,omitempty"`
 	DurationMs   int64            `json:"durationMs"`
 	StreamChunks int              `json:"streamChunks,omitempty"`
 	Mode         string           `json:"mode,omitempty"`
@@ -288,6 +289,12 @@ func selectPartners(partners []partnerConfig, req partnerDispatchRequest) ([]par
 	return out, why
 }
 
+// partnerWireMessage is one OpenAI-compatible chat message sent to a partner.
+type partnerWireMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
 // partnerChat calls bot2api's OpenAI-compatible POST /v1/chat/completions.
 // She assembles the dispatch context; the partner only sees the task brief.
 func partnerChat(ctx context.Context, p partnerConfig, persona, goal, contextHint string, stream bool) (string, map[string]any, int, error) {
@@ -295,13 +302,21 @@ func partnerChat(ctx context.Context, p partnerConfig, persona, goal, contextHin
 	if strings.TrimSpace(contextHint) != "" {
 		brief += "\n背景：" + contextHint
 	}
+	return partnerChatMessages(ctx, p, []partnerWireMessage{
+		{Role: "system", Content: "你是被派单的伙伴 Bot，交付结果给派单的陪伴角色汇总。"},
+		{Role: "user", Content: brief},
+	}, stream)
+}
+
+// partnerChatMessages is the shared transport under dispatch and partner
+// chats: same hardened request channel, same SSE aggregation, but the caller
+// assembles the full multi-turn message list (direct chat sends the raw
+// conversation, group chat sends a labelled transcript).
+func partnerChatMessages(ctx context.Context, p partnerConfig, messages []partnerWireMessage, stream bool) (string, map[string]any, int, error) {
 	payload, _ := json.Marshal(map[string]any{
-		"model":  p.Model,
-		"stream": stream,
-		"messages": []map[string]string{
-			{"role": "system", "content": "你是被派单的伙伴 Bot，交付结果给派单的陪伴角色汇总。"},
-			{"role": "user", "content": brief},
-		},
+		"model":    p.Model,
+		"stream":   stream,
+		"messages": messages,
 	})
 	partnerInFlight.Lock()
 	partnerInFlight.m[p.ID]++
@@ -458,6 +473,7 @@ func (a *AgentRuntime) dispatchToPartnerOnce(ctx context.Context, req partnerDis
 		result.Simulated = p.Simulated
 		result.Result = content
 		result.Usage = usage
+		result.Model = p.Model
 		result.StreamChunks = chunks
 		result.State = "awaiting_decision"
 		result.ResultHash = partnerResultHash(content)
@@ -472,7 +488,7 @@ func (a *AgentRuntime) dispatchToPartnerOnce(ctx context.Context, req partnerDis
 		result.Error = truncateRunes(lastErr.Error(), 400)
 	}
 	ledger, _ := json.Marshal(map[string]any{
-		"partnerId": result.PartnerID, "simulated": result.Simulated,
+		"partnerId": result.PartnerID, "model": result.Model, "simulated": result.Simulated,
 		"selectionWhy": result.SelectionWhy, "durationMs": result.DurationMs,
 		"usage": result.Usage, "attempts": result.Attempts,
 		"summary": result.Summary, "result": truncateRunes(result.Result, 2000),
@@ -611,18 +627,5 @@ func (a *AgentRuntime) handlePartnerDecide(w http.ResponseWriter, r *http.Reques
 	mgmtWriteData(w, http.StatusOK, map[string]any{
 		"delegationId": body.DelegationID, "state": publicState, "resultHash": ledger.ResultHash,
 	})
-	return nil
-}
-
-func (a *AgentRuntime) handlePartnerLedger(w http.ResponseWriter, r *http.Request) error {
-	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != http.MethodGet {
-		return mgmtMethodNotAllowed()
-	}
-	items, err := a.listSwarmDelegations(r.Context(), "", "", 40)
-	if err != nil {
-		return err
-	}
-	mgmtWriteData(w, http.StatusOK, map[string]any{"items": items})
 	return nil
 }

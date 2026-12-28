@@ -1,3 +1,4 @@
+import { LocalPrivacyCard } from './LocalPrivacyCard';
 import { VoiceRouteSettings } from './VoiceRouteSettings';
 import { MemorySlotAndBudgetSettings } from './MemorySlotAndBudgetSettings';
 import '../styles/muse-settings.css';
@@ -711,9 +712,12 @@ export function MuseSettingsModal({
                   </div>
                 </div>
 
-                <VoiceRouteSettings key={`stt-${personaId}`} slot="stt" personaId={personaId} name={personaName} />
-                <VoiceRouteSettings key={`tts-${personaId}`} slot="tts" personaId={personaId} name={personaName} />
-                <MemorySlotAndBudgetSettings personaId={personaId} />
+                <details className="muse-settings-stack">
+                  <summary className="muse-settings-group-label">Pro / 高级：语音与记忆槽位、预算（展开配置）</summary>
+                  <VoiceRouteSettings key={`stt-${personaId}`} slot="stt" personaId={personaId} name={personaName} />
+                  <VoiceRouteSettings key={`tts-${personaId}`} slot="tts" personaId={personaId} name={personaName} />
+                  <MemorySlotAndBudgetSettings personaId={personaId} />
+                </details>
                 <div className="muse-settings-group-label">说话风格</div>
                 <div className="muse-settings-card">
                   <div className="muse-settings-card-row">
@@ -814,9 +818,12 @@ export function MuseSettingsModal({
             ) : null}
 
             {section === 'vault' ? (
-              <Suspense fallback={null}>
-                <VaultSection onFeedback={handleFeedback} />
-              </Suspense>
+              <div className="muse-settings-stack">
+                <LocalPrivacyCard />
+                <Suspense fallback={null}>
+                  <VaultSection onFeedback={handleFeedback} />
+                </Suspense>
+              </div>
             ) : null}
 
             {section === 'connectors' ? (
