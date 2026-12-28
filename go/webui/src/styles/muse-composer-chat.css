@@ -90,7 +90,7 @@
 
 .muse-mobile-tabbar {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
   gap: 2px;
   padding: 6px 8px calc(8px + env(safe-area-inset-bottom, 0px));

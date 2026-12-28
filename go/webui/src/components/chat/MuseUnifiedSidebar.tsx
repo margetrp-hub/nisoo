@@ -22,6 +22,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
@@ -65,6 +66,7 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
   onSelectChat,
   onSelectGoals,
   onSelectSpace,
+  onSelectPartners,
   onToggleSearch,
   onCreateNewSession,
   onQueryChange,
@@ -103,6 +105,7 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
   onSelectChat: () => void;
   onSelectGoals: () => void;
   onSelectSpace: () => void;
+  onSelectPartners?: () => void;
   onToggleSearch: () => void;
   onCreateNewSession: () => Promise<string | void> | void;
   onQueryChange: (q: string) => void;
@@ -594,6 +597,16 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
                 <PawPrint size={14} strokeWidth={1.85} />
               </button>
             ) : null}
+            <button
+              type="button"
+              className="nisoo-sb-icon-btn is-framed"
+              onClick={() => onSelectPartners?.()}
+              title="伙伴：她带着帮手干活，账本也在这"
+              aria-label="伙伴"
+              aria-pressed={workspaceTab === 'partners'}
+            >
+              <Users size={14} strokeWidth={1.85} />
+            </button>
             <button
               type="button"
               className="nisoo-sb-icon-btn is-framed"

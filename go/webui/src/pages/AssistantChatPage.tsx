@@ -155,6 +155,9 @@ const SideChatDrawer = lazy(() =>
 const MuseGoalsView = lazy(() =>
   import('../components/chat/MuseGoalsView').then((m) => ({ default: m.MuseGoalsView })),
 );
+const PartnerWallView = lazy(() =>
+  import('../components/chat/PartnerWallView').then((m) => ({ default: m.PartnerWallView })),
+);
 const PersonaInspectorPanel = lazy(() =>
   import('../components/chat/PersonaInspectorPanel').then((m) => ({ default: m.PersonaInspectorPanel })),
 );
@@ -2555,7 +2558,9 @@ export function AssistantChatPage({
           ? '动态与空间'
           : workspaceTab === 'presence'
             ? '陪伴舞台'
-            : '对话';
+            : workspaceTab === 'partners'
+              ? '伙伴'
+              : '对话';
 
   const handleOverviewSynced = useCallback((_count: number, approvals: number) => {
     setPendingApprovalCount(approvals);
@@ -2588,6 +2593,10 @@ export function AssistantChatPage({
   const handleSelectGoalsTab = useCallback(() => {
     setSidebarOpen(false);
     switchWorkspaceTab('goals');
+  }, [switchWorkspaceTab]);
+  const handleSelectPartnersTab = useCallback(() => {
+    setSidebarOpen(false);
+    switchWorkspaceTab('partners');
   }, [switchWorkspaceTab]);
 
   const handleCreateNewSessionAndChat = useCallback(() => {
@@ -3055,6 +3064,7 @@ export function AssistantChatPage({
               onSelectChat={handleRailSelectChat}
               onSelectGoals={handleSelectGoalsTab}
               onSelectSpace={handleSelectSpaceTab}
+              onSelectPartners={handleSelectPartnersTab}
               onToggleSearch={handleRailToggleSearch}
               onCreateNewSession={handleCreateNewSessionAndChat}
               onQueryChange={setSessionQuery}
@@ -3087,6 +3097,7 @@ export function AssistantChatPage({
               onSelectSpace={handleSelectSpaceTab}
               onToggleSearch={handleRailToggleSearch}
               onSelectGoals={handleSelectGoalsTab}
+              onSelectPartners={handleSelectPartnersTab}
               onCreateNewSession={handleCreateNewSessionAndChat}
               onTogglePetMode={desktopMode ? handleTogglePetSafe : undefined}
               onOpenSettings={handleOpenGeneralSettings}
@@ -3823,6 +3834,18 @@ export function AssistantChatPage({
               </section>
             ) : null}
 
+            {workspaceTab === 'partners' ? (
+              <section key="partners" className="erdai-partners-view erdai-view-enter" aria-label="伙伴" style={{ height: '100%', minHeight: 0 }}>
+                <Suspense fallback={<div className="erdai-stage-loading-skeleton"><UiSkeleton lines={4} /><UiSkeleton lines={3} /></div>}>
+                  <PartnerWallView
+                    personaId={personaId}
+                    personaName={currentPersona?.name || DEFAULT_COMPANION_NAME}
+                    personaAvatarUrl={resolvedAvatarImageUrl}
+                  />
+                </Suspense>
+              </section>
+            ) : null}
+
             {workspaceTab === 'space' ? (
               <section key="space" className="erdai-space-view erdai-view-enter" aria-label="资料中心">
                 <Suspense fallback={<div className="erdai-stage-loading-skeleton"><UiSkeleton lines={4} /><UiSkeleton lines={3} /></div>}>
@@ -3875,6 +3898,16 @@ export function AssistantChatPage({
               >
                 <FolderOpen size={18} />
                 <span>资料</span>
+              </button>
+              <button
+                type="button"
+                className={`muse-mobile-tabbar-btn${workspaceTab === 'partners' ? ' is-active' : ''}`}
+                aria-current={workspaceTab === 'partners' ? 'page' : undefined}
+                aria-label="伙伴"
+                onClick={() => switchWorkspaceTab('partners')}
+              >
+                <Users size={18} />
+                <span>伙伴</span>
               </button>
             </nav>
           ) : null}

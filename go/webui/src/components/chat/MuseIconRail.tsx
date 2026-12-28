@@ -1,9 +1,9 @@
 import { createRovingTabindex, trackDualSpringIndicator } from '@ai-design-system/effects';
 import { UiTooltip } from '@ai-design-system/react';
-import { Bell, FolderOpen, History, MessageCircle, PanelLeftOpen, PawPrint, Plus, Search, Settings } from 'lucide-react';
+import { Bell, FolderOpen, History, MessageCircle, PanelLeftOpen, PawPrint, Plus, Search, Settings, Users } from 'lucide-react';
 import { memo, useEffect, useRef } from 'react';
 import { NisooBrandMark } from '../NisooBrandMark';
-export type MuseWorkspaceTab = 'chat' | 'homestead' | 'presence' | 'space' | 'goals';
+export type MuseWorkspaceTab = 'chat' | 'homestead' | 'presence' | 'space' | 'goals' | 'partners';
 
 export const MuseIconRail = memo(function MuseIconRail({
   workspaceTab,
@@ -17,6 +17,7 @@ export const MuseIconRail = memo(function MuseIconRail({
   onSelectSpace,
   onToggleSearch,
   onSelectGoals,
+  onSelectPartners,
   onCreateNewSession,
   onTogglePetMode,
   onOpenSettings,
@@ -35,6 +36,7 @@ export const MuseIconRail = memo(function MuseIconRail({
   onSelectSpace?: () => void;
   onToggleSearch: () => void;
   onSelectGoals?: () => void;
+  onSelectPartners?: () => void;
   onCreateNewSession: () => void;
   onTogglePetMode?: () => void;
   onOpenSettings: () => void;
@@ -157,6 +159,18 @@ export const MuseIconRail = memo(function MuseIconRail({
             <PawPrint size={18} strokeWidth={1.85} /><span>桌面宠物</span>
           </button>
         ) : null}
+
+        <UiTooltip text="伙伴：她带着帮手干活，账本也在这" side="right">
+          <button
+            type="button"
+            className={`muse-rail-btn${workspaceTab === 'partners' ? ' is-active' : ''}`}
+            onClick={() => onSelectPartners?.()}
+            aria-label="伙伴"
+            aria-pressed={workspaceTab === 'partners'}
+          >
+            <Users size={18} strokeWidth={1.85} /><span>伙伴</span>
+          </button>
+        </UiTooltip>
 
         <button type="button" className="muse-rail-btn" onClick={onOpenSettings} title="设置 (Ctrl+,)" aria-label="设置">
           <Settings size={18} strokeWidth={1.85} /><span>设置</span>
