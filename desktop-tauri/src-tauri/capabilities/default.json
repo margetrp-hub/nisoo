@@ -36,5 +36,10 @@
   "windows": [
     "main",
     "pet"
-  ]
+  ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*"
+    ]
+  }
 }

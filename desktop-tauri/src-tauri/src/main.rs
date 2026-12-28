@@ -1586,7 +1586,18 @@ fn note_sidecar_ready(app: &AppHandle, base_url: String, payload: serde_json::Va
     *state.sidecar_url.lock().unwrap() = Some(base_url.clone());
     *state.sidecar_port.lock().unwrap() = port_from_url(&base_url);
     *state.sidecar_error.lock().unwrap() = None;
-    let _ = app.emit("erdai:kernel-ready", payload);
+    let _ = app.emit("erdai:kernel-ready", payload.clone());
+    // 主窗口导航到 Go Core 同源地址（bootPath 下发 session cookie 后跳 /chat）：
+    // 前端 API 是相对路径，必须与 Go Core 同源，tauri:// 本地页调不到 API。
+    if let Some(boot) = payload.get("bootPath").and_then(|v| v.as_str()) {
+        let url = format!("{}{}", base_url.trim_end_matches('/'), boot);
+        if let (Some(win), Ok(parsed)) = (
+            app.get_webview_window("main"),
+            url.parse::<tauri::Url>(),
+        ) {
+            let _ = win.navigate(parsed);
+        }
+    }
     // 探活只启动一次，避免多行日志重复重试。
     let should_probe = {
         let mut rt = state.runtime.lock().unwrap();
@@ -2178,6 +2189,22 @@ fn main() {
         })
         .setup(move |app| {
             let handle = app.handle().clone();
+            // Unix SIGTERM/SIGINT 时先杀 sidecar 再退出，避免 Go Core 孤儿进程。
+            #[cfg(unix)]
+            {
+                let sig_handle = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    use tokio::signal::unix::{signal, SignalKind};
+                    let mut term = signal(SignalKind::terminate()).ok();
+                    let mut int = signal(SignalKind::interrupt()).ok();
+                    tokio::select! {
+                        _ = async { if let Some(s) = term.as_mut() { s.recv().await; } } => {}
+                        _ = async { if let Some(s) = int.as_mut() { s.recv().await; } } => {}
+                    }
+                    kill_sidecar(&sig_handle);
+                    sig_handle.exit(0);
+                });
+            }
             ensure_config_loaded(&handle);
             let cfg = get_config(&handle);
 

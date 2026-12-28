@@ -33,10 +33,10 @@
     ]
   },
   "build": {
-    "beforeBuildCommand": "npm --prefix ../../go/webui run build",
-    "beforeDevCommand": "npm --prefix ../../go/webui run dev",
+    "beforeBuildCommand": "npm --prefix ../go/webui run build",
+    "beforeDevCommand": "npm --prefix ../go/webui run dev",
     "devUrl": "http://localhost:5173",
-    "frontendDist": "../../../go/webui/dist"
+    "frontendDist": "../../go/webui/dist"
   },
   "bundle": {
     "active": true,
