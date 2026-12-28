@@ -13,6 +13,7 @@
     "core:window:allow-set-always-on-top",
     "core:window:allow-is-always-on-top",
     "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "core:event:allow-emit",
     "autostart:allow-enable",
     "autostart:allow-disable",
