@@ -238,7 +238,7 @@ export function PartnerWallView({ personaId, personaName, personaAvatarUrl }: {
             <textarea value={context} onChange={(e) => setContext(e.target.value)} rows={3} />
           </label>
           <div className="pw-form-row">
-            <label>派给谁
+            <label>交给谁
               <select value={partnerId} onChange={(e) => setPartnerId(e.target.value)}>
                 <option value="">让{personaName}选（按擅长匹配）</option>
                 {(partners || []).map((p) => (
@@ -257,7 +257,7 @@ export function PartnerWallView({ personaId, personaName, personaAvatarUrl }: {
             </label>
             <button type="submit" className="pw-primary-btn" disabled={dispatching || !goal.trim() || !(partners || []).some((p) => p.available)}>
               {dispatching ? <LoaderCircle className="pw-spin" size={16} /> : <Send size={16} />}
-              {dispatching ? `伙伴干活中… ${formatDuration(elapsed)}` : '派出去'}
+              {dispatching ? `伙伴干活中… ${formatDuration(elapsed)}` : '交出去'}
             </button>
           </div>
           {dispatching ? <p className="pw-muted" role="status">{personaName}已经把单子递出去了，在途 {formatDuration(elapsed)}，回来先给你拍板。</p> : null}
@@ -269,13 +269,13 @@ export function PartnerWallView({ personaId, personaName, personaAvatarUrl }: {
           <article className="pw-decision" aria-label="等你拍板">
             <h3>{decided === 'approved' ? '已记账落地' : decided === 'rejected' ? '已打回' : '等你拍板'}</h3>
             {result.summary ? <p className="pw-summary">{result.summary}</p> : null}
-            <p className="pw-muted">为什么派给它：{result.selectionWhy} · 耗时 {formatDuration(result.durationMs)}
+            <p className="pw-muted">为什么交给它：{result.selectionWhy} · 耗时 {formatDuration(result.durationMs)}
               {result.streamChunks ? ` · 流式 ${result.streamChunks} 段` : ''}</p>
             {result.result ? <blockquote className="pw-result">{result.result}</blockquote> : null}
             {result.error ? <p className="pw-error" role="alert">{result.error}</p> : null}
             {result.attempts?.length ? (
               <details className="pw-attempts-wrap">
-                <summary>派单过程（{result.attempts.length} 次尝试）</summary>
+                <summary>办理过程（{result.attempts.length} 次尝试）</summary>
                 <ul className="pw-attempts">
                   {result.attempts.map((a, i) => (
                     <li key={i}>{a.ok ? '✓' : '✗'} {a.partnerId} · {formatDuration(a.durationMs)}{a.error ? ` · ${a.error}` : ''}</li>
@@ -311,7 +311,7 @@ export function PartnerWallView({ personaId, personaName, personaAvatarUrl }: {
             <strong>没有等你拍板的单</strong>
             <p>{pendingCount > 0
               ? `成长账本里有 ${pendingCount} 单还在等拍板（可能是上次没处理完的），去成长账本里看。`
-              : `派出去的活回来后，${personaName}会把结果放在这里等你批准或打回。`}</p>
+              : `交出去的活回来后，${personaName}会把结果放在这里等你批准或打回。`}</p>
             <button type="button" className="pw-primary-btn" onClick={() => openDispatch()}>
               <Send size={15} />让{personaName}派活
             </button>
@@ -339,7 +339,7 @@ export function PartnerWallView({ personaId, personaName, personaAvatarUrl }: {
                       <div className="pw-ledger-detail">
                         {d.summary ? <p>{d.summary}</p> : null}
                         {d.result ? <blockquote className="pw-result">{d.result}</blockquote> : null}
-                        {d.selectionWhy ? <p className="pw-muted">为什么派给它：{d.selectionWhy}</p> : null}
+                        {d.selectionWhy ? <p className="pw-muted">为什么交给它：{d.selectionWhy}</p> : null}
                         {d.attempts?.length ? (
                           <ul className="pw-attempts">{d.attempts.map((a, i) => (
                             <li key={i}>{a.ok ? '✓' : '✗'} {a.partnerId} · {formatDuration(a.durationMs)}{a.error ? ` · ${a.error}` : ''}</li>))}

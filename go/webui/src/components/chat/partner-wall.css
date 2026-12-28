@@ -125,3 +125,9 @@
 .pw-growth strong { font-size: 18px; color: var(--nisoo-text-strong); margin-right: 2px; }
 .pw-growth-note { margin-left: auto; font-size: 12px; color: var(--nisoo-text-faint); }
 @media (max-width: 560px) { .pw-growth-note { margin-left: 0; flex-basis: 100%; } }
+
+/* 定位：家是主空间，伙伴/派单/账本是后台机制层——本页视觉权重降一档，不抢她与家园 */
+.pw-her-avatar { width: 56px; height: 56px; }
+.pw-her h2 { font-size: 19px; }
+.pw-dispatch, .pw-ledger { box-shadow: inset 0 0 0 1px var(--nisoo-glass-edge), inset 0 1px 0 var(--nisoo-glass-highlight); }
+@media (max-width: 767px) { .pw-her-avatar { width: 48px; height: 48px; } }
