@@ -80,7 +80,13 @@ function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
-function loadStageBox(persistKey: string, defaultSize: number, defaultRoam: boolean): StageBoxState {
+function loadStageBox(
+  persistKey: string,
+  defaultSize: number,
+  defaultRoam: boolean,
+  minSize: number = MIN_STAGE_SIZE,
+  maxSize: number = MAX_STAGE_SIZE,
+): StageBoxState {
   try {
     if (typeof window !== 'undefined') {
       const raw = window.localStorage.getItem(persistKey);
@@ -91,7 +97,7 @@ function loadStageBox(persistKey: string, defaultSize: number, defaultRoam: bool
           offsetY: typeof parsed.offsetY === 'number' && Number.isFinite(parsed.offsetY) ? parsed.offsetY : 0,
           size:
             typeof parsed.size === 'number' && Number.isFinite(parsed.size)
-              ? clamp(parsed.size, MIN_STAGE_SIZE, MAX_STAGE_SIZE)
+              ? clamp(parsed.size, minSize, maxSize)
               : defaultSize,
           roam: typeof parsed.roam === 'boolean' ? parsed.roam : defaultRoam,
         };
@@ -123,6 +129,8 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
   draggableResizable = false,
   roamEnabled = false,
   defaultSize = DEFAULT_STAGE_SIZE,
+  minSize = MIN_STAGE_SIZE,
+  maxSize = MAX_STAGE_SIZE,
   persistKey = 'erdai:avatar-stage-box:v1',
   floatingHint,
   onClick,
@@ -148,6 +156,8 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
   draggableResizable?: boolean;
   roamEnabled?: boolean;
   defaultSize?: number;
+  minSize?: number;
+  maxSize?: number;
   persistKey?: string;
   floatingHint?: string;
   onClick?: () => void;
@@ -167,7 +177,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
   const [threeDFailed, setThreeDFailed] = useState(false);
 
   const [stageBox, setStageBox] = useState<StageBoxState>(() =>
-    loadStageBox(persistKey, defaultSize, roamEnabled),
+    loadStageBox(persistKey, defaultSize, roamEnabled, minSize, maxSize),
   );
   const [isDragging, setIsDragging] = useState(false);
   const [roamRange, setRoamRange] = useState({ x: 28, y: 12 });
@@ -201,6 +211,10 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     lastClientX: number;
     parentWidth: number;
     parentHeight: number;
+    minOffsetX: number;
+    maxOffsetX: number;
+    minOffsetY: number;
+    maxOffsetY: number;
     moved: boolean;
   } | null>(null);
 
@@ -210,8 +224,8 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
       return;
     }
     prevPersistConfigRef.current = { persistKey, defaultSize, roamEnabled };
-    setStageBox(loadStageBox(persistKey, defaultSize, roamEnabled));
-  }, [persistKey, defaultSize, roamEnabled]);
+    setStageBox(loadStageBox(persistKey, defaultSize, roamEnabled, minSize, maxSize));
+  }, [persistKey, defaultSize, roamEnabled, minSize, maxSize]);
 
   useEffect(() => {
     if (!didMountStageBoxRef.current) {
@@ -393,23 +407,57 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     }, 1150);
   }, []);
 
-  const clampOffsetsToParent = useCallback((rawX: number, rawY: number, size: number) => {
-    const parentEl = stageRef.current?.parentElement;
-    if (!parentEl) return { x: clamp(rawX, -420, 420), y: clamp(rawY, -280, 280) };
-    const limitX = Math.max(24, (parentEl.clientWidth - size) * 0.5 - 8);
-    const limitY = Math.max(20, (parentEl.clientHeight - size) * 0.5 - 8);
-    return {
-      x: clamp(rawX, -limitX, limitX),
-      y: clamp(rawY, -limitY, limitY),
-    };
+  // 拖动活动范围：优先 [data-stage-bounds] 祖先（如聊天区），否则父元素（沉浸舞台区）
+  const getBoundsEl = useCallback((): HTMLElement | null => {
+    const el = stageRef.current;
+    if (!el) return null;
+    return (el.closest('[data-stage-bounds]') as HTMLElement | null) || el.parentElement;
   }, []);
+
+  // 按舞台当前实际位置算允许偏移：居中舞台与右下角悬浮 dock 都不会拖出活动范围
+  const allowedOffsets = useCallback(
+    (size: number, curOffsetX: number, curOffsetY: number) => {
+      const boundsEl = getBoundsEl();
+      const stageEl = stageRef.current;
+      if (!boundsEl || !stageEl) {
+        return { minX: -420, maxX: 420, minY: -280, maxY: 280 };
+      }
+      const bounds = boundsEl.getBoundingClientRect();
+      const rect = stageEl.getBoundingClientRect();
+      const layoutLeft = rect.left - curOffsetX;
+      const layoutTop = rect.top - curOffsetY;
+      const minX = bounds.left + 8 - layoutLeft;
+      const maxX = bounds.right - 8 - size - layoutLeft;
+      const minY = bounds.top + 8 - layoutTop;
+      const maxY = bounds.bottom - 8 - size - layoutTop;
+      return {
+        minX: Math.min(minX, maxX),
+        maxX: Math.max(minX, maxX),
+        minY: Math.min(minY, maxY),
+        maxY: Math.max(minY, maxY),
+      };
+    },
+    [getBoundsEl],
+  );
+
+  const clampOffsetsToParent = useCallback(
+    (rawX: number, rawY: number, size: number) => {
+      const range = allowedOffsets(size, rawX, rawY);
+      return {
+        x: clamp(rawX, range.minX, range.maxX),
+        y: clamp(rawY, range.minY, range.maxY),
+      };
+    },
+    [allowedOffsets],
+  );
 
   const handleStagePointerDown = (ev: ReactPointerEvent<HTMLDivElement>) => {
     if (!draggableResizable || ev.button !== 0) return;
     if ((ev.target as HTMLElement)?.closest('[data-avatar-control="true"]')) return;
     ev.stopPropagation();
     ev.currentTarget.setPointerCapture(ev.pointerId);
-    const parentEl = stageRef.current?.parentElement;
+    const parentEl = getBoundsEl();
+    const range = allowedOffsets(stageBox.size, stageBox.offsetX, stageBox.offsetY);
     setIsDragging(true);
     dragSessionRef.current = {
       pointerId: ev.pointerId,
@@ -422,6 +470,10 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
       lastClientX: ev.clientX,
       parentWidth: parentEl?.clientWidth || 0,
       parentHeight: parentEl?.clientHeight || 0,
+      minOffsetX: range.minX,
+      maxOffsetX: range.maxX,
+      minOffsetY: range.minY,
+      maxOffsetY: range.maxY,
       moved: false,
     };
   };
@@ -438,9 +490,10 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     sess.lastClientX = ev.clientX;
     const rawX = sess.startOffsetX + dx;
     const rawY = sess.startOffsetY + dy;
-    const limitX = sess.parentWidth > 0 ? Math.max(24, (sess.parentWidth - stageBox.size) * 0.5 - 8) : 420;
-    const limitY = sess.parentHeight > 0 ? Math.max(20, (sess.parentHeight - stageBox.size) * 0.5 - 8) : 280;
-    const bounded = { x: clamp(rawX, -limitX, limitX), y: clamp(rawY, -limitY, limitY) };
+    const bounded = {
+      x: clamp(rawX, sess.minOffsetX, sess.maxOffsetX),
+      y: clamp(rawY, sess.minOffsetY, sess.maxOffsetY),
+    };
     sess.curOffsetX = bounded.x;
     sess.curOffsetY = bounded.y;
     if (stageRef.current) {
@@ -473,17 +526,17 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
 
   const nudgeStageSize = useCallback(
     (delta: number) => {
-      const parentEl = stageRef.current?.parentElement;
+      const parentEl = getBoundsEl();
       const viewportCap = parentEl
-        ? Math.max(MIN_STAGE_SIZE, Math.min(MAX_STAGE_SIZE, Math.min(parentEl.clientWidth - 24, parentEl.clientHeight - 24)))
-        : MAX_STAGE_SIZE;
+        ? Math.max(minSize, Math.min(maxSize, Math.min(parentEl.clientWidth - 24, parentEl.clientHeight - 24)))
+        : maxSize;
       setStageBox((prev) => {
-        const nextSize = clamp(prev.size + delta, MIN_STAGE_SIZE, viewportCap);
+        const nextSize = clamp(prev.size + delta, minSize, viewportCap);
         const bounded = clampOffsetsToParent(prev.offsetX, prev.offsetY, nextSize);
         return { ...prev, size: nextSize, offsetX: bounded.x, offsetY: bounded.y };
       });
     },
-    [clampOffsetsToParent],
+    [clampOffsetsToParent, getBoundsEl, minSize, maxSize],
   );
 
   const handleStageWheel = (ev: ReactWheelEvent<HTMLDivElement>) => {
@@ -594,6 +647,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
         .filter(Boolean)
         .join(' ')}
       data-presence={presence.state}
+      data-avatar-mode={pack?.mode || 'builtin'}
       style={stageStyle}
       title={floatingHint || (draggableResizable ? '按住拖动位置 · 悬停顶部微控栏调整大小 · 点击互动' : undefined)}
       onPointerDown={handleStagePointerDown}
@@ -602,7 +656,10 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
       onPointerCancel={handleStagePointerEnd}
       onWheel={handleStageWheel}
       onClick={!draggableResizable ? () => { triggerPetReaction(); onClick?.(); } : undefined}
-      onDoubleClick={onDoubleClick}
+      onDoubleClick={() => {
+        if (draggableResizable) resetStageBox();
+        onDoubleClick?.();
+      }}
       onDragOver={(e) => {
         if (!onDropFiles) return;
         e.preventDefault();

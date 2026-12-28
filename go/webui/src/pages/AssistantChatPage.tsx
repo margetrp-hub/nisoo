@@ -74,6 +74,7 @@ import type { PersonaGalleryActivatedPayload } from '../components/chat/PersonaG
 import type { SideChatAnchor } from '../components/chat/SideChatDrawer';
 import { BUILTIN_PARTY_OPTIONS } from '../components/chat/types';
 import { ChatMessageList } from '../components/chat/ChatMessageList';
+import { ChatPresenceDock, type PresenceBubble } from '../components/chat/ChatPresenceDock';
 import { ChatSidebar } from '../components/chat/ChatSidebar';
 import { MuseIconRail, type MuseWorkspaceTab } from '../components/chat/MuseIconRail';
 import { MuseUnifiedSidebar } from '../components/chat/MuseUnifiedSidebar';
@@ -202,6 +203,7 @@ import { useUiTheme } from '../theme';
 import '../assistant-chat.css';
 import '../styles/muse-layout.css';
 import '../styles/avatar-stage.css';
+import '../styles/chat-presence.css';
 import '../styles/muse-goals-feed.css';
 import '../styles/chat-motion.css';
 
@@ -533,6 +535,8 @@ export function AssistantChatPage({
   const mobileTabbarRef = useRef<HTMLElement | null>(null);
   const prevMsgCountRef = useRef(0);
   const listBottomRef = useRef<HTMLDivElement | null>(null);
+  const chatViewRef = useRef<HTMLElement | null>(null);
+  const chatComposerDockRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const sendingRef = useRef(false);
   const sendMessageRef = useRef<(overrideText?: string, overrideImages?: string[]) => Promise<void> | void>(() => {});
@@ -2570,6 +2574,48 @@ export function AssistantChatPage({
     currentPersona?.avatarDataUri ||
     (isDefaultCompanion || !resolvedAvatarVideoUrl ? DEFAULT_COMPANION_POSTER_URL : '');
 
+  // 她嘴边的气泡：只冒真消息——主动关怀/提醒/任务事件（latestBubble）、
+  // 刚送达的主动关怀消息（care_）、处理中的真实状态句；不编造状态文案。
+  const presenceBubble = useMemo<PresenceBubble | null>(() => {
+    if (latestBubble) {
+      return {
+        key: `evt:${latestBubble.title}:${latestBubble.text}:${messages.length}`,
+        title: latestBubble.title,
+        text: latestBubble.text,
+      };
+    }
+    if (
+      lastAssistant &&
+      lastAssistant.id.startsWith('care_') &&
+      Date.now() - lastAssistant.createdAt < 120000
+    ) {
+      return {
+        key: lastAssistant.id,
+        title: lastAssistant.mood || '主动关怀',
+        text: lastAssistant.text.replace(/\*\*/g, '').slice(0, 120),
+      };
+    }
+    if (sending && lastAssistant?.statusText) {
+      return { key: `status:${lastAssistant.statusText}`, text: lastAssistant.statusText, sticky: true };
+    }
+    return null;
+  }, [latestBubble, lastAssistant, messages.length, sending]);
+
+  // 底部浮岛高度实测：消息区底部留白与她的位置都按真实高度走，岛变高不遮最后一条
+  useEffect(() => {
+    const dock = chatComposerDockRef.current;
+    const view = chatViewRef.current;
+    if (!dock || !view || workspaceTab !== 'chat') return;
+    const apply = () => {
+      view.style.setProperty('--nisoo-island-h', `${Math.ceil(dock.getBoundingClientRect().height)}px`);
+    };
+    apply();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(apply);
+    ro.observe(dock);
+    return () => ro.disconnect();
+  }, [workspaceTab]);
+
   const activeStyleName = useMemo(
     () => stylePresets.find((s) => s.id === activeStyleId)?.name || '默认口吻',
     [activeStyleId, stylePresets],
@@ -3684,6 +3730,8 @@ export function AssistantChatPage({
             {workspaceTab === 'chat' ? (
               <section
                 key="chat"
+                ref={chatViewRef}
+                data-stage-bounds
                 className={`erdai-chat-view erdai-view-enter${sideChatAnchor ? ' has-sidechat' : ''}${chatDragOver ? ' is-dragover' : ''}`}
                 aria-label="协作对话工作台"
                 onDragEnter={(e) => {
@@ -3779,7 +3827,7 @@ export function AssistantChatPage({
                     onOpenMemoryDetail={setActiveMemoryDetail}
                   />
 
-                  <div className="erdai-chat-composer-dock muse-composer-dock is-meta-floating">
+                  <div ref={chatComposerDockRef} className="erdai-chat-composer-dock muse-composer-dock is-meta-floating">
                     <ChatComposerHost
                       ref={composerHostRef}
                       draftStorageKey={draftStorageKey}
@@ -3825,6 +3873,25 @@ export function AssistantChatPage({
                     />
                   </div>
                 </div>
+
+                {messages.length > 0 && !miniMode && !callMode && !partyMode ? (
+                  <ChatPresenceDock
+                    personaId={personaId}
+                    personaName={currentPersona?.name || DEFAULT_COMPANION_NAME}
+                    moodLabel={companionState.moodLabel}
+                    moodCode={companionState.mood}
+                    isSpeaking={Boolean(speakingMsgId)}
+                    isListening={listening || recordingAudio}
+                    statusText={lastAssistant?.statusText}
+                    sending={sending}
+                    hasPendingApproval={Boolean(pendingApproval) || companionTaskPhase.pendingApprovalCount > 0}
+                    fallbackVideoUrl={visualCard.liveMediaIsVideo ? visualCard.liveMediaUrl : ''}
+                    fallbackImageUrl={resolvedAvatarImageUrl}
+                    bubble={presenceBubble}
+                    onBubbleDismiss={dismissLatestBubble}
+                    compactViewport={isMobileViewport}
+                  />
+                ) : null}
 
                 {sideChatAnchor ? (
                   <Suspense fallback={null}>
