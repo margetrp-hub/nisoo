@@ -68,7 +68,7 @@
   padding: 8px 4px;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 767px) {
   .erdai-auth-split-host {
     padding: 12px !important;
     align-items: center;

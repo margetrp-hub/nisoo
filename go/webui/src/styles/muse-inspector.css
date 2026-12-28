@@ -652,7 +652,7 @@ dialog::backdrop {
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 767px) {
   .erdai-presence-view {
     padding-bottom: 72px;
   }

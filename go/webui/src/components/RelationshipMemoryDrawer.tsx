@@ -303,7 +303,7 @@ export function RelationshipMemoryDrawer({
     setCareFeedback('');
     try {
       const res = await apiRequest<{ sessionId?: string; text?: string; innerThought?: string; slotLabel?: string }>(
-        '/api/v1/companion/proactive/care',
+        '/api/v1/companion/proactive/care?force=1',
         {
           method: 'POST',
           body: JSON.stringify({ personaId, sessionId }),

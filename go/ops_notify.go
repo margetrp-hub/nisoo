@@ -71,7 +71,7 @@ func (a *AgentRuntime) handleOpsNotify(w http.ResponseWriter, r *http.Request) b
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 			return true
 		}
-		ready, connID := a.platformManager.TelegramStatus(preferred)
+		ready, connID := a.platformMgr().TelegramStatus(preferred)
 		policy := a.loadNotifyPolicy(r.Context())
 		defaultChatSet := strings.TrimSpace(a.effectiveOpsTGChatID()) != ""
 		for _, item := range policy.DefaultTargets {
@@ -81,8 +81,8 @@ func (a *AgentRuntime) handleOpsNotify(w http.ResponseWriter, r *http.Request) b
 		}
 		configuredTargets := len(policy.DefaultTargets) + len(policy.OpsTargets) + len(policy.UpstreamTargets) + len(policy.ReminderTargets)
 		channels := map[string]string{}
-		if a.platformManager != nil {
-			channels = a.platformManager.ReadyNotificationChannels()
+		if a.platformMgr() != nil {
+			channels = a.platformMgr().ReadyNotificationChannels()
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":                  true,

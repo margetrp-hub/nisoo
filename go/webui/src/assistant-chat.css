@@ -1180,8 +1180,7 @@
   padding: 14px 18px;
   border-radius: 16px;
   border: 1px solid var(--ui-border, var(--line));
-  background: color-mix(in srgb, var(--ui-surface, var(--panel)) 90%, transparent);
-  backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--ui-surface, var(--panel)) 90%, transparent); /* no backdrop-filter: 90% opaque */
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16);
 }
 

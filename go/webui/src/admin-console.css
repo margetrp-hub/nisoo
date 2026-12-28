@@ -2622,7 +2622,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 767px) {
   .ws-header {
     flex-direction: column;
     align-items: flex-start;

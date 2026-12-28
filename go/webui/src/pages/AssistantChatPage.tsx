@@ -787,11 +787,18 @@ export function AssistantChatPage({
     const mqMobile = window.matchMedia('(max-width: 767px)');
     const mqCompact = window.matchMedia('(max-width: 1079px)');
     const mqSidebarCollapse = window.matchMedia('(max-width: 1039px)');
+    // Only undo a collapse we caused: if the user manually collapsed the
+    // sidebar while wide, widening must not reopen it.
+    let sidebarAutoCollapsed = false;
     const syncViewport = () => {
       setIsMobileViewport(mqMobile.matches);
       setIsCompactInspectorViewport(mqCompact.matches);
       if (mqSidebarCollapse.matches) {
+        sidebarAutoCollapsed = true;
         setDesktopSidebarExpanded(false);
+      } else if (sidebarAutoCollapsed) {
+        sidebarAutoCollapsed = false;
+        setDesktopSidebarExpanded(true);
       }
     };
     syncViewport();
@@ -1959,6 +1966,37 @@ export function AssistantChatPage({
       controller.abort();
     };
   }, [activeSessionId]);
+
+  useEffect(() => {
+    if (sending || !activeSessionId) return;
+    const controller = new AbortController();
+    void apiRequest<{ items: SwarmDelegationItem[] }>(
+      `/api/v1/swarm/delegations?sessionId=${encodeURIComponent(activeSessionId)}`,
+      { signal: controller.signal },
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) setSessionDelegations(res.items || []);
+      })
+      .catch(() => {});
+    return () => {
+      controller.abort();
+    };
+  }, [sending, activeSessionId]);
+
+  const hasRunningDelegation = sessionDelegations.some(
+    (d) => d.state === 'running' || d.state === 'queued',
+  );
+  useEffect(() => {
+    if (!hasRunningDelegation || !activeSessionId) return;
+    const timer = window.setInterval(() => {
+      void apiRequest<{ items: SwarmDelegationItem[] }>(
+        `/api/v1/swarm/delegations?sessionId=${encodeURIComponent(activeSessionId)}`,
+      )
+        .then((res) => setSessionDelegations(res.items || []))
+        .catch(() => {});
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [hasRunningDelegation, activeSessionId]);
 
   const companionTaskPhase = useMemo(
     () => deriveCompanionTaskPhase(sessionDelegations, sessionReceipts),

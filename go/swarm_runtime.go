@@ -125,8 +125,11 @@ func (a *AgentRuntime) listSwarmDelegations(ctx context.Context, sessionID, work
 	          FROM swarm_delegations WHERE 1=1`
 	var args []any
 	if s := strings.TrimSpace(sessionID); s != "" {
-		query += ` AND session_id = ?`
-		args = append(args, s)
+		// Delegations persist SessionID = run.ConversationRef, which for web
+		// chat is "mobile:<sessionId>", while the UI queries by the bare
+		// sessionId. Match both forms so the task banner can find them.
+		query += ` AND (session_id = ? OR session_id = ?)`
+		args = append(args, s, "mobile:"+strings.TrimPrefix(s, "mobile:"))
 	}
 	if w := strings.TrimSpace(workID); w != "" {
 		query += ` AND work_id = ?`

@@ -286,7 +286,7 @@ func (s *coreConfigStore) dispatchNativeManagement(a *AgentRuntime, w http.Respo
 		if r.Method != http.MethodGet {
 			return mgmtMethodNotAllowed()
 		}
-		mgmtWriteData(w, http.StatusOK, a.platformManager.Health())
+		mgmtWriteData(w, http.StatusOK, a.platformMgr().Health())
 		return nil
 	case path == "/api/v1/platforms/catalog" || path == "/api/v1/platforms" || strings.HasPrefix(path, "/api/v1/platforms/"):
 		return s.handleManagementPlatforms(w, r, path)

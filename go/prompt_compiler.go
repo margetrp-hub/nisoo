@@ -133,7 +133,7 @@ func (s *coreConfigStore) personaAndWorldbookWithHistory(config nativeRuntimeCon
 		return nil, []nativeWorldbookEntry{}, nil
 	}
 	persona, err := scanNativePersona(s.readOrPrimaryDB().QueryRow(
-		"SELECT "+nativePersonaColumns+" FROM personas WHERE id = ?", *personaID,
+		"SELECT "+nativePersonaRuntimeColumns+" FROM personas WHERE id = ?", *personaID,
 	))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
