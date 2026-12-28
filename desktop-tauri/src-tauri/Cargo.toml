@@ -1,0 +1,40 @@
+[package]
+name = "nisoo-desktop"
+version = "1.4.0"
+description = "nisoo 桌面壳（Tauri 2 + Rust），Go Core 以 sidecar 形式随包分发"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# Tauri 核心：tray-icon 供托盘，macos-private-api 供透明桌宠窗（与 Mac App Store 冲突，直发可用）
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+
+# 官方插件
+tauri-plugin-autostart = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-window-state = "2"
+
+# 密钥存储：Windows 走 DPAPI，macOS 走 Keychain，替代现 Wails 壳的 DPAPI 直调
+keyring = "3"
+
+# 截屏：Tauri 无官方截屏插件，用 xcap 自接（spike 待验，见 README）
+xcap = "0.3"
+
+# 远程探针 / sidecar 健康检查
+reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+
+[profile.release]
+# 壳体积与启动速度优先；panic 策略保持默认 unwind，避免插件生态兼容问题
+opt-level = "s"
+lto = true
+codegen-units = 1

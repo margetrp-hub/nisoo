@@ -1,0 +1,83 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "macOSPrivateApi": true,
+    "security": {
+      "csp": null
+    },
+    "windows": [
+      {
+        "fullscreen": false,
+        "height": 800,
+        "label": "main",
+        "minHeight": 640,
+        "minWidth": 960,
+        "resizable": true,
+        "title": "Nisoo",
+        "visible": true,
+        "width": 1280
+      },
+      {
+        "alwaysOnTop": true,
+        "decorations": false,
+        "height": 420,
+        "label": "pet",
+        "resizable": false,
+        "shadow": false,
+        "skipTaskbar": true,
+        "title": "Nisoo Pet",
+        "transparent": true,
+        "visible": false,
+        "width": 320
+      }
+    ]
+  },
+  "build": {
+    "beforeBuildCommand": "npm --prefix ../../go/webui run build",
+    "beforeDevCommand": "npm --prefix ../../go/webui run dev",
+    "devUrl": "http://localhost:5173",
+    "frontendDist": "../../../go/webui/dist"
+  },
+  "bundle": {
+    "active": true,
+    "externalBin": [
+      "binaries/nisoo-runtime"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "entitlements": null,
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": null
+    },
+    "targets": [
+      "nsis",
+      "msi",
+      "dmg",
+      "app"
+    ],
+    "windows": {
+      "certificateThumbprint": null,
+      "digestAlgorithm": "sha256"
+    }
+  },
+  "identifier": "cv.nisoogo.desktop",
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://nisoogo.cv/updates/{{target}}/{{arch}}/{{current_version}}"
+      ],
+      "pubkey": "TODO_填入_tauri_signer_生成的公钥",
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  },
+  "productName": "Nisoo",
+  "version": "1.4.0"
+}
