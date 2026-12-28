@@ -807,7 +807,7 @@ export function OverviewPage({
                     width={barW.toFixed(1)}
                     height={barH}
                     rx="3"
-                    fill={item.calls > 0 ? 'currentColor' : 'rgba(148, 163, 184, 0.28)'}
+                    fill={item.calls > 0 ? 'currentColor' : 'var(--nisoo-text-faint)'} fillOpacity={item.calls > 0 ? 1 : 0.32}
                   />
                 );
               })}

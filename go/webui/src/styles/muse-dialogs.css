@@ -11,7 +11,7 @@
   flex: 1;
   min-inline-size: 0;
   padding: 7px 12px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   border: 1px solid var(--muse-border, var(--line));
   background: var(--muse-surface, var(--panel));
   color: var(--muse-text, var(--text));
@@ -22,11 +22,11 @@
 .muse-shortcut-card {
   width: min(360px, 100%);
   padding: 16px 18px;
-  border-radius: 20px;
-  border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface, #ffffff);
-  color: var(--muse-text, #111827);
-  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.2);
+  border-radius: var(--nisoo-r-xl);
+  border: 1px solid var(--nisoo-glass-edge);
+  background: var(--nisoo-glass-bg-strong);
+  color: var(--nisoo-text-body);
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight), var(--nisoo-glass-shadow);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -53,8 +53,8 @@
 
 .muse-shortcut-list kbd {
   padding: 3px 8px;
-  border-radius: 7px;
-  background: var(--muse-surface-muted, #f4f4f5);
+  border-radius: var(--nisoo-r-xs);
+  background: var(--nisoo-surface-1);
   border: 1px solid var(--muse-border, var(--line));
   font-family: inherit;
   font-size: 11.5px;
@@ -75,7 +75,7 @@
 }
 
 .muse-share-dialog::backdrop {
-  background: rgba(15, 23, 42, 0.42);
+  background: color-mix(in srgb, black 42%, transparent);
   backdrop-filter: blur(4px);
 }
 
@@ -87,11 +87,11 @@
 .muse-share-card {
   width: min(440px, 92dvw);
   padding: 18px 20px 22px;
-  border-radius: 26px;
-  border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface, #ffffff);
-  color: var(--muse-text, #111827);
-  box-shadow: 0 26px 74px rgba(15, 23, 42, 0.24);
+  border-radius: var(--nisoo-r-xl);
+  border: 1px solid var(--nisoo-glass-edge);
+  background: var(--nisoo-glass-bg-strong);
+  color: var(--nisoo-text-body);
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight), var(--nisoo-glass-shadow);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -123,9 +123,9 @@
   width: 100%;
   aspect-ratio: 1 / 1;
   max-height: 360px;
-  border-radius: 22px;
+  border-radius: var(--nisoo-r-xl);
   overflow: hidden;
-  background: var(--muse-surface-muted, #f4f4f6);
+  background: var(--nisoo-surface-1);
   border: 1px solid var(--muse-border, var(--line-soft));
   display: grid;
   place-items: center;
@@ -161,9 +161,9 @@
   left: 12px;
   bottom: 12px;
   padding: 4px 10px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.72);
-  color: #ffffff;
+  border-radius: var(--nisoo-r-pill);
+  background: color-mix(in srgb, black 68%, transparent);
+  color: white;
   font-size: 11.5px;
   font-weight: 500;
   pointer-events: none;
@@ -176,17 +176,17 @@
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  background: rgba(15, 23, 42, 0.68);
-  color: #ffffff;
+  border: 1px solid color-mix(in srgb, white 35%, transparent);
+  background: color-mix(in srgb, black 64%, transparent);
+  color: white;
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: transform 140ms ease, background 140ms ease;
+  transition: transform var(--nisoo-dur-quick) var(--nisoo-ease-soft), background var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .muse-share-nav-btn:hover {
-  background: rgba(15, 23, 42, 0.72);
+  background: color-mix(in srgb, black 68%, transparent);
   transform: translateY(-50%) scale(1.06);
 }
 
@@ -210,15 +210,15 @@
   height: 6px;
   padding: 0;
   border: 0;
-  border-radius: 999px;
-  background: var(--muse-border-strong, #d4d4d8);
+  border-radius: var(--nisoo-r-pill);
+  background: color-mix(in srgb, var(--nisoo-text-faint) 42%, transparent);
   cursor: pointer;
-  transition: width 160ms ease, background 160ms ease;
+  transition: width var(--nisoo-dur-quick) var(--nisoo-ease-soft), background var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .muse-share-dot.is-active {
   width: 18px;
-  background: var(--muse-text, #18181b);
+  background: var(--nisoo-text-body);
 }
 
 .muse-share-hint {
@@ -244,11 +244,11 @@
   padding: 4px 2px;
   border: 0;
   background: transparent;
-  color: var(--muse-text, #111827);
+  color: var(--nisoo-text-body);
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: transform 140ms ease, opacity 140ms ease;
+  transition: transform var(--nisoo-dur-quick) var(--nisoo-ease-soft), opacity var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .muse-share-action-item:disabled {
@@ -265,22 +265,22 @@
   height: 44px;
   border-radius: 50%;
   border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface-muted, #f4f4f6);
-  color: var(--muse-text, #111827);
+  background: var(--nisoo-surface-1);
+  color: var(--nisoo-text-body);
   display: grid;
   place-items: center;
-  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: background var(--nisoo-dur-quick) var(--nisoo-ease-soft), border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .muse-share-action-item:not(:disabled):hover .muse-share-action-circle {
-  background: var(--muse-surface, #ffffff);
-  border-color: var(--muse-text, #18181b);
+  background: var(--nisoo-surface-2);
+  border-color: var(--nisoo-text-body);
 }
 
 .muse-share-action-item.is-active .muse-share-action-circle {
-  background: var(--muse-text, #18181b);
-  border-color: var(--muse-text, #18181b);
-  color: var(--muse-surface, #ffffff);
+  background: var(--nisoo-text-body);
+  border-color: var(--nisoo-text-body);
+  color: var(--nisoo-surface-2);
 }
 
 /* 10. 对话流试穿换装图片卡与状态回执卡 */
@@ -297,7 +297,7 @@
   aspect-ratio: 1 / 1;
   max-height: 280px;
   object-fit: cover;
-  border-radius: 16px;
+  border-radius: var(--nisoo-r-lg);
   border: 1px solid var(--muse-border, var(--line-soft));
   display: block;
 }
@@ -308,8 +308,8 @@
   justify-content: space-between;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 14px;
-  background: var(--muse-surface-muted, #f4f4f6);
+  border-radius: var(--nisoo-r-md);
+  background: var(--nisoo-surface-1);
   border: 1px solid var(--muse-border, var(--line-soft));
 }
 
@@ -327,8 +327,8 @@
   flex-direction: column;
   gap: 8px;
   padding: 12px 13px;
-  border-radius: 16px;
-  background: var(--muse-surface-muted, #f4f4f6);
+  border-radius: var(--nisoo-r-lg);
+  background: var(--nisoo-surface-1);
   border: 1px solid var(--muse-border, var(--line-soft));
 }
 
@@ -358,7 +358,7 @@
 @media (max-width: 480px) {
   .muse-share-card {
     padding: 16px;
-    border-radius: 22px;
+    border-radius: var(--nisoo-r-xl);
   }
   .muse-share-actions {
     gap: 4px;
@@ -386,7 +386,7 @@
 }
 
 .muse-gallery-dialog::backdrop {
-  background: rgba(15, 23, 42, 0.44);
+  background: color-mix(in srgb, black 44%, transparent);
   backdrop-filter: blur(2px);
 }
 
@@ -407,22 +407,22 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   place-items: center;
 }
 
-.muse-gallery-frame {
+.muse-gallery-dialog .muse-gallery-frame {
   width: min(860px, 94dvw);
   max-height: min(690px, 88svh);
-  border-radius: 24px;
-  border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface, #ffffff);
-  color: var(--muse-text, #111827);
-  box-shadow: 0 26px 76px rgba(15, 23, 42, 0.24);
+  border-radius: var(--nisoo-r-xl);
+  border: 1px solid var(--nisoo-glass-edge);
+  background: var(--nisoo-glass-bg-strong);
+  color: var(--nisoo-text-body);
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight), var(--nisoo-glass-shadow);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
 .muse-gallery-frame .muse-primary-pill-sm {
-  background: var(--muse-text, #18181b);
-  color: var(--muse-surface, #ffffff);
+  background: var(--nisoo-text-body);
+  color: var(--nisoo-surface-2);
 }
 
 .muse-gallery-frame .muse-primary-pill-sm:disabled,
@@ -449,12 +449,12 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 .muse-gallery-title-badge {
   width: 36px;
   height: 36px;
-  border-radius: 12px;
-  background: var(--muse-surface-muted, #f4f4f6);
+  border-radius: var(--nisoo-r-md);
+  background: var(--nisoo-surface-1);
   border: 1px solid var(--muse-border, var(--line));
   display: grid;
   place-items: center;
-  color: var(--muse-text, #111827);
+  color: var(--nisoo-text-body);
   flex-shrink: 0;
 }
 
@@ -487,7 +487,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   align-items: center;
   gap: 6px;
   padding: 7px 14px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   border: 1px solid transparent;
   background: transparent;
   color: var(--muse-text-secondary, var(--muted));
@@ -495,16 +495,16 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  transition: background var(--nisoo-dur-quick) var(--nisoo-ease-soft), color var(--nisoo-dur-quick) var(--nisoo-ease-soft), border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .muse-gallery-tab:hover {
-  background: var(--muse-surface-muted, #f4f4f6);
+  background: var(--nisoo-surface-1);
   color: var(--muse-text, var(--text));
 }
 
 .muse-gallery-tab.is-active {
-  background: var(--muse-surface-muted, #f4f4f6);
+  background: var(--nisoo-surface-1);
   border-color: var(--muse-border, var(--line));
   color: var(--muse-text, var(--text));
   font-weight: 600;
@@ -544,20 +544,20 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   flex-direction: column;
   gap: 10px;
   padding: 14px 15px;
-  border-radius: 18px;
+  border-radius: var(--nisoo-r-lg);
   border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface-muted, #f4f4f6);
-  transition: border-color 150ms ease, transform 150ms ease, background 150ms ease;
+  background: var(--nisoo-surface-1);
+  transition: border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), transform var(--nisoo-dur-quick) var(--nisoo-ease-soft), background var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .muse-archetype-card:hover {
   border-color: var(--muse-border-strong, var(--line));
-  background: var(--muse-surface, #ffffff);
+  background: var(--nisoo-surface-2);
   transform: translateY(-1px);
 }
 
 .muse-archetype-card.is-installed {
-  border-color: color-mix(in srgb, #16a34a 35%, var(--muse-border, var(--line)));
+  border-color: color-mix(in srgb, var(--ui-success, var(--green)) 35%, var(--nisoo-glass-edge));
 }
 
 .muse-archetype-card-top {
@@ -569,7 +569,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 .muse-archetype-avatar-img {
   width: 72px;
   height: 90px;
-  border-radius: 14px;
+  border-radius: var(--nisoo-r-md);
   object-fit: cover;
   object-position: 50% 14%;
   flex-shrink: 0;
@@ -595,14 +595,14 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   border: 1px solid var(--ui-border, var(--muse-border));
   background: var(--ui-surface-2, var(--muse-surface-muted));
 }
 
 .muse-variant-pill {
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   border: 1px solid transparent;
   background: transparent;
   color: var(--ui-muted, var(--muse-text-secondary));
@@ -638,14 +638,14 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   border: 1px solid var(--ui-border, var(--muse-border));
   background: var(--ui-surface, var(--muse-surface));
 }
 
 .muse-archetype-variant-btn {
   padding: 1px 5px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   border: 0;
   background: transparent;
   color: var(--ui-muted, var(--muse-text-secondary));
@@ -679,7 +679,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   font-size: 11px;
   font-weight: 600;
   color: var(--card-accent, var(--ui-accent));
@@ -691,7 +691,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   display: inline-flex;
   align-items: center;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   font-size: 11px;
   font-weight: 500;
   color: var(--ui-muted, var(--muse-text-secondary));
@@ -702,7 +702,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 .muse-archetype-avatar.is-lg {
   width: 56px;
   height: 56px;
-  border-radius: 16px;
+  border-radius: var(--nisoo-r-lg);
   font-size: 22px;
 }
 
@@ -731,17 +731,17 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   align-items: center;
   gap: 3px;
   padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(22, 163, 74, 0.14);
-  color: #16a34a;
+  border-radius: var(--nisoo-r-pill);
+  background: color-mix(in srgb, var(--ui-success, var(--green)) 14%, transparent);
+  color: var(--ui-success-ink, var(--green));
   font-size: 11px;
   font-weight: 600;
 }
 
 .muse-archetype-cat-badge {
   padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--muse-surface, #ffffff);
+  border-radius: var(--nisoo-r-pill);
+  background: var(--nisoo-surface-2);
   border: 1px solid var(--muse-border, var(--line));
   color: var(--muse-text-secondary, var(--muted));
   font-size: 11px;
@@ -770,8 +770,8 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 .muse-archetype-quote {
   margin: 0;
   padding: 7px 10px;
-  border-radius: 11px;
-  background: var(--muse-surface, #ffffff);
+  border-radius: var(--nisoo-r-md);
+  background: var(--nisoo-surface-2);
   border: 1px solid var(--muse-border, var(--line-soft));
   font-size: 11.5px;
   line-height: 1.45;
@@ -809,24 +809,24 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   text-align: center;
   gap: 10px;
   padding: 42px 24px;
-  border-radius: 20px;
+  border-radius: var(--nisoo-r-xl);
   border: 1.5px dashed var(--muse-border-strong, var(--line));
-  background: var(--muse-surface-muted, #f4f4f6);
+  background: var(--nisoo-surface-1);
   cursor: pointer;
-  transition: border-color 150ms ease, background 150ms ease;
+  transition: border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), background var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .muse-card-dropzone:hover,
 .muse-card-dropzone.is-drag-over {
-  border-color: var(--muse-text, #18181b);
-  background: var(--muse-surface, #ffffff);
+  border-color: var(--nisoo-text-body);
+  background: var(--nisoo-surface-2);
 }
 
 .muse-card-dropzone-icon {
   width: 52px;
   height: 52px;
-  border-radius: 16px;
-  background: var(--muse-surface, #ffffff);
+  border-radius: var(--nisoo-r-lg);
+  background: var(--nisoo-surface-2);
   border: 1px solid var(--muse-border, var(--line));
   display: grid;
   place-items: center;
@@ -848,8 +848,8 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 
 .muse-card-dropzone code {
   padding: 1px 5px;
-  border-radius: 5px;
-  background: var(--muse-surface, #ffffff);
+  border-radius: var(--nisoo-r-xs);
+  background: var(--nisoo-surface-2);
   border: 1px solid var(--muse-border, var(--line-soft));
   font-size: 11.5px;
 }
@@ -859,9 +859,9 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   flex-direction: column;
   gap: 14px;
   padding: 16px 18px;
-  border-radius: 20px;
+  border-radius: var(--nisoo-r-xl);
   border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface-muted, #f4f4f6);
+  background: var(--nisoo-surface-1);
 }
 
 .muse-card-preview-head {
@@ -873,7 +873,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 .muse-card-preview-thumb {
   width: 56px;
   height: 56px;
-  border-radius: 16px;
+  border-radius: var(--nisoo-r-lg);
   object-fit: cover;
   border: 1px solid var(--muse-border, var(--line));
   flex-shrink: 0;
@@ -895,8 +895,8 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   flex-direction: column;
   gap: 10px;
   padding: 12px 14px;
-  border-radius: 14px;
-  background: var(--muse-surface, #ffffff);
+  border-radius: var(--nisoo-r-md);
+  background: var(--nisoo-surface-2);
   border: 1px solid var(--muse-border, var(--line-soft));
 }
 
@@ -919,9 +919,9 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 
 .muse-card-preview-warn {
   padding: 9px 12px;
-  border-radius: 12px;
-  background: rgba(245, 158, 11, 0.12);
-  color: #b45309;
+  border-radius: var(--nisoo-r-md);
+  background: color-mix(in srgb, var(--ui-warning, var(--amber)) 12%, transparent);
+  color: var(--ui-warning-ink, var(--amber));
   font-size: 12px;
 }
 
@@ -1009,15 +1009,15 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   height: 36px;
   max-width: 210px;
   padding: 0 11px 0 6px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   border: 1px solid var(--muse-border, var(--line));
   background: var(--muse-surface, var(--panel));
   color: var(--muse-text, var(--text));
   font-size: 13.5px;
   font-weight: 550;
   cursor: pointer;
-  box-shadow: var(--muse-shadow-pill, 0 1px 3px rgba(0, 0, 0, 0.06));
-  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+  box-shadow: var(--muse-shadow-pill, 0 1px 3px color-mix(in srgb, var(--nisoo-text-strong) 8%, transparent));
+  transition: background var(--nisoo-dur-quick) var(--nisoo-ease-soft), border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), transform var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .muse-persona-quick-pill:hover,
@@ -1028,13 +1028,13 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 
 .muse-persona-quick-pill:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px var(--muse-surface, #ffffff), 0 0 0 4px var(--ui-accent, #18181b);
+  box-shadow: 0 0 0 2px var(--nisoo-surface-2), 0 0 0 4px var(--ui-accent, var(--cyan));
 }
 
 .muse-persona-quick-caret {
   color: var(--muse-text-secondary, var(--muted));
   flex-shrink: 0;
-  transition: transform 150ms ease;
+  transition: transform var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .muse-persona-quick-pill.is-open .muse-persona-quick-caret {
@@ -1048,11 +1048,11 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   width: 272px;
   max-width: min(296px, 84vw);
   padding: 6px;
-  border-radius: 16px;
-  border: 1px solid var(--muse-border, var(--line));
-  background: var(--muse-surface, #ffffff);
+  border-radius: var(--nisoo-r-lg);
+  border: 1px solid var(--nisoo-glass-edge);
+  background: var(--nisoo-glass-bg-strong);
   color: var(--muse-text, var(--text));
-  box-shadow: 0 16px 40px -10px rgba(15, 23, 42, 0.18);
+  box-shadow: var(--nisoo-glass-shadow);
   z-index: 50;
   display: flex;
   flex-direction: column;
@@ -1085,12 +1085,12 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   width: 100%;
   padding: 8px 10px;
   border: 0;
-  border-radius: 11px;
+  border-radius: var(--nisoo-r-md);
   background: transparent;
   color: var(--muse-text, var(--text));
   text-align: left;
   cursor: pointer;
-  transition: background 120ms ease;
+  transition: background var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .muse-persona-quick-item:hover {
@@ -1098,7 +1098,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 }
 
 .muse-persona-quick-item.is-active {
-  background: color-mix(in srgb, var(--ui-accent, #18181b) 10%, var(--muse-surface-muted, #f4f4f5));
+  background: color-mix(in srgb, var(--ui-accent, var(--cyan)) 10%, var(--nisoo-surface-1));
 }
 
 .muse-persona-quick-meta {
@@ -1126,7 +1126,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 }
 
 .muse-persona-quick-check {
-  color: var(--ui-accent, #18181b);
+  color: var(--ui-accent, var(--cyan));
   flex-shrink: 0;
 }
 
@@ -1143,7 +1143,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   width: 100%;
   padding: 8px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--nisoo-r-sm);
   background: transparent;
   color: var(--muse-text-secondary, var(--muted));
   font-size: 12.5px;
@@ -1171,7 +1171,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   min-inline-size: 0;
   height: 28px;
   padding: 0 8px;
-  border-radius: 8px;
+  border-radius: var(--nisoo-r-xs);
   border: 1px solid var(--ui-accent, var(--cyan));
   background: var(--muse-surface, var(--panel));
   color: var(--muse-text, var(--text));
@@ -1183,7 +1183,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   width: 24px;
   height: 24px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--nisoo-r-xs);
   background: transparent;
   color: var(--muse-text-secondary, var(--muted));
   display: grid;
@@ -1204,15 +1204,15 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 .session-delete-confirm-pill {
   height: 24px;
   padding: 0 8px !important;
-  border-radius: 999px !important;
+  border-radius: var(--nisoo-r-pill) !important;
   border: 0 !important;
-  background: #dc2626 !important;
-  color: #ffffff !important;
+  background: var(--ui-danger, var(--danger)) !important;
+  color: white !important;
   font-size: 11px !important;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  transition: filter 120ms ease, transform 90ms ease;
+  transition: filter var(--nisoo-dur-quick) var(--nisoo-ease-soft), transform var(--nisoo-dur-instant) var(--nisoo-ease-soft);
 }
 
 .session-delete-confirm-pill:hover {
@@ -1230,7 +1230,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   justify-content: space-between;
   gap: 10px;
   padding: 7px 12px;
-  border-radius: 12px;
+  border-radius: var(--nisoo-r-md);
   border-inline-start: 3px solid var(--ui-accent, var(--cyan));
   background: var(--muse-surface-muted, var(--panel-raised));
   color: var(--muse-text-secondary, var(--muted));
@@ -1260,7 +1260,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 }
 
 .muse-composer-quote button:hover {
-  background: var(--muse-border, rgba(148, 163, 184, 0.2));
+  background: var(--nisoo-glass-edge);
   color: var(--muse-text, var(--text));
 }
 
@@ -1272,7 +1272,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   border: 0;
   background: transparent;
   cursor: zoom-in;
-  border-radius: 10px;
+  border-radius: var(--nisoo-r-sm);
   overflow: hidden;
   line-height: 0;
 }
@@ -1280,7 +1280,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 .muse-img-zoom-btn.is-card {
   display: block;
   width: 100%;
-  border-radius: 12px 12px 0 0;
+  border-radius: var(--nisoo-r-md) var(--nisoo-r-md) 0 0;
 }
 
 .muse-img-zoom-badge {
@@ -1290,12 +1290,12 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: rgba(15, 23, 42, 0.62);
-  color: #ffffff;
+  background: color-mix(in srgb, black 60%, transparent);
+  color: white;
   display: grid;
   place-items: center;
   opacity: 0;
-  transition: opacity 140ms ease;
+  transition: opacity var(--nisoo-dur-quick) var(--nisoo-ease-soft);
   pointer-events: none;
 }
 
@@ -1311,7 +1311,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   gap: 6px;
   width: min(340px, 100%);
   padding: 8px 10px;
-  border-radius: 14px;
+  border-radius: var(--nisoo-r-md);
   border: 1px solid var(--muse-border, var(--line));
   background: var(--muse-surface, var(--panel));
 }
@@ -1324,8 +1324,8 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 .assistant-video-player {
   width: 100%;
   max-height: 320px;
-  border-radius: 10px;
-  background: #09090b;
+  border-radius: var(--nisoo-r-sm);
+  background: black;
   display: block;
 }
 
@@ -1361,7 +1361,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   text-decoration: none;
   cursor: pointer;
   padding: 2px 4px;
-  border-radius: 6px;
+  border-radius: var(--nisoo-r-xs);
   flex-shrink: 0;
 }
 
@@ -1373,7 +1373,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 
 .assistant-att-chip.is-link {
   text-decoration: none;
-  transition: background 120ms ease, border-color 120ms ease;
+  transition: background var(--nisoo-dur-quick) var(--nisoo-ease-soft), border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .assistant-att-chip.is-link:hover {
@@ -1387,7 +1387,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   margin: auto;
   border: 0;
   background: transparent;
-  color: #f8fafc;
+  color: white;
   max-width: min(94vw, 1180px);
   max-height: 92svh;
   overflow: visible;
@@ -1399,19 +1399,19 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 }
 
 .muse-lightbox-dialog::backdrop {
-  background: rgba(9, 12, 20, 0.76);
+  background: color-mix(in srgb, black 72%, transparent);
   backdrop-filter: blur(6px);
 }
 
 .muse-lightbox-sheet {
   display: flex;
   flex-direction: column;
-  border-radius: 18px;
+  border-radius: var(--nisoo-r-lg);
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(15, 18, 26, 0.94);
-  color: #f8fafc;
-  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.45);
+  border: 1px solid color-mix(in srgb, white 14%, transparent);
+  background: color-mix(in srgb, black 88%, transparent);
+  color: white;
+  box-shadow: 0 28px 64px color-mix(in srgb, black 45%, transparent);
 }
 
 .muse-lightbox-bar {
@@ -1420,7 +1420,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   justify-content: space-between;
   gap: 12px;
   padding: 10px 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid color-mix(in srgb, white 10%, transparent);
 }
 
 .muse-lightbox-title {
@@ -1444,26 +1444,26 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   gap: 5px;
   height: 30px;
   padding: 0 11px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
+  border-radius: var(--nisoo-r-pill);
+  background: color-mix(in srgb, white 12%, transparent);
+  color: white;
   font-size: 12.5px;
   font-weight: 500;
   text-decoration: none;
-  transition: background 120ms ease;
+  transition: background var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .muse-lightbox-action:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: color-mix(in srgb, white 22%, transparent);
 }
 
 .muse-lightbox-bar .muse-icon-circle-sm {
-  color: #e2e8f0;
+  color: color-mix(in srgb, white 82%, transparent);
 }
 
 .muse-lightbox-bar .muse-icon-circle-sm:hover {
-  background: rgba(255, 255, 255, 0.14);
-  color: #ffffff;
+  background: color-mix(in srgb, white 14%, transparent);
+  color: white;
 }
 
 .muse-lightbox-stage {
@@ -1478,7 +1478,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
   max-width: min(88vw, 1100px);
   max-height: calc(88svh - 84px);
   object-fit: contain;
-  border-radius: 10px;
+  border-radius: var(--nisoo-r-sm);
   display: block;
 }
 
@@ -1498,7 +1498,7 @@ html[data-page-hidden="true"] :is(dialog::backdrop, .muse-share-dialog::backdrop
 }
 
 .muse-shortcut-dialog::backdrop {
-  background: rgba(15, 23, 42, 0.36);
+  background: color-mix(in srgb, black 36%, transparent);
   backdrop-filter: blur(3px);
 }
 

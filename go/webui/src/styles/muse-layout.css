@@ -22,7 +22,7 @@
 
 .muse-rail-bottom { margin-top:auto; padding-top: 12px; }
 .muse-workspace-label { display:inline-flex;align-items:center;gap:9px;padding:0 4px;color:var(--muse-text-secondary, var(--muted));font-size:13px;font-weight:560;white-space:nowrap; }
-.muse-floating-header { height:66px; min-height:66px; padding-inline:25px; border-bottom:1px solid color-mix(in srgb,var(--muse-border,var(--line)) 70%,transparent);background:color-mix(in srgb,var(--muse-bg,var(--shell)) 94%,transparent);backdrop-filter:blur(16px); }
+.muse-floating-header { height:66px; min-height:66px; padding-inline:25px; border-bottom:1px solid color-mix(in srgb,var(--muse-border,var(--line)) 70%,transparent);background:color-mix(in srgb,var(--muse-bg,var(--shell)) 94%,transparent); /* no backdrop-filter: 94% opaque, blur was invisible GPU cost over the scrolling stream */ }
 .muse-persona-quick-pill { border-radius:12px; box-shadow:none; }
 .muse-persona-quick-menu { border-radius:15px; box-shadow:0 18px 48px rgba(24,38,28,.14); }
 .muse-center-pane { background:radial-gradient(ellipse at 50% 38%,color-mix(in srgb,#dce9dd 23%,transparent),transparent 54%),var(--muse-bg,var(--shell)); }
@@ -39,7 +39,7 @@
 .muse-persona-quick-foot button { justify-content:flex-start; }
 html[data-erdai-theme="midnight"] .muse-center-pane,html[data-erdai-theme="ohlao"] .muse-center-pane { background:radial-gradient(ellipse at 50% 38%,rgba(113,144,118,.12),transparent 56%),var(--muse-bg,var(--shell)); }
 @media (max-width: 850px) { .muse-icon-rail { width:58px;flex-basis:58px;padding-inline:8px;align-items:center; } .muse-rail-brand { justify-content:center;padding:3px 0 18px; } .muse-rail-brand strong,.muse-rail-btn > span { display:none; } .muse-rail-chat-row { flex-direction:column; gap:4px; } .muse-rail-new-btn { width:38px; height:32px; flex:none; } .muse-rail-btn { width:40px;height:38px;padding:0;justify-content:center; } .muse-rail-dot { left:auto;right:8px; } .muse-floating-header { padding-inline:12px; } .muse-composer-dock.is-meta-floating { padding-inline:10px; } .muse-studio .assistant-chat-empty.is-meta-hero .muse-empty-avatar-wrap { width:108px;height:108px; } .muse-studio .assistant-chat-empty.is-meta-hero h2 { font-size:22px; } }
-@media (max-width: 760px) { .muse-icon-rail { display:none; } .muse-workspace-label { font-size:12px;gap:6px; } .muse-workspace-label > span:last-child { display:none; } .muse-persona-quick-pill { max-width:150px; } .muse-header-right { gap:5px; } .muse-header-right .muse-pill-btn { padding-inline:9px; } .muse-ledger-header-btn,.muse-header-right .muse-ledger-header-btn { display:none; } .muse-composer-dock.is-meta-floating { padding:4px 10px calc(12px + env(safe-area-inset-bottom,0px)); } }
+@media (max-width: 767px) { .muse-icon-rail { display:none; } .muse-workspace-label { font-size:12px;gap:6px; } .muse-workspace-label > span:last-child { display:none; } .muse-persona-quick-pill { max-width:150px; } .muse-header-right { gap:5px; } .muse-header-right .muse-pill-btn { padding-inline:9px; } .muse-ledger-header-btn,.muse-header-right .muse-ledger-header-btn { display:none; } .muse-composer-dock.is-meta-floating { padding:4px 10px calc(12px + env(safe-area-inset-bottom,0px)); } }
 
 /* Conversation micro-interactions: short, reversible, and quiet under reduced motion. */
 .muse-mobile-nav-trigger {
@@ -73,7 +73,7 @@ html[data-erdai-theme="midnight"] .muse-center-pane,html[data-erdai-theme="ohlao
 .muse-persona-quick-check { animation: muse-check-enter 160ms var(--ui-ease, cubic-bezier(.2,.8,.2,1)) both; }
 @keyframes muse-menu-enter { from { opacity: 0; transform: translateY(-5px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @keyframes muse-check-enter { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: scale(1); } }
-@media (max-width: 760px) {
+@media (max-width: 767px) {
   .muse-mobile-nav-trigger { display: inline-grid; }
   .muse-floating-header { gap: 8px; }
   .muse-header-left { min-width: 0; }
@@ -218,3 +218,137 @@ html[data-erdai-theme="midnight"] .muse-center-pane,html[data-erdai-theme="ohlao
 .pack-persona strong {font-size:18px}
 .pack-persona span {font-size:12px;border:1px solid var(--muse-border,var(--line));padding:2px 8px;border-radius:12px}
 .workshop-packs .ws-sim-result {border-radius:16px;padding:16px;background:var(--muse-surface-muted,var(--panel-raised))}
+
+/* =========================================================================
+   Nisoo 共享层（前端整体改版 · 共享批次）：IA 骨架 + 液态玻璃 + 图标语义动效
+   - 顶栏六胶囊收敛为一条液态玻璃栏：胶囊变幽灵分段，一屏一焦点；
+     入口本身的去重（工坊/资料）在页面批次，共享层先消视觉堆叠。
+   - backdrop-filter 总量不增：此处新增 1 处，muse-inspector.css 的
+     dialog::backdrop blur(2px) 等量移除（其余弹窗各有自己的蒙层规则）。
+   - 颜色只走 --nisoo-* token，无字面量、无 !important。
+   ========================================================================= */
+.muse-floating-header {
+  background: var(--nisoo-glass-bg);
+  backdrop-filter: var(--nisoo-glass-blur);
+  border-bottom: 1px solid var(--nisoo-glass-edge);
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight);
+}
+.muse-floating-header .muse-pill-btn,
+.muse-floating-header .muse-persona-quick-pill,
+.muse-floating-header .nisoo-topbar-project-select {
+  border: 1px solid transparent;
+  border-radius: var(--nisoo-r-md);
+  background: transparent;
+  box-shadow: none;
+  color: var(--nisoo-text-muted);
+  transition: background var(--nisoo-dur-quick) var(--nisoo-ease-soft),
+    color var(--nisoo-dur-quick) var(--nisoo-ease-soft),
+    transform var(--nisoo-dur-instant) var(--nisoo-ease-soft);
+}
+.muse-floating-header .muse-pill-btn:hover,
+.muse-floating-header .muse-persona-quick-pill:hover,
+.muse-floating-header .nisoo-topbar-project-select:hover {
+  background: var(--nisoo-glass-bg-hover);
+  color: var(--nisoo-text-strong);
+}
+.muse-floating-header .muse-pill-btn.is-active,
+.muse-floating-header .muse-persona-quick-pill.is-open {
+  background: var(--nisoo-glass-bg-strong);
+  border-color: var(--nisoo-glass-edge);
+  color: var(--nisoo-text-strong);
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight);
+}
+.muse-floating-header .muse-pill-btn:active { transform: scale(0.97); }
+.muse-floating-header .muse-persona-quick-pill { color: var(--nisoo-text-body); font-weight: 600; }
+.muse-floating-header .muse-workspace-label { color: var(--nisoo-text-faint); font-weight: 560; }
+.muse-floating-header .muse-icon-circle-sm {
+  border-radius: var(--nisoo-r-sm);
+  transition: background var(--nisoo-dur-quick) var(--nisoo-ease-soft),
+    color var(--nisoo-dur-quick) var(--nisoo-ease-soft),
+    transform var(--nisoo-dur-instant) var(--nisoo-ease-soft);
+}
+.muse-floating-header .muse-icon-circle-sm:hover { background: var(--nisoo-glass-bg-hover); }
+.muse-floating-header .muse-icon-circle-sm:active { transform: scale(0.94); }
+
+/* IA 分区小标签：她的世界 / 事的世界（窄栏与侧栏共用） */
+.nisoo-nav-zone-label {
+  padding: 10px 11px 3px;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.14em;
+  color: var(--nisoo-text-faint);
+  user-select: none;
+}
+.nisoo-nav-zone-label:first-child { padding-top: 2px; }
+@media (max-width: 850px) { .muse-icon-rail .nisoo-nav-zone-label { display: none; } }
+
+/* 左下头像菜单：次要功能收纳，点击展开（工坊/伙伴/桌面宠物） */
+.nisoo-sb-footer { position: relative; }
+.nisoo-avatar-menu {
+  position: absolute;
+  inset-inline-start: 0;
+  bottom: calc(100% + 8px);
+  min-width: 196px;
+  padding: 6px;
+  border: 1px solid var(--nisoo-glass-edge);
+  border-radius: var(--nisoo-r-lg);
+  background: var(--nisoo-glass-bg-strong);
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight), var(--nisoo-glass-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 40;
+  transform-origin: bottom left;
+  animation: nisoo-menu-rise var(--nisoo-dur-base) var(--nisoo-ease-soft) both;
+}
+@keyframes nisoo-menu-rise {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.nisoo-avatar-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--nisoo-r-sm);
+  background: transparent;
+  color: var(--nisoo-text-body);
+  font-size: 13px;
+  font-weight: 540;
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--nisoo-dur-quick) var(--nisoo-ease-soft),
+    color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
+}
+.nisoo-avatar-menu-item:hover { background: var(--nisoo-glass-bg-hover); color: var(--nisoo-text-strong); }
+.nisoo-avatar-menu-item small { margin-inline-start: auto; color: var(--nisoo-text-faint); font-size: 11px; }
+.nisoo-avatar-menu-item[aria-pressed='true'] { background: var(--nisoo-glass-bg-hover); color: var(--nisoo-text-strong); }
+.nisoo-sb-profile[aria-expanded='true'] { background: var(--nisoo-glass-bg-hover); }
+
+/* 语义慢软图标微交互：按图标含义动部件感（悬停/聚焦时），全站 nav 共用。
+   铃铛绕顶摆、齿轮缓转、气泡轻抬、文件夹微倾、搜索放大、伙伴上浮。 */
+.nisoo-ic { display: inline-grid; place-items: center; flex: none; }
+.nisoo-ic > svg {
+  transition: transform var(--nisoo-dur-base) var(--nisoo-ease-soft);
+  transform-origin: center;
+}
+:is(.muse-rail-btn, .nisoo-sb-nav-row, .admin-nav-item, .nisoo-avatar-menu-item, .nisoo-sb-icon-btn):is(:hover, :focus-visible) .nisoo-ic-chat > svg { transform: translateY(-1.5px) scale(1.06); }
+:is(.muse-rail-btn, .nisoo-sb-nav-row, .admin-nav-item, .nisoo-avatar-menu-item):is(:hover, :focus-visible) .nisoo-ic-folder > svg { transform: perspective(120px) rotateX(-14deg) translateY(-0.5px); }
+:is(.muse-rail-btn, .nisoo-sb-nav-row, .admin-nav-item):is(:hover, :focus-visible) .nisoo-ic-bell > svg { transform-origin: 50% 12%; animation: nisoo-bell-sway var(--nisoo-dur-slow) var(--nisoo-ease-in-out); }
+@keyframes nisoo-bell-sway {
+  0%, 100% { transform: rotate(0deg); }
+  30% { transform: rotate(11deg); }
+  65% { transform: rotate(-8deg); }
+}
+:is(.muse-rail-btn, .nisoo-sb-icon-btn, .admin-nav-item):is(:hover, :focus-visible) .nisoo-ic-search > svg { transform: scale(1.12) rotate(-6deg); }
+:is(.muse-rail-btn, .nisoo-sb-icon-btn, .admin-nav-item):is(:hover, :focus-visible) .nisoo-ic-gear > svg { transform: rotate(42deg); transition-duration: var(--nisoo-dur-slow); }
+:is(.muse-rail-btn, .nisoo-avatar-menu-item):is(:hover, :focus-visible) .nisoo-ic-partners > svg { transform: translateY(-1.5px); }
+:is(.muse-rail-btn, .admin-nav-item):is(:hover, :focus-visible) .nisoo-ic-history > svg { transform: rotate(-14deg); }
+:is(.nisoo-avatar-menu-item):is(:hover, :focus-visible) .nisoo-ic-workshop > svg { transform: translateY(-1.5px) rotate(-5deg); }
+:is(.nisoo-avatar-menu-item, .muse-rail-btn):is(:hover, :focus-visible) .nisoo-ic-pet > svg { transform: translateY(-1.5px) scale(1.07); }
+@media (prefers-reduced-motion: reduce) {
+  .nisoo-avatar-menu { animation: none; }
+  .nisoo-ic > svg { transition: none; animation: none; }
+}

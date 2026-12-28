@@ -70,7 +70,9 @@ func TestCompanionPartyUpToFourAndProactiveCareWithMemory(t *testing.T) {
 	}
 
 	body, _ := json.Marshal(map[string]any{"personaId": "aqi"})
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/companion/proactive/care", bytes.NewReader(body))
+	// Manual trigger: force=1 bypasses the proactive-care policy gate
+	// (disabled/quiet), which scheduled calls must honor.
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/companion/proactive/care?force=1", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(adminTokenHeader, managementAdminToken)
 	rec := httptest.NewRecorder()

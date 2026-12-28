@@ -39,7 +39,8 @@ func (a *AgentRuntime) handleNativeManagement(w http.ResponseWriter, r *http.Req
 		strings.HasPrefix(path, "/api/v1/nisoo-pack/") ||
 		path == transcriptionRoutePath || path == synthesisRoutePath || path == memoryRoutePath || path == effectiveSlotsPath || path == usageBudgetPath || path == nativeAssistantsPath || path == systemCapabilitiesPath || path == executionReceiptsPath || path == adapterManifestsPath || path == workspaceProjectsPath || strings.HasPrefix(path, workspaceProjectsPath+"/") || path == "/api/v1/system/local-engines" ||
 		path == "/api/v1/mcp/registry/search" ||
-		path == "/api/v1/observability/visual-history")
+		path == "/api/v1/observability/visual-history" ||
+		path == partnersPath || path == partnersLedgerPath)
 	if sensitiveRead && !tokenMatches(r.Header.Get(adminTokenHeader), a.adminToken) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{
 			"error": map[string]string{"code": "unauthorized", "message": "administrator service token required"},
@@ -81,6 +82,7 @@ func isNativeManagementPath(path string) bool {
 		executionReceiptsPath, approvalsDecidePath, decisionsAskPath, decisionsAnswerPath,
 		nativeIntentsPath, nativeIntentsReconcilePath,
 		swarmDelegationsPath, swarmBudgetExtendPath, sixClockObservabilityPath,
+		partnersPath, partnersDispatchPath, partnersBatchPath, partnersDecidePath, partnersLedgerPath,
 		adapterManifestsPath, adapterManifestsValidatePath, chatNativeTurnPath,
 		workspaceProjectsPath,
 		"/api/v1/config/layers",
@@ -206,6 +208,16 @@ func (s *coreConfigStore) dispatchNativeManagement(a *AgentRuntime, w http.Respo
 		return a.handleSwarmDelegations(w, r)
 	case path == swarmBudgetExtendPath:
 		return a.handleSwarmBudgetExtend(w, r)
+	case path == partnersPath:
+		return a.handlePartners(w, r)
+	case path == partnersDispatchPath:
+		return a.handlePartnerDispatch(w, r)
+	case path == partnersBatchPath:
+		return a.handlePartnerDispatchBatch(w, r)
+	case path == partnersDecidePath:
+		return a.handlePartnerDecide(w, r)
+	case path == partnersLedgerPath:
+		return a.handlePartnerLedger(w, r)
 	case path == sixClockObservabilityPath:
 		return a.handleSixClockObservability(w, r)
 	case path == adapterManifestsPath || path == adapterManifestsValidatePath:
@@ -286,7 +298,7 @@ func (s *coreConfigStore) dispatchNativeManagement(a *AgentRuntime, w http.Respo
 		if r.Method != http.MethodGet {
 			return mgmtMethodNotAllowed()
 		}
-		mgmtWriteData(w, http.StatusOK, a.platformManager.Health())
+		mgmtWriteData(w, http.StatusOK, a.platformMgr().Health())
 		return nil
 	case path == "/api/v1/platforms/catalog" || path == "/api/v1/platforms" || strings.HasPrefix(path, "/api/v1/platforms/"):
 		return s.handleManagementPlatforms(w, r, path)

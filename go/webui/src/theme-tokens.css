@@ -188,3 +188,90 @@ html.ui-theme[data-ui-palette][data-ui-mode] body {
   background: var(--ui-canvas);
   color: var(--ui-text);
 }
+
+/* =========================================================================
+   Nisoo 共享层 token（前端整体改版 · 共享批次）
+   液态玻璃 / 视觉重量 / 统一半径 / 语义慢软 motion。
+   全部映射到 @ai-design-system 1.34 的 --ui-* token（vendor 已由 1.25 升至
+   本地最新 1.34；与库内 1.44 的差见交付报告），旧 warm/midnight 主题用
+   --panel/--line 等回退链兜底，明暗双主题全覆盖。
+   ratchet 约束：颜色字面量只出现在 token 定义内，不新增 backdrop-filter。
+   ========================================================================= */
+html {
+  /* 统一半径阶梯（对齐 vendor --ui-radius-*） */
+  --nisoo-r-xs: var(--ui-radius-sm, 8px);
+  --nisoo-r-sm: 10px;
+  --nisoo-r-md: var(--ui-radius-md, 14px);
+  --nisoo-r-lg: var(--ui-radius-lg, 18px);
+  --nisoo-r-xl: var(--ui-radius-xl, 24px);
+  --nisoo-r-pill: var(--ui-radius-pill, 999px);
+
+  /* 语义慢软 motion（对齐 vendor --ui-dur-* / --ui-ease-*） */
+  --nisoo-dur-instant: var(--ui-dur-instant, 90ms);
+  --nisoo-dur-quick: var(--ui-dur-quick, 170ms);
+  --nisoo-dur-base: var(--ui-dur-slow, 260ms);
+  --nisoo-dur-slow: 440ms;
+  --nisoo-ease-soft: var(--ui-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+  --nisoo-ease-spring: var(--ui-ease-spring, cubic-bezier(0.34, 1.4, 0.4, 1));
+  --nisoo-ease-in-out: var(--ui-ease-in-out, cubic-bezier(0.65, 0, 0.35, 1));
+
+  /* 视觉重量阶梯：0 画布 → 3 抬升，文字四档 */
+  --nisoo-surface-0: var(--muse-bg, var(--ui-canvas, var(--shell, #faf5ef)));
+  --nisoo-surface-1: var(--muse-surface-muted, var(--ui-soft, var(--shell-soft, #f3eae0)));
+  --nisoo-surface-2: var(--muse-surface, var(--ui-surface, var(--panel, #fffdf9)));
+  --nisoo-surface-3: var(--ui-raised, var(--panel-raised, #f8f0e7));
+  --nisoo-text-strong: var(--ui-text-strong, var(--muse-text, var(--text, #2a211b)));
+  --nisoo-text-body: var(--muse-text, var(--ui-text, var(--text, #2a211b)));
+  --nisoo-text-muted: var(--muse-text-secondary, var(--ui-muted, var(--muted, #6f5f52)));
+  --nisoo-text-faint: var(--muse-text-muted, var(--ui-text-faint, var(--dim, #958374)));
+
+  /* 真透明液态玻璃：透出下层、无硬线白边、无塑料胶囊高光。
+     bg 只留约半透明度，edge 用边框色掺透明而非实线白边，
+     highlight 仅一丝顶部内光，shadow 柔散不压黑。 */
+  --nisoo-glass-bg: color-mix(in srgb, var(--nisoo-surface-2) 54%, transparent);
+  --nisoo-glass-bg-strong: color-mix(in srgb, var(--nisoo-surface-2) 76%, transparent);
+  --nisoo-glass-bg-hover: color-mix(in srgb, var(--nisoo-surface-3) 82%, transparent);
+  --nisoo-glass-edge: color-mix(in srgb, var(--muse-border, var(--ui-border, var(--line, #e2d3c3))) 52%, transparent);
+  --nisoo-glass-highlight: color-mix(in srgb, #ffffff 34%, transparent);
+  --nisoo-glass-shadow: 0 12px 36px -16px color-mix(in srgb, var(--nisoo-text-strong) 26%, transparent);
+  --nisoo-glass-blur: blur(18px) saturate(150%);
+}
+
+/* 暗色：玻璃更透、内光收敛、阴影加深但不死黑 */
+html:is([data-ui-mode='dark'], [data-erdai-theme='midnight'], [data-erdai-theme='ohlao']) {
+  --nisoo-glass-bg: color-mix(in srgb, var(--nisoo-surface-2) 46%, transparent);
+  --nisoo-glass-bg-strong: color-mix(in srgb, var(--nisoo-surface-2) 68%, transparent);
+  --nisoo-glass-bg-hover: color-mix(in srgb, var(--nisoo-surface-3) 74%, transparent);
+  --nisoo-glass-edge: color-mix(in srgb, var(--muse-border, var(--ui-border, var(--line, #2b3a4f))) 46%, transparent);
+  --nisoo-glass-highlight: color-mix(in srgb, #ffffff 9%, transparent);
+  --nisoo-glass-shadow: 0 16px 44px -18px color-mix(in srgb, #000000 62%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    --nisoo-dur-instant: 0.01ms;
+    --nisoo-dur-quick: 0.01ms;
+    --nisoo-dur-base: 0.01ms;
+    --nisoo-dur-slow: 0.01ms;
+  }
+}
+
+/* 控制台顶栏共享层收敛（AppShell）：复用其既有 backdrop blur，
+   只把表面/边缘换成液态玻璃 token，胶囊降为幽灵分段。 */
+.admin-shell .admin-topbar {
+  background: var(--nisoo-glass-bg-strong);
+  border-bottom: 1px solid var(--nisoo-glass-edge);
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight);
+}
+.admin-shell .admin-topbar :is(.admin-back-pill, .admin-instance-pill, .admin-cmd-trigger) {
+  border-color: transparent;
+  border-radius: var(--nisoo-r-md);
+  background: transparent;
+  box-shadow: none;
+  transition: background var(--nisoo-dur-quick) var(--nisoo-ease-soft),
+    color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
+}
+.admin-shell .admin-topbar :is(.admin-back-pill, .admin-cmd-trigger):hover {
+  background: var(--nisoo-glass-bg-hover);
+}
+.admin-shell .admin-instance-persona { color: var(--nisoo-text-muted); }

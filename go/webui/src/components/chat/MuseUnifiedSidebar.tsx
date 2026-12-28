@@ -22,6 +22,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
@@ -65,6 +66,7 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
   onSelectChat,
   onSelectGoals,
   onSelectSpace,
+  onSelectPartners,
   onToggleSearch,
   onCreateNewSession,
   onQueryChange,
@@ -103,6 +105,7 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
   onSelectChat: () => void;
   onSelectGoals: () => void;
   onSelectSpace: () => void;
+  onSelectPartners?: () => void;
   onToggleSearch: () => void;
   onCreateNewSession: () => Promise<string | void> | void;
   onQueryChange: (q: string) => void;
@@ -123,6 +126,24 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
   const [projectTreeOpen, setProjectTreeOpen] = useState(true);
   const [historySearchOpen, setHistorySearchOpen] = useState(false);
   const [editingId, setEditingId] = useState('');
+  const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
+  const avatarMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!avatarMenuOpen) return undefined;
+    const onPointerDown = (ev: PointerEvent) => {
+      if (!avatarMenuRef.current?.contains(ev.target as Node)) setAvatarMenuOpen(false);
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setAvatarMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [avatarMenuOpen]);
   const [editingTitle, setEditingTitle] = useState('');
   const navRef = useRef<HTMLElement | null>(null);
   const { auditioningId, toggleAudition } = useVoiceAudition();
@@ -189,7 +210,7 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
             aria-label="搜索消息"
             aria-pressed={searchOpen}
           >
-            <Search size={15} strokeWidth={1.85} />
+            <span className="nisoo-ic nisoo-ic-search"><Search size={15} strokeWidth={1.85} /></span>
           </button>
           <button
             type="button"
@@ -221,8 +242,10 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
         </button>
       </div>
 
-      {/* 3. 核心三主导航（对话 / 事务 / 资料，保留精确可访问名称） */}
+      {/* 3. IA 定版分区导航：上区「她的世界」对话+资料，下区「事的世界」事务。
+          搜索置顶在头部全局用；伙伴/工坊收左下头像菜单，设置留直达。 */}
       <nav ref={navRef} className="nisoo-sb-nav" aria-label="工作区主导航">
+        <div className="nisoo-nav-zone-label" aria-hidden="true">她的世界</div>
         <button
           type="button"
           className={`nisoo-sb-nav-row${workspaceTab === 'chat' ? ' is-active' : ''}`}
@@ -230,27 +253,9 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
           aria-label="对话"
           aria-current={workspaceTab === 'chat' ? 'page' : undefined}
         >
-          <MessageCircle size={16} strokeWidth={1.8} aria-hidden="true" />
+          <span className="nisoo-ic nisoo-ic-chat"><MessageCircle size={16} strokeWidth={1.8} aria-hidden="true" /></span>
           <span className="nisoo-sb-nav-label">对话</span>
           <span className="nisoo-sb-nav-count tabular-nums" aria-hidden="true">{sessions.length}</span>
-        </button>
-
-        <button
-          type="button"
-          className={`nisoo-sb-nav-row${workspaceTab === 'goals' ? ' is-active' : ''}`}
-          onClick={onSelectGoals}
-          aria-label="事务"
-          aria-current={workspaceTab === 'goals' ? 'page' : undefined}
-        >
-          <Bell size={16} strokeWidth={1.8} aria-hidden="true" />
-          <span className="nisoo-sb-nav-label">事务</span>
-          {pendingApprovalCount > 0 ? (
-            <span className="nisoo-sb-nav-pill is-warn tabular-nums" aria-hidden="true">
-              {pendingApprovalCount > 99 ? '99+' : pendingApprovalCount}
-            </span>
-          ) : (
-            <span className="nisoo-sb-nav-count tabular-nums" aria-hidden="true">0</span>
-          )}
         </button>
 
         <button
@@ -260,9 +265,28 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
           aria-label="资料"
           aria-current={workspaceTab === 'space' ? 'page' : undefined}
         >
-          <FolderOpen size={16} strokeWidth={1.8} aria-hidden="true" />
+          <span className="nisoo-ic nisoo-ic-folder"><FolderOpen size={16} strokeWidth={1.8} aria-hidden="true" /></span>
           <span className="nisoo-sb-nav-label">资料</span>
           <span className="nisoo-sb-nav-count tabular-nums" aria-hidden="true">{projects.length || 1}</span>
+        </button>
+
+        <div className="nisoo-nav-zone-label" aria-hidden="true">事的世界</div>
+        <button
+          type="button"
+          className={`nisoo-sb-nav-row${workspaceTab === 'goals' ? ' is-active' : ''}`}
+          onClick={onSelectGoals}
+          aria-label="事务"
+          aria-current={workspaceTab === 'goals' ? 'page' : undefined}
+        >
+          <span className="nisoo-ic nisoo-ic-bell"><Bell size={16} strokeWidth={1.8} aria-hidden="true" /></span>
+          <span className="nisoo-sb-nav-label">事务</span>
+          {pendingApprovalCount > 0 ? (
+            <span className="nisoo-sb-nav-pill is-warn tabular-nums" aria-hidden="true">
+              {pendingApprovalCount > 99 ? '99+' : pendingApprovalCount}
+            </span>
+          ) : (
+            <span className="nisoo-sb-nav-count tabular-nums" aria-hidden="true">0</span>
+          )}
         </button>
       </nav>
 
@@ -304,11 +328,6 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
                 <span>项目规则</span>
                 <small className="tabular-nums">v{activeProject?.rulesRevision || 1}</small>
               </button>
-              <button type="button" className="nisoo-sb-tree-item" onClick={onSelectSpace}>
-                <FolderOpen size={14} strokeWidth={1.75} aria-hidden="true" />
-                <span>共享与知识</span>
-                <small className="tabular-nums">{projects.length || 1}</small>
-              </button>
               <button type="button" className="nisoo-sb-tree-item" onClick={onFocusProjectPrompt}>
                 <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
                 <span>向此项目提问</span>
@@ -323,15 +342,6 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
           <section className="nisoo-sb-section" aria-label="角色与声线">
             <div className="nisoo-sb-section-head">
               <span>角色与声线</span>
-              <button
-                type="button"
-                className="nisoo-sb-micro-btn"
-                onClick={onOpenRoleGallery}
-                title="打开角色库与创意工坊"
-                aria-label="打开角色工坊"
-              >
-                <Plus size={13} />
-              </button>
             </div>
             <div className="nisoo-sb-voice-list">
               {featuredPersonas.map((p) => {
@@ -561,13 +571,52 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
           </button>
         </div>
 
-        {/* 8. 底部身份与设置栏（参考 Quire / Splice） */}
-        <footer className="nisoo-sb-footer">
+        {/* 8. 左下头像菜单（IA 定版：次要功能左下收纳点击展开）+ 设置直达 */}
+        <footer className="nisoo-sb-footer" ref={avatarMenuRef}>
+          {avatarMenuOpen ? (
+            <div className="nisoo-avatar-menu" role="menu" aria-label="她的菜单">
+              <button
+                type="button"
+                role="menuitem"
+                className="nisoo-avatar-menu-item"
+                onClick={() => { setAvatarMenuOpen(false); onOpenRoleGallery(); }}
+              >
+                <span className="nisoo-ic nisoo-ic-workshop"><Sparkles size={15} strokeWidth={1.85} aria-hidden="true" /></span>
+                <span>创意工坊</span>
+                <small>角色与装扮</small>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="nisoo-avatar-menu-item"
+                aria-pressed={workspaceTab === 'partners'}
+                onClick={() => { setAvatarMenuOpen(false); onSelectPartners?.(); }}
+              >
+                <span className="nisoo-ic nisoo-ic-partners"><Users size={15} strokeWidth={1.85} aria-hidden="true" /></span>
+                <span>伙伴</span>
+                <small>账本也在这</small>
+              </button>
+              {desktopMode && onTogglePetMode ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="nisoo-avatar-menu-item"
+                  onClick={() => { setAvatarMenuOpen(false); onTogglePetMode(); }}
+                >
+                  <span className="nisoo-ic nisoo-ic-pet"><PawPrint size={15} strokeWidth={1.85} aria-hidden="true" /></span>
+                  <span>桌面宠物</span>
+                  <small>收起到右下角</small>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <button
             type="button"
             className="nisoo-sb-profile"
-            onClick={onOpenRoleGallery}
-            title="管理角色与创意工坊"
+            onClick={() => setAvatarMenuOpen((v) => !v)}
+            aria-haspopup="menu"
+            aria-expanded={avatarMenuOpen}
+            title="工坊、伙伴与桌面宠物"
           >
             <span className="nisoo-sb-avatar-md">
               {activePersonaAvatarUrl ? (
@@ -580,20 +629,10 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
               <strong>{activePersonaName || '阿栖'}</strong>
               <small>{desktopMode ? '本机工作区' : '在线工作区'}</small>
             </span>
+            <ChevronDown size={13} aria-hidden="true" />
           </button>
 
           <div className="nisoo-sb-footer-actions">
-            {desktopMode && onTogglePetMode ? (
-              <button
-                type="button"
-                className="nisoo-sb-icon-btn is-framed"
-                onClick={onTogglePetMode}
-                title="收起为右下角桌面宠物"
-                aria-label="切换桌面宠物"
-              >
-                <PawPrint size={14} strokeWidth={1.85} />
-              </button>
-            ) : null}
             <button
               type="button"
               className="nisoo-sb-icon-btn is-framed"
@@ -601,7 +640,7 @@ export const MuseUnifiedSidebar = memo(function MuseUnifiedSidebar({
               title="设置 (Ctrl+,)"
               aria-label="设置"
             >
-              <Settings size={14} strokeWidth={1.85} />
+              <span className="nisoo-ic nisoo-ic-gear"><Settings size={14} strokeWidth={1.85} /></span>
             </button>
           </div>
         </footer>

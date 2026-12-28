@@ -20,6 +20,11 @@ import (
 	"unicode/utf8"
 )
 
+// mobileOwnerSenderRef is the SenderRef (and, in the legacy namespace, the
+// user-memory reference) for web/mobile chat runs. Memory recall, capture and
+// the used-memories display must all agree on this value.
+const mobileOwnerSenderRef = "mobile-owner"
+
 type streamEventSinkKey struct{}
 
 // streamEventSink carries real-time streaming token deltas and tool status
@@ -322,8 +327,8 @@ func (a *AgentRuntime) handleOpenAIModels(w http.ResponseWriter) {
 		},
 	}
 	if a != nil && a.configStore != nil {
-		if page, err := a.configStore.listPersonas("default", 50, 0); err == nil {
-			for _, persona := range page.Items {
+		if personas, err := a.configStore.listPersonaIDsAndNames("default", 50); err == nil {
+			for _, persona := range personas {
 				if strings.TrimSpace(persona.ID) == "" {
 					continue
 				}
@@ -938,7 +943,7 @@ func (a *AgentRuntime) handleMobileChatStreamAPI(w http.ResponseWriter, r *http.
 		a.configStore.recordHomesteadChatAffinity(resolvedPersonaID, time.Now())
 	}
 
-	usedMemories := a.collectUsedMemorySummaries(r.Context(), resolvedPersonaID, latestUserText, 5)
+	usedMemories := a.collectUsedMemorySummaries(r.Context(), resolvedPersonaID, mobileOwnerSenderRef, latestUserText, 5)
 	donePayload := map[string]any{
 		"reply":         reply.Text,
 		"innerThought":  innerThought,
@@ -1066,7 +1071,7 @@ func (a *AgentRuntime) executeMobileAssistantMessagesWithAuthority(
 		TransportInstance: "mobile-gateway",
 		ConversationRef:   "mobile:" + sessionKey,
 		ConversationKind:  "private",
-		SenderRef:         "mobile-owner",
+		SenderRef:         mobileOwnerSenderRef,
 		PersonaID:         personaID,
 		IsAdmin:           isAdmin,
 		IsWake:            true,

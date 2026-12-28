@@ -28,14 +28,12 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  Moon,
   Palette,
   RefreshCw,
   Search,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
-  Sun,
   Wrench,
   X,
 } from 'lucide-react';
@@ -531,14 +529,9 @@ export const AppShell = memo(function AppShell({
               <strong className="admin-instance-empty">尚未添加</strong>
             )}
             <span className="admin-instance-sep" aria-hidden="true" />
-            <button
-              type="button"
-              className="admin-instance-persona is-clickable"
-              title="点击前往角色工坊管理当前值班角色"
-              onClick={() => onNavigate('roles', 'cards')}
-            >
+            <span className="admin-instance-persona" title="当前值班角色（在左侧导航「角色」管理）">
               {activePersona?.name || activePersona?.id || '未选择角色'}
-            </button>
+            </span>
           </div>
         </div>
 
@@ -554,18 +547,6 @@ export const AppShell = memo(function AppShell({
             <span>快捷命令</span>
             <UiShortcutKey keys={['Ctrl', 'K']} />
           </button>
-
-          <UiTooltip text={isDark ? '切换为浅色主题' : '切换为暗色主题'} side="bottom">
-            <button
-              type="button"
-              className="admin-icon-btn"
-              onClick={toggleColorScheme}
-              aria-label={isDark ? '切换为浅色主题' : '切换为暗色主题'}
-              aria-pressed={isDark}
-            >
-              {isDark ? <Sun size={15} /> : <Moon size={15} />}
-            </button>
-          </UiTooltip>
 
           <div className="admin-theme-wrap">
             <UiAppearancePicker
@@ -602,14 +583,6 @@ export const AppShell = memo(function AppShell({
               }
             />
           </div>
-
-          <span
-            className={`admin-conn-pill ${connected ? 'is-online' : 'is-offline'}`}
-            title={connected ? '管理引擎连接正常' : '连接异常，请刷新重试'}
-          >
-            <StatusDot tone={connected ? 'ok' : 'bad'} />
-            <span>{connected ? '已连接' : '连接异常'}</span>
-          </span>
 
           <UiTooltip text="刷新管理数据" side="bottom">
             <button
@@ -738,7 +711,7 @@ export const AppShell = memo(function AppShell({
                           setSearch('');
                         }}
                       >
-                        <Icon size={15} className="admin-nav-icon" />
+                        <span className="nisoo-ic nisoo-ic-chat"><Icon size={15} className="admin-nav-icon" /></span>
                         <span className="admin-nav-text">{item.label}</span>
                         {showPending ? (
                           <span className="admin-nav-badge tabular-nums" aria-hidden="true" title={`待审候选知识 ${pendingCandidatesCount} 条`}>

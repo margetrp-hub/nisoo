@@ -74,6 +74,7 @@ import type { PersonaGalleryActivatedPayload } from '../components/chat/PersonaG
 import type { SideChatAnchor } from '../components/chat/SideChatDrawer';
 import { BUILTIN_PARTY_OPTIONS } from '../components/chat/types';
 import { ChatMessageList } from '../components/chat/ChatMessageList';
+import { ChatPresenceDock, type PresenceBubble } from '../components/chat/ChatPresenceDock';
 import { ChatSidebar } from '../components/chat/ChatSidebar';
 import { MuseIconRail, type MuseWorkspaceTab } from '../components/chat/MuseIconRail';
 import { MuseUnifiedSidebar } from '../components/chat/MuseUnifiedSidebar';
@@ -155,6 +156,9 @@ const SideChatDrawer = lazy(() =>
 const MuseGoalsView = lazy(() =>
   import('../components/chat/MuseGoalsView').then((m) => ({ default: m.MuseGoalsView })),
 );
+const PartnerWallView = lazy(() =>
+  import('../components/chat/PartnerWallView').then((m) => ({ default: m.PartnerWallView })),
+);
 const PersonaInspectorPanel = lazy(() =>
   import('../components/chat/PersonaInspectorPanel').then((m) => ({ default: m.PersonaInspectorPanel })),
 );
@@ -202,6 +206,7 @@ import { useUiTheme } from '../theme';
 import '../assistant-chat.css';
 import '../styles/muse-layout.css';
 import '../styles/avatar-stage.css';
+import '../styles/chat-presence.css';
 import '../styles/muse-goals-feed.css';
 import '../styles/chat-motion.css';
 
@@ -533,6 +538,8 @@ export function AssistantChatPage({
   const mobileTabbarRef = useRef<HTMLElement | null>(null);
   const prevMsgCountRef = useRef(0);
   const listBottomRef = useRef<HTMLDivElement | null>(null);
+  const chatViewRef = useRef<HTMLElement | null>(null);
+  const chatComposerDockRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const sendingRef = useRef(false);
   const sendMessageRef = useRef<(overrideText?: string, overrideImages?: string[]) => Promise<void> | void>(() => {});
@@ -787,11 +794,18 @@ export function AssistantChatPage({
     const mqMobile = window.matchMedia('(max-width: 767px)');
     const mqCompact = window.matchMedia('(max-width: 1079px)');
     const mqSidebarCollapse = window.matchMedia('(max-width: 1039px)');
+    // Only undo a collapse we caused: if the user manually collapsed the
+    // sidebar while wide, widening must not reopen it.
+    let sidebarAutoCollapsed = false;
     const syncViewport = () => {
       setIsMobileViewport(mqMobile.matches);
       setIsCompactInspectorViewport(mqCompact.matches);
       if (mqSidebarCollapse.matches) {
+        sidebarAutoCollapsed = true;
         setDesktopSidebarExpanded(false);
+      } else if (sidebarAutoCollapsed) {
+        sidebarAutoCollapsed = false;
+        setDesktopSidebarExpanded(true);
       }
     };
     syncViewport();
@@ -1960,6 +1974,37 @@ export function AssistantChatPage({
     };
   }, [activeSessionId]);
 
+  useEffect(() => {
+    if (sending || !activeSessionId) return;
+    const controller = new AbortController();
+    void apiRequest<{ items: SwarmDelegationItem[] }>(
+      `/api/v1/swarm/delegations?sessionId=${encodeURIComponent(activeSessionId)}`,
+      { signal: controller.signal },
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) setSessionDelegations(res.items || []);
+      })
+      .catch(() => {});
+    return () => {
+      controller.abort();
+    };
+  }, [sending, activeSessionId]);
+
+  const hasRunningDelegation = sessionDelegations.some(
+    (d) => d.state === 'running' || d.state === 'queued',
+  );
+  useEffect(() => {
+    if (!hasRunningDelegation || !activeSessionId) return;
+    const timer = window.setInterval(() => {
+      void apiRequest<{ items: SwarmDelegationItem[] }>(
+        `/api/v1/swarm/delegations?sessionId=${encodeURIComponent(activeSessionId)}`,
+      )
+        .then((res) => setSessionDelegations(res.items || []))
+        .catch(() => {});
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [hasRunningDelegation, activeSessionId]);
+
   const companionTaskPhase = useMemo(
     () => deriveCompanionTaskPhase(sessionDelegations, sessionReceipts),
     [sessionDelegations, sessionReceipts],
@@ -2532,6 +2577,48 @@ export function AssistantChatPage({
     currentPersona?.avatarDataUri ||
     (isDefaultCompanion || !resolvedAvatarVideoUrl ? DEFAULT_COMPANION_POSTER_URL : '');
 
+  // 她嘴边的气泡：只冒真消息——主动关怀/提醒/任务事件（latestBubble）、
+  // 刚送达的主动关怀消息（care_）、处理中的真实状态句；不编造状态文案。
+  const presenceBubble = useMemo<PresenceBubble | null>(() => {
+    if (latestBubble) {
+      return {
+        key: `evt:${latestBubble.title}:${latestBubble.text}:${messages.length}`,
+        title: latestBubble.title,
+        text: latestBubble.text,
+      };
+    }
+    if (
+      lastAssistant &&
+      lastAssistant.id.startsWith('care_') &&
+      Date.now() - lastAssistant.createdAt < 120000
+    ) {
+      return {
+        key: lastAssistant.id,
+        title: lastAssistant.mood || '主动关怀',
+        text: lastAssistant.text.replace(/\*\*/g, '').slice(0, 120),
+      };
+    }
+    if (sending && lastAssistant?.statusText) {
+      return { key: `status:${lastAssistant.statusText}`, text: lastAssistant.statusText, sticky: true };
+    }
+    return null;
+  }, [latestBubble, lastAssistant, messages.length, sending]);
+
+  // 底部浮岛高度实测：消息区底部留白与她的位置都按真实高度走，岛变高不遮最后一条
+  useEffect(() => {
+    const dock = chatComposerDockRef.current;
+    const view = chatViewRef.current;
+    if (!dock || !view || workspaceTab !== 'chat') return;
+    const apply = () => {
+      view.style.setProperty('--nisoo-island-h', `${Math.ceil(dock.getBoundingClientRect().height)}px`);
+    };
+    apply();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(apply);
+    ro.observe(dock);
+    return () => ro.disconnect();
+  }, [workspaceTab]);
+
   const activeStyleName = useMemo(
     () => stylePresets.find((s) => s.id === activeStyleId)?.name || '默认口吻',
     [activeStyleId, stylePresets],
@@ -2555,7 +2642,9 @@ export function AssistantChatPage({
           ? '动态与空间'
           : workspaceTab === 'presence'
             ? '陪伴舞台'
-            : '对话';
+            : workspaceTab === 'partners'
+              ? '伙伴'
+              : '对话';
 
   const handleOverviewSynced = useCallback((_count: number, approvals: number) => {
     setPendingApprovalCount(approvals);
@@ -2588,6 +2677,10 @@ export function AssistantChatPage({
   const handleSelectGoalsTab = useCallback(() => {
     setSidebarOpen(false);
     switchWorkspaceTab('goals');
+  }, [switchWorkspaceTab]);
+  const handleSelectPartnersTab = useCallback(() => {
+    setSidebarOpen(false);
+    switchWorkspaceTab('partners');
   }, [switchWorkspaceTab]);
 
   const handleCreateNewSessionAndChat = useCallback(() => {
@@ -3055,6 +3148,7 @@ export function AssistantChatPage({
               onSelectChat={handleRailSelectChat}
               onSelectGoals={handleSelectGoalsTab}
               onSelectSpace={handleSelectSpaceTab}
+              onSelectPartners={handleSelectPartnersTab}
               onToggleSearch={handleRailToggleSearch}
               onCreateNewSession={handleCreateNewSessionAndChat}
               onQueryChange={setSessionQuery}
@@ -3087,6 +3181,7 @@ export function AssistantChatPage({
               onSelectSpace={handleSelectSpaceTab}
               onToggleSearch={handleRailToggleSearch}
               onSelectGoals={handleSelectGoalsTab}
+              onSelectPartners={handleSelectPartnersTab}
               onCreateNewSession={handleCreateNewSessionAndChat}
               onTogglePetMode={desktopMode ? handleTogglePetSafe : undefined}
               onOpenSettings={handleOpenGeneralSettings}
@@ -3251,6 +3346,20 @@ export function AssistantChatPage({
                           <button type="button" role="menuitemcheckbox" aria-checked={partyMode} onClick={() => { void handleTogglePartyMode(); setPersonaMenuOpen(false); composerInputRef.current?.focus(); }}>
                             <Users size={13} /> {partyMode ? '关闭圆桌群聊' : '开启圆桌群聊'}
                           </button>
+                          <button
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={(!isCompactInspectorViewport && inspectorOpen) || (isCompactInspectorViewport && mobileSheetOpen)}
+                            aria-label="打开角色资料面板"
+                            title="展开 / 收起角色资料与任务面板"
+                            onClick={() => {
+                              setPersonaMenuOpen(false);
+                              if (isCompactInspectorViewport) setMobileSheetOpen((v) => !v);
+                              else setInspectorOpen((v) => !v);
+                            }}
+                          >
+                            <PanelRight size={13} /> 她的面板（资料与任务）
+                          </button>
                         </div>
                       </div>
                     ) : null}
@@ -3277,26 +3386,6 @@ export function AssistantChatPage({
                     </div>
                   ) : null}
 
-                  <button
-                    type="button"
-                    className="muse-pill-btn"
-                    onClick={handleOpenRoleLibrary}
-                    aria-label="创意工坊"
-                    title="角色、装扮与家居创意工坊"
-                  >
-                    <Users size={14} />
-                    <span>工坊</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="muse-pill-btn"
-                    onClick={handleSelectHomesteadTab}
-                    aria-label="家园"
-                    title="进入角色家园"
-                  >
-                    <Home size={14} />
-                    <span>家园</span>
-                  </button>
                 </>
               ) : (
                 <button
@@ -3311,6 +3400,58 @@ export function AssistantChatPage({
             </div>
 
             <div className="muse-header-right">
+              {/* 形态切换分段：家园 / 沉浸 / 通话是同一种陪伴的三种形态，
+                  不是三个并列功能入口；顶栏只留上下文 + 形态 + 状态。 */}
+              <div className="nisoo-mode-switch" role="group" aria-label="陪伴形态切换">
+                <button
+                  type="button"
+                  className="muse-pill-btn nisoo-mode-btn"
+                  onClick={handleSelectHomesteadTab}
+                  aria-label="家园"
+                  title="进入角色家园"
+                >
+                  <Home size={14} />
+                  <span>家园</span>
+                </button>
+                <button
+                  type="button"
+                  className={`muse-pill-btn nisoo-mode-btn${workspaceTab === 'presence' ? ' is-active' : ''}`}
+                  onClick={() => switchWorkspaceTab((cur) => (cur === 'presence' ? 'chat' : 'presence'))}
+                  title={workspaceTab === 'presence' ? '回到对话列表' : '切换沉浸式全屏陪聊舞台'}
+                  aria-label="沉浸陪聊舞台"
+                  aria-pressed={workspaceTab === 'presence'}
+                >
+                  <Sparkles size={14} />
+                  <span>{workspaceTab === 'presence' ? '对话' : '沉浸'}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`muse-pill-btn nisoo-mode-btn${callMode ? ' is-call-active' : ''}`}
+                  onClick={toggleCallMode}
+                  title={callMode ? '挂断全双工语音通话' : '开启全双工语音通话'}
+                  aria-label={callMode ? '挂断通话' : '语音通话'}
+                  aria-pressed={callMode}
+                >
+                  {callMode ? <PhoneOff size={14} /> : <Phone size={14} />}
+                  <span>{callMode ? '挂断' : '通话'}</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="muse-pill-btn muse-ledger-header-btn"
+                onClick={() => setMemoryDrawerOpen(true)}
+                title="打开日记：查看和编辑她记住的事、对你的印象、每日日记与主动关怀"
+                aria-label="打开记忆与日记"
+              >
+                <BookHeart size={14} />
+                <span>日记</span>
+                {companionState.memoryCount > 0 ? (
+                  <em className="muse-pill-count">{companionState.memoryCount}</em>
+                ) : null}
+              </button>
+
+              <span className="nisoo-header-status">
               <UiAppearancePicker
                 mode={mode}
                 design={design}
@@ -3334,7 +3475,7 @@ export function AssistantChatPage({
                 trigger={
                   <button
                     type="button"
-                    className="muse-icon-circle-sm muse-theme-icon-btn"
+                    className="muse-icon-circle-sm muse-theme-icon-btn nisoo-appearance-btn"
                     title="外观与主题中心"
                     aria-label="外观与主题中心"
                   >
@@ -3353,62 +3494,7 @@ export function AssistantChatPage({
               >
                 {isDark ? <Sun size={14} /> : <Moon size={14} />}
               </button>
-
-              <button
-                type="button"
-                className={`muse-pill-btn${workspaceTab === 'presence' ? ' is-active' : ''}`}
-                onClick={() => switchWorkspaceTab((cur) => (cur === 'presence' ? 'chat' : 'presence'))}
-                title={workspaceTab === 'presence' ? '回到对话列表' : '切换沉浸式全屏陪聊舞台'}
-                aria-label="沉浸陪聊舞台"
-                aria-pressed={workspaceTab === 'presence'}
-              >
-                <Sparkles size={14} />
-                <span>{workspaceTab === 'presence' ? '对话' : '沉浸'}</span>
-              </button>
-
-              <button
-                type="button"
-                className="muse-pill-btn muse-ledger-header-btn"
-                onClick={() => setMemoryDrawerOpen(true)}
-                title="打开日记：查看和编辑她记住的事、对你的印象、每日日记与主动关怀"
-                aria-label="打开记忆与日记"
-              >
-                <BookHeart size={14} />
-                <span>日记</span>
-                {companionState.memoryCount > 0 ? (
-                  <em className="muse-pill-count">{companionState.memoryCount}</em>
-                ) : null}
-              </button>
-
-              <button
-                type="button"
-                className={`muse-pill-btn${callMode ? ' is-call-active' : ''}`}
-                onClick={toggleCallMode}
-                title={callMode ? '挂断全双工语音通话' : '开启全双工语音通话'}
-                aria-label={callMode ? '挂断通话' : '语音通话'}
-              >
-                {callMode ? <PhoneOff size={14} /> : <Phone size={14} />}
-                <span>{callMode ? '挂断' : '通话'}</span>
-              </button>
-
-              {!miniMode && !isMobileViewport ? (
-                <button
-                  type="button"
-                  className={`muse-pill-btn${(!isCompactInspectorViewport && inspectorOpen) || (isCompactInspectorViewport && mobileSheetOpen) ? ' is-active' : ''}`}
-                  onClick={() => {
-                    if (isCompactInspectorViewport) {
-                      setMobileSheetOpen((v) => !v);
-                    } else {
-                      setInspectorOpen((v) => !v);
-                    }
-                  }}
-                  title="展开 / 收起角色资料与任务面板"
-                  aria-label="打开角色资料面板"
-                >
-                  <PanelRight size={14} />
-                  <span>资料</span>
-                </button>
-              ) : null}
+              </span>
 
               {desktopMode ? <DesktopWindowControls compact={miniMode} hideMaximise={miniMode} /> : null}
             </div>
@@ -3646,6 +3732,8 @@ export function AssistantChatPage({
             {workspaceTab === 'chat' ? (
               <section
                 key="chat"
+                ref={chatViewRef}
+                data-stage-bounds
                 className={`erdai-chat-view erdai-view-enter${sideChatAnchor ? ' has-sidechat' : ''}${chatDragOver ? ' is-dragover' : ''}`}
                 aria-label="协作对话工作台"
                 onDragEnter={(e) => {
@@ -3741,7 +3829,7 @@ export function AssistantChatPage({
                     onOpenMemoryDetail={setActiveMemoryDetail}
                   />
 
-                  <div className="erdai-chat-composer-dock muse-composer-dock is-meta-floating">
+                  <div ref={chatComposerDockRef} className="erdai-chat-composer-dock muse-composer-dock is-meta-floating">
                     <ChatComposerHost
                       ref={composerHostRef}
                       draftStorageKey={draftStorageKey}
@@ -3788,6 +3876,25 @@ export function AssistantChatPage({
                   </div>
                 </div>
 
+                {messages.length > 0 && !miniMode && !callMode && !partyMode ? (
+                  <ChatPresenceDock
+                    personaId={personaId}
+                    personaName={currentPersona?.name || DEFAULT_COMPANION_NAME}
+                    moodLabel={companionState.moodLabel}
+                    moodCode={companionState.mood}
+                    isSpeaking={Boolean(speakingMsgId)}
+                    isListening={listening || recordingAudio}
+                    statusText={lastAssistant?.statusText}
+                    sending={sending}
+                    hasPendingApproval={Boolean(pendingApproval) || companionTaskPhase.pendingApprovalCount > 0}
+                    fallbackVideoUrl={visualCard.liveMediaIsVideo ? visualCard.liveMediaUrl : ''}
+                    fallbackImageUrl={resolvedAvatarImageUrl}
+                    bubble={presenceBubble}
+                    onBubbleDismiss={dismissLatestBubble}
+                    compactViewport={isMobileViewport}
+                  />
+                ) : null}
+
                 {sideChatAnchor ? (
                   <Suspense fallback={null}>
                     <SideChatDrawer
@@ -3818,6 +3925,18 @@ export function AssistantChatPage({
                     onDiscussInChat={handleGoalsDiscussInChat}
                     onOpenReminders={handleOpenReminders}
                     onOpenSpaceGoals={handleSelectSpaceTab}
+                  />
+                </Suspense>
+              </section>
+            ) : null}
+
+            {workspaceTab === 'partners' ? (
+              <section key="partners" className="erdai-partners-view erdai-view-enter" aria-label="伙伴" style={{ height: '100%', minHeight: 0 }}>
+                <Suspense fallback={<div className="erdai-stage-loading-skeleton"><UiSkeleton lines={4} /><UiSkeleton lines={3} /></div>}>
+                  <PartnerWallView
+                    personaId={personaId}
+                    personaName={currentPersona?.name || DEFAULT_COMPANION_NAME}
+                    personaAvatarUrl={resolvedAvatarImageUrl}
                   />
                 </Suspense>
               </section>
@@ -3875,6 +3994,16 @@ export function AssistantChatPage({
               >
                 <FolderOpen size={18} />
                 <span>资料</span>
+              </button>
+              <button
+                type="button"
+                className={`muse-mobile-tabbar-btn${workspaceTab === 'partners' ? ' is-active' : ''}`}
+                aria-current={workspaceTab === 'partners' ? 'page' : undefined}
+                aria-label="伙伴"
+                onClick={() => switchWorkspaceTab('partners')}
+              >
+                <Users size={18} />
+                <span>伙伴</span>
               </button>
             </nav>
           ) : null}

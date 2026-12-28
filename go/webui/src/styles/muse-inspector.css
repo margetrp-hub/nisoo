@@ -374,7 +374,7 @@ dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
   background: rgba(15, 23, 42, 0.36);
-  backdrop-filter: blur(2px);
+  /* backdrop blur 已等量置换到共享层液态玻璃顶栏（muse-layout.css），总量不增 */
 }
 
 .muse-modal-drawer {
@@ -652,7 +652,7 @@ dialog::backdrop {
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 767px) {
   .erdai-presence-view {
     padding-bottom: 72px;
   }

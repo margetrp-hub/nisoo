@@ -10,28 +10,28 @@
   color: var(--ui-text, var(--text));
 
   /* 克制统一几何圆角与单层接触阴影 */
-  --radius-card: 12px;
+  --radius-card: var(--nisoo-r-md);
   --pad-card: 16px;
-  --radius-inner: 8px;
-  --radius-ctrl: 6px;
+  --radius-inner: var(--nisoo-r-sm);
+  --radius-ctrl: var(--nisoo-r-xs);
   --icon-sm: 24px;
   --icon-md: 32px;
   --icon-lg: 38px;
 
-  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-in-out-smooth: cubic-bezier(0.4, 0, 0.2, 1);
-  --ease-spring-soft: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out-expo: var(--nisoo-ease-soft);
+  --ease-in-out-smooth: var(--nisoo-ease-in-out);
+  --ease-spring-soft: var(--nisoo-ease-spring);
 
-  --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72);
-  --surface-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --surface-shadow-hover: 0 3px 10px -2px rgba(15, 23, 42, 0.08);
+  /* 液态玻璃内光（明暗由 --nisoo-glass-highlight 自适应，不再是实白边） */
+  --surface-highlight: inset 0 1px 0 var(--nisoo-glass-highlight);
+  --surface-shadow: 0 1px 2px color-mix(in srgb, var(--nisoo-text-strong) 5%, transparent);
+  --surface-shadow-hover: 0 3px 10px -2px color-mix(in srgb, var(--nisoo-text-strong) 10%, transparent);
 }
 
 html[data-erdai-theme="ohlao"] .admin-ui-theme-root,
 html[data-erdai-theme="midnight"] .admin-ui-theme-root {
-  --surface-highlight: none;
-  --surface-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
-  --surface-shadow-hover: 0 4px 12px rgba(0, 0, 0, 0.34);
+  --surface-shadow: 0 1px 3px color-mix(in srgb, black 24%, transparent);
+  --surface-shadow-hover: 0 4px 12px color-mix(in srgb, black 34%, transparent);
 }
 
 .admin-shell {
@@ -47,7 +47,7 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
   --dim: color-mix(in srgb, var(--ui-muted, var(--muted)) 68%, transparent);
   --cyan: var(--ui-accent, var(--cyan));
   --accent: var(--ui-accent, var(--cyan));
-  --theme-button-text: var(--ui-on-accent, #ffffff);
+  --theme-button-text: var(--ui-on-accent);
 }
 
 .admin-shell :is(button, a, input, select, textarea, summary):focus-visible {
@@ -115,13 +115,13 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
   height: 30px;
   padding: 0 12px;
   border: 1px solid color-mix(in srgb, var(--ui-accent, var(--cyan)) 32%, var(--ui-border, var(--line)));
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   background: color-mix(in srgb, var(--ui-accent, var(--cyan)) 10%, transparent);
   color: var(--ui-accent, var(--cyan));
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 140ms var(--ease-out-expo), border-color 140ms var(--ease-out-expo), transform 90ms ease;
+  transition: background-color 140ms var(--ease-out-expo), border-color 140ms var(--ease-out-expo), transform var(--nisoo-dur-instant) var(--nisoo-ease-soft);
 }
 
 .admin-back-pill:hover {
@@ -167,7 +167,7 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
   height: 30px;
   padding: 0 12px;
   border: 1px solid var(--line-soft);
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   background: var(--ui-soft, var(--panel-raised));
   font-size: 12px;
 }
@@ -251,7 +251,7 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-ctrl);
   background: var(--ui-surface, var(--panel));
-  transition: border-color 140ms ease;
+  transition: border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .admin-theme-wrap:hover {
@@ -291,7 +291,7 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
   background: transparent;
   color: var(--ui-muted, var(--muted));
   cursor: pointer;
-  transition: background-color 140ms var(--ease-out-expo), color 140ms ease, border-color 140ms ease, transform 90ms ease;
+  transition: background-color 140ms var(--ease-out-expo), color var(--nisoo-dur-quick) var(--nisoo-ease-soft), border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), transform var(--nisoo-dur-instant) var(--nisoo-ease-soft);
 }
 
 .admin-icon-btn:hover:not(:disabled) {
@@ -346,7 +346,7 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
   border-radius: var(--radius-ctrl);
   background: var(--ui-soft, var(--shell-soft));
   color: var(--ui-muted, var(--muted));
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  transition: border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), box-shadow var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .admin-nav-search:focus-within {
@@ -416,7 +416,7 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background-color 120ms var(--ease-out-expo), color 120ms ease, transform 90ms ease;
+  transition: background-color 120ms var(--ease-out-expo), color var(--nisoo-dur-quick) var(--nisoo-ease-soft), transform var(--nisoo-dur-instant) var(--nisoo-ease-soft);
 }
 
 .admin-nav-item:hover {
@@ -441,7 +441,7 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
   top: 8px;
   bottom: 8px;
   width: 2.5px;
-  border-radius: 0 3px 3px 0;
+  border-radius: 0 var(--nisoo-r-xs) var(--nisoo-r-xs) 0;
   background: var(--ui-accent, var(--cyan));
 }
 
@@ -487,13 +487,13 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
   height: 26px;
   padding: 0 9px;
   border: 1px solid var(--line-soft);
-  border-radius: 7px;
+  border-radius: var(--nisoo-r-xs);
   background: var(--ui-surface, var(--panel));
   color: var(--ui-text, var(--text));
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 140ms ease, color 140ms ease, transform 90ms ease;
+  transition: border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), color var(--nisoo-dur-quick) var(--nisoo-ease-soft), transform var(--nisoo-dur-instant) var(--nisoo-ease-soft);
 }
 
 .admin-sidebar-chat-btn:hover {
@@ -515,12 +515,8 @@ html[data-erdai-theme="midnight"] .admin-ui-theme-root {
   overscroll-behavior: contain;
   container-type: inline-size;
   container-name: admin-workspace;
-  background: color-mix(in srgb, var(--ui-soft, var(--shell-soft)) 56%, var(--ui-bg, var(--shell)));
-}
-
-html[data-erdai-theme="ohlao"] .admin-workspace,
-html[data-erdai-theme="midnight"] .admin-workspace {
-  background: var(--ui-bg, var(--shell));
+  /* 视觉重量 Layer 0：画布沉一档，卡片玻璃面浮起（明暗同构） */
+  background: color-mix(in srgb, var(--nisoo-surface-1) 56%, var(--nisoo-surface-0));
 }
 
 .admin-workspace-inner {
@@ -546,6 +542,13 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 
 .admin-breadcrumb-sep {
   opacity: 0.4;
+}
+
+/* 标题只出现一次：页名已由 WorkspaceHeader 的 h1 承担，
+   面包屑只留「总览 / 分组」定位，不再重复当前页名。 */
+.admin-breadcrumb > strong,
+.admin-breadcrumb > .admin-breadcrumb-sep:has(+ strong) {
+  display: none;
 }
 
 /* ==========================================================================
@@ -578,7 +581,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   font-weight: 700;
   letter-spacing: -0.028em;
   text-wrap: balance;
-  color: var(--ui-text, var(--text));
+  color: var(--nisoo-text-strong);
   line-height: 1.25;
 }
 
@@ -589,14 +592,14 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   height: 26px;
   padding: 0 10px;
   border: 1px solid var(--line-soft);
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   background: var(--ui-surface, var(--panel));
   box-shadow: var(--surface-highlight);
   color: var(--ui-muted, var(--muted));
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 140ms ease, color 140ms ease, transform 90ms ease;
+  transition: border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), color var(--nisoo-dur-quick) var(--nisoo-ease-soft), transform var(--nisoo-dur-instant) var(--nisoo-ease-soft);
 }
 
 .bento-instance-chip:hover {
@@ -647,9 +650,9 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   justify-content: space-between;
   gap: 16px;
   padding: 14px var(--pad-card);
-  border: 1px solid color-mix(in oklab, var(--ui-accent, var(--cyan)) 28%, var(--ui-border, var(--line)));
+  border: 1px solid color-mix(in oklab, var(--ui-accent, var(--cyan)) 28%, var(--nisoo-glass-edge));
   border-radius: var(--radius-card);
-  background: var(--ui-surface, var(--panel));
+  background: var(--nisoo-glass-bg-strong);
   box-shadow: var(--surface-shadow);
 }
 
@@ -698,7 +701,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 /* 聚合折叠异常中心 */
 .bento-incidents {
   border: 1px solid color-mix(in srgb, var(--amber) 34%, var(--ui-border, var(--line)));
-  border-radius: 12px;
+  border-radius: var(--nisoo-r-md);
   background: color-mix(in srgb, var(--amber) 7%, var(--ui-surface, var(--panel)));
   box-shadow: var(--surface-highlight);
   overflow: hidden;
@@ -793,7 +796,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 
 .bento-incident-model {
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: var(--nisoo-r-xs);
   background: var(--ui-soft, var(--panel-raised));
   font-size: 11px;
   color: var(--ui-muted, var(--muted));
@@ -882,9 +885,9 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 
 /* 通用 Bento 工作面（Layer 1：沉稳不晃，顶部高光 + 轻盈接触阴影） */
 .bento-card {
-  border: 1px solid var(--line-soft);
+  border: 1px solid var(--nisoo-glass-edge);
   border-radius: var(--radius-card);
-  background: var(--ui-surface, var(--panel));
+  background: var(--nisoo-glass-bg-strong);
   box-shadow: var(--surface-highlight), var(--surface-shadow);
   padding: var(--pad-card) 20px;
   display: flex;
@@ -931,7 +934,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 .bento-metric-pill {
   font-style: normal;
   padding: 3px 9px;
-  border-radius: 7px;
+  border-radius: var(--nisoo-r-xs);
   background: var(--ui-soft, var(--panel-raised));
   font-size: 11.5px;
   font-weight: 550;
@@ -1013,7 +1016,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   color: var(--ui-text, var(--text));
   text-align: left;
   cursor: pointer;
-  transition: background-color 120ms ease;
+  transition: background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .bento-task-row:last-child {
@@ -1027,7 +1030,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 .bento-task-state {
   min-width: 56px;
   padding: 3px 7px;
-  border-radius: 6px;
+  border-radius: var(--nisoo-r-xs);
   background: var(--ui-soft, var(--panel-raised));
   color: var(--ui-muted, var(--muted));
   font-size: 11px;
@@ -1139,7 +1142,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   background: transparent;
   text-align: left;
   cursor: pointer;
-  transition: background-color 120ms ease;
+  transition: background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .bento-check-row:last-child {
@@ -1156,7 +1159,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   width: var(--icon-sm);
   height: var(--icon-sm);
   flex-shrink: 0;
-  border-radius: 7px;
+  border-radius: var(--nisoo-r-xs);
   font-size: 11px;
   font-weight: 700;
   background: var(--ui-soft, var(--panel-raised));
@@ -1308,7 +1311,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   color: var(--ui-text, var(--text));
   text-align: left;
   cursor: pointer;
-  transition: border-color 140ms var(--ease-out-expo), background-color 140ms ease, transform 90ms ease;
+  transition: border-color 140ms var(--ease-out-expo), background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), transform var(--nisoo-dur-instant) var(--nisoo-ease-soft);
 }
 
 .bento-shortcut-tile:hover {
@@ -1437,10 +1440,11 @@ html[data-erdai-theme="midnight"] .admin-workspace {
    3. 旧子模块页面与弹窗质感精修（三层深度 + 去掉生硬扫线）
    ========================================================================== */
 
+html[data-erdai-theme] .admin-shell .ui-panel,
 .admin-shell .ui-panel {
   border-radius: var(--radius-card);
-  border: 1px solid var(--line-soft);
-  background: var(--ui-surface, var(--panel));
+  border: 1px solid var(--nisoo-glass-edge);
+  background: var(--nisoo-glass-bg-strong);
   box-shadow: var(--surface-highlight), var(--surface-shadow);
 }
 
@@ -1455,7 +1459,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   font-size: 12.5px;
   font-weight: 550;
   box-shadow: none;
-  transition: background-color 130ms ease, border-color 130ms ease, transform 90ms ease;
+  transition: background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), transform var(--nisoo-dur-instant) var(--nisoo-ease-soft);
 }
 
 .admin-shell .ui-button:not([data-variant]):active:not(:disabled) {
@@ -1465,7 +1469,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 .admin-shell .ui-button-primary:not([data-variant]) {
   background: var(--ui-accent, var(--cyan));
   border-color: var(--ui-accent, var(--cyan));
-  color: var(--ui-on-accent, #ffffff);
+  color: var(--ui-on-accent);
 }
 
 .admin-shell .ui-button-secondary:not([data-variant]),
@@ -1478,9 +1482,9 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 .admin-shell .module-tabs {
   gap: 4px;
   padding: 4px;
-  border-radius: 12px;
-  border: 1px solid var(--line-soft);
-  background: var(--ui-surface, var(--panel));
+  border-radius: var(--nisoo-r-md);
+  border: 1px solid var(--nisoo-glass-edge);
+  background: var(--nisoo-glass-bg);
 }
 
 .admin-shell .module-tab {
@@ -1489,10 +1493,11 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   font-size: 12.5px;
 }
 
+html[data-erdai-theme] .admin-shell .module-record,
 .admin-shell .module-record {
-  border-radius: 12px;
-  border-color: var(--line-soft);
-  background: var(--ui-surface, var(--panel));
+  border-radius: var(--nisoo-r-md);
+  border-color: var(--nisoo-glass-edge);
+  background: var(--nisoo-glass-bg-strong);
   box-shadow: var(--surface-highlight);
   contain: layout style;
 }
@@ -1500,8 +1505,8 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 .admin-shell .module-metric-rail {
   overflow: hidden;
   border-radius: var(--radius-card);
-  border: 1px solid var(--line-soft);
-  background: var(--ui-surface, var(--panel));
+  border: 1px solid var(--nisoo-glass-edge);
+  background: var(--nisoo-glass-bg-strong);
   box-shadow: var(--surface-highlight), var(--surface-shadow);
 }
 
@@ -1713,9 +1718,9 @@ html[data-erdai-theme="midnight"] .admin-workspace {
     position: fixed;
     inset: 0;
     z-index: 44;
-    background: rgba(15, 23, 42, 0.44);
+    background: color-mix(in srgb, black 44%, transparent);
     backdrop-filter: blur(2px);
-    animation: adminFadeIn 150ms ease both;
+    animation: adminFadeIn var(--nisoo-dur-quick) var(--nisoo-ease-soft) both;
   }
   .admin-sidebar {
     position: fixed;
@@ -1727,7 +1732,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
     height: 100dvh;
     border-right: 1px solid var(--line-soft);
     border-bottom: 0;
-    box-shadow: 10px 0 36px rgba(15, 23, 42, 0.22);
+    box-shadow: 10px 0 36px color-mix(in srgb, black 22%, transparent);
     transform: translateX(-105%);
     pointer-events: none;
     transition: transform 200ms var(--ease-out-expo);
@@ -1770,7 +1775,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
     border-top: 1px solid var(--line-soft);
     background: color-mix(in srgb, var(--ui-surface, var(--panel)) 94%, transparent);
     backdrop-filter: blur(14px) saturate(140%);
-    box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.08);
+    box-shadow: 0 -4px 20px color-mix(in srgb, black 10%, transparent);
   }
   .admin-mobile-dock-btn {
     display: flex;
@@ -1781,13 +1786,13 @@ html[data-erdai-theme="midnight"] .admin-workspace {
     min-block-size: 46px;
     padding: 4px 2px;
     border: 0;
-    border-radius: 9px;
+    border-radius: var(--nisoo-r-sm);
     background: transparent;
     color: var(--ui-muted, var(--muted));
     font-size: 10.5px;
     font-weight: 500;
     cursor: pointer;
-    transition: color 120ms ease, background-color 120ms ease, transform 90ms ease;
+    transition: color var(--nisoo-dur-quick) var(--nisoo-ease-soft), background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), transform var(--nisoo-dur-instant) var(--nisoo-ease-soft);
   }
   .admin-mobile-dock-btn:active {
     transform: scale(0.94);
@@ -1858,8 +1863,8 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   background: transparent;
   text-align: left;
   cursor: pointer;
-  border-radius: var(--radius-card, 14px);
-  transition: transform 120ms ease, filter 140ms ease;
+  border-radius: var(--radius-card, var(--nisoo-r-md));
+  transition: transform var(--nisoo-dur-quick) var(--nisoo-ease-soft), filter var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .bento-stat-trigger .ui-stat-card {
@@ -1930,7 +1935,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   color: var(--ui-muted, var(--muted));
   font-size: 12px;
   cursor: pointer;
-  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+  transition: border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), color var(--nisoo-dur-quick) var(--nisoo-ease-soft), background var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .admin-cmd-trigger:hover {
@@ -1940,9 +1945,9 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 
 .admin-cmd-trigger kbd {
   padding: 1px 5px;
-  border-radius: 5px;
+  border-radius: var(--nisoo-r-xs);
   border: 1px solid var(--line-soft);
-  background: var(--panel-raised, rgba(148, 163, 184, 0.1));
+  background: var(--nisoo-surface-3);
   font-family: inherit;
   font-size: 10.5px;
   color: var(--ui-muted, var(--muted));
@@ -2041,14 +2046,14 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   justify-content: space-between;
   gap: 10px;
   padding: 9px 12px !important;
-  border-radius: 10px !important;
+  border-radius: var(--nisoo-r-sm) !important;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ui-text, var(--text));
   font-size: 13px;
   text-align: left;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .ui-command-list .ui-menu-item[data-highlighted="true"],
@@ -2059,7 +2064,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 
 .ui-command-list .ui-menu-item kbd {
   padding: 2px 6px;
-  border-radius: 6px;
+  border-radius: var(--nisoo-r-xs);
   border: 1px solid var(--line-soft);
   background: var(--ui-surface, var(--panel));
   font-size: 11px;
@@ -2141,7 +2146,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   letter-spacing: -0.025em;
   line-height: 1.25;
   text-wrap: balance;
-  color: var(--ui-text, var(--text));
+  color: var(--nisoo-text-strong);
 }
 
 .ws-header-subtitle {
@@ -2167,7 +2172,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   gap: 6px;
   height: 24px;
   padding-inline: 9px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   border: 1px solid var(--line-soft);
   background: var(--ui-surface, var(--panel));
   font-size: 11.5px;
@@ -2254,21 +2259,21 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   inline-size: 28px;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 150ms ease;
+  transition: opacity var(--nisoo-dur-quick) var(--nisoo-ease-soft);
   z-index: 2;
 }
 
 .ws-tabs-wrap::before {
   inset-inline-start: 2px;
-  border-start-start-radius: 10px;
-  border-end-start-radius: 10px;
+  border-start-start-radius: var(--nisoo-r-sm);
+  border-end-start-radius: var(--nisoo-r-sm);
   background: linear-gradient(to right, var(--ui-surface, var(--panel)), transparent);
 }
 
 .ws-tabs-wrap::after {
   inset-inline-end: 2px;
-  border-start-end-radius: 10px;
-  border-end-end-radius: 10px;
+  border-start-end-radius: var(--nisoo-r-sm);
+  border-end-end-radius: var(--nisoo-r-sm);
   background: linear-gradient(to left, var(--ui-surface, var(--panel)), transparent);
 }
 
@@ -2284,9 +2289,9 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   align-items: center;
   gap: 4px;
   padding: 4px;
-  border-radius: 11px;
-  border: 1px solid var(--line-soft);
-  background: var(--ui-surface, var(--panel));
+  border-radius: var(--nisoo-r-md);
+  border: 1px solid var(--nisoo-glass-edge);
+  background: var(--nisoo-glass-bg);
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
@@ -2300,7 +2305,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   inline-size: var(--ui-tab-indicator-w, 0px);
   transform: translate3d(var(--ui-tab-indicator-x, 0px), 0, 0);
   opacity: var(--ui-tab-indicator-opacity, 0);
-  border-radius: 8px;
+  border-radius: var(--nisoo-r-xs);
   border: 1px solid color-mix(in srgb, var(--ui-accent, var(--cyan)) 26%, transparent);
   background: color-mix(in srgb, var(--ui-accent, var(--cyan)) 10%, var(--ui-raised, var(--panel-raised)));
   box-shadow: inset 0 -2px 0 var(--ui-accent, var(--cyan));
@@ -2318,7 +2323,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   min-block-size: 33px;
   padding-inline: 12px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--nisoo-r-xs);
   background: transparent;
   color: var(--ui-muted, var(--muted));
   font-size: 12.5px;
@@ -2326,7 +2331,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   white-space: nowrap;
   flex: 0 0 auto;
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  transition: background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), color var(--nisoo-dur-quick) var(--nisoo-ease-soft), border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .admin-shell .module-tab:hover {
@@ -2350,7 +2355,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 
 .admin-shell .module-tab strong {
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   background: color-mix(in srgb, var(--ui-muted, var(--muted)) 12%, transparent);
   color: var(--ui-muted, var(--muted));
   font-size: 11px;
@@ -2399,9 +2404,9 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 
 /* 原生折叠次级策略区（首屏降噪） */
 .ws-collapsible {
-  border: 1px solid var(--line-soft);
+  border: 1px solid var(--nisoo-glass-edge);
   border-radius: var(--radius-card);
-  background: var(--ui-surface, var(--panel));
+  background: var(--nisoo-glass-bg-strong);
   overflow: hidden;
 }
 
@@ -2413,7 +2418,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   list-style: none;
   cursor: pointer;
   user-select: none;
-  transition: background-color 120ms ease;
+  transition: background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .ws-collapsible-summary::-webkit-details-marker {
@@ -2465,9 +2470,9 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   flex-wrap: wrap;
   gap: 10px;
   padding: 10px 14px;
-  border: 1px solid var(--line-soft);
+  border: 1px solid var(--nisoo-glass-edge);
   border-radius: var(--radius-card);
-  background: var(--ui-surface, var(--panel));
+  background: var(--nisoo-glass-bg-strong);
 }
 
 .ws-toolbar-group {
@@ -2490,9 +2495,9 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   flex-direction: column;
   gap: 10px;
   padding: 14px 16px;
-  border: 1px solid var(--line-soft);
+  border: 1px solid var(--nisoo-glass-edge);
   border-radius: var(--radius-card);
-  background: var(--ui-surface, var(--panel));
+  background: var(--nisoo-glass-bg-strong);
   box-shadow: var(--surface-highlight), var(--surface-shadow);
   min-inline-size: 0;
 }
@@ -2529,7 +2534,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: var(--nisoo-r-xs);
   border: 1px solid var(--line-soft);
   background: var(--ui-soft, var(--panel-raised));
   font-size: 11px;
@@ -2554,7 +2559,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   align-items: center;
   gap: 4px;
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: var(--nisoo-r-xs);
   background: color-mix(in srgb, var(--ui-accent, var(--cyan)) 14%, transparent);
   color: var(--ui-accent, var(--cyan));
   font-size: 11px;
@@ -2622,7 +2627,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 767px) {
   .ws-header {
     flex-direction: column;
     align-items: flex-start;
@@ -2640,7 +2645,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   color: var(--ui-muted, var(--muted));
   font: inherit;
   cursor: pointer;
-  transition: color 120ms ease;
+  transition: color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .admin-breadcrumb-link:hover {
@@ -2650,11 +2655,11 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 .admin-instance-persona.is-clickable {
   border: 0;
   padding: 2px 6px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   background: transparent;
   font: inherit;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .admin-instance-persona.is-clickable:hover {
@@ -2696,7 +2701,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   min-inline-size: 18px;
   block-size: 18px;
   padding-inline: 5px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   background: color-mix(in srgb, var(--amber) 18%, transparent);
   color: var(--amber);
   font-size: 10.5px;
@@ -2731,7 +2736,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   color: var(--ui-text, var(--text));
   font: inherit;
   font-size: 12.5px;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  transition: border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), box-shadow var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .ws-form-row-2 {
@@ -2754,7 +2759,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 .ws-upload-preview img {
   width: 44px;
   height: 44px;
-  border-radius: 6px;
+  border-radius: var(--nisoo-r-xs);
   object-fit: cover;
   flex-shrink: 0;
   border: 1px solid var(--line-soft);
@@ -2788,7 +2793,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   width: 26px;
   height: 26px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--nisoo-r-xs);
   background: transparent;
   color: var(--ui-muted, var(--muted));
   cursor: pointer;
@@ -2834,13 +2839,13 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   align-items: center;
   gap: 4px;
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   border: 1px solid var(--line-soft);
   background: transparent;
   color: var(--ui-muted, var(--muted));
   font-size: 11.5px;
   cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+  transition: border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .ws-scope-chip:hover {
@@ -2869,7 +2874,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   border-radius: var(--radius-inner);
   border: 1px solid var(--line-soft);
   background: var(--ui-surface, var(--panel));
-  transition: border-color 140ms ease, background-color 140ms ease;
+  transition: border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .ws-worldbook-item.is-selected {
@@ -2912,7 +2917,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   font-size: 12px;
   font-weight: 550;
   text-decoration: none;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition: border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .ws-link-btn:hover {
@@ -2956,7 +2961,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 /* 复制编号微按钮与积分明细选中态 */
 
 .admin-shell .module-table tbody tr {
-  transition: background-color 110ms ease;
+  transition: background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .admin-shell .module-table tbody tr:hover td {
@@ -3148,7 +3153,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 .admin-nav-rescue-chip {
   min-height: 26px;
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   border: 1px solid var(--line-soft);
   background: var(--ui-surface, var(--panel));
   color: var(--ui-text, var(--text));
@@ -3208,7 +3213,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 10.5px;
   padding: 1px 5px;
-  border-radius: 5px;
+  border-radius: var(--nisoo-r-xs);
   border: 1px solid var(--line);
   background: var(--panel);
   color: var(--muted);
@@ -3223,7 +3228,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 
 .nisoo-console-telemetry {
   border: 1px solid var(--line-soft, var(--line));
-  border-radius: 12px;
+  border-radius: var(--nisoo-r-md);
   background: var(--shell, var(--panel));
   padding: 10px 10px 8px;
   display: grid;
@@ -3261,7 +3266,7 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 }
 
 .nisoo-console-sparkbar {
-  border-radius: 3px;
+  border-radius: var(--nisoo-r-xs);
   background: color-mix(in srgb, var(--green) 58%, var(--line));
   min-height: 4px;
 }
@@ -3294,12 +3299,12 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 .nisoo-fake-switch {
   width: 30px;
   height: 17px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   background: var(--line);
   padding: 2px;
   display: inline-flex;
   align-items: center;
-  transition: background 140ms ease;
+  transition: background var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .nisoo-fake-switch.is-on {
@@ -3309,9 +3314,9 @@ html[data-erdai-theme="midnight"] .admin-workspace {
 .nisoo-fake-switch-thumb {
   width: 13px;
   height: 13px;
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   background: var(--panel);
-  transition: transform 140ms ease;
+  transition: transform var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .nisoo-fake-switch.is-on .nisoo-fake-switch-thumb {
@@ -3369,6 +3374,19 @@ html[data-erdai-theme="midnight"] .admin-workspace {
   .module-body {
     max-width: 100%;
     overflow-x: clip;
+  }
+
+  /* 390 宽：长标题/徽章/操作区换行不横溢，一屏一焦点 */
+  .ws-header-actions,
+  .bento-header-actions {
+    max-inline-size: 100%;
+  }
+  .ws-header-badge {
+    white-space: normal;
+    text-align: left;
+  }
+  .admin-workspace-inner :is(img, video, svg, table) {
+    max-inline-size: 100%;
   }
 
   .admin-nav-rescue-chip {

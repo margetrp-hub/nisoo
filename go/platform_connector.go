@@ -102,12 +102,30 @@ func redactConnectorError(err error) string {
 }
 
 type platformConnectorManager struct {
-	runtime    *AgentRuntime
+	runtime *AgentRuntime
+	// mu guards connectors/configured/cancel: connectors start
+	// asynchronously while HTTP handlers may already query health.
+	mu         sync.Mutex
 	connectors map[string]platformConnector
 	configured []platformConnectorHealth
 	poll       time.Duration
 	cancel     context.CancelFunc
 	wg         sync.WaitGroup
+}
+
+// connectorSnapshot copies the connector map under lock for safe reads
+// while Start is still mutating it.
+func (m *platformConnectorManager) connectorSnapshot() map[string]platformConnector {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]platformConnector, len(m.connectors))
+	for id, conn := range m.connectors {
+		out[id] = conn
+	}
+	return out
 }
 
 func newPlatformConnectorManager(runtime *AgentRuntime) (*platformConnectorManager, error) {
@@ -150,16 +168,26 @@ func newPlatformConnectorManager(runtime *AgentRuntime) (*platformConnectorManag
 
 func (m *platformConnectorManager) Start(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
+	m.mu.Lock()
 	m.cancel = cancel
+	pending := make(map[string]platformConnector, len(m.connectors))
 	for id, connector := range m.connectors {
+		pending[id] = connector
+	}
+	m.mu.Unlock()
+	// connector.Start may do synchronous network work (token refresh,
+	// GetMe); never hold mu across it or health queries would stall.
+	for id, connector := range pending {
 		if err := connector.Start(ctx); err != nil {
+			m.mu.Lock()
 			m.configured = append(m.configured, platformConnectorHealth{
 				ID: id, Type: connector.Type(), Status: "error", LastError: redactConnectorError(err),
 			})
 			delete(m.connectors, id)
+			m.mu.Unlock()
 		}
 	}
-	if len(m.connectors) == 0 {
+	if len(m.connectorSnapshot()) == 0 {
 		return
 	}
 	// Leasing serializes each conversation; independent conversations can send
@@ -174,11 +202,14 @@ func (m *platformConnectorManager) Close() error {
 	if m == nil {
 		return nil
 	}
-	if m.cancel != nil {
-		m.cancel()
+	m.mu.Lock()
+	cancel := m.cancel
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
 	var closeErr error
-	for _, connector := range m.connectors {
+	for _, connector := range m.connectorSnapshot() {
 		closeErr = errors.Join(closeErr, connector.Close())
 	}
 	m.wg.Wait()
@@ -229,7 +260,7 @@ func (m *platformConnectorManager) deliverPending(ctx context.Context) {
 			continue
 		}
 		route, routeErr := m.runtime.platformRoute(ctx, delivery.ReplyHandle)
-		connector := m.connectors[route.ConnectorID]
+		connector := m.connectorSnapshot()[route.ConnectorID]
 		if routeErr == nil && connector == nil {
 			routeErr = errors.New("connector is not running")
 		}
@@ -285,8 +316,10 @@ func (m *platformConnectorManager) Health() []platformConnectorHealth {
 	if m == nil {
 		return []platformConnectorHealth{}
 	}
+	m.mu.Lock()
 	values := append([]platformConnectorHealth{}, m.configured...)
-	for _, connector := range m.connectors {
+	m.mu.Unlock()
+	for _, connector := range m.connectorSnapshot() {
 		values = append(values, connector.Health())
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].ID < values[j].ID })
@@ -298,23 +331,24 @@ func (m *platformConnectorManager) ActiveTelegramConnector(preferredID string) (
 	if m == nil {
 		return nil, ""
 	}
+	connectors := m.connectorSnapshot()
 	preferredID = strings.TrimSpace(preferredID)
 	if preferredID != "" {
-		if conn, ok := m.connectors[preferredID]; ok {
+		if conn, ok := connectors[preferredID]; ok {
 			if tg, ok := conn.(*telegramConnector); ok {
 				return tg, preferredID
 			}
 		}
 	}
-	ids := make([]string, 0, len(m.connectors))
-	for id, conn := range m.connectors {
+	ids := make([]string, 0, len(connectors))
+	for id, conn := range connectors {
 		if _, ok := conn.(*telegramConnector); ok {
 			ids = append(ids, id)
 		}
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		if tg, ok := m.connectors[id].(*telegramConnector); ok {
+		if tg, ok := connectors[id].(*telegramConnector); ok {
 			return tg, id
 		}
 	}

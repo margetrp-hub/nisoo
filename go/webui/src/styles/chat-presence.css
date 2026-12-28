@@ -1,0 +1,527 @@
+/* 聊天页增量：她在场悬浮 + 气泡 + turn dots + 底部浮岛
+   颜色全部走主题变量与 color-mix，明暗主题自动跟随；不新增 backdrop-filter。 */
+
+/* ---------- 消息列表包裹层（给 turn dots 一个不随滚动的定位父级） ---------- */
+.nisoo-chat-list-wrap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 细滚动条：平时隐形，悬停/聚焦时才显，导航交给 turn dots */
+.erdai-chat-view .assistant-chat-messages {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  padding-bottom: calc(var(--nisoo-island-h, 150px) + 18px);
+}
+.erdai-chat-view .assistant-chat-messages:hover,
+.erdai-chat-view .assistant-chat-messages:focus-within {
+  scrollbar-color: color-mix(in srgb, var(--muse-text-muted) 42%, transparent) transparent;
+}
+.erdai-chat-view .assistant-chat-messages::-webkit-scrollbar {
+  width: 6px;
+}
+.erdai-chat-view .assistant-chat-messages::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: transparent;
+}
+.erdai-chat-view .assistant-chat-messages:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muse-text-muted) 42%, transparent);
+}
+
+.erdai-chat-view [data-turn-anchor] {
+  scroll-margin-top: 18px;
+}
+
+/* ---------- turn dots ---------- */
+.nisoo-turn-dots {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 6px 1px;
+}
+.nisoo-turn-dot {
+  position: relative;
+  width: 18px;
+  height: 15px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.nisoo-turn-dot::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--muse-text-muted) 48%, transparent);
+  transition: transform 160ms ease, background-color 160ms ease;
+}
+.nisoo-turn-dot:hover::before,
+.nisoo-turn-dot:focus-visible::before {
+  transform: scale(1.45);
+  background: color-mix(in srgb, var(--muse-text-secondary) 82%, transparent);
+}
+.nisoo-turn-dot.is-active::before {
+  width: 8px;
+  height: 8px;
+  background: var(--ui-accent, var(--muse-text));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-accent, var(--muse-text)) 20%, transparent);
+}
+.nisoo-turn-dot:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ui-accent, var(--muse-text)) 65%, transparent);
+  outline-offset: 1px;
+  border-radius: 999px;
+}
+.nisoo-turn-dot-tip {
+  position: absolute;
+  right: 24px;
+  top: 50%;
+  transform: translateY(-50%) translateX(4px);
+  width: max-content;
+  max-width: 230px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--muse-border) 88%, transparent);
+  background: color-mix(in srgb, var(--muse-surface) 96%, transparent);
+  box-shadow: 0 10px 26px -12px color-mix(in srgb, var(--muse-text) 34%, transparent);
+  color: var(--muse-text);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease, transform 150ms ease;
+  z-index: 16;
+}
+.nisoo-turn-dot:hover .nisoo-turn-dot-tip,
+.nisoo-turn-dot:focus-visible .nisoo-turn-dot-tip {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
+}
+.nisoo-turn-dots-more {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--muse-text-muted);
+  user-select: none;
+}
+
+/* ---------- 底部浮岛：输入框悬浮，对话从岛后滚过 ---------- */
+.erdai-chat-view .erdai-chat-column {
+  position: relative;
+}
+.erdai-chat-view .erdai-chat-column > .erdai-chat-composer-dock {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 0;
+  z-index: 20;
+  width: min(760px, 100%);
+  padding: 12px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(to top, var(--muse-bg) 72%, transparent);
+  pointer-events: none;
+}
+.erdai-chat-view .erdai-chat-column > .erdai-chat-composer-dock > * {
+  pointer-events: auto;
+}
+.erdai-chat-view .assistant-jump-latest-btn {
+  bottom: calc(var(--nisoo-island-h, 150px) + 12px);
+}
+
+/* ---------- 她在场 dock ---------- */
+.nisoo-presence-dock {
+  position: absolute;
+  right: 16px;
+  bottom: calc(var(--nisoo-island-h, 150px) + 8px);
+  z-index: 18;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+.nisoo-presence-dock > * {
+  pointer-events: auto;
+}
+.erdai-chat-view.has-sidechat .nisoo-presence-dock {
+  display: none;
+}
+.nisoo-presence-stage-slot {
+  position: relative;
+  filter: drop-shadow(0 18px 28px color-mix(in srgb, var(--muse-text) 22%, transparent));
+  display: grid;
+  place-items: center;
+  animation: nisooPresenceIn 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes nisooPresenceIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+/* 无卡片框：矩形状态媒体资产圆形裁切成悬浮徽章（与空态 hero 同语言），
+   Live2D/3D/puppet 透明资产不裁切、保持人物原形悬浮 */
+.nisoo-presence-dock .erdai-char-stage.has-state-media:not([data-avatar-mode='puppet']) .erdai-char-viewport {
+  border: 0;
+  box-shadow: none;
+  border-radius: 50%;
+  overflow: hidden;
+}
+.nisoo-presence-poster {
+  width: 132px;
+  height: 132px;
+  object-fit: cover;
+  object-position: center 18%;
+  border-radius: 50%;
+}
+.nisoo-presence-poster.is-initial {
+  display: grid;
+  place-items: center;
+  font-size: 44px;
+  color: var(--muse-text-secondary);
+  background: color-mix(in srgb, var(--muse-surface-muted) 88%, transparent);
+  border-radius: 50%;
+  mask-image: none;
+}
+.nisoo-presence-collapse-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--muse-border) 88%, transparent);
+  background: color-mix(in srgb, var(--muse-surface) 92%, transparent);
+  color: var(--muse-text-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 160ms ease, transform 160ms ease;
+  z-index: 9;
+}
+.nisoo-presence-stage-slot:hover .nisoo-presence-collapse-btn,
+.nisoo-presence-collapse-btn:focus-visible {
+  opacity: 1;
+}
+.nisoo-presence-collapse-btn:hover {
+  transform: translateY(1px);
+  color: var(--muse-text);
+}
+
+/* 气泡：她嘴边的话，不占版面 */
+.nisoo-presence-bubble {
+  max-width: 248px;
+  padding: 9px 13px;
+  border-radius: 16px 16px 5px 16px;
+  border: 1px solid color-mix(in srgb, var(--muse-border) 82%, transparent);
+  background: color-mix(in srgb, var(--muse-surface) 94%, transparent);
+  box-shadow: 0 14px 34px -16px color-mix(in srgb, var(--muse-text) 36%, transparent);
+  color: var(--muse-text);
+  animation: nisooBubbleIn 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes nisooBubbleIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.nisoo-presence-bubble strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muse-text-secondary);
+  margin-bottom: 2px;
+}
+.nisoo-presence-bubble p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 收起态小头像 */
+.nisoo-presence-mini-avatar {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--muse-border) 88%, transparent);
+  background: color-mix(in srgb, var(--muse-surface) 94%, transparent);
+  box-shadow: 0 12px 28px -14px color-mix(in srgb, var(--muse-text) 40%, transparent);
+  color: var(--muse-text-secondary);
+  font-size: 17px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  overflow: visible;
+  transition: transform 160ms ease;
+}
+.nisoo-presence-mini-avatar:hover {
+  transform: translateY(-1px) scale(1.04);
+}
+.nisoo-presence-mini-avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center 18%;
+}
+.nisoo-presence-mini-dot {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muse-status-online);
+  border: 2px solid var(--muse-surface);
+}
+
+/* ---------- 移动端取舍：她缩小、dots 变细去 tooltip、气泡收窄 ---------- */
+@media (max-width: 767px) {
+  .nisoo-presence-dock {
+    right: 8px;
+    bottom: calc(var(--nisoo-island-h, 140px) + 4px);
+  }
+  .nisoo-presence-poster {
+    width: 96px;
+    height: 96px;
+  }
+  .nisoo-presence-bubble {
+    max-width: 182px;
+    padding: 8px 11px;
+  }
+  .nisoo-presence-bubble p {
+    font-size: 12.5px;
+    -webkit-line-clamp: 2;
+  }
+  .nisoo-presence-collapse-btn {
+    opacity: 0.85;
+  }
+  .nisoo-turn-dots {
+    right: 1px;
+  }
+  .nisoo-turn-dot {
+    width: 14px;
+    height: 13px;
+  }
+  .nisoo-turn-dot-tip {
+    display: none;
+  }
+  .erdai-chat-view .erdai-chat-column > .erdai-chat-composer-dock {
+    padding: 10px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nisoo-presence-stage-slot,
+  .nisoo-presence-bubble {
+    animation: none;
+  }
+  .nisoo-turn-dot::before,
+  .nisoo-turn-dot-tip {
+    transition: none;
+  }
+}
+
+/* builtin rig 兜底形象在小尺寸下放大呈现（透明人物，无框） */
+.nisoo-presence-dock .erdai-char-stage.is-borderless-character .erdai-char-viewport {
+  transform: scale(1.55);
+}
+
+/* =========================================================================
+   批次 A（聊天侧）：顶栏去重后形态分段 + 她在场玻璃对齐新 token
+   - 工坊/资料胶囊已删：工坊收左下头像菜单，资料（空间）走主导航，
+     角色面板收进角色速切菜单。顶栏只留上下文 + 形态切换 + 状态。
+   - 颜色只走 --nisoo-* token，无字面量、无 !important、不新增 backdrop
+     （顶栏既有 backdrop 由共享层 muse-layout 提供，本文件不重复）。
+   ========================================================================= */
+
+/* 形态切换分段：一条玻璃轨道里三个幽灵段，选中段才抬升 */
+.nisoo-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--nisoo-r-lg);
+  background: var(--nisoo-glass-bg);
+  box-shadow: inset 0 0 0 1px var(--nisoo-glass-edge),
+    inset 0 1px 0 var(--nisoo-glass-highlight);
+  flex: none;
+}
+.muse-floating-header .nisoo-mode-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--nisoo-r-md);
+}
+.muse-floating-header .nisoo-mode-btn.is-active,
+.muse-floating-header .nisoo-mode-btn.is-call-active {
+  background: var(--nisoo-glass-bg-strong);
+  border-color: var(--nisoo-glass-edge);
+  color: var(--nisoo-text-strong);
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight), var(--nisoo-glass-shadow);
+}
+.nisoo-header-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.muse-floating-header .muse-ledger-header-btn {
+  border-radius: var(--nisoo-r-md);
+  color: var(--nisoo-text-muted);
+}
+.muse-floating-header .muse-pill-count {
+  background: var(--accent-soft, var(--nisoo-glass-bg-hover));
+  color: var(--nisoo-text-body);
+}
+
+/* 她在场：气泡/收起头像/收起钮/turn tip 对齐液态玻璃与视觉重量。
+   气泡是她嘴边的话，用 strong 玻璃保证可读；边缘掺透明不留硬线。 */
+.nisoo-presence-bubble {
+  border: 1px solid var(--nisoo-glass-edge);
+  border-radius: var(--nisoo-r-lg) var(--nisoo-r-lg) var(--nisoo-r-xs) var(--nisoo-r-lg);
+  background: var(--nisoo-glass-bg-strong);
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight), var(--nisoo-glass-shadow);
+  color: var(--nisoo-text-body);
+  animation-duration: var(--nisoo-dur-slow);
+  animation-timing-function: var(--nisoo-ease-soft);
+}
+.nisoo-presence-bubble strong { color: var(--nisoo-text-muted); }
+.nisoo-presence-mini-avatar,
+.nisoo-presence-collapse-btn {
+  border: 1px solid var(--nisoo-glass-edge);
+  background: var(--nisoo-glass-bg-strong);
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight), var(--nisoo-glass-shadow);
+  color: var(--nisoo-text-muted);
+  transition: transform var(--nisoo-dur-quick) var(--nisoo-ease-soft),
+    background var(--nisoo-dur-quick) var(--nisoo-ease-soft),
+    opacity var(--nisoo-dur-quick) var(--nisoo-ease-soft);
+}
+.nisoo-presence-mini-dot { border-color: var(--nisoo-surface-2); }
+.nisoo-presence-poster.is-initial {
+  background: var(--nisoo-surface-1);
+  color: var(--nisoo-text-muted);
+}
+.nisoo-turn-dot-tip {
+  border: 1px solid var(--nisoo-glass-edge);
+  border-radius: var(--nisoo-r-sm);
+  background: var(--nisoo-glass-bg-strong);
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight), var(--nisoo-glass-shadow);
+  color: var(--nisoo-text-body);
+  transition: opacity var(--nisoo-dur-quick) var(--nisoo-ease-soft),
+    transform var(--nisoo-dur-quick) var(--nisoo-ease-soft);
+}
+.nisoo-turn-dot::before {
+  background: color-mix(in srgb, var(--nisoo-text-faint) 55%, transparent);
+  transition: transform var(--nisoo-dur-quick) var(--nisoo-ease-soft),
+    background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
+}
+.nisoo-turn-dot.is-active::before {
+  background: var(--accent, var(--nisoo-text-body));
+  box-shadow: 0 0 0 3px var(--accent-soft, var(--nisoo-glass-bg-hover));
+}
+
+/* 764 挤压（平板/分屏，含 rail 58px 后中央约 706px）与更窄中央栏：
+   先收常用角色与文字标签，形态/日记退为图标段，上下文只留她。
+   用中央栏容器查询，检查器展开挤压时同样生效，不只看视口。 */
+@container muse-center (max-width: 860px) {
+  .muse-floating-header .nisoo-frequent-roles { display: none; }
+}
+@container muse-center (max-width: 760px) {
+  .muse-floating-header { padding-inline: 12px; gap: 6px; }
+  .muse-floating-header .muse-workspace-label { display: none; }
+  .muse-floating-header .nisoo-topbar-project-select { max-width: 96px; }
+  .muse-header-left, .muse-header-right { gap: 5px; }
+  .muse-floating-header .nisoo-mode-btn,
+  .muse-floating-header .muse-ledger-header-btn {
+    padding: 0 9px;
+    min-width: 36px;
+    justify-content: center;
+  }
+  .muse-floating-header .nisoo-mode-btn > span,
+  .muse-floating-header .muse-ledger-header-btn > span { display: none; }
+  /* 日记抽屉快捷在窄屏保留为图标（覆盖共享层 767 以下隐藏），计数徽标跟随 */
+  .muse-header-right .muse-ledger-header-btn { display: inline-flex; }
+  .muse-floating-header .muse-persona-quick-pill { max-width: 148px; }
+}
+
+/* 390 溢出修复：顶栏一行不横滚、不截断形态段。
+   左：导航钮 + 她（名字省略号收缩）；右：形态三段图标 + 日记图标 + 明暗。
+   外观中心在 ≤560 收起（设置「外观与聊天」仍可达），避免六件套挤爆。 */
+@media (max-width: 767px) {
+  .muse-header-right .muse-ledger-header-btn { display: inline-flex; }
+}
+@media (max-width: 560px) {
+  .muse-floating-header { padding-inline: 10px; gap: 6px; }
+  .muse-header-left { flex: 1 1 auto; min-width: 0; gap: 6px; }
+  .muse-header-right { flex: none; gap: 4px; }
+  .muse-floating-header .nisoo-topbar-project-select,
+  .muse-floating-header .nisoo-appearance-btn { display: none; }
+  .muse-floating-header .muse-persona-quick-wrap { min-width: 0; }
+  .muse-floating-header .muse-persona-quick-pill {
+    max-width: 100%;
+    min-width: 0;
+    padding-inline: 6px 8px;
+  }
+  .muse-floating-header .muse-mini-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nisoo-mode-switch { padding: 2px; border-radius: var(--nisoo-r-md); }
+  .muse-floating-header .nisoo-mode-btn,
+  .muse-floating-header .muse-ledger-header-btn {
+    min-width: 34px;
+    height: 34px;
+    padding: 0 7px;
+  }
+  .muse-floating-header .muse-pill-count { min-width: 15px; height: 15px; padding: 0 4px; }
+}
+@media (pointer: coarse) {
+  /* 分段内相邻段的扩触控区不互相压盖 */
+  .muse-floating-header .nisoo-mode-btn::after { inset: -6px 0; min-width: 0; }
+}
+
+/* 底部浮岛：本文件在 muse-layout 之后导入，覆盖其旧半径/硬阴影，
+   与 muse-composer-chat 的 token 化保持一致（真透明、无白边高光）。 */
+.muse-studio .muse-composer-pill.is-meta-dock {
+  border-radius: var(--nisoo-r-xl);
+  border-color: var(--nisoo-glass-edge);
+  background: var(--nisoo-glass-bg-strong);
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight), var(--nisoo-glass-shadow);
+  transition: border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft),
+    box-shadow var(--nisoo-dur-quick) var(--nisoo-ease-soft),
+    background var(--nisoo-dur-quick) var(--nisoo-ease-soft);
+}
+.muse-studio .muse-composer-pill.is-meta-dock:focus-within {
+  border-color: color-mix(in srgb, var(--accent, var(--cyan)) 45%, var(--nisoo-glass-edge));
+  background: var(--nisoo-glass-bg-hover);
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight),
+    0 0 0 3px var(--accent-soft, var(--nisoo-glass-bg-hover)),
+    var(--nisoo-glass-shadow);
+}

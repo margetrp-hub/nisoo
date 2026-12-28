@@ -151,10 +151,10 @@
 .muse-action-row,
 .muse-seg-tab {
   transition:
-    background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
-    color 150ms ease,
-    transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+    background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft),
+    border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft),
+    color var(--nisoo-dur-quick) var(--nisoo-ease-soft),
+    transform var(--nisoo-dur-instant) var(--nisoo-ease-soft);
 }
 
 .muse-pill-btn:active:not(:disabled),

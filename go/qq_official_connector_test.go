@@ -111,11 +111,11 @@ func TestQQOfficialNotificationRouterIntegration(t *testing.T) {
 		platform: mgmtPlatform{ID: "qq_official", Type: qqOfficialTransport},
 		api:      api,
 	}
-	rt.platformManager = &platformConnectorManager{
+	rt.platformManager.Store(&platformConnectorManager{
 		connectors: map[string]platformConnector{"qq_official": qqConn},
-	}
+	})
 
-	channels := rt.platformManager.ReadyNotificationChannels()
+	channels := rt.platformMgr().ReadyNotificationChannels()
 	if channels["qq_official"] != "qq_official" {
 		t.Fatalf("expected qq_official in ReadyNotificationChannels, got %+v", channels)
 	}

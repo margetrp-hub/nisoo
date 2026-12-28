@@ -5,7 +5,7 @@
   max-width: 190px;
   padding: 0 8px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--nisoo-r-xs);
   background: var(--shell-soft);
   color: var(--text);
   font-size: 11px;
@@ -25,8 +25,8 @@
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   overflow: hidden;
   border: 1px solid var(--line-soft);
-  border-radius: 8px;
-  background: rgb(16 24 29 / .74);
+  border-radius: var(--nisoo-r-xs);
+  background: var(--nisoo-glass-bg-strong);
 }
 
 .module-metric {
@@ -78,8 +78,8 @@
   overflow-x: auto;
   padding: 5px;
   border: 1px solid var(--line-soft);
-  border-radius: 8px;
-  background: rgb(16 24 29 / .76);
+  border-radius: var(--nisoo-r-xs);
+  background: var(--nisoo-glass-bg-strong);
   scrollbar-width: none;
 }
 
@@ -95,7 +95,7 @@
   gap: 8px;
   padding: 0 12px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--nisoo-r-xs);
   color: var(--muted);
   background: transparent;
   cursor: pointer;
@@ -104,9 +104,9 @@
 
 .module-tab:hover,
 .module-tab[data-state="active"] {
-  border-color: rgb(98 212 231 / .22);
+  border-color: color-mix(in srgb, var(--cyan) 22%, transparent);
   color: var(--text);
-  background: rgb(98 212 231 / .09);
+  background: color-mix(in srgb, var(--cyan) 9%, transparent);
 }
 
 .module-tab[data-state="active"] {
@@ -130,9 +130,9 @@
   gap: 6px;
   margin: 10px 0 12px;
   padding: 10px 12px;
-  border: 1px solid rgb(110 214 170 / .2);
-  border-radius: 8px;
-  background: rgb(110 214 170 / .06);
+  border: 1px solid color-mix(in srgb, var(--green) 20%, transparent);
+  border-radius: var(--nisoo-r-xs);
+  background: color-mix(in srgb, var(--green) 6%, transparent);
 }
 
 .module-style-current-label {
@@ -172,8 +172,8 @@
   margin: 0 -10px;
   padding-right: 10px;
   padding-left: 10px;
-  border-radius: 6px;
-  background: rgb(110 214 170 / .07);
+  border-radius: var(--nisoo-r-xs);
+  background: color-mix(in srgb, var(--green) 7%, transparent);
   box-shadow: inset 3px 0 0 var(--green);
 }
 
@@ -182,10 +182,10 @@
   width: 32px;
   height: 32px;
   place-items: center;
-  border: 1px solid rgb(98 212 231 / .24);
-  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--cyan) 24%, transparent);
+  border-radius: var(--nisoo-r-xs);
   color: var(--cyan);
-  background: rgb(98 212 231 / .08);
+  background: color-mix(in srgb, var(--cyan) 8%, transparent);
 }
 
 .module-record-main {
@@ -247,10 +247,10 @@
   min-height: 22px;
   align-items: center;
   padding: 0 7px;
-  border: 1px solid rgb(110 214 170 / .26);
-  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--green) 26%, transparent);
+  border-radius: var(--nisoo-r-pill);
   color: var(--green);
-  background: rgb(110 214 170 / .08);
+  background: color-mix(in srgb, var(--green) 8%, transparent);
   font-size: 10px;
   white-space: nowrap;
 }
@@ -286,7 +286,7 @@
   overflow: hidden;
   overflow-x: auto;
   border: 1px solid var(--line-soft);
-  border-radius: 6px;
+  border-radius: var(--nisoo-r-xs);
 }
 
 .module-table-wrap {
@@ -310,7 +310,7 @@
 
 .module-table th {
   color: var(--muted);
-  background: rgb(10 16 19 / .46);
+  background: var(--nisoo-surface-1);
   font-size: 10px;
   font-weight: 650;
   letter-spacing: .06em;
@@ -337,7 +337,7 @@
   padding: 7px 10px 7px 13px;
   border-top: 1px solid var(--line-soft);
   color: var(--muted);
-  background: rgb(10 16 19 / .38);
+  background: color-mix(in srgb, var(--nisoo-surface-1) 72%, transparent);
   font-size: 11px;
 }
 
@@ -352,7 +352,7 @@
   gap: 1px;
   overflow: hidden;
   border: 1px solid var(--line-soft);
-  border-radius: 6px;
+  border-radius: var(--nisoo-r-xs);
   background: var(--line-soft);
 }
 
@@ -397,7 +397,7 @@
   min-height: 34px;
   padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--nisoo-r-xs);
   color: var(--text);
   background: var(--panel);
 }
@@ -449,8 +449,8 @@
   align-items: center;
   padding: 8px 10px;
   border: 1px solid var(--line-soft);
-  border-radius: 6px;
-  background: rgb(255 255 255 / .025);
+  border-radius: var(--nisoo-r-xs);
+  background: color-mix(in srgb, var(--nisoo-surface-3) 62%, transparent);
 }
 
 .credential-copy {
@@ -481,7 +481,7 @@
   height: 34px;
   padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--nisoo-r-xs);
   color: var(--text);
   background: var(--shell-soft);
 }
@@ -489,7 +489,7 @@
 .credential-input:focus {
   border-color: var(--violet);
   outline: 0;
-  box-shadow: 0 0 0 3px rgb(178 145 255 / .12);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--violet) 12%, transparent);
 }
 
 .credential-actions {
@@ -504,13 +504,14 @@
   gap: 14px;
   min-width: 0;
   padding: 16px;
-  border: 1px solid var(--line-soft);
-  border-radius: 7px;
-  background: rgb(18 27 33 / .82);
+  border: 1px solid var(--nisoo-glass-edge);
+  border-radius: var(--nisoo-r-md);
+  background: var(--nisoo-glass-bg-strong);
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight);
 }
 
 .persona-modern-card.is-active {
-  border-color: rgb(241 154 168 / .55);
+  border-color: color-mix(in srgb, var(--rose) 55%, transparent);
   box-shadow: inset 0 2px 0 var(--rose);
 }
 
@@ -547,10 +548,10 @@
   flex: 0 0 auto;
   place-items: center;
   overflow: hidden;
-  border: 1px solid rgb(241 154 168 / .34);
+  border: 1px solid color-mix(in srgb, var(--rose) 34%, transparent);
   border-radius: 50%;
   color: var(--rose);
-  background: rgb(241 154 168 / .1);
+  background: color-mix(in srgb, var(--rose) 10%, transparent);
   object-fit: cover;
 }
 
@@ -613,8 +614,8 @@
 .relationship-meter {
   height: 7px;
   overflow: hidden;
-  border-radius: 999px;
-  background: #0a1114;
+  border-radius: var(--nisoo-r-pill);
+  background: color-mix(in srgb, var(--nisoo-text-faint) 28%, transparent);
 }
 
 .relationship-meter-value {
@@ -641,9 +642,9 @@
   margin: 0;
   padding: 14px;
   border: 1px solid var(--line-soft);
-  border-radius: 6px;
-  color: #cbe9ed;
-  background: #0a1114;
+  border-radius: var(--nisoo-r-xs);
+  color: var(--nisoo-text-body);
+  background: var(--nisoo-surface-1);
   font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
   font-size: 11px;
   line-height: 1.6;
@@ -707,7 +708,7 @@
   min-height: 34px;
   padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--nisoo-r-xs);
   background: var(--panel-raised);
   color: var(--text);
   cursor: pointer;
@@ -751,7 +752,7 @@
   min-height: 48px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--nisoo-r-xs);
   background: var(--shell-soft);
   color: var(--muted);
   font-size: 12px;
@@ -784,7 +785,7 @@
   min-height: 28px;
   padding: 0 9px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
@@ -795,7 +796,7 @@
 .visual-reference-filter:hover,
 .visual-reference-filter.is-active {
   border-color: var(--rose);
-  background: rgba(201, 107, 115, 0.12);
+  background: color-mix(in srgb, var(--rose) 12%, transparent);
   color: var(--text);
 }
 
@@ -815,9 +816,9 @@
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--nisoo-r-xs);
   background: var(--shell-soft);
-  transition: border-color 140ms ease, transform 140ms ease, background-color 140ms ease;
+  transition: border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), transform var(--nisoo-dur-quick) var(--nisoo-ease-soft), background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .visual-reference-card:hover {
@@ -827,14 +828,14 @@
 }
 
 .visual-reference-card.is-primary {
-  border-color: rgba(201, 107, 115, 0.65);
+  border-color: color-mix(in srgb, var(--rose) 65%, transparent);
 }
 
 .visual-reference-media {
   position: relative;
   aspect-ratio: 16 / 10;
   overflow: hidden;
-  background: #0d1215;
+  background: var(--nisoo-surface-1);
 }
 
 .visual-reference-media img,
@@ -864,10 +865,10 @@
   gap: 5px;
   min-height: 23px;
   padding: 0 7px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 4px;
-  background: rgba(10, 15, 17, 0.78);
-  color: #f3f7f6;
+  border: 1px solid var(--nisoo-glass-edge);
+  border-radius: var(--nisoo-r-xs);
+  background: var(--nisoo-glass-bg-strong);
+  color: var(--nisoo-text-strong);
   font-size: 10px;
   font-weight: 700;
 }
@@ -877,14 +878,14 @@
 }
 
 .visual-reference-badge.is-style {
-  border-color: rgba(155, 216, 191, 0.45);
-  color: #c8f2dc;
+  border-color: color-mix(in srgb, var(--ui-success, var(--green)) 45%, transparent);
+  color: var(--ui-success-ink, var(--green));
 }
 
 .visual-reference-primary {
   right: 9px;
-  border-color: rgba(231, 193, 107, 0.55);
-  color: #f3d98d;
+  border-color: color-mix(in srgb, var(--ui-warning, var(--amber)) 55%, transparent);
+  color: var(--ui-warning-ink, var(--amber));
 }
 
 .visual-reference-content {
@@ -929,7 +930,7 @@
 .visual-reference-meta span {
   padding: 3px 5px;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: var(--nisoo-r-xs);
 }
 
 .visual-reference-actions {
@@ -952,7 +953,7 @@
   min-height: 180px;
   padding: 24px;
   border: 1px dashed var(--line);
-  border-radius: 6px;
+  border-radius: var(--nisoo-r-xs);
   color: var(--muted);
   text-align: center;
 }
@@ -972,7 +973,28 @@
   }
 }
 
+@media (max-width: 560px) {
+  .visual-reference-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sticker-grid,
+  .voice-persona-grid,
+  .system-env-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 680px) {
+  /* 390/764：摘要与凭据行单列，参考图网格降为一列，不横溢 */
+  .visual-reference-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .credential-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .credential-actions {
+    justify-content: flex-start;
+  }
 
   .visual-library-select,
   .visual-upload-button {
@@ -997,7 +1019,7 @@
   margin-bottom: 14px;
   padding: 12px 14px;
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--nisoo-r-sm);
   background: color-mix(in srgb, var(--panel) 84%, transparent);
 }
 
@@ -1006,7 +1028,7 @@
   min-width: 140px;
   padding: 7px 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--nisoo-r-xs);
   background: var(--panel-raised);
   color: var(--text);
   font-size: 13px;
@@ -1018,7 +1040,7 @@
   gap: 6px;
   padding: 7px 12px;
   border: 1px dashed var(--cyan);
-  border-radius: 8px;
+  border-radius: var(--nisoo-r-xs);
   color: var(--text);
   font-size: 13px;
   cursor: pointer;
@@ -1040,7 +1062,7 @@
   gap: 10px;
   padding: 10px;
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
+  border-radius: var(--nisoo-r-sm);
   background: var(--panel);
 }
 
@@ -1051,7 +1073,7 @@
   width: 60px;
   height: 60px;
   flex-shrink: 0;
-  border-radius: 8px;
+  border-radius: var(--nisoo-r-xs);
   overflow: hidden;
   background: color-mix(in srgb, var(--panel-raised) 70%, transparent);
 }
@@ -1091,7 +1113,7 @@
   margin-bottom: 14px;
   padding: 10px 14px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--nisoo-r-sm);
   background: var(--panel-raised);
   font-size: 13px;
 }
@@ -1107,7 +1129,7 @@
   gap: 10px;
   padding: 14px;
   border: 1px solid var(--line-soft);
-  border-radius: 12px;
+  border-radius: var(--nisoo-r-md);
   background: var(--panel);
 }
 
@@ -1143,7 +1165,7 @@
   width: 100%;
   padding: 6px 8px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--nisoo-r-xs);
   background: var(--panel-raised);
   color: var(--text);
   font-size: 13px;
@@ -1170,6 +1192,19 @@
   padding: 0;
 }
 
+/* 积分停用说明（PointsPage，运营页内嵌）：玻璃面与统一半径，
+   覆盖 prd-v17 里的实色面定义（该文件不在本批次范围）。 */
+.admin-shell .nisoo-points-retired {
+  border: 1px solid var(--nisoo-glass-edge);
+  border-radius: var(--nisoo-r-lg);
+  background: var(--nisoo-glass-bg-strong);
+  color: var(--nisoo-text-body);
+  box-shadow: inset 0 1px 0 var(--nisoo-glass-highlight);
+}
+.admin-shell .nisoo-points-retired h2 {
+  color: var(--nisoo-text-strong);
+}
+
 .persona-badge-row {
   display: flex;
   flex-wrap: wrap;
@@ -1181,8 +1216,8 @@
   align-items: center;
   padding: 3px 8px;
   border: 1px solid var(--line-soft);
-  border-radius: 999px;
-  background: rgb(255 255 255 / .03);
+  border-radius: var(--nisoo-r-pill);
+  background: color-mix(in srgb, var(--nisoo-surface-3) 62%, transparent);
   color: var(--muted);
   font-size: 11px;
 }
@@ -1211,12 +1246,12 @@
   height: 26px;
   padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--nisoo-r-pill);
   background: var(--shell-soft);
   color: var(--muted);
   font-size: 12px;
   cursor: pointer;
-  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+  transition: border-color var(--nisoo-dur-quick) var(--nisoo-ease-soft), color var(--nisoo-dur-quick) var(--nisoo-ease-soft), background-color var(--nisoo-dur-quick) var(--nisoo-ease-soft);
 }
 
 .quick-preset-chip:hover,
@@ -1246,8 +1281,8 @@
   padding: 12px 14px;
   margin-bottom: 14px;
   border: 1px solid var(--line-soft);
-  border-radius: 10px;
-  background: rgb(255 255 255 / .02);
+  border-radius: var(--nisoo-r-sm);
+  background: color-mix(in srgb, var(--nisoo-surface-3) 55%, transparent);
 }
 
 .nsfw-switch-item {
@@ -1284,7 +1319,7 @@
   padding: 9px 12px;
   text-align: left;
   border: 1px solid var(--line-soft);
-  border-radius: 9px;
+  border-radius: var(--nisoo-r-sm);
   background: var(--ui-soft, var(--shell-soft));
   color: var(--text);
   cursor: pointer;
@@ -1303,7 +1338,7 @@
 
 .nsfw-tier-card.is-selected {
   border-color: var(--green);
-  background: rgb(105 215 162 / .12);
+  background: color-mix(in srgb, var(--green) 12%, transparent);
 }
 
 .nsfw-tier-card:disabled {

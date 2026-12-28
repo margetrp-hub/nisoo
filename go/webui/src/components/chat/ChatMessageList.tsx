@@ -34,6 +34,7 @@ import { useSpeakingLevel } from './speakingLevelStore';
 import type { ArtifactPreviewItem, ChatAttachment, ChatMessage, UsedMemoryRef } from './types';
 import type { BridgeApprovalNotice } from './useCompanionEvents';
 import { WorkProgress } from './WorkProgress';
+import { buildChatTurns, turnDotsWindow } from './turnDots';
 
 const DEFAULT_HERO_POSTER_URL = '/avatars/default-poster.jpg';
 const BUBBLE_TIME_FMT = new Intl.DateTimeFormat('zh-CN', {
@@ -177,8 +178,10 @@ const ChatMessageItem = memo(function ChatMessageItem({
   onShareAvatar,
   onStartVoiceCall,
   onOpenMemoryDetail,
+  turnAnchorIndex,
 }: {
   msg: ChatMessage;
+  turnAnchorIndex?: number;
   bubbleMode: boolean;
   groupPos: 'single' | 'first' | 'middle' | 'last';
   personaName?: string;
@@ -225,7 +228,10 @@ const ChatMessageItem = memo(function ChatMessageItem({
   }, [bubbleMode, msg.role, msg.segments, msg.statusText, msg.text]);
 
   return (
-    <div className={isLastMessage ? 'muse-msg-group is-last-msg' : 'muse-msg-group'}>
+    <div
+      className={isLastMessage ? 'muse-msg-group is-last-msg' : 'muse-msg-group'}
+      data-turn-anchor={turnAnchorIndex !== undefined ? turnAnchorIndex : undefined}
+    >
       {showTime ? (
         <div className="muse-time-divider" aria-label="消息时间">
           {formatBubbleTime(msg.createdAt)}
@@ -775,6 +781,20 @@ export const ChatMessageList = memo(function ChatMessageList({
   const [lightboxImage, setLightboxImage] = useState<{ src: string; label?: string } | null>(null);
   const lightboxDialogRef = useRef<HTMLDialogElement | null>(null);
   const containerRef = useRef<HTMLElement | null>(null);
+  const turns = useMemo(() => buildChatTurns(messages), [messages]);
+  const turnIndexByMessageId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const turn of turns) map.set(turn.messageId, turn.index);
+    return map;
+  }, [turns]);
+  const [activeTurn, setActiveTurn] = useState(0);
+  const activeTurnRef = useRef(0);
+  const setActiveTurnBoth = useCallback((next: number) => {
+    if (activeTurnRef.current !== next) {
+      activeTurnRef.current = next;
+      setActiveTurn(next);
+    }
+  }, []);
   const scrollRafRef = useRef<number>(0);
   const lastNearBottomRef = useRef<boolean | null>(null);
   const savingIdRef = useRef('');
@@ -840,18 +860,85 @@ export const ChatMessageList = memo(function ChatMessageList({
   }, []);
 
   const handleScroll = useCallback(() => {
-    if (!onScrollNearBottomChange || scrollRafRef.current) return;
+    if (scrollRafRef.current) return;
     scrollRafRef.current = window.requestAnimationFrame(() => {
       scrollRafRef.current = 0;
       const el = containerRef.current;
       if (!el) return;
       const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
-      if (lastNearBottomRef.current !== nearBottom) {
+      if (onScrollNearBottomChange && lastNearBottomRef.current !== nearBottom) {
         lastNearBottomRef.current = nearBottom;
         onScrollNearBottomChange(nearBottom);
       }
+      // turn dots 当前轮：最后一个越过容器顶部判定线的轮次锚点（二分，只读少量 rect）
+      const anchors = el.querySelectorAll<HTMLElement>('[data-turn-anchor]');
+      if (!anchors.length) return;
+      if (nearBottom) {
+        setActiveTurnBoth(anchors.length - 1);
+        return;
+      }
+      const threshold = el.getBoundingClientRect().top + 140;
+      let lo = 0;
+      let hi = anchors.length - 1;
+      let current = 0;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (anchors[mid].getBoundingClientRect().top <= threshold) {
+          current = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      setActiveTurnBoth(current);
     });
-  }, [onScrollNearBottomChange]);
+  }, [onScrollNearBottomChange, setActiveTurnBoth]);
+
+  // 无滚动（内容未溢出）或停在底部时，当前轮校准为最后一轮
+  useEffect(() => {
+    if (!turns.length) return;
+    const raf = window.requestAnimationFrame(() => {
+      const el = containerRef.current;
+      if (!el) return;
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
+      if (nearBottom) setActiveTurnBoth(turns.length - 1);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [turns.length, setActiveTurnBoth]);
+
+  const jumpToTurn = useCallback(
+    (turnIndex: number) => {
+      const el = containerRef.current;
+      const anchor = el?.querySelector<HTMLElement>(`[data-turn-anchor="${turnIndex}"]`);
+      if (!anchor) return;
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      anchor.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+      setActiveTurnBoth(turnIndex);
+    },
+    [setActiveTurnBoth],
+  );
+
+  const handleTurnDotsKeyDown = useCallback(
+    (ev: React.KeyboardEvent<HTMLElement>) => {
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(ev.key)) return;
+      ev.preventDefault();
+      const total = turns.length;
+      if (!total) return;
+      const next =
+        ev.key === 'Home'
+          ? 0
+          : ev.key === 'End'
+            ? total - 1
+            : Math.max(0, Math.min(total - 1, activeTurnRef.current + (ev.key === 'ArrowDown' ? 1 : -1)));
+      jumpToTurn(next);
+      window.requestAnimationFrame(() => {
+        document
+          .querySelector<HTMLElement>(`.nisoo-turn-dot[data-turn-index="${next}"]`)
+          ?.focus({ preventScroll: true });
+      });
+    },
+    [jumpToTurn, turns.length],
+  );
 
   const handleRemember = useCallback((msg: ChatMessage) => {
     if (!onSaveToMemory || savingIdRef.current === msg.id || savedIdsRef.current[msg.id]) return;
@@ -903,7 +990,11 @@ export const ChatMessageList = memo(function ChatMessageList({
     });
   }, [onApplyAvatarAttachment]);
 
+  const dotsWindow = turnDotsWindow(turns.length, activeTurn);
+  const visibleTurns = turns.slice(dotsWindow.start, dotsWindow.end);
+
   return (
+    <div className="nisoo-chat-list-wrap">
     <main
       ref={containerRef}
       className="assistant-chat-messages"
@@ -1071,6 +1162,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 onShareAvatar={onShareAvatar}
                 onStartVoiceCall={onStartVoiceCall}
                 onOpenMemoryDetail={onOpenMemoryDetail}
+                turnAnchorIndex={turnIndexByMessageId.get(msg.id)}
               />
             );
           })
@@ -1152,5 +1244,36 @@ export const ChatMessageList = memo(function ChatMessageList({
         ) : null}
       </dialog>
     </main>
+    {turns.length >= 2 && !callMode ? (
+      <nav
+        className="nisoo-turn-dots"
+        aria-label="对话轮次导航"
+        onKeyDown={handleTurnDotsKeyDown}
+      >
+        {dotsWindow.start > 0 ? (
+          <span className="nisoo-turn-dots-more" aria-hidden="true">⋯</span>
+        ) : null}
+        {visibleTurns.map((turn) => (
+          <button
+            key={turn.messageId}
+            type="button"
+            className={`nisoo-turn-dot${turn.index === activeTurn ? ' is-active' : ''}`}
+            data-turn-index={turn.index}
+            tabIndex={turn.index === activeTurn ? 0 : -1}
+            aria-current={turn.index === activeTurn ? 'true' : undefined}
+            aria-label={`第 ${turn.index + 1} 轮：${turn.summary}`}
+            onClick={() => jumpToTurn(turn.index)}
+          >
+            <span className="nisoo-turn-dot-tip" aria-hidden="true">
+              {turn.summary}
+            </span>
+          </button>
+        ))}
+        {dotsWindow.end < turns.length ? (
+          <span className="nisoo-turn-dots-more" aria-hidden="true">⋯</span>
+        ) : null}
+      </nav>
+    ) : null}
+    </div>
   );
 });

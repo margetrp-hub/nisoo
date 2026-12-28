@@ -126,7 +126,7 @@ type AgentRuntime struct {
 	videoPollMaxTransientFailures int
 	leaseMu                       sync.Mutex
 	participationMu               sync.Mutex
-	platformManager               *platformConnectorManager
+	platformManager               atomic.Pointer[platformConnectorManager]
 	localMCP                      *localMCPHub
 	videoMu                       sync.Mutex
 	companionEvents               *companionEventHub
@@ -416,7 +416,13 @@ func finishNewAgentRuntimeInit(config RuntimeConfig, db *sql.DB, aead cipher.AEA
 	}
 	client := config.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: timeout}
+		// Default Transport keeps only 2 idle conns per host; parallel
+		// tool calls + provider fallback to the same host then re-handshake
+		// TLS repeatedly. Clone and widen the pool.
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.MaxIdleConnsPerHost = 16
+		transport.IdleConnTimeout = 90 * time.Second
+		client = &http.Client{Timeout: timeout, Transport: transport}
 	}
 	searchBaseURL := strings.TrimSpace(config.SearchBaseURL)
 	if searchBaseURL == "" {
@@ -532,6 +538,7 @@ func finishNewAgentRuntimeInit(config RuntimeConfig, db *sql.DB, aead cipher.AEA
 	runtime.startCaptureWorker(ctx)
 	runtime.startDurableJobReconciler(ctx)
 	runtime.startCompanionReminderWorker(ctx)
+	runtime.startCompanionTheaterWorker(ctx)
 	runtime.startIdleInstanceRevertWorker(ctx)
 	runtime.signalWorker()
 	return runtime, nil
@@ -632,6 +639,7 @@ func (a *AgentRuntime) Close() error {
 		return nil
 	}
 	a.closeOnce.Do(func() {
+		a.CloseCompanionEventHub()
 		if a.cancel != nil {
 			a.cancel()
 		}
@@ -644,8 +652,8 @@ func (a *AgentRuntime) Close() error {
 		for _, cancel := range videoCancels {
 			cancel()
 		}
-		if a.platformManager != nil {
-			a.closeErr = errors.Join(a.closeErr, a.platformManager.Close())
+		if mgr := a.platformMgr(); mgr != nil {
+			a.closeErr = errors.Join(a.closeErr, mgr.Close())
 		}
 		a.safePublicMu.Lock()
 		if a.safePublicTransport != nil {
@@ -686,9 +694,20 @@ func (a *AgentRuntime) StartPlatformConnectors(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	a.platformManager = manager
+	a.platformManager.Store(manager)
 	manager.Start(ctx)
 	return nil
+}
+
+// platformMgr returns the platform connector manager, or nil before
+// StartPlatformConnectors has run. Connectors now start asynchronously
+// after the HTTP servers are up (so a slow Bot platform cannot block the
+// companion UI), hence the atomic access.
+func (a *AgentRuntime) platformMgr() *platformConnectorManager {
+	if a == nil {
+		return nil
+	}
+	return a.platformManager.Load()
 }
 
 func (a *AgentRuntime) Handle(w http.ResponseWriter, r *http.Request) bool {

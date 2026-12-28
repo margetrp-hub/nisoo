@@ -573,7 +573,7 @@ func (a *AgentRuntime) personaAvatarDataURI(ctx context.Context, personaID, prom
 	} else {
 		return ""
 	}
-	return strings.TrimSpace(persona.AvatarDataURI)
+	return strings.TrimSpace(a.configStore.personaAvatarDataURI(persona.ID))
 }
 
 func isGPTMultiRefUnsupportedError(err error) bool {

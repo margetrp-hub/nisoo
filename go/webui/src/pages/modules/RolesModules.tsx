@@ -1431,8 +1431,8 @@ export function PersonaCard({
             <span
               className="module-pill"
               style={{
-                background: readyScore >= 5 ? 'rgba(16, 185, 129, 0.16)' : readyScore >= 4 ? 'rgba(56, 189, 248, 0.14)' : 'rgba(245, 158, 11, 0.18)',
-                color: readyScore >= 5 ? '#10b981' : readyScore >= 4 ? '#0284c7' : '#d97706',
+                background: readyScore >= 5 ? 'color-mix(in srgb, var(--ui-success, var(--green)) 16%, transparent)' : readyScore >= 4 ? 'color-mix(in srgb, var(--ui-info, var(--cyan)) 14%, transparent)' : 'color-mix(in srgb, var(--ui-warning, var(--amber)) 18%, transparent)',
+                color: readyScore >= 5 ? 'var(--ui-success-ink, var(--green))' : readyScore >= 4 ? 'var(--ui-info-ink, var(--cyan))' : 'var(--ui-warning-ink, var(--amber))',
               }}
               title={missingHints.length ? `待完善：${missingHints.join('；')}` : '全项闭环就绪'}
             >

@@ -4,12 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
 )
 
 const dailyTheaterPolicyIntegrationKey = "companion_theater_policy"
+
+// companionTheaterMinInterval is the minimum spacing between scheduled
+// (non-forced) proactive runs on the same day.
+const companionTheaterMinInterval = 3 * time.Hour
 
 type companionTheaterPolicy struct {
 	Enabled     bool   `json:"enabled"`
@@ -128,6 +133,15 @@ func (a *AgentRuntime) triggerCompanionDailyTheater(ctx context.Context, now tim
 	}
 	if !force && pol.TodayCount >= pol.MaxPerDay {
 		return map[string]any{"skipped": true, "reason": "daily_limit_reached", "todayCount": pol.TodayCount}, nil
+	}
+	// Space scheduled runs out: without this, the scheduler would burn the
+	// whole daily quota in consecutive ticks right after quiet hours end.
+	if !force && pol.TodayCount > 0 {
+		if last, parseErr := time.Parse(companionSortableTimeFormat, strings.TrimSpace(pol.UpdatedAt)); parseErr == nil {
+			if now.Sub(last) < companionTheaterMinInterval {
+				return map[string]any{"skipped": true, "reason": "too_soon", "todayCount": pol.TodayCount}, nil
+			}
+		}
 	}
 
 	// Strictly read ONLY public persona metadata (name/role), NEVER private memories, core blocks, or personal space!
@@ -258,7 +272,8 @@ func (a *AgentRuntime) handleCompanionTheaterAPI(w http.ResponseWriter, r *http.
 		if r.Body != nil && r.ContentLength != 0 {
 			_ = decodeJSONBody(r, &input)
 		}
-		res, err := a.triggerCompanionProactiveCare(r.Context(), input.PersonaID, input.SessionID, input.Topic, time.Now().UTC())
+		force := strings.TrimSpace(r.URL.Query().Get("force")) == "1"
+		res, err := a.triggerCompanionProactiveCare(r.Context(), input.PersonaID, input.SessionID, input.Topic, time.Now().UTC(), force)
 		if err != nil {
 			return err
 		}
@@ -272,9 +287,22 @@ func (a *AgentRuntime) handleCompanionTheaterAPI(w http.ResponseWriter, r *http.
 
 // triggerCompanionProactiveCare composes a memory-aware, time-of-day proactive reach-out
 // message from the active companion persona, persists it with an inner thought, and pushes via SSE.
-func (a *AgentRuntime) triggerCompanionProactiveCare(ctx context.Context, personaID, sessionID, topic string, now time.Time) (map[string]any, error) {
+// Unless force is set (explicit manual trigger from the UI), it honors the
+// proactive-care policy: disabled or quiet hours means no message.
+func (a *AgentRuntime) triggerCompanionProactiveCare(ctx context.Context, personaID, sessionID, topic string, now time.Time, force bool) (map[string]any, error) {
 	if a == nil || a.configStore == nil || a.configStore.db == nil {
 		return nil, coreInvalid("runtime store is unavailable")
+	}
+	if !force {
+		pol, polErr := a.configStore.loadCompanionTheaterPolicy()
+		if polErr == nil {
+			if !pol.Enabled {
+				return map[string]any{"skipped": true, "reason": "disabled"}, nil
+			}
+			if isWithinTheaterQuietWindow(now, pol.QuietStart, pol.QuietEnd) {
+				return map[string]any{"skipped": true, "reason": "quiet_hours"}, nil
+			}
+		}
 	}
 	pid := strings.TrimSpace(personaID)
 	if pid == "" {
@@ -385,4 +413,37 @@ func (a *AgentRuntime) triggerCompanionProactiveCare(ctx context.Context, person
 		"event":        evt,
 		"message":      savedMsg,
 	}, nil
+}
+
+// startCompanionTheaterWorker periodically offers the daily-theater
+// proactive message. triggerCompanionDailyTheater itself enforces the
+// policy (enabled, quiet hours, daily cap, minimum spacing), and the
+// policy defaults to disabled, so this never surprises existing users
+// who have not turned 主动关怀 on.
+func (a *AgentRuntime) startCompanionTheaterWorker(ctx context.Context) {
+	if a == nil {
+		return
+	}
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		// First check shortly after startup so a long-running desktop
+		// session that was asleep overnight still gets its morning ping,
+		// then settle into a slow cadence.
+		timer := time.NewTimer(45 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-timer.C:
+				if _, err := a.triggerCompanionDailyTheater(ctx, now.UTC(), false); err != nil && ctx.Err() == nil {
+					// Policy/store hiccups must not kill the worker; the
+					// next tick retries.
+					log.Printf("companion theater tick failed: %v", err)
+				}
+				timer.Reset(30 * time.Minute)
+			}
+		}
+	}()
 }

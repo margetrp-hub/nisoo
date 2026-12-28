@@ -405,7 +405,8 @@ async function checkWorkshopPack(page) {
   const modal=page.getByRole('dialog',{name:'创意工坊'});
   const pack=modal.getByRole('region',{name:'角色包管理'});
   const openPack=async()=>{
-    await page.getByRole('button',{name:'创意工坊',exact:true}).click();
+    await page.locator('.nisoo-sb-profile').click();
+    await page.getByRole('menuitem',{name:/创意工坊/}).click();
     await modal.getByRole('tab',{name:'角色包'}).click();
   };
   await openPack();
@@ -442,7 +443,8 @@ async function checkWorkshop(page) {
   const viewport = page.viewportSize();
   const skip = page.getByText('跳过开场', { exact: true });
   if (await skip.isVisible()) await skip.click();
-  await page.getByRole('button', { name: '创意工坊', exact: true }).click();
+  await page.locator('.nisoo-sb-profile').click();
+  await page.getByRole('menuitem', { name: /创意工坊/ }).click();
   await page.getByRole('tab', { name: '六维库' }).click();
   await page.locator('.muse-workshop-dim-card').nth(5).waitFor({ timeout: 8000 });
   await page.keyboard.press('Escape');
@@ -676,8 +678,10 @@ async function main() {
     assert(floatBtnCount === 0, `expected floating avatar toggle button removed, got ${floatBtnCount}`);
     const floatLayerCount = await page.locator('.erdai-chat-floating-layer').count();
     assert(floatLayerCount === 0, `expected floating avatar layer removed, got ${floatLayerCount}`);
-    const inspector = page.getByRole('button', { name: '打开角色资料面板' });
-    if (!(await page.locator('.muse-segmented-tabs').isVisible())) await inspector.click();
+    if (!(await page.locator('.muse-segmented-tabs').isVisible())) {
+      await page.getByRole('button', { name: '快速切换伴侣角色' }).click();
+      await page.getByRole('menuitemcheckbox', { name: '打开角色资料面板' }).click();
+    }
     await page.locator('.muse-segmented-tabs[data-indicator-ready="true"]').waitFor({ timeout: 4500 });
     const segReady = await page.locator('.muse-segmented-tabs').getAttribute('data-indicator-ready');
     assert(segReady === 'true', `expected dual-spring inspector tabs ready, got ${segReady}`);

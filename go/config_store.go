@@ -838,6 +838,52 @@ const nativePersonaColumns = `
 	character_version, source_format, source_version, avatar_data_uri, visual_description, created_at, updated_at
 `
 
+// nativePersonaRuntimeColumns is nativePersonaColumns without the avatar
+// payload: avatar_data_uri can be ~683KB of base64 and the per-message
+// prompt-prepare path never reads it. The empty literal keeps
+// scanNativePersona's column order unchanged.
+const nativePersonaRuntimeColumns = `
+	id, namespace, name, description, personality, scenario, first_message, system_prompt,
+	post_history_instructions, message_example, alternate_greetings_json, tags_json, creator,
+	character_version, source_format, source_version, '' AS avatar_data_uri, visual_description, created_at, updated_at
+`
+
+// personaAvatarDataURI fetches only the avatar payload for one persona.
+// The runtime persona query (nativePersonaRuntimeColumns) deliberately
+// omits it, so image-reference fallbacks ask for it explicitly.
+func (s *coreConfigStore) personaAvatarDataURI(id string) string {
+	var avatar string
+	err := s.readOrPrimaryDB().QueryRow(
+		"SELECT COALESCE(avatar_data_uri, '') FROM personas WHERE id = ?", id,
+	).Scan(&avatar)
+	if err != nil {
+		return ""
+	}
+	return avatar
+}
+
+// listPersonaIDsAndNames is the light projection for /v1/models, which
+// only needs id+name and previously dragged every avatar along.
+func (s *coreConfigStore) listPersonaIDsAndNames(namespace string, limit int) ([]nativePersona, error) {
+	rows, err := s.readOrPrimaryDB().Query(
+		"SELECT id, name FROM personas WHERE namespace = ? ORDER BY updated_at DESC, id LIMIT ?",
+		namespace, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []nativePersona{}
+	for rows.Next() {
+		var value nativePersona
+		if err := rows.Scan(&value.ID, &value.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, value)
+	}
+	return out, rows.Err()
+}
+
 func (s *coreConfigStore) persona(namespace, id string) (nativePersona, bool, error) {
 	value, err := scanNativePersona(s.readOrPrimaryDB().QueryRow(
 		"SELECT "+nativePersonaColumns+" FROM personas WHERE namespace = ? AND id = ?", namespace, id,

@@ -184,11 +184,7 @@ func main() {
 		adminPasswordHash = hashAdminPassword(nisooEnv("ADMIN_PASSWORD"))
 	}
 	defer runtime.Close()
-	if !opts.SafeMode {
-		if err = runtime.StartPlatformConnectors(context.Background()); err != nil {
-			log.Printf("platform connectors unavailable: %v", err)
-		}
-	} else {
+	if opts.SafeMode {
 		log.Printf("Nisoo 安全模式已启用：已跳过外部平台连接器自动启动与后台外联任务")
 	}
 	coreGateway := NewGateway("")
@@ -248,12 +244,27 @@ func main() {
 			errCh <- entry.server.Serve(entry.ln)
 		}(entry)
 	}
+	if !opts.SafeMode {
+		// Bot platform connectors may do synchronous network work on
+		// start (QQ token refresh, Telegram GetMe). Start them after the
+		// HTTP servers are up so a slow/dead platform never delays the
+		// companion UI becoming ready.
+		go func() {
+			if err := runtime.StartPlatformConnectors(context.Background()); err != nil {
+				log.Printf("platform connectors unavailable: %v", err)
+			}
+		}()
+	}
 	var serveErr error
 	select {
 	case <-stop.Done():
 	case serveErr = <-errCh:
 		cancel()
 	}
+	// End companion SSE streams first: Shutdown does not cancel in-flight
+	// request contexts, so the UI's permanent event stream would otherwise
+	// stall exit for the full grace period.
+	runtime.CloseCompanionEventHub()
 	shutdownContext, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
 	for _, entry := range servers {
