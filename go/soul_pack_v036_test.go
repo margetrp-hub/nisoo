@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 )
 
 func idleAdminRequest(t *testing.T, rt *AgentRuntime, method, path string, payload any) *httptest.ResponseRecorder {

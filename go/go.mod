@@ -1,4 +1,4 @@
-module erdai-agent-core
+module nisoo-core
 
 go 1.26.0
 

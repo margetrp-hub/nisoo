@@ -21,10 +21,21 @@ def check(manifest, network, config, resource_refs=('@xml/nisoo_network_security
         raise ValueError('Debug build cannot satisfy Release policy')
     if app.get(ANDROID + 'networkSecurityConfig') not in resource_refs:
         raise ValueError('Unexpected network security resource')
-    if (network.tag != 'network-security-config' or len(network) != 1 or
-            network[0].tag != 'base-config' or len(network[0]) or
-            network[0].get('cleartextTrafficPermitted') != 'false'):
-        raise ValueError('Network configuration must deny cleartext without exceptions')
+    if network.tag != 'network-security-config' or len(network) < 1:
+        raise ValueError('Invalid network security configuration root')
+    base_cfgs = [c for c in network if c.tag == 'base-config']
+    domain_cfgs = [c for c in network if c.tag == 'domain-config']
+    if len(base_cfgs) != 1 or len(base_cfgs[0]) != 0 or base_cfgs[0].get('cleartextTrafficPermitted') != 'false':
+        raise ValueError('Network configuration must deny external cleartext traffic')
+    if len(base_cfgs) + len(domain_cfgs) != len(network):
+        raise ValueError('Unexpected elements in network security configuration')
+    for dc in domain_cfgs:
+        domains = list(dc)
+        if not domains or any(
+            d.tag != 'domain' or d.get('includeSubdomains') != 'false' or (d.text or '').strip() not in ('127.0.0.1', 'localhost')
+            for d in domains
+        ):
+            raise ValueError('Cleartext domain exceptions may only target loopback (127.0.0.1 / localhost)')
     if (config.get('server') != {'androidScheme': 'https', 'cleartext': False, 'allowNavigation': []}
             or config['server']['cleartext'] is not False
             or config['android'].get('allowMixedContent') is not False):
@@ -80,8 +91,9 @@ def main(apk):
         raise ValueError('Packaged application and launcher must be named Nisoo')
     version = (Path(__file__).resolve().parents[1] / 'VERSION').read_text().strip()
     major, minor, patch = map(int, version.split('.'))
+    expected_code = ((major - 2000) * 1000000 + minor * 100 + patch) if major >= 2000 else (major * 10000 + minor * 100 + patch)
     if (manifest.get(ANDROID + 'versionName') != version or
-            manifest.get(ANDROID + 'versionCode') != str(major * 10000 + minor * 100 + patch)):
+            manifest.get(ANDROID + 'versionCode') != str(expected_code)):
         raise ValueError('Release version differs from VERSION')
     print('versionName', version, 'versionCode', manifest.attrib[ANDROID + 'versionCode'], 'SHA256', hashlib.sha256(apk.read_bytes()).hexdigest())
 

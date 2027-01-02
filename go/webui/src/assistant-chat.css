@@ -1,6 +1,3 @@
-@import '@ai-design-system/react/effects.css';
-@import '@ai-design-system/react/ai.css';
-@import './styles/prd-v17-chat.css';
 /* 全端自适应独立聊天工作台（桌面应用窗口 + 手机 PWA 主屏幕） */
 
 .assistant-chat-messages {
@@ -157,10 +154,10 @@
 
 .md-quote {
   margin: 4px 0 6px;
-  padding: 5px 10px;
-  border-inline-start: 3px solid color-mix(in srgb, var(--ui-accent, var(--cyan)) 60%, transparent);
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--ui-accent, var(--cyan)) 28%, transparent);
   background: color-mix(in srgb, var(--panel-raised, rgba(148, 163, 184, 0.14)) 70%, transparent);
-  border-radius: 0 8px 8px 0;
+  border-radius: 8px;
   color: var(--muted);
   font-size: 0.94em;
 }
@@ -495,10 +492,10 @@
   min-width: 160px;
 }
 
-.memory-pin-check {
-  flex-direction: row !important;
+.memory-form-row .memory-pin-check {
+  flex-direction: row;
   align-items: center;
-  gap: 6px !important;
+  gap: 6px;
 }
 
 .memory-empty {
@@ -514,7 +511,7 @@
     top: 0;
     bottom: 0;
     left: 0;
-    z-index: 40;
+    z-index: var(--ui-z-header);
     background: var(--bg-elevated, #101720);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
   }
@@ -645,44 +642,30 @@
   cursor: pointer;
 }
 
-.artifact-stage-drawer {
-  width: 340px;
-  max-width: 100%;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  border-left: 1px solid var(--line);
-  background: var(--panel);
-  padding: 12px;
-  gap: 10px;
+.ui-dialog.artifact-stage-drawer {
+  width: min(560px, 100vw);
+  padding: 16px 18px;
+  gap: 12px;
 }
 
-.artifact-stage-drawer.is-wide {
-  width: 540px;
+.ui-dialog.artifact-stage-drawer.is-wide {
+  width: min(840px, 100vw);
 }
 
-.artifact-stage-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
+.ui-dialog.artifact-stage-drawer .ui-dialog-heading {
+  margin-bottom: 0;
 }
 
-.artifact-stage-title {
+.artifact-stage-toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.artifact-stage-title small {
-  display: block;
-  font-size: 11.5px;
-  color: var(--muted);
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .artifact-stage-actions {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
@@ -692,7 +675,7 @@
   flex: 1;
   min-height: 360px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ui-radius-inner, 12px);
   overflow: hidden;
   background: #0f172a;
 }
@@ -702,7 +685,7 @@
   height: 100%;
   min-height: 360px;
   border: 0;
-  background: #ffffff;
+  background: var(--nisoo-surface, var(--ui-surface));
 }
 
 .artifact-stage-code {
@@ -732,7 +715,7 @@
   padding: 1px 7px;
   border-radius: 999px;
   border: 1px solid rgba(245, 158, 11, 0.45);
-  color: #f59e0b;
+  color: var(--amber, var(--ui-warning));
 }
 
 .memory-entity-tags {
@@ -787,16 +770,9 @@
 }
 
 @media (max-width: 980px) {
-  .artifact-stage-drawer,
-.artifact-stage-drawer.is-wide {
-    position: fixed;
-    inset: auto 8px 8px 8px;
-    width: auto;
-    max-height: 70vh;
-    z-index: 40;
-    border: 1px solid var(--line);
-    border-radius: 16px;
-    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.45);
+  .ui-dialog.artifact-stage-drawer,
+  .ui-dialog.artifact-stage-drawer.is-wide {
+    width: 100vw;
   }
 }
 
@@ -815,20 +791,20 @@
   font-size: 12px;
   cursor: pointer;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
-  z-index: 12;
+  z-index: var(--ui-z-sticky);
 }
 
 /* =========================================================================
-   阿栖 · 具身桌面智能体 3.0 样式与 @ai-design-system/react 隔离层
+   Nisoo 桌面工作台样式与 @ai-design-system/react 隔离层
    ========================================================================= */
 
 .ui-button[data-variant]::before,
 .ui-theme .ui-panel::before {
-  display: none !important;
+  display: none;
 }
 
 /* 主工作室外壳与无边框 48px 顶栏 */
-.erdai-agent-studio {
+.nisoo-agent-studio {
   position: relative;
   width: 100%;
   height: 100dvh;
@@ -840,19 +816,19 @@
   isolation: isolate;
 }
 
-.erdai-agent-studio.is-drag-active {
+.nisoo-agent-studio.is-drag-active {
   outline: 2px dashed var(--ui-accent, var(--cyan));
   outline-offset: -6px;
 }
 
-.erdai-studio-backdrop {
+.nisoo-studio-backdrop {
   z-index: 0;
   opacity: 0.55;
 }
 
-.erdai-subbars {
+.nisoo-subbars {
   position: relative;
-  z-index: 12;
+  z-index: var(--ui-z-sticky);
   width: 100%;
   max-width: 760px;
   margin: 8px auto 0;
@@ -863,7 +839,7 @@
 }
 
 /* 顶部引导与告警栏：确保图标、文案与右侧胶囊按钮严格水平垂直居中对齐 */
-.erdai-subbars .ui-alert {
+.nisoo-subbars .ui-alert {
   align-items: center;
   position: relative;
   overflow: hidden;
@@ -872,34 +848,34 @@
   padding: 12px 16px;
 }
 
-.erdai-subbars .ui-alert-marker {
+.nisoo-subbars .ui-alert-marker {
   margin-top: 0;
   align-self: center;
 }
 
-.erdai-subbars .ui-alert-copy > strong {
+.nisoo-subbars .ui-alert-copy > strong {
   display: block;
 }
 
-.erdai-subbars .ui-alert-action {
+.nisoo-subbars .ui-alert-action {
   align-self: center;
   display: flex;
   align-items: center;
 }
 
 @media (max-width: 640px) {
-  .erdai-subbars .ui-alert {
+  .nisoo-subbars .ui-alert {
     flex-direction: column;
     align-items: stretch;
   }
-  .erdai-subbars .ui-alert-action {
+  .nisoo-subbars .ui-alert-action {
     width: 100%;
     justify-content: center;
     margin-top: 4px;
   }
 }
 
-.erdai-studio-main {
+.nisoo-studio-main {
   position: relative;
   z-index: 5;
   flex: 1;
@@ -909,7 +885,7 @@
 }
 
 /* ◎ 在场陪伴视图 */
-.erdai-presence-view {
+.nisoo-presence-view {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -919,7 +895,7 @@
   overflow-y: auto;
 }
 
-.erdai-presence-stage-area {
+.nisoo-presence-stage-area {
   position: relative;
   flex: 1;
   width: 100%;
@@ -932,39 +908,39 @@
   padding: 16px 0;
 }
 
-.erdai-char-stage {
+.nisoo-char-stage {
   position: relative;
   width: 260px;
   height: 260px;
   display: grid;
   place-items: center;
-  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 180ms var(--ui-ease-out);
   user-select: none;
 }
 
-.erdai-char-stage.is-compact {
+.nisoo-char-stage.is-compact {
   width: 162px;
   height: 162px;
 }
 
-.erdai-char-stage.is-floating-frame {
+.nisoo-char-stage.is-floating-frame {
   cursor: grab;
   touch-action: none;
   border-radius: 26px;
-  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), filter 180ms ease;
+  transition: transform 180ms var(--ui-ease-out), filter 180ms ease;
 }
 
-.erdai-char-stage.is-dragging {
+.nisoo-char-stage.is-dragging {
   cursor: grabbing;
   filter: drop-shadow(0 16px 32px rgba(15, 23, 42, 0.18));
 }
 
-.erdai-char-stage.is-drop-hover {
+.nisoo-char-stage.is-drop-hover {
   outline: 2px dashed var(--ui-accent, var(--cyan));
   outline-offset: 8px;
 }
 
-.erdai-voice-ground-glow {
+.nisoo-voice-ground-glow {
   position: absolute;
   left: 16%;
   right: 16%;
@@ -972,43 +948,43 @@
   height: 24px;
   border-radius: 50%;
   pointer-events: none;
-  filter: blur(8px);
+  filter: blur(var(--ui-blur-sm));
   transition: transform 140ms var(--ui-ease-out), opacity 180ms var(--ui-ease-out);
 }
 
-.erdai-char-roam-layer {
+.nisoo-char-roam-layer {
   width: 100%;
   height: 100%;
   display: grid;
   place-items: center;
 }
 
-.erdai-char-stage.is-roaming .erdai-char-roam-layer {
+.nisoo-char-stage.is-roaming .nisoo-char-roam-layer {
   will-change: transform;
-  animation: erdaiAvatarRoam 11s ease-in-out infinite;
+  animation: nisooAvatarRoam 11s ease-in-out infinite;
 }
 
-.erdai-char-breathe-layer {
+.nisoo-char-breathe-layer {
   width: 100%;
   height: 100%;
   display: grid;
   place-items: center;
-  animation: erdaiAvatarBreathe 3.6s ease-in-out infinite;
+  animation: nisooAvatarBreathe 3.6s ease-in-out infinite;
 }
 
-.erdai-char-gaze-layer,
-.muse-living-gaze-layer {
+.nisoo-char-gaze-layer,
+.nisoo-living-gaze-layer {
   width: 100%;
   height: 100%;
   display: grid;
   place-items: center;
 }
 
-.muse-living-gaze-layer .muse-avatar-media.is-live-portrait {
+.nisoo-living-gaze-layer .nisoo-avatar-media.is-live-portrait {
   transform: scale(1.03);
 }
 
-.erdai-char-viewport {
+.nisoo-char-viewport {
   position: relative;
   width: 100%;
   height: 100%;
@@ -1018,14 +994,14 @@
   contain: layout style;
 }
 
-.erdai-char-stage.has-state-media .erdai-char-viewport {
+.nisoo-char-stage.has-state-media .nisoo-char-viewport {
   overflow: hidden;
   border-radius: 26px;
   border: 1px solid color-mix(in srgb, var(--ui-border, #e4e4e7) 70%, transparent);
   box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14);
 }
 
-@keyframes erdaiAvatarRoam {
+@keyframes nisooAvatarRoam {
   0%, 100% {
     transform: translate3d(0, 0, 0) rotate(0deg);
   }
@@ -1040,7 +1016,7 @@
   }
 }
 
-@keyframes erdaiAvatarBreathe {
+@keyframes nisooAvatarBreathe {
   0%, 100% {
     transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
   }
@@ -1049,7 +1025,7 @@
   }
 }
 
-.erdai-avatar-float-controls {
+.nisoo-avatar-float-controls {
   position: absolute;
   top: -28px;
   left: 50%;
@@ -1066,18 +1042,18 @@
   pointer-events: none;
   z-index: 8;
   white-space: nowrap;
-  transition: opacity 160ms ease, transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 160ms ease, transform 180ms var(--ui-ease-out);
 }
 
-.erdai-char-stage.is-floating-frame:hover .erdai-avatar-float-controls,
-.erdai-char-stage.is-dragging .erdai-avatar-float-controls {
+.nisoo-char-stage.is-floating-frame:hover .nisoo-avatar-float-controls,
+.nisoo-char-stage.is-dragging .nisoo-avatar-float-controls {
   opacity: 1;
   pointer-events: auto;
   transform: translateX(-50%) translateY(0);
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(var(--ui-blur-sm));
 }
 
-.erdai-avatar-drag-chip {
+.nisoo-avatar-drag-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1087,7 +1063,7 @@
   color: var(--ui-muted, #6b7280);
 }
 
-.erdai-avatar-mini-btn {
+.nisoo-avatar-mini-btn {
   width: 22px;
   height: 22px;
   border-radius: 999px;
@@ -1100,27 +1076,27 @@
   transition: background-color 140ms ease, color 140ms ease, transform 100ms ease;
 }
 
-.erdai-avatar-mini-btn:hover {
+.nisoo-avatar-mini-btn:hover {
   background: var(--ui-soft, #f4f4f5);
   color: var(--ui-text, #111827);
 }
 
-.erdai-avatar-mini-btn.is-active {
+.nisoo-avatar-mini-btn.is-active {
   background: color-mix(in srgb, var(--ui-accent, #18181b) 14%, transparent);
   color: var(--ui-accent, #18181b);
 }
 
-.erdai-avatar-mini-btn:active {
+.nisoo-avatar-mini-btn:active {
   transform: scale(0.92);
 }
 
-.erdai-state-media-stack {
+.nisoo-state-media-stack {
   position: relative;
   width: 100%;
   height: 100%;
 }
 
-.erdai-state-media {
+.nisoo-state-media {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1132,11 +1108,11 @@
   pointer-events: none;
 }
 
-.erdai-state-media.is-visible {
+.nisoo-state-media.is-visible {
   opacity: 1;
 }
 
-.erdai-l2d-stage {
+.nisoo-l2d-stage {
   position: relative;
   width: 100%;
   height: 100%;
@@ -1144,19 +1120,19 @@
   place-items: center;
 }
 
-.erdai-l2d-canvas {
+.nisoo-l2d-canvas {
   width: 100%;
   height: 100%;
 }
 
-.erdai-stage-loading {
+.nisoo-stage-loading {
   font-size: 12.5px;
   color: var(--ui-muted, var(--muted));
   text-align: center;
   padding: 16px;
 }
 
-.erdai-drop-callout {
+.nisoo-drop-callout {
   position: absolute;
   bottom: -6px;
   padding: 4px 12px;
@@ -1168,7 +1144,7 @@
   white-space: nowrap;
 }
 
-.erdai-presence-hud {
+.nisoo-presence-hud {
   width: 100%;
   max-width: 720px;
   display: flex;
@@ -1176,16 +1152,16 @@
   gap: 12px;
 }
 
-.erdai-live-subtitle {
+.nisoo-live-subtitle {
   padding: 14px 18px;
   border-radius: 16px;
   border: 1px solid var(--ui-border, var(--line));
   background: color-mix(in srgb, var(--ui-surface, var(--panel)) 90%, transparent);
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(var(--ui-blur-sm));
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16);
 }
 
-.erdai-live-subtitle-head {
+.nisoo-live-subtitle-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1193,18 +1169,18 @@
   margin-bottom: 6px;
 }
 
-.erdai-live-subtitle-head strong {
+.nisoo-live-subtitle-head strong {
   font-size: 13px;
   color: var(--ui-accent, var(--cyan));
 }
 
-.erdai-live-subtitle-ops {
+.nisoo-live-subtitle-ops {
   display: inline-flex;
   align-items: center;
   gap: 10px;
 }
 
-.erdai-live-subtitle-ops button {
+.nisoo-live-subtitle-ops button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1216,11 +1192,11 @@
   padding: 2px 4px;
 }
 
-.erdai-live-subtitle-ops button:hover {
+.nisoo-live-subtitle-ops button:hover {
   color: var(--ui-text, var(--text));
 }
 
-.erdai-live-subtitle p {
+.nisoo-live-subtitle p {
   margin: 0;
   font-size: 14px;
   line-height: 1.65;
@@ -1230,49 +1206,49 @@
   white-space: pre-wrap;
 }
 
-.erdai-presence-greeting {
+.nisoo-presence-greeting {
   text-align: center;
   padding: 4px 12px;
 }
 
-.erdai-presence-greeting h2 {
+.nisoo-presence-greeting h2 {
   margin: 0 0 6px;
   font-size: 18px;
   font-weight: 600;
 }
 
-.erdai-presence-greeting p {
+.nisoo-presence-greeting p {
   margin: 0;
   font-size: 13px;
   color: var(--ui-muted, var(--muted));
 }
 
-.erdai-presence-composer-dock,
-.erdai-chat-composer-dock {
+.nisoo-presence-composer-dock,
+.nisoo-chat-composer-dock {
   width: 100%;
   max-width: 760px;
   margin: 0 auto;
   flex-shrink: 0;
 }
 
-.erdai-chat-composer-dock {
+.nisoo-chat-composer-dock {
   padding: 6px 16px 14px;
 }
 
-.erdai-composer-wrap {
+.nisoo-stage-composer-wrap {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.erdai-composer-tools {
+.nisoo-composer-tools {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
 
 /* 协作对话视图 & 左导航轨 */
-.erdai-chat-view {
+.nisoo-chat-view {
   position: relative;
   flex: 1;
   min-height: 0;
@@ -1280,7 +1256,7 @@
   overflow: hidden;
 }
 
-.erdai-chat-column {
+.nisoo-chat-column {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -1297,7 +1273,7 @@
 }
 
 /* ▤ 我的空间内嵌全画布 */
-.erdai-space-view {
+.nisoo-space-view {
   flex: 1;
   min-height: 0;
   display: flex;
@@ -1306,13 +1282,13 @@
 }
 
 /* 换装工坊 & 偏好抽屉 */
-.erdai-wardrobe-body {
+.nisoo-wardrobe-body {
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-.erdai-wardrobe-status {
+.nisoo-wardrobe-status {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1323,20 +1299,20 @@
   font-size: 13px;
 }
 
-.erdai-wardrobe-actions {
+.nisoo-wardrobe-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 10px;
 }
 
-.erdai-slot-grid {
+.nisoo-slot-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
-.erdai-slot-card {
+.nisoo-slot-card {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1348,17 +1324,17 @@
   transition: border-color 140ms ease, background 140ms ease;
 }
 
-.erdai-slot-card.is-filled {
+.nisoo-slot-card.is-filled {
   border-style: solid;
   border-color: color-mix(in srgb, var(--ui-accent, var(--cyan)) 55%, var(--ui-border, var(--line)));
 }
 
-.erdai-slot-card:hover {
+.nisoo-slot-card:hover {
   border-color: var(--ui-accent, var(--cyan));
   background: var(--ui-soft, var(--panel-raised));
 }
 
-.erdai-slot-thumb {
+.nisoo-slot-thumb {
   width: 46px;
   height: 46px;
   border-radius: 10px;
@@ -1370,28 +1346,28 @@
   color: var(--ui-muted, var(--muted));
 }
 
-.erdai-slot-thumb img,
-.erdai-slot-thumb video {
+.nisoo-slot-thumb img,
+.nisoo-slot-thumb video {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 
-.erdai-slot-meta {
+.nisoo-slot-meta {
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.erdai-slot-meta strong {
+.nisoo-slot-meta strong {
   font-size: 12.5px;
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.erdai-slot-meta em {
+.nisoo-slot-meta em {
   font-style: normal;
   font-size: 10px;
   padding: 1px 5px;
@@ -1400,12 +1376,12 @@
   color: var(--ui-accent, var(--cyan));
 }
 
-.erdai-slot-meta small {
+.nisoo-slot-meta small {
   font-size: 11px;
   color: var(--ui-muted, var(--muted));
 }
 
-.erdai-l2d-card {
+.nisoo-l2d-card {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1416,7 +1392,7 @@
   font-size: 12.5px;
 }
 
-.erdai-wardrobe-busy {
+.nisoo-wardrobe-busy {
   margin: 0;
   font-size: 12.5px;
   color: var(--ui-accent, var(--cyan));
@@ -1425,13 +1401,70 @@
 /* 桌宠悬停唤醒（默认静谧展示角色，移入显示顶栏与输入框） */
 
 @media (prefers-reduced-transparency: reduce) {
-  .erdai-live-subtitle,
-.erdai-char-stage.is-floating-frame:hover .erdai-avatar-float-controls,
-.erdai-char-stage.is-dragging .erdai-avatar-float-controls {
+  .nisoo-live-subtitle,
+.nisoo-char-stage.is-floating-frame:hover .nisoo-avatar-float-controls,
+.nisoo-char-stage.is-dragging .nisoo-avatar-float-controls {
     backdrop-filter: none;
   }
 }
 
-html[data-page-hidden="true"] :is(.erdai-pet-bubble, .erdai-studio-topbar, .erdai-live-subtitle, .erdai-avatar-float-controls) {
+html[data-page-hidden="true"] :is(.nisoo-pet-bubble, .nisoo-studio-topbar, .nisoo-live-subtitle, .nisoo-avatar-float-controls) {
   backdrop-filter: none !important;
+}
+
+/* Per-turn inline dual-mode Rewind confirmation strip */
+.nisoo-rewind-inline-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
+  font-size: 11.5px;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+}
+
+.nisoo-rewind-inline-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.nisoo-rewind-btn {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface, var(--nisoo-surface));
+  color: var(--ui-text, var(--nisoo-text));
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms var(--ui-ease-out), background-color 140ms var(--ui-ease-out);
+}
+
+.nisoo-rewind-btn:hover:not(:disabled) {
+  border-color: var(--ui-accent);
+}
+
+.nisoo-rewind-btn.is-primary {
+  border-color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 12%, var(--ui-surface, var(--nisoo-surface)));
+  color: var(--ui-accent);
+}
+
+.nisoo-rewind-btn.is-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+}
+
+.nisoo-rewind-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

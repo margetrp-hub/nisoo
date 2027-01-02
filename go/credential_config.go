@@ -26,6 +26,7 @@ var managedCredentialDefaults = map[string]string{
 	"ERDAI_DEEPSEEK_API_KEY":   "DeepSeek 模型密钥",
 	"ERDAI_GROK_API_KEY":       "Grok 搜索与多媒体密钥",
 	"ERDAI_GROK_PAID_API_KEY":  "付费搜索与媒体密钥",
+	"MUSE_API_KEY":             "Muse Image / Video 密钥（muse2api / 兼容网关）",
 	"ERDAI_IMAGE_API_KEY":      "图片生成密钥",
 	"ERDAI_VOICE_API_KEY":      "独立语音服务密钥（可选）",
 	"ERDAI_OPS_TOKEN":          "渠道健康监控密钥（可选）",
@@ -53,7 +54,7 @@ var requiredManagedCredentials = map[string]struct{}{
 }
 
 var managedCredentialPrefixes = []string{
-	"NISOO_", "ERDAI_", "QQ_", "FEISHU_", "LARK_", "TELEGRAM_", "DISCORD_", "GROK_", "OPENAI_", "GEMINI_", "GOOGLE_", "DEEPSEEK_", "FISH_",
+	"NISOO_", "ERDAI_", "QQ_", "FEISHU_", "LARK_", "TELEGRAM_", "DISCORD_", "GROK_", "MUSE_", "OPENAI_", "GEMINI_", "GOOGLE_", "DEEPSEEK_", "FISH_",
 }
 
 var blockedManagedCredentials = map[string]struct{}{

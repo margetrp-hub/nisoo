@@ -1,3 +1,5 @@
+// Package sqliteutil centralizes SQLite connection pragmas, lock contention
+// retries, and read/write pool setup for the Nisoo core runtime.
 package sqliteutil
 
 import (

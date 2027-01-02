@@ -1,0 +1,26 @@
+/* Canonical Workspace CSS Cascade Layer Manifest (TECH-DEBT W4)
+   Flat top-level layer assignments eliminate cross-file selector override fights. */
+@import '@ai-design-system/react/effects.css' layer(craft-ui);
+@import '@ai-design-system/react/ai.css' layer(craft-ui);
+
+@import './prd-v17-chat.css' layer(nisoo-legacy);
+@import '../assistant-chat.css' layer(nisoo-legacy);
+
+@import './chat-presence.css' layer(nisoo-shell);
+@import './nisoo-shell.css' layer(nisoo-shell);
+@import './nisoo-layout.css' layer(nisoo-shell);
+
+@import './nisoo-workshop-primitives.css' layer(nisoo-components);
+@import './nisoo-inspector.css' layer(nisoo-components);
+@import './director-lookbook.css' layer(nisoo-components);
+@import './nisoo-dialogs.css' layer(nisoo-components);
+@import './nisoo-composer-chat.css' layer(nisoo-components);
+@import './avatar-stage.css' layer(nisoo-components);
+@import './nisoo-goals-feed.css' layer(nisoo-components);
+
+@import './workbench-shell.css' layer(nisoo-workspace);
+@import './nisoo-unified-v2.css' layer(nisoo-workspace);
+@import './nisoo-routing-docs.css' layer(nisoo-workspace);
+@import './nisoo-partners-hub.css' layer(nisoo-workspace);
+
+@import './chat-motion.css' layer(nisoo-overrides);

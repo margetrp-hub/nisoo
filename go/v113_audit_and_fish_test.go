@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 )
 
 func TestV113FishS3ProParamsVocalCuesAndFallback(t *testing.T) {

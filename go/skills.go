@@ -24,6 +24,9 @@ type mgmtSkill struct {
 	Instructions       string   `json:"instructions"`
 	Enabled            bool     `json:"enabled"`
 	ActivationMode     string   `json:"activationMode"`
+	IncludeInPrompt    bool     `json:"includeInPrompt"`
+	SessionIsolated    bool     `json:"sessionIsolated,omitempty"`
+	IsolateMemory      bool     `json:"isolateMemory,omitempty"`
 	Triggers           []string `json:"triggers"`
 	AttachmentKinds    []string `json:"attachmentKinds"`
 	RequiredTools      []string `json:"requiredTools"`
@@ -31,6 +34,7 @@ type mgmtSkill struct {
 	AllowedAuthorities []string `json:"allowedAuthorities"`
 	PersonaIDs         []string `json:"personaIds"`
 	Priority           int      `json:"priority"`
+	Schedule           string   `json:"schedule,omitempty"`
 	CreatedAt          string   `json:"createdAt"`
 	UpdatedAt          string   `json:"updatedAt"`
 }
@@ -44,6 +48,9 @@ type skillCatalogEntry struct {
 	Description        string   `json:"description"`
 	Enabled            bool     `json:"enabled"`
 	ActivationMode     string   `json:"activationMode"`
+	IncludeInPrompt    bool     `json:"includeInPrompt"`
+	SessionIsolated    bool     `json:"sessionIsolated,omitempty"`
+	IsolateMemory      bool     `json:"isolateMemory,omitempty"`
 	Triggers           []string `json:"triggers"`
 	AttachmentKinds    []string `json:"attachmentKinds"`
 	RequiredTools      []string `json:"requiredTools"`
@@ -108,6 +115,7 @@ func scanMgmtSkill(scanner interface{ Scan(...any) error }) (mgmtSkill, error) {
 	}
 	value.Source = "db"
 	value.Enabled = enabled == 1
+	value.IncludeInPrompt = true
 	value.Triggers = decodeJSONStringList(triggers)
 	value.AttachmentKinds = decodeJSONStringList(attachments)
 	value.RequiredTools = decodeJSONStringList(tools)
@@ -130,6 +138,7 @@ func scanSkillCatalogEntry(scanner interface{ Scan(...any) error }) (skillCatalo
 	}
 	value.Source = "db"
 	value.Enabled = enabled == 1
+	value.IncludeInPrompt = true
 	value.Triggers = decodeJSONStringList(triggers)
 	value.AttachmentKinds = decodeJSONStringList(attachments)
 	value.RequiredTools = decodeJSONStringList(tools)
@@ -147,6 +156,7 @@ func (value skillCatalogEntry) mgmtSkill() mgmtSkill {
 	return mgmtSkill{
 		ID: value.ID, Source: source, Name: value.Name, Description: value.Description,
 		Enabled: value.Enabled, ActivationMode: value.ActivationMode,
+		IncludeInPrompt: value.IncludeInPrompt, SessionIsolated: value.SessionIsolated, IsolateMemory: value.IsolateMemory,
 		Triggers: value.Triggers, AttachmentKinds: value.AttachmentKinds,
 		RequiredTools: value.RequiredTools, RequiredMCPServers: value.RequiredMCPServers,
 		AllowedAuthorities: value.AllowedAuthorities, PersonaIDs: value.PersonaIDs,
@@ -159,14 +169,47 @@ func (value mgmtSkill) catalogEntry() skillCatalogEntry {
 	if source == "" {
 		source = "db"
 	}
+	inc := value.IncludeInPrompt
+	if !inc && !value.SessionIsolated && source == "db" {
+		inc = true
+	}
 	return skillCatalogEntry{
 		ID: value.ID, Source: source, Name: value.Name, Description: value.Description,
 		Enabled: value.Enabled, ActivationMode: value.ActivationMode,
+		IncludeInPrompt: inc, SessionIsolated: value.SessionIsolated, IsolateMemory: value.IsolateMemory,
 		Triggers: value.Triggers, AttachmentKinds: value.AttachmentKinds,
 		RequiredTools: value.RequiredTools, RequiredMCPServers: value.RequiredMCPServers,
 		AllowedAuthorities: value.AllowedAuthorities, PersonaIDs: value.PersonaIDs,
 		Priority: value.Priority,
 	}
+}
+
+func isSkillSessionIsolated(value mgmtSkill) bool {
+	if value.SessionIsolated {
+		return true
+	}
+	if value.Source == "file" && !value.IncludeInPrompt {
+		return true
+	}
+	return false
+}
+
+func isSkillExplicitlyActivated(skillID string, activeList []string) bool {
+	if len(activeList) == 0 {
+		return false
+	}
+	lowID := strings.ToLower(strings.TrimSpace(skillID))
+	lowSlug := strings.TrimPrefix(lowID, "file:")
+	for _, raw := range activeList {
+		cand := strings.ToLower(strings.TrimSpace(raw))
+		if cand == "" {
+			continue
+		}
+		if cand == lowID || cand == lowSlug || "file:"+cand == lowID {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *coreConfigStore) mgmtSkill(id string) (mgmtSkill, bool, error) {
@@ -551,6 +594,9 @@ func skillMatches(value mgmtSkill, authority, personaID, message string, attachm
 	if !value.Enabled || !skillListContains(value.AllowedAuthorities, authority) {
 		return false
 	}
+	if isSkillSessionIsolated(value) {
+		return false
+	}
 	if len(value.PersonaIDs) > 0 && !skillListContains(value.PersonaIDs, personaID) {
 		return false
 	}
@@ -710,7 +756,7 @@ func (s *coreConfigStore) allEnabledSkillSummaries(authority, personaID string) 
 		return nil, err
 	}
 	for _, fileSkill := range s.fileSkillCatalog() {
-		if !fileSkill.Enabled || !skillListContains(fileSkill.AllowedAuthorities, authority) {
+		if !fileSkill.Enabled || isSkillSessionIsolated(fileSkill) || !skillListContains(fileSkill.AllowedAuthorities, authority) {
 			continue
 		}
 		if len(fileSkill.PersonaIDs) > 0 && !skillListContains(fileSkill.PersonaIDs, personaID) {
@@ -786,9 +832,11 @@ func (s *coreConfigStore) loadRuntimeSkillDetails(ids []string) ([]mgmtSkill, er
 func isAdminBuiltInClawTool(name string) bool {
 	switch name {
 	case "manage_scheduled_job", "fetch_webpage", "fetch_rss_feed",
-		"workspace_note", "save_skill_file", "install_skill_from_url",
+		"workspace_note", "personal_space", "save_skill_file", "install_skill_from_url",
 		"manage_mcp_ecosystem", "manage_reply_style", "run_memory_dream", "delegate_subtask",
-		"swarm_invoke", "ask_human", "workspace_worktree":
+		"dispatch_work", "ask_partner", "swarm_invoke", "ask_human", "workspace_worktree",
+		"inspect_local_status", "run_command", "read_file", "list_dir", "search_files", "write_file",
+		"create_companion_persona", "manage_workspace_project":
 		return true
 	}
 	return false

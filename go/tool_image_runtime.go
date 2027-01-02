@@ -307,7 +307,8 @@ func (a *AgentRuntime) generateImageForRun(ctx context.Context, run runRecord, p
 				return toolResult{}, prepareErr
 			}
 		}
-		compiled, compileErr := compileVisualGenerationPrompt(plan, correction)
+		promptBudget := a.primaryImagePromptBudget(attemptContext, grok || plan.Reference != "")
+		compiled, compileErr := compileVisualGenerationPromptForBudget(plan, correction, promptBudget)
 		if compileErr != nil {
 			return toolResult{}, compileErr
 		}
@@ -507,10 +508,16 @@ func personaImagePromptAt(
 
 func (a *AgentRuntime) personaImagePrompt(ctx context.Context, prompt string, persona *nativeActivePersona) string {
 	now := time.Now()
-	return personaImagePromptAt(
+	compiled := personaImagePromptAt(
 		prompt, persona, now, a.imageVisualDirectorPolicy(ctx),
 		nextSelfieVariationSeed(prompt, personaID(persona), now),
 	)
+	if tc, ok := directorTurnFromContext(ctx); ok {
+		if hint := formatSceneVisualContinuityPrompt(tc.State, prompt); hint != "" && !strings.Contains(compiled, "【会话场景连续性锚点】") {
+			compiled = compiled + "\n" + hint
+		}
+	}
+	return compiled
 }
 
 func (a *AgentRuntime) personaImagePromptForRun(ctx context.Context, run runRecord, prompt string) string {
@@ -573,7 +580,7 @@ func (a *AgentRuntime) personaAvatarDataURI(ctx context.Context, personaID, prom
 	} else {
 		return ""
 	}
-	return strings.TrimSpace(persona.AvatarDataURI)
+	return strings.TrimSpace(a.configStore.personaAvatarDataURI(persona.ID))
 }
 
 func isGPTMultiRefUnsupportedError(err error) bool {
@@ -600,6 +607,9 @@ func (a *AgentRuntime) generateImageOnceWithRefs(ctx context.Context, prompt str
 	if prompt == "" {
 		return toolResult{}, errors.New("image prompt is required")
 	}
+	if tc, ok := directorTurnFromContext(ctx); ok && (tc.SuppressImage || tc.State.ImageMode == "paused") {
+		return toolResult{}, errors.New("当前会话已通过导演指令暂停出图（发送 [恢复出图] 可重新开启）")
+	}
 	var imagePolicy struct {
 		Enabled bool   `json:"enabled"`
 		Model   string `json:"model"`
@@ -608,12 +618,15 @@ func (a *AgentRuntime) generateImageOnceWithRefs(ctx context.Context, prompt str
 		return toolResult{}, errors.New("image generation is disabled")
 	}
 	type imageTarget struct {
-		apiBase string
-		model   string
-		key     string
-		timeout time.Duration
+		connectionID string
+		apiBase      string
+		model        string
+		key          string
+		provider     string
+		protocol     string
+		timeout      time.Duration
 	}
-	targets := make([]imageTarget, 0, 2)
+	targets := make([]imageTarget, 0, 4)
 	if grok {
 		policy, err := a.loadMediaPolicy(ctx)
 		if err != nil || !policy.Enabled {
@@ -627,32 +640,39 @@ func (a *AgentRuntime) generateImageOnceWithRefs(ctx context.Context, prompt str
 			return toolResult{}, err
 		}
 		for _, candidate := range candidates {
-			if strings.TrimSpace(reference) != "" && !referenceImageCandidate(candidate) {
+			isComfy := isComfyUITarget(candidate.Connection.Provider, candidate.Connection.Protocol)
+			if strings.TrimSpace(reference) != "" && !referenceImageCandidate(candidate) && !isComfy {
 				continue
 			}
 			model := candidate.Model
-			if strings.TrimSpace(reference) != "" && !isGPTImageModel(model) && strings.TrimSpace(policy.ImageEditModel) != "" {
+			isMuse := isMuseMediaTarget(candidate.Connection.Provider, candidate.Connection.Protocol, model)
+			if strings.TrimSpace(reference) != "" && !isGPTImageModel(model) && !isMuse && !isComfy && strings.TrimSpace(policy.ImageEditModel) != "" {
 				model = policy.ImageEditModel
 			}
-			if key := a.resolveCredential(candidate.Connection.CredentialRef, ""); key != "" {
+			key := a.resolveCredential(candidate.Connection.CredentialRef, "")
+			if key != "" || isComfy {
 				targets = append(targets, imageTarget{
-					apiBase: candidate.Connection.APIBase,
-					model:   model,
-					key:     key,
-					timeout: imageProviderAttemptTimeout(candidate.Connection.TimeoutSeconds, true),
+					connectionID: candidate.Connection.ID,
+					apiBase:      candidate.Connection.APIBase,
+					model:        model,
+					key:          key,
+					provider:     candidate.Connection.Provider,
+					protocol:     candidate.Connection.Protocol,
+					timeout:      imageProviderAttemptTimeout(candidate.Connection.TimeoutSeconds, true),
 				})
 			}
 		}
 		if len(targets) == 0 && (len(policy.MediaConnectionIDs) == 0 || strings.TrimSpace(reference) == "") {
 			model := policy.ImageModel
-			if strings.TrimSpace(reference) != "" && strings.TrimSpace(policy.ImageEditModel) != "" {
+			if strings.TrimSpace(reference) != "" && !isMuseModel(model) && strings.TrimSpace(policy.ImageEditModel) != "" {
 				model = policy.ImageEditModel
 			}
 			targets = append(targets, imageTarget{
-				apiBase: policy.APIBase,
-				model:   model,
-				key:     a.grokCredential(policy.CredentialRef),
-				timeout: imageProviderAttemptTimeout(0, true),
+				apiBase:  policy.APIBase,
+				model:    model,
+				key:      a.grokCredential(policy.CredentialRef),
+				protocol: "openai_compatible",
+				timeout:  imageProviderAttemptTimeout(0, true),
 			})
 		}
 	} else {
@@ -661,13 +681,44 @@ func (a *AgentRuntime) generateImageOnceWithRefs(ctx context.Context, prompt str
 			return toolResult{}, err
 		}
 		targets = append(targets, imageTarget{
-			apiBase: provider.APIBase,
-			model:   imagePolicy.Model,
-			key:     a.imageAPIKey,
-			timeout: imageProviderAttemptTimeout(0, false),
+			apiBase:  provider.APIBase,
+			model:    imagePolicy.Model,
+			key:      a.imageAPIKey,
+			protocol: "openai_compatible",
+			timeout:  imageProviderAttemptTimeout(0, false),
 		})
 	}
-	fittedPrompt := fitImageProviderPrompt(prompt)
+	// Apply session-level image channel routing (unified_api / unified_comfyui / by_scene).
+	if tc, ok := directorTurnFromContext(ctx); ok && len(targets) > 0 {
+		preferred := resolvePreferredImageChannel(tc.State, prompt)
+		if preferred == "comfyui" {
+			comfyFirst := make([]imageTarget, 0, len(targets))
+			rest := make([]imageTarget, 0, len(targets))
+			for _, t := range targets {
+				if isComfyUITarget(t.provider, t.protocol) {
+					comfyFirst = append(comfyFirst, t)
+				} else {
+					rest = append(rest, t)
+				}
+			}
+			if len(comfyFirst) > 0 {
+				targets = append(comfyFirst, rest...)
+			}
+		} else {
+			apiFirst := make([]imageTarget, 0, len(targets))
+			comfyRest := make([]imageTarget, 0, len(targets))
+			for _, t := range targets {
+				if isComfyUITarget(t.provider, t.protocol) {
+					comfyRest = append(comfyRest, t)
+				} else {
+					apiFirst = append(apiFirst, t)
+				}
+			}
+			if len(apiFirst) > 0 {
+				targets = append(apiFirst, comfyRest...)
+			}
+		}
+	}
 	var lastErr error
 	for _, target := range targets {
 		if guard, ok := ctx.Value(visualGenerationGuardKey{}).(func() error); ok {
@@ -675,9 +726,26 @@ func (a *AgentRuntime) generateImageOnceWithRefs(ctx context.Context, prompt str
 				return toolResult{}, err
 			}
 		}
-		if target.key == "" {
+		isComfyTarget := isComfyUITarget(target.provider, target.protocol)
+		if target.key == "" && !isComfyTarget {
 			lastErr = errors.New("image generation is not configured")
 			continue
+		}
+		if isComfyTarget {
+			attemptContext, cancelAttempt := context.WithTimeout(ctx, target.timeout)
+			imgBytes, comfyErr := a.executeComfyUIImageGeneration(attemptContext, target.apiBase, target.key, target.connectionID, prompt)
+			cancelAttempt()
+			if comfyErr != nil {
+				lastErr = comfyErr
+				continue
+			}
+			attachment, storeErr := a.storeImage(imgBytes)
+			if storeErr != nil {
+				return toolResult{}, storeErr
+			}
+			attachment.Prompt = prompt
+			encoded, _ := json.Marshal(map[string]any{"ok": true, "result": "image_generated", "channel": "comfyui"})
+			return toolResult{Content: string(encoded), Attachments: []agentAttachment{attachment}}, nil
 		}
 		base, err := secureServiceBase(target.apiBase)
 		if err != nil {
@@ -690,6 +758,8 @@ func (a *AgentRuntime) generateImageOnceWithRefs(ctx context.Context, prompt str
 				URL    string `json:"url"`
 			} `json:"data"`
 		}
+		fittedPrompt := fitImageProviderPromptForModel(prompt, target.model)
+		isMuseTarget := isMuseMediaTarget(target.provider, target.protocol, target.model)
 		payload := map[string]any{"model": target.model, "prompt": fittedPrompt, "n": 1}
 		if !isGPTImageModel(target.model) {
 			payload["response_format"] = "b64_json"
@@ -701,11 +771,15 @@ func (a *AgentRuntime) generateImageOnceWithRefs(ctx context.Context, prompt str
 				payload["aspect_ratio"] = aspectRatio
 			}
 		}
-		base = normalizeProviderAPIBase("openai_compatible", base)
+		base = normalizeProviderAPIBase(firstNonEmpty(target.protocol, "openai_compatible"), base)
 		endpoint := base + "/images/generations"
 		if strings.TrimSpace(reference) != "" {
-			endpoint = base + "/images/edits"
-			payload["image"] = map[string]string{"url": strings.TrimSpace(reference)}
+			if isMuseTarget {
+				payload["images"] = buildMuseReferenceImages(reference, ensembleRefs)
+			} else {
+				endpoint = base + "/images/edits"
+				payload["image"] = map[string]string{"url": strings.TrimSpace(reference)}
+			}
 		}
 		attemptContext, cancelAttempt := context.WithTimeout(ctx, target.timeout)
 		if strings.TrimSpace(reference) != "" && isGPTImageModel(target.model) {
@@ -717,6 +791,16 @@ func (a *AgentRuntime) generateImageOnceWithRefs(ctx context.Context, prompt str
 				}
 			} else {
 				err = a.postGPTImageEdit(attemptContext, endpoint, target.key, target.model, fittedPrompt, reference, &response)
+			}
+		} else if isMuseTarget {
+			err = a.postProviderJSONWithLimit(attemptContext, endpoint, target.key, payload, &response, maxImageProviderResponseBytes)
+			if err != nil && strings.TrimSpace(reference) != "" && isProviderRouteNotSupported(err) {
+				editPayload := make(map[string]any, len(payload)+1)
+				for k, v := range payload {
+					editPayload[k] = v
+				}
+				editPayload["image"] = map[string]string{"url": strings.TrimSpace(reference)}
+				err = a.postProviderJSONWithLimit(attemptContext, base+"/images/edits", target.key, editPayload, &response, maxImageProviderResponseBytes)
 			}
 		} else if isGPTImageModel(target.model) {
 			err = a.postProviderJSONWithLimit(attemptContext, endpoint, target.key, payload, &response, maxImageProviderResponseBytes)
@@ -750,6 +834,7 @@ func (a *AgentRuntime) generateImageOnceWithRefs(ctx context.Context, prompt str
 		if err != nil {
 			return toolResult{}, err
 		}
+		attachment.Prompt = fittedPrompt
 		encoded, _ := json.Marshal(map[string]any{"ok": true, "result": "image_generated"})
 		return toolResult{Content: string(encoded), Attachments: []agentAttachment{attachment}}, nil
 	}
@@ -762,9 +847,13 @@ func (a *AgentRuntime) generateImageOnceWithRefs(ctx context.Context, prompt str
 func referenceImageCandidate(candidate mediaProviderCandidate) bool {
 	provider := strings.ToLower(strings.TrimSpace(candidate.Connection.Provider))
 	model := strings.ToLower(strings.TrimSpace(candidate.Model))
-	// Only the supported Grok JSON and GPT Image multipart edit contracts are
-	// eligible; generic generation capability alone is not enough.
-	return isGPTImageModel(model) || provider == "grok2api" || provider == "grok" || strings.HasPrefix(model, "grok-imagine-image")
+	// Eligible reference-image contracts: GPT Image multipart edit, Grok JSON edit,
+	// and Muse / muse2api multi-reference generation (`images: [{"url": ...}]`).
+	return isGPTImageModel(model) ||
+		provider == "grok2api" ||
+		provider == "grok" ||
+		strings.HasPrefix(model, "grok-imagine-image") ||
+		isMuseMediaTarget(provider, candidate.Connection.Protocol, model)
 }
 
 func imageProviderRejectedWithoutExecution(err error) bool {

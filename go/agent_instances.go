@@ -255,7 +255,7 @@ var agentInstanceConnectorFields = coreFieldSet("connectorId", "enabled", "prior
 var agentInstanceRouteFields = coreFieldSet("id", "instanceId", "connectorId", "transport", "conversationRef", "priority", "enabled")
 
 func validAgentInstanceJSON(value json.RawMessage) (string, error) {
-	if value == nil || len(value) == 0 {
+	if len(value) == 0 {
 		return "{}", nil
 	}
 	var object map[string]json.RawMessage

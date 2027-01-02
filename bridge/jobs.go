@@ -5,9 +5,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"nisoo/runner"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
@@ -79,9 +79,10 @@ func NewBridgeManager(
 	ideCommand string,
 ) *BridgeManager {
 	if strings.TrimSpace(worktreeRoot) == "" {
-		worktreeRoot = filepath.Join(".", ".erdai-bridge-worktrees")
+		// TECH-DEBT E10: align worktree root naming with Core (.nisoo-worktrees).
+		worktreeRoot = filepath.Join(".", ".nisoo-worktrees")
 	}
-	return &BridgeManager{
+	mgr := &BridgeManager{
 		Repos:         repos,
 		WorktreeRoot:  worktreeRoot,
 		DefaultRunner: defaultRunner,
@@ -91,6 +92,68 @@ func NewBridgeManager(
 		TaskTimeout:   15 * time.Minute,
 		jobs:          map[string]*DevJob{},
 	}
+	mgr.loadPersistedJobs()
+	return mgr
+}
+
+func (m *BridgeManager) stateFilePath() string {
+	return filepath.Join(m.WorktreeRoot, "jobs-state.json")
+}
+
+// loadPersistedJobs restores durable job history after bridge restarts (TECH-DEBT E8),
+// marking any previously active in-flight jobs as failed so approval/audit trails are never lost.
+func (m *BridgeManager) loadPersistedJobs() {
+	raw, err := os.ReadFile(m.stateFilePath())
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	var saved []*DevJob
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	dirty := false
+	for _, job := range saved {
+		if job == nil || strings.TrimSpace(job.ID) == "" {
+			continue
+		}
+		if job.Status == JobQueued || job.Status == JobPlanning || job.Status == JobRunning {
+			job.Status = JobFailed
+			if strings.TrimSpace(job.ErrorText) == "" {
+				job.ErrorText = "bridge restarted while job was in progress"
+			}
+			job.UpdatedAt = now
+			dirty = true
+		}
+		m.jobs[job.ID] = job
+	}
+	if dirty {
+		m.persistJobsLocked()
+	}
+}
+
+func (m *BridgeManager) persistJobsLocked() {
+	if strings.TrimSpace(m.WorktreeRoot) == "" {
+		return
+	}
+	if err := os.MkdirAll(m.WorktreeRoot, 0o755); err != nil {
+		return
+	}
+	list := make([]*DevJob, 0, len(m.jobs))
+	for _, job := range m.jobs {
+		list = append(list, m.cloneJobLocked(job))
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].CreatedAt < list[j].CreatedAt })
+	raw, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return
+	}
+	target := m.stateFilePath()
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, target)
 }
 
 func newJobID() string {
@@ -130,7 +193,7 @@ func (m *BridgeManager) SubmitTask(ctx context.Context, runnerRaw, repoRaw, goal
 	branch := ""
 	worktreeUsed := false
 	if mode == "edit" {
-		branch = fmt.Sprintf("erdai-bridge/%s-%s", runnerStatus.ID, jobID)
+		branch = fmt.Sprintf("nisoo-bridge/%s-%s", runnerStatus.ID, jobID)
 		wtPath, wtErr := runner.CreateIsolatedWorktree(repoRoot, m.WorktreeRoot, branch, jobID)
 		if wtErr != nil {
 			return nil, &RunnerError{Code: "worktree_failed", Message: wtErr.Error()}
@@ -161,6 +224,7 @@ func (m *BridgeManager) SubmitTask(ctx context.Context, runnerRaw, repoRaw, goal
 	m.mu.Lock()
 	m.jobs[jobID] = job
 	m.evictOldJobsLocked()
+	m.persistJobsLocked()
 	snapshot := m.cloneJobLocked(job)
 	m.mu.Unlock()
 
@@ -186,10 +250,11 @@ func (m *BridgeManager) runInitialPhase(ctx context.Context, cancel context.Canc
 
 	phase := "execute"
 	prompt := snap.Goal
-	if snap.Mode == "edit" {
+	switch snap.Mode {
+	case "edit":
 		phase = "plan"
 		prompt = "请先做只读分析并给出简洁的执行计划（不要修改文件）：" + snap.Goal
-	} else if snap.Mode == "plan" {
+	case "plan":
 		phase = "plan"
 	}
 
@@ -499,6 +564,7 @@ func (m *BridgeManager) updateJob(jobID string, fn func(*DevJob)) {
 	if job, ok := m.jobs[jobID]; ok {
 		fn(job)
 		job.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		m.persistJobsLocked()
 	}
 }
 
@@ -511,6 +577,7 @@ func (m *BridgeManager) updateJobIfActive(jobID string, fn func(*DevJob)) bool {
 	}
 	fn(job)
 	job.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	m.persistJobsLocked()
 	return true
 }
 
@@ -545,12 +612,6 @@ func (m *BridgeManager) evictOldJobsLocked() {
 		delete(m.jobs, terminal[i].id)
 		toRemove--
 	}
-}
-
-func (m *BridgeManager) cloneJob(job *DevJob) *DevJob {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.cloneJobLocked(job)
 }
 
 func (m *BridgeManager) cloneJobLocked(job *DevJob) *DevJob {
@@ -595,5 +656,3 @@ func mustJSONString(v any) string {
 	}
 	return string(raw)
 }
-
-var errUnauthorized = errors.New("unauthorized")

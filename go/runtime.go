@@ -12,10 +12,10 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"erdai-agent-core/internal/netguard"
-	"erdai-agent-core/internal/sqliteutil"
-	"erdai-agent-core/internal/swarmguard"
-	"erdai-agent-core/internal/workbench"
+	"nisoo-core/internal/netguard"
+	"nisoo-core/internal/sqliteutil"
+	"nisoo-core/internal/swarmguard"
+	"nisoo-core/internal/workbench"
 	"errors"
 	"fmt"
 	"io"
@@ -86,7 +86,6 @@ type AgentRuntime struct {
 	swarmGuardOnce                sync.Once
 	swarmGuard                    *swarmguard.Guard
 	capabilityCacheMu             sync.RWMutex
-	capabilityCache               *capabilityManifestCacheEntry
 	capabilityCacheMap            map[string]*capabilityManifestCacheEntry
 	safeMode                      bool
 	knowledgeChunkSyncMu          sync.Mutex
@@ -126,11 +125,15 @@ type AgentRuntime struct {
 	videoPollMaxTransientFailures int
 	leaseMu                       sync.Mutex
 	participationMu               sync.Mutex
-	platformManager               *platformConnectorManager
+	platformManager               atomic.Pointer[platformConnectorManager]
 	localMCP                      *localMCPHub
 	videoMu                       sync.Mutex
 	companionEvents               *companionEventHub
 	eventsHubOnce                 sync.Once
+	mobileRelay                   *mobileRelayManager
+	mobileRelayOnce               sync.Once
+	brainSync                     *brainSyncManager
+	brainSyncOnce                 sync.Once
 	upstreamAlertMu               sync.Mutex
 	upstreamAlertLast             map[string]time.Time
 	groupTTSMu                    sync.Mutex
@@ -277,6 +280,7 @@ type runRecord struct {
 	AgentInstanceID   string
 	MemoryNamespace   string
 	PersonaID         string
+	TurnMode          TurnMode
 	InputCipher       []byte
 	State             string
 	IsAdmin           bool
@@ -396,6 +400,9 @@ func NewAgentRuntime(config RuntimeConfig) (*AgentRuntime, error) {
 		return nil, cloneErr
 	}
 
+	if restoreErr := maybeApplyPendingBackupRestore(config.DatabasePath); restoreErr != nil {
+		return nil, fmt.Errorf("apply pending SQLite backup restore: %w", restoreErr)
+	}
 	db, err := sqliteutil.Open(config.DatabasePath, sqliteTestFastMode)
 	if err != nil {
 		return nil, err
@@ -416,7 +423,10 @@ func finishNewAgentRuntimeInit(config RuntimeConfig, db *sql.DB, aead cipher.AEA
 	}
 	client := config.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: timeout}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.MaxIdleConnsPerHost = 16
+		transport.IdleConnTimeout = 90 * time.Second
+		client = &http.Client{Timeout: timeout, Transport: transport}
 	}
 	searchBaseURL := strings.TrimSpace(config.SearchBaseURL)
 	if searchBaseURL == "" {
@@ -483,6 +493,9 @@ func finishNewAgentRuntimeInit(config RuntimeConfig, db *sql.DB, aead cipher.AEA
 	}
 	identityKey := sha256.Sum256(append([]byte("erdai-identity-v1:"), key...))
 	runtime.identitySecret = []byte(strings.TrimSpace(config.IdentitySecret))
+	if configStore != nil {
+		configStore.missingMediaFetcher = runtime.fetchMissingMediaFromPeers
+	}
 	if len(runtime.identitySecret) == 0 {
 		runtime.identitySecret = identityKey[:]
 	}
@@ -532,6 +545,7 @@ func finishNewAgentRuntimeInit(config RuntimeConfig, db *sql.DB, aead cipher.AEA
 	runtime.startCaptureWorker(ctx)
 	runtime.startDurableJobReconciler(ctx)
 	runtime.startCompanionReminderWorker(ctx)
+	runtime.startCompanionTheaterWorker(ctx)
 	runtime.startIdleInstanceRevertWorker(ctx)
 	runtime.signalWorker()
 	return runtime, nil
@@ -563,6 +577,7 @@ func (a *AgentRuntime) startMemoryPruneWorker(ctx context.Context) {
 		if _, err := a.pruneHistoricalRuntimeTables(ctx, time.Now()); err != nil && ctx.Err() == nil {
 			log.Printf("historical table prune failed: %v", err)
 		}
+		a.maybeRunRollingDailyBackup(time.Now())
 		if a.memory != nil {
 			if err := a.memory.PruneExpiredMemories(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("initial memory prune failed: %v", err)
@@ -632,6 +647,7 @@ func (a *AgentRuntime) Close() error {
 		return nil
 	}
 	a.closeOnce.Do(func() {
+		a.CloseCompanionEventHub()
 		if a.cancel != nil {
 			a.cancel()
 		}
@@ -644,8 +660,8 @@ func (a *AgentRuntime) Close() error {
 		for _, cancel := range videoCancels {
 			cancel()
 		}
-		if a.platformManager != nil {
-			a.closeErr = errors.Join(a.closeErr, a.platformManager.Close())
+		if mgr := a.platformMgr(); mgr != nil {
+			a.closeErr = errors.Join(a.closeErr, mgr.Close())
 		}
 		a.safePublicMu.Lock()
 		if a.safePublicTransport != nil {
@@ -686,9 +702,16 @@ func (a *AgentRuntime) StartPlatformConnectors(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	a.platformManager = manager
+	a.platformManager.Store(manager)
 	manager.Start(ctx)
 	return nil
+}
+
+func (a *AgentRuntime) platformMgr() *platformConnectorManager {
+	if a == nil {
+		return nil
+	}
+	return a.platformManager.Load()
 }
 
 func (a *AgentRuntime) Handle(w http.ResponseWriter, r *http.Request) bool {

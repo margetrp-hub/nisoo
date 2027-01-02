@@ -1,12 +1,12 @@
-# Nisoo Android 原生客户端壳（Capacitor · `v1.3.0`）
+# Nisoo Android 原生客户端（Capacitor + 内置独立 Go 大脑核）
 
-本目录为 Nisoo的 Android 原生安装包外壳（应用名 `Nisoo`，暖灯小屋双圆窗 `oo` 图标），**与 Wails 桌面端及自托管浏览器 100% 共享同一份 `go/webui/src` → `go/webui/dist` React UI 代码**，只维护一套界面。
+本目录为 Nisoo 的 Android 原生安装包工程（应用名 `Nisoo`），**与桌面端及云端 100% 共享同一份 `go/webui/dist` UI 与同一份纯 Go 大脑核心**。
 
-## 架构说明
+## 架构说明（三端独立运行 · 共享一个大脑）
 
-- **前端 UI（唯一一份）**：`go/webui/dist`（同时打包进 Wails 桌面可执行文件与 Android APK 内置资源），默认展示轻陪伴入口（对话 / 家园 / 提醒 / 日记），按需展开控制台。
-- **持久化大脑（云端模式）**：连接部署在云端（如 Docker / VPS / NAS）的 Nisoo Core；个人或生产云可开启 `ERDAI_HEADLESS_CLOUD=1` 关闭公网浏览器网页，只为桌面端与手机端提供持久化 API、记忆、日记、家园、保险柜与私人 MCP 服务。
-- **首次打开手机 App**　进入「连接 Nisoo」，填写 Core 的 HTTPS 地址和管理员密钥。客户端通过 `GET /auth/session` 验证成功后才保存连接。换服在「设置 → 云端与设备」中进行，修改地址需重新输入密钥。手机端使用密钥连接，账号密码登录用于同源网页。
+- **本地独立大脑（内置纯 Go ARM64 内核 `libnisoo_core.so`）**：`scripts/build-android.ps1` 与 CI 会自动交叉编译 `CGO_ENABLED=0 GOOS=linux GOARCH=arm64` 纯 Go 内核打入 `jniLibs/arm64-v8a/libnisoo_core.so`，由 `NisooLocalCorePlugin` 在 App 进程内拉起本地 `127.0.0.1:<随机端口>` 与独立 `nisoo.sqlite3`。**即使没有云端、电脑关机或断网，手机也可 100% 独立运行**。
+- **无感共享大脑同步（`/api/v1/brain-sync/*`）**：在「设置 → 设备 → 共享大脑」填入云端或电脑节点后，对话、记忆、角色、路由池、`bot2api` 与端到端加密密钥保险柜会在后台及每次切回前台时无感增量合流，实现电脑 / 云端 / 手机打开完全一致。
+- **外部网络严格 HTTPS**：Release 策略继续强制对所有外部地址禁用明文 HTTP，仅对 App 内置回环 `127.0.0.1` 放行。
 
 ## 构建 Android APK
 

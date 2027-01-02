@@ -259,10 +259,6 @@ func (a *AgentRuntime) retrievalObservabilityWithStats(ctx context.Context, stat
 	return value, nil
 }
 
-func (a *AgentRuntime) memoryObservability() (memoryObservability, error) {
-	return a.memoryObservabilityWithStats(context.Background(), nil)
-}
-
 func (a *AgentRuntime) memoryObservabilityWithStats(ctx context.Context, stats *stageObservability24H) (memoryObservability, error) {
 	value := memoryObservability{}
 	var lastWrite, lastAccess sql.NullString

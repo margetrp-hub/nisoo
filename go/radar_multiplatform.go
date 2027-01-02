@@ -259,7 +259,7 @@ func (a *AgentRuntime) fetchRadarSpeedItems(ctx context.Context, policy opsPolic
 			return nil
 		}
 		req.Header.Set("Accept", "application/json")
-		req.Header.Set("User-Agent", "ErDai-Agent-Radar/"+erdaiRuntimeVersion)
+		req.Header.Set("User-Agent", "Nisoo-Radar/"+nisooRuntimeVersion)
 		resp, err := a.client.Do(req)
 		if err != nil {
 			return nil
@@ -386,7 +386,7 @@ func (a *AgentRuntime) resolveLiveBenchRelease(ctx context.Context, baseURL stri
 		if err != nil {
 			return ""
 		}
-		req.Header.Set("User-Agent", "ErDai-Agent-Radar/"+erdaiRuntimeVersion)
+		req.Header.Set("User-Agent", "Nisoo-Radar/"+nisooRuntimeVersion)
 		resp, err := a.client.Do(req)
 		if err != nil {
 			return ""
@@ -409,7 +409,7 @@ func (a *AgentRuntime) resolveLiveBenchRelease(ctx context.Context, baseURL stri
 		if err != nil {
 			return ""
 		}
-		jsReq.Header.Set("User-Agent", "ErDai-Agent-Radar/"+erdaiRuntimeVersion)
+		jsReq.Header.Set("User-Agent", "Nisoo-Radar/"+nisooRuntimeVersion)
 		jsResp, err := a.client.Do(jsReq)
 		if err != nil {
 			return ""
@@ -490,7 +490,7 @@ func (a *AgentRuntime) fetchLiveBenchDataset(ctx context.Context, policy opsPoli
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("User-Agent", "ErDai-Agent-Radar/"+erdaiRuntimeVersion)
+		req.Header.Set("User-Agent", "Nisoo-Radar/"+nisooRuntimeVersion)
 		resp, err := a.client.Do(req)
 		if err != nil {
 			return nil, err
@@ -1130,7 +1130,7 @@ func (a *AgentRuntime) fetchGeminiFourTaskModels(ctx context.Context, policy ops
 		return nil, time.Time{}
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "ErDai-Agent-Radar/"+erdaiRuntimeVersion)
+	req.Header.Set("User-Agent", "Nisoo-Radar/"+nisooRuntimeVersion)
 	resp, err := a.client.Do(req)
 	if err != nil {
 		return nil, time.Time{}
@@ -1215,7 +1215,7 @@ func (a *AgentRuntime) queryFourTaskCombinedRadar(ctx context.Context, policy op
 			return
 		}
 		req.Header.Set("Accept", "application/json")
-		req.Header.Set("User-Agent", "ErDai-Agent-Radar/"+erdaiRuntimeVersion)
+		req.Header.Set("User-Agent", "Nisoo-Radar/"+nisooRuntimeVersion)
 		resp, doErr := a.client.Do(req)
 		if doErr != nil {
 			codexErr = doErr

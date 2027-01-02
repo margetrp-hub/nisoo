@@ -394,7 +394,7 @@ func (c *feishuConnector) Deliver(ctx context.Context, route platformReplyRoute,
 					Content(string(contentJSON)).
 					Build()).
 				Build()
-			resp, err := c.apiClient.Im.V1.Message.Create(ctx, req)
+			resp, err := c.apiClient.Im.Message.Create(ctx, req)
 			if err != nil {
 				c.state.setError(err)
 				return &platformDeliveryError{Retryable: true, Reason: "feishu_send_failed", Cause: err}
@@ -432,7 +432,7 @@ func (c *feishuConnector) Deliver(ctx context.Context, route platformReplyRoute,
 				Image(bytes.NewReader(data)).
 				Build()).
 			Build()
-		imgResp, err := c.apiClient.Im.V1.Image.Create(ctx, imgReq)
+		imgResp, err := c.apiClient.Im.Image.Create(ctx, imgReq)
 		if err != nil {
 			c.state.setError(err)
 			return &platformDeliveryError{Retryable: true, Reason: "feishu_image_upload_failed", Cause: err}
@@ -454,7 +454,7 @@ func (c *feishuConnector) Deliver(ctx context.Context, route platformReplyRoute,
 				Content(string(contentJSON)).
 				Build()).
 			Build()
-		msgResp, err := c.apiClient.Im.V1.Message.Create(ctx, msgReq)
+		msgResp, err := c.apiClient.Im.Message.Create(ctx, msgReq)
 		if err != nil {
 			c.state.setError(err)
 			return &platformDeliveryError{Retryable: true, Reason: "feishu_image_send_failed", Cause: err}
@@ -496,7 +496,7 @@ func (c *feishuConnector) SendDirect(ctx context.Context, chatID, text string) e
 				Content(string(contentJSON)).
 				Build()).
 			Build()
-		resp, err := c.apiClient.Im.V1.Message.Create(ctx, req)
+		resp, err := c.apiClient.Im.Message.Create(ctx, req)
 		if err != nil {
 			c.state.setError(err)
 			return err

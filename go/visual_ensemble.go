@@ -197,13 +197,6 @@ func detectEnsembleTargets(selfPersonaID, prompt string) []struct {
 	return detectEnsembleTargetsWithSpecPool(selfPersonaID, lower, nil, false, effectiveCompanionPeerSpecs())
 }
 
-func detectEnsembleTargetsWithSharedPeers(selfPersonaID, lower string, sharedPeers []string, hasSharedPeers bool) []struct {
-	id       string
-	fallback string
-} {
-	return detectEnsembleTargetsWithSpecPool(selfPersonaID, lower, sharedPeers, hasSharedPeers, effectiveCompanionPeerSpecs())
-}
-
 func detectEnsembleTargetsWithSpecPool(selfPersonaID, lower string, sharedPeers []string, hasSharedPeers bool, specs []peerAliasSpec) []struct {
 	id       string
 	fallback string

@@ -29,7 +29,7 @@ FROM source AS verify
 COPY VERSION LICENSE CONTENT_LICENSE.md NOTICE README.md README.en.md CONTRIBUTING.md SECURITY.md CHANGELOG.md CURRENT_RELEASE.md SYSTEM_GUIDE.md /
 COPY docs/NAMING.md /docs/NAMING.md
 COPY mobile/package.json /mobile/package.json
-COPY desktop/wails.json desktop/kernel.go /desktop/
+COPY desktop-tauri/src-tauri/Cargo.toml desktop-tauri/src-tauri/tauri.conf.json /desktop-tauri/src-tauri/
 COPY go/ /go/
 COPY media-check/server.py /media-check/server.py
 COPY compose.production.yml /compose.production.yml
@@ -65,17 +65,17 @@ FROM scratch AS final
 ARG ERDAI_RELEASE_VERSION=dev
 ARG ERDAI_SOURCE_REVISION=unknown
 
-LABEL org.opencontainers.image.title="ErDai Agent" \
+LABEL org.opencontainers.image.title="Nisoo Core" \
       org.opencontainers.image.version="${ERDAI_RELEASE_VERSION}" \
       org.opencontainers.image.revision="${ERDAI_SOURCE_REVISION}" \
-      org.opencontainers.image.description="ErDai Agent pure Go runtime with native platform connectors"
+      org.opencontainers.image.description="Nisoo pure Go personal partner core with native platform connectors"
 
 COPY --from=build /out/root /
 
 ENV ERDAI_CORE_LISTEN=0.0.0.0:6280 \
     ERDAI_ADMIN_LISTEN=0.0.0.0:6282 \
-    ERDAI_CONFIG_DATABASE=/app/data/erdai-agent-core.sqlite3 \
-	ERDAI_RUNTIME_DATABASE=/app/data/erdai-agent-core.sqlite3 \
+    ERDAI_CONFIG_DATABASE=/app/data/nisoo.sqlite3 \
+	ERDAI_RUNTIME_DATABASE=/app/data/nisoo.sqlite3 \
 	ERDAI_MEDIA_DIR=/app/data/media \
 	TZ=Asia/Shanghai
 

@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strings"
 
-	"erdai-agent-core/internal/workbench"
+	"nisoo-core/internal/workbench"
 )
 
 const (
@@ -476,6 +476,10 @@ func (a *AgentRuntime) handleWorkspaceProjects(w http.ResponseWriter, r *http.Re
 		default:
 			return mgmtMethodNotAllowed()
 		}
+	case "docs", "docs/rollback":
+		return a.handleProjectDocs(w, r, proj, sub)
+	case "factory":
+		return a.handleProjectFactory(w, r, proj)
 	default:
 		return mgmtNotFound("route")
 	}

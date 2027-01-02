@@ -589,8 +589,8 @@ export const Live2DStageCanvas = memo(function Live2DStageCanvas({
   }, [modelJsonUrl, cubismCoreUrl, hasCubismCore, compact]);
 
   return (
-    <div className="erdai-l2d-stage" ref={containerRef}>
-      <canvas ref={canvasRef} className="erdai-l2d-canvas" hidden={engineMode !== 'webgl'} />
+    <div className="nisoo-l2d-stage" ref={containerRef}>
+      <canvas ref={canvasRef} className="nisoo-l2d-canvas" hidden={engineMode !== 'webgl'} />
       {engineMode === 'error' && !onReady && (
         <span role="status">{errorMsg || 'Live2D 未能载入，请检查模型和 Cubism Core。'}</span>
       )}

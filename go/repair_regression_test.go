@@ -261,7 +261,6 @@ func TestRepairLibraryOutfitSettingFollowsBinding(t *testing.T) {
 func TestRepairSchema83MigrationPreservesDataAndPreferences(t *testing.T) {
 	path, db := newTestCoreConfig(t)
 	if _, err := db.Exec(`ALTER TABLE appearance_libraries DROP COLUMN outfit_length;
-		INSERT INTO agent_points_ledger VALUES ('existing-check-in', 'qq_official', 'qq', 'member', 'check_in', 10, 'check-in:2026-09-05', 'existing', '2026-09-05T00:00:00Z');
 		PRAGMA user_version = 82;`); err != nil {
 		t.Fatal(err)
 	}
@@ -273,9 +272,9 @@ func TestRepairSchema83MigrationPreservesDataAndPreferences(t *testing.T) {
 	if got := store.appearanceLibraryOutfitLength("xiaoman"); got != "short" {
 		t.Fatalf("migrated outfit length = %q", got)
 	}
-	var points int
-	if err := store.db.QueryRow(`SELECT points FROM agent_points_ledger WHERE id = 'existing-check-in'`).Scan(&points); err != nil || points != 10 {
-		t.Fatalf("migration lost points: %d, %v", points, err)
+	var retiredName string
+	if err := store.db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='agent_points_ledger'`).Scan(&retiredName); err == nil {
+		t.Fatalf("retired agent_points_ledger table should be dropped by v91")
 	}
 	if _, err := store.db.Exec(`UPDATE appearance_libraries SET outfit_length = 'long' WHERE id = 'persona-appearance-xiaoman'`); err != nil {
 		t.Fatal(err)

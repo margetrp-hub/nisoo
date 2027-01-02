@@ -229,10 +229,6 @@ func (s *coreConfigStore) mgmtUsageForEndpoint(ctx context.Context, endpointID s
 	return value, nil
 }
 
-func (s *coreConfigStore) mgmtModels() ([]mgmtModelEndpoint, error) {
-	return s.mgmtModelsContext(context.Background())
-}
-
 func (s *coreConfigStore) mgmtModelsContext(ctx context.Context) ([]mgmtModelEndpoint, error) {
 	rows, err := s.readOrPrimaryDB().QueryContext(ctx, mgmtModelSelect+" ORDER BY e.id")
 	if err != nil {
@@ -517,10 +513,6 @@ func scanMgmtHealth(scanner interface{ Scan(...any) error }) (mgmtModelHealth, e
 		value.LatencyMS = &latencyValue
 	}
 	return value, nil
-}
-
-func (s *coreConfigStore) mgmtHealthList() ([]mgmtModelHealth, error) {
-	return s.mgmtHealthListContext(context.Background())
 }
 
 func (s *coreConfigStore) mgmtHealthListContext(ctx context.Context) ([]mgmtModelHealth, error) {
@@ -898,10 +890,6 @@ type mgmtLaneProfile struct {
 	UpdatedAt             string   `json:"updatedAt"`
 }
 
-func (s *coreConfigStore) mgmtLaneProfiles() ([]mgmtLaneProfile, error) {
-	return s.mgmtLaneProfilesContext(context.Background())
-}
-
 func (s *coreConfigStore) mgmtLaneProfilesContext(ctx context.Context) ([]mgmtLaneProfile, error) {
 	rows, err := s.readOrPrimaryDB().QueryContext(ctx, `
 		SELECT lane, required_capabilities_json, preferred_capabilities_json, updated_at
@@ -974,10 +962,6 @@ func (s *coreConfigStore) mgmtSimulateRoute(r *http.Request) (nativeRouteDecisio
 		return nativeRouteDecision{}, err
 	}
 	return s.mgmtSimulateRouteInputContext(r.Context(), input)
-}
-
-func (s *coreConfigStore) mgmtSimulateRouteInput(input mgmtRoutePayload) (nativeRouteDecision, error) {
-	return s.mgmtSimulateRouteInputContext(context.Background(), input)
 }
 
 func (s *coreConfigStore) mgmtSimulateRouteInputContext(ctx context.Context, input mgmtRoutePayload) (nativeRouteDecision, error) {

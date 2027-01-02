@@ -57,9 +57,10 @@ func TestExecutionReceiptsIdempotencyMonotonicAndConcurrentApprovalConflict(t *t
 	wg.Wait()
 	okCount, conflictCount := 0, 0
 	for _, c := range codes {
-		if c == http.StatusOK {
+		switch c {
+		case http.StatusOK:
 			okCount++
-		} else if c == http.StatusConflict {
+		case http.StatusConflict:
 			conflictCount++
 		}
 	}

@@ -264,8 +264,19 @@ func naturalReplyGuard(message string, recent []string) string {
 }
 
 func withNaturalReplyGuard(systemPrompt, message string, recent []string) string {
+	return withNaturalReplyGuardForMode(systemPrompt, message, recent, TurnModeChitchat)
+}
+
+func withNaturalReplyGuardForMode(systemPrompt, message string, recent []string, mode TurnMode) string {
 	if strings.Contains(systemPrompt, naturalReplyGuardHeading) {
 		return systemPrompt
+	}
+	if mode == TurnModeWork {
+		var guard strings.Builder
+		guard.WriteString(naturalReplyGuardHeading)
+		guard.WriteString("当前为干活模式：保留伙伴自然语气，但优先直接解决问题、调用可用工具或给出可执行步骤；允许完整展开与 Markdown 排版。\n")
+		guard.WriteString("工具未接通或执行失败时如实说明原因，严禁以人设玩笑敷衍或让用户转找其他角色。\n")
+		return systemPrompt + guard.String()
 	}
 	return systemPrompt + naturalReplyGuard(message, recent)
 }
@@ -1000,24 +1011,6 @@ func normalizeReplyForComparison(value string) string {
 		}
 	}
 	return result.String()
-}
-
-func replyBigramDice(left, right string) float64 {
-	leftPairs, leftCount := replyBigramCounts(left)
-	if leftCount == 0 {
-		return 0
-	}
-	rightPairs, rightCount := replyBigramCounts(right)
-	if rightCount == 0 {
-		return 0
-	}
-	common := 0
-	for pair, lCount := range leftPairs {
-		if rCount := rightPairs[pair]; rCount > 0 {
-			common += min(lCount, rCount)
-		}
-	}
-	return float64(2*common) / float64(leftCount+rightCount)
 }
 
 func replyBigramCounts(value string) (map[[2]rune]int, int) {

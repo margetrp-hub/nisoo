@@ -11,7 +11,7 @@ const states: Record<string,string> = {
   local_stopped:'本机已停止', completed:'已收到回复', pending:'等待回执', failed:'模型返回失败', blocked:'需要额外权限，已停止',
   unavailable:'启动或版本检查失败', interrupted:'已中止', unknown:'结果待核实', changed:'原会话已变化',
 };
-const ghost='muse-goal-btn-ghost';
+const ghost='nisoo-goal-btn-ghost';
 type Assistant='codex'|'dsh';
 const names={codex:'Codex',dsh:'DSH'};
 type Connection={provider?:AssistantProvider;revision:number};
@@ -39,7 +39,7 @@ export function AssistantQuestions(props:Props) {
   const pending=work[latest]?.at(-1)?.state==='pending';
   return <div>
     {available.length>1 && !pending && <div className="work-row" role="group" aria-label="选择原生助手">
-      {available.map(id=><button key={id} aria-pressed={agent===id} className={agent===id?'muse-goal-btn-primary':ghost} onClick={()=>setSelected(id)}>{names[id]}</button>)}
+      {available.map(id=><button key={id} aria-pressed={agent===id} className={agent===id?'nisoo-goal-btn-primary':ghost} onClick={()=>setSelected(id)}>{names[id]}</button>)}
     </div>}
     {available.map(id=><div key={id} hidden={id!==agent}>
       <Questions {...props} enabled={props.enabled && !pending} agent={id} connection={connections[id]}/>
@@ -78,7 +78,7 @@ function Questions({work,enabled,act,reuse,agent,connection}:Props & {agent:Assi
         {preview ? <><strong>{canResume && !restart ? '继续原会话，先前提交的资料仍在上下文中' : `新建独立 ${name} 线程`}</strong>
           <p className="codex-preview">{prompt}</p><small>本轮新增 {length} 字，不附带文件或私聊。</small>
           <div className="work-row"><button className={ghost} onClick={()=>setPreview(false)}>修改问题</button>
-            <button className="muse-goal-btn-primary" onClick={()=>void act(`${agent}_request`,{[agent]:provider,providerRevision:revision,question:prompt,newThread:!canResume||restart})}>确认发送给 {name}</button></div>
+            <button className="nisoo-goal-btn-primary" onClick={()=>void act(`${agent}_request`,{[agent]:provider,providerRevision:revision,question:prompt,newThread:!canResume||restart})}>确认发送给 {name}</button></div>
         </> : <>
           <textarea rows={3} maxLength={4000} aria-label={`给 ${name} 的问题`} value={question} placeholder={`输入这次要交给 ${name} 的内容`} onChange={e=>setQuestion(e.target.value)}/>
           <div className="work-row" role="group" aria-label="本轮附上">

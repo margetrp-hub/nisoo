@@ -1,6 +1,6 @@
-# Nisoo（Nisoo · 阿栖）系统说明
+# Nisoo 系统说明
 
-> 源码基线：v1.4.0 · Schema v89；当前 Stable 清单见 [`CURRENT_RELEASE.md`](./CURRENT_RELEASE.md)；命名与双许可边界见 [`docs/NAMING.md`](./docs/NAMING.md) 与 [`CONTENT_LICENSE.md`](./CONTENT_LICENSE.md)。
+> 源码基线：v2027.102.1 · Schema v91；当前 Stable 清单见 [`CURRENT_RELEASE.md`](./CURRENT_RELEASE.md)；架构边界见 [`docs/BOUNDARIES.md`](./docs/BOUNDARIES.md)；命名与双许可边界见 [`docs/NAMING.md`](./docs/NAMING.md) 与 [`CONTENT_LICENSE.md`](./CONTENT_LICENSE.md)。
 >
 > 公开文档只记录源码、接口和可复现的验收方法。生产主机、网络地址、备份路径和真实账号验收证据保存在私有运维记录中。
 >
@@ -8,12 +8,12 @@
 
 ## 1. 项目定位
 
-**Nisoo（Nisoo · 阿栖）** 是一个纯 Go（0 CGO）的 AI 角色群像与跨渠道长期陪伴引擎。
+**Nisoo** 是一个纯 Go（0 CGO）的个人本地伙伴中枢、多代理工作编排与跨渠道陪伴引擎。
 
-- 阿栖（`aqi`）是默认陪伴角色，系统支持多角色群像、角色关系与自定义角色包，不是写死的单一机器人。
-- QQ / Discord / 飞书 / Telegram 是可插拔原生连接器；同一个 Core 可以同时驱动本机伴侣与多平台社群分身。
+- 系统不绑定固定默认角色名，支持用户自带/新建伙伴与多角色群像、借来的本地 Harness（Codex / Claude / Gemini / DSH / ACP）及外部 Bot（bot2api），并按一等 `TurnMode` 区分 **干活** 与 **闲聊**。
+- QQ / Discord / 飞书 / Telegram 是可插拔原生连接器；同一个 Core 可以同时驱动本机伙伴与多平台社群分身。
 - 核心网关、调度与多平台连接器全部由纯 Go 单体进程原生承载（Author: ohlao），可选边车提供本地语义向量、路由质检与 `.silk` 语音转码。
-- WebUI（同时供 Wails 桌面端、Android Capacitor APK 与自托管浏览器复用）当前提供 **5 组 10 页（简单层 6 页 ↔ 专业层 10 页、35 个活跃页签、每页 ≤ 4 个）** Nisoo 控制台与三主导航伴侣工作台（对话 / 事务 / 资料 + 角色面板 / 3D 家园 / 工坊）。
+- WebUI（同时供 Rust + Tauri 2 桌面端、Android Capacitor APK 与自托管浏览器复用）统一收敛为单主界面工作台（对话 / 项目 / 伙伴 / 代理 / 看板 / 目标 + 整页分组设置；旧 `/control` 控制台与 `consoleNav.ts` 已退役）。
 - 供应商密钥从服务器环境变量或数据卷中的受管凭据文件读取，不进入 SQLite、浏览器响应、日志和发布包；桌面端云模式访问令牌通过系统级 DPAPI 加密保护。
 
 ## 2. 当前运行拓扑
@@ -44,8 +44,8 @@ Stable 发布拓扑：
 - Core：`erdai-agent:stable`，精确版本以 [`CURRENT_RELEASE.md`](./CURRENT_RELEASE.md) 为准。
 - Sidecars（按需通过 `--profile sidecars` 启用）：`erdai-embedding`、`erdai-media-check`、`erdai-patch-sidecar`。
 - 数据位置与客户端形态（单一真相源，不做双向双活同步）：
-  1. **本机桌面端**（`desktop_standalone`）：Wails v2 内嵌 `nisoo-runtime.exe`，数据保存在本机。
-  2. **云端桌面端 / 云端安卓端**：24h 云端 Core 作为唯一真相源，桌面端（Wails v2，DPAPI 加密保存令牌）和安卓端（Capacitor APK）共享同一套前端构建直连云端，生产云可设 `ERDAI_HEADLESS_CLOUD=1` 关闭公网浏览器入口。
+  1. **本机桌面端**（`desktop_standalone`）：Rust + Tauri 2（`desktop-tauri/`）拉起 `nisoo-runtime.exe` sidecar，数据保存在本机。
+  2. **云端桌面端 / 云端安卓端**：三端共享大脑同步（执行层永不同步，见 `docs/BOUNDARIES.md` §4）；桌面端（Tauri 2，keyring/DPAPI 加密保存令牌）和安卓端（Capacitor APK）共享同一套前端构建，生产云可设 `ERDAI_HEADLESS_CLOUD=1` 关闭公网浏览器入口。
   3. **自托管浏览器**（`server_standalone`，默认 `ERDAI_HEADLESS_CLOUD=0`）：纯服务端部署（`compose.lite.yml` 或 `compose.companion.yml`），浏览器直连即用；跨实例搬迁通过 `erdai-pro-sync-v1` 零密钥导出/导入。
 - QQ 通道是否 `active` 以目标实例的 `channel_runtime` 配置和实时健康为准，不以文档为准。
 - 生产主机、镜像摘要和实时健康只记录在私有运维证据中，公开文档不固化易漂移状态。
@@ -469,24 +469,11 @@ OPS 查询只能通过显式命令触发，例如：
 
 每个连接器都通过同一套 Core 处理：认证、重连、入站归一化、文本和媒体发送、Outbox ACK/FAIL、健康状态和管理员身份。
 
-## 15. WebUI 管理后台
+## 15. WebUI 统一工作台与整页设置
 
-WebUI 与 Core 同源提供，采用收敛后的 **5 组 10 页（35 个活跃页签、每页 ≤ 4 个）** 信息架构（默认展示 6 个简单层核心页，侧栏底部可一键切换完整 10 页专业层），支持清洁路由 `/control/<page>`、旧链接自动迁移提示与 `Ctrl+K` 对象级全局搜索（页签 + 角色卡 + 机器人实例）。首页总览除就绪检查与最近任务外，展示近 24 小时核心体验指标（响应耗时 P50/P95、群聊回复率、媒体首出合格率、模型回退率）。
+WebUI 与 Core 同源提供，统一采用单一工作台（左侧导航轨：搜索 / 对话 / 项目 / 伙伴 / 代理 / 看板；右侧可折叠看板与目标页；左下角整页分组设置，`Ctrl+K` 全局直达）。旧 `/control` 控制台路由仅保留到对应整页设置的自动跳转兼容。
 
-主要模块（单一事实源见 [`go/webui/src/lib/consoleNav.ts`](./go/webui/src/lib/consoleNav.ts)，由 `TestConsoleNavigationArchitectureGuard` 自动守卫）：
-
-| 一级分组 | 页面（层级） | 页签（每页 ≤ 4 个） |
-| --- | --- | --- |
-| **总览** | 总览（简单层） | 运行状态 · 待处理 · 最近运行 |
-| **陪伴** | 角色（简单层） | 角色卡（含进阶设定与 Nisoo Pack 导入导出）· 外观（参考库与场景库）· 声音（TTS 矩阵与试听） |
-| **陪伴** | 记忆（简单层） | 关系 · 事实 · 工作区（含自动整理去重）· 策略 |
-| **陪伴** | 素材与生成（专业层） | 表情 · 预置素材（艺术照/视频/歌单）· 生成与额度 · 视觉历史 |
-| **连接** | 渠道（简单层） | 机器人 · 渠道连接 · 群聊策略（含群梗/小剧场/命令）· 通知 |
-| **连接** | 模型（简单层） | 供应商 · 端点 · 自动调度（含本地自研引擎探活）· 搜索 |
-| **连接** | 工具与知识（专业层） | 技能 · 工具 · MCP · 知识 |
-| **治理** | 安全（专业层） | 内容边界（含 NSFW 分级与 QQ 群安全锁）· 规则 |
-| **治理** | 运营（专业层） | 任务 · 运行 · 审计（历史 `/control/points` 入口仅保留停用说明） |
-| **系统** | 系统（简单层） | 凭据 · 运行配置（热更新环境 + 默认开关与分层）· 同步（工作区 Pro-Sync）· 更新与维护 |
+主要设置分组涵盖：应用（常规、外观、大脑、记忆、权限）、模型（供应商与令牌池、官方账号、外部 Bot、搜索）、连接（渠道 Bot、跨端大脑同步、MCP 与技能）与维护（导入导出、运行状态）。
 
 常用与高级设置均优先使用中文表单，包括开关、次数、百分比、关联选择、逐项列表、工具输入字段和按平台变化的连接参数。群聊与消息设置按用途分组；关闭功能时收起关联参数并保留原值。开发者配置只作为复杂扩展结构的补充入口，打开表单不会自动覆盖当前参数。
 
@@ -700,7 +687,7 @@ docker exec erdai-agent /app/erdai-agent --health-check
 - 除当前 QQ 账号外的其他平台（如飞书、Telegram Bot 等）真实外部账号 canary；Telegram User / MTProto 当前停用。
 - 语音转写和语音合成的完整 Provider 链路（当前 `/chat` 页语音输入依赖浏览器原生 Web Speech API）。
 - 入站视频逐帧理解和视频内容问答。
-- 原生 Go `Wails v2` 桌面端外壳、系统托盘/全局热键/剪贴板/前景感知、以及三种运行形态与 `erdai-pro-sync-v1` 零密钥配置同步均已落地；其中本机↔云端端到端同步按具体服务器可达性与环境变量就绪状态在目标环境验收。
+- Rust + Tauri 2 桌面端外壳、系统托盘/全局热键/剪贴板/前景感知、三层同步边界与 `erdai-pro-sync-v1` 零密钥配置同步均已落地；其中本机↔云端端到端同步按具体服务器可达性与环境变量就绪状态在目标环境验收。
 - 大规模群聊长时间观察下的主动插话概率和 P95 统计。
 
 这些项目已经有数据结构或扩展位置时，文档仍标记为“待真实验收”，不能用 WebUI 有入口或协议测试通过替代生产可用。

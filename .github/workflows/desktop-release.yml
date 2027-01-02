@@ -23,6 +23,20 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Verify release tag matches VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+            Write-Error "Invalid release tag format: $tag"
+            exit 1
+          }
+          $ver = (Get-Content VERSION -Raw).Trim()
+          if ($tag -ne "v$ver") {
+            Write-Error "Tag $tag does not match VERSION ($ver)"
+            exit 1
+          }
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -30,47 +44,50 @@ jobs:
           cache-dependency-path: go/webui/package-lock.json
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
-          cache-dependency-path: |
-            go/go.sum
-            desktop/go.sum
-      - name: Install WebUI dependencies
-        working-directory: go/webui
-        run: npm ci
-      - name: Verify Desktop Go Module
-        working-directory: desktop
-        run: go vet ./... && go test -count=1 ./...
-      - name: Install WiX CLI for Windows MSI installer
+          go-version-file: go/go.mod
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop-tauri/src-tauri -> target
+      - name: Install WebUI dependencies & Tauri CLI
         shell: pwsh
         run: |
-          dotnet tool install --global wix --version 5.0.2
-          echo "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Build Windows Desktop Bundles & Official MSI
+          npm --prefix go/webui ci
+          npm install --global @tauri-apps/cli@2
+      - name: Build Windows Tauri 2 Portable Bundle & NSIS Installer
         shell: pwsh
-        run: |
-          ./scripts/build-desktop.ps1 -OutDir dist/nisoo-desktop-windows-amd64 -KeepKernelStage
-          ./scripts/build-desktop.ps1 -CloudOnly -SkipWebUI -OutDir dist/nisoo-desktop-cloud-windows-amd64
-          ./scripts/build-desktop.ps1 -Installer -SkipWebUI -ReuseKernel desktop/embedded/runtime/nisoo-runtime.exe
+        run: ./scripts/build-desktop-tauri.ps1 -Installer
       - name: Archive Windows Desktop Artifacts
         shell: pwsh
         run: |
           $ver = (Get-Content VERSION -Raw).Trim()
-          Compress-Archive -Path dist/nisoo-desktop-windows-amd64/* -DestinationPath nisoo-desktop-windows-amd64.zip -Force
-          Compress-Archive -Path dist/nisoo-desktop-cloud-windows-amd64/* -DestinationPath nisoo-desktop-cloud-windows-amd64.zip -Force
-          Copy-Item "dist/installer/Nisoo-$ver-win-x64.msi" "Nisoo-$ver-win-x64.msi" -Force
+          Compress-Archive -Path dist/nisoo-desktop-windows-amd64/* -DestinationPath "nisoo-desktop-v$ver-windows-amd64.zip" -Force
+          Copy-Item "dist/installer/Nisoo-$ver-win-x64-setup.exe" "Nisoo-$ver-win-x64-setup.exe" -Force
       - name: Upload Windows Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: nisoo-desktop-windows-amd64
           path: |
-            nisoo-desktop-windows-amd64.zip
-            nisoo-desktop-cloud-windows-amd64.zip
-            Nisoo-*-win-x64.msi
+            nisoo-desktop-v*-windows-amd64.zip
+            Nisoo-*-win-x64-setup.exe
 
   build-macos-desktop:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Verify release tag matches VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VER="$(tr -d ' \r\n' < VERSION)"
+          if [[ "$TAG" != "v${VER}" ]]; then
+            echo "::error::Tag ${TAG} does not match VERSION (${VER})" >&2
+            exit 1
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -78,75 +95,67 @@ jobs:
           cache-dependency-path: go/webui/package-lock.json
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26'
-          cache-dependency-path: |
-            go/go.sum
-            desktop/go.sum
-      - name: Verify Desktop Go Module
-        working-directory: desktop
-        run: go vet ./... && go test -count=1 ./...
-      - name: Build WebUI & Kernel (macOS)
+          go-version-file: go/go.mod
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop-tauri/src-tauri -> target
+      - name: Build WebUI, Pure-Go Sidecar & Tauri 2 macOS Bundle
+        shell: bash
         run: |
-          cd go/webui && npm ci && npm run build:desktop
-          cd ../
-          mkdir -p ../dist/nisoo-desktop-macos/Nisoo.app/Contents/MacOS ../dist/nisoo-desktop-macos/Nisoo.app/Contents/Resources
-          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../dist/nisoo-desktop-macos/Nisoo.app/Contents/MacOS/nisoo-runtime .
-      - name: Build Wails Shell & Assemble Nisoo.app (macOS)
-        working-directory: desktop
-        run: |
-          VER=$(tr -d '[:space:]' < ../VERSION)
-          CGO_ENABLED=1 CGO_LDFLAGS="-framework UniformTypeIdentifiers" go test -tags desktop,production -run '^TestStandaloneRemoteUI$' -count=1 .
-          CGO_ENABLED=1 CGO_LDFLAGS="-framework UniformTypeIdentifiers" go build -tags desktop,production -trimpath -ldflags="-s -w -X main.desktopClientVersion=$VER" -o ../dist/nisoo-desktop-macos/Nisoo.app/Contents/MacOS/nisoo-desktop .
-          cat > ../dist/nisoo-desktop-macos/Nisoo.app/Contents/Info.plist <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleName</key><string>Nisoo</string>
-            <key>CFBundleDisplayName</key><string>Nisoo</string>
-            <key>CFBundleIdentifier</key><string>com.nisoo.desktop</string>
-            <key>CFBundleVersion</key><string>${VER}</string>
-            <key>CFBundleShortVersionString</key><string>${VER}</string>
-            <key>CFBundleExecutable</key><string>nisoo-desktop</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>NSHighResolutionCapable</key><true/>
-          </dict>
-          </plist>
-          EOF
-          cp ../LICENSE ../NOTICE ../CONTENT_LICENSE.md ../README.md ../dist/nisoo-desktop-macos/
-      - name: Archive macOS Artifact
-        run: (cd dist/nisoo-desktop-macos && zip -ry ../../nisoo-desktop-macos.zip Nisoo.app LICENSE NOTICE CONTENT_LICENSE.md README.md)
-      - name: Upload macOS Artifact
+          set -euo pipefail
+          VER="$(tr -d ' \r\n' < VERSION)"
+          TRIPLE="$(rustc -vV | sed -n 's/^host: //p')"
+          npm --prefix go/webui ci
+          npm --prefix go/webui run build
+          mkdir -p desktop-tauri/src-tauri/binaries
+          (cd go && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.nisooRuntimeVersion=${VER}" -o "../desktop-tauri/src-tauri/binaries/nisoo-runtime-${TRIPLE}" .)
+          (cd desktop-tauri/src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
+          npx --yes @tauri-apps/cli@2 build --config desktop-tauri/src-tauri/tauri.conf.json --bundles dmg
+      - name: Upload macOS DMG Artifact
         uses: actions/upload-artifact@v4
         with:
           name: nisoo-desktop-macos
-          path: nisoo-desktop-macos.zip
+          path: desktop-tauri/src-tauri/target/release/bundle/dmg/*.dmg
 
-  release:
+  publish-desktop-release:
     needs: [build-windows-desktop, build-macos-desktop]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
     runs-on: ubuntu-latest
     steps:
-      - name: Download build artifacts
+      - uses: actions/checkout@v4
+      - name: Download Desktop Build Artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts
           merge-multiple: true
-      - name: Publish GitHub Release
+      - name: Generate SHA256SUMS and Publish to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.release_tag || github.ref_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if ! gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1; then
-            gh release create "$TAG" -R "$GH_REPO" --verify-tag --title "Nisoo $TAG" --generate-notes || gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${INPUT_TAG}"
           fi
-          (cd release-artifacts && sha256sum *.zip *.msi > SHA256SUMS-desktop.txt)
-          gh release upload "$TAG" -R "$GH_REPO" \
-            release-artifacts/*.zip \
-            release-artifacts/*.msi \
-            release-artifacts/SHA256SUMS-desktop.txt \
-            --clobber
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid release tag: ${TAG}" >&2
+            exit 1
+          fi
+          cd release-artifacts
+          shopt -s nullglob
+          FILES=(*.zip *.exe *.dmg)
+          if [[ ${#FILES[@]} -eq 0 ]]; then
+            echo "::error::No desktop release artifacts found to publish" >&2
+            exit 1
+          fi
+          sha256sum "${FILES[@]}" > "SHA256SUMS-desktop-${TAG}.txt"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "Nisoo $TAG" --generate-notes || gh release view "$TAG" >/dev/null 2>&1
+          fi
+          gh release upload "$TAG" "${FILES[@]}" "SHA256SUMS-desktop-${TAG}.txt" --clobber

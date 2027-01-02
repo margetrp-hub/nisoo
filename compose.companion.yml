@@ -1,4 +1,4 @@
-# Nisoo · 阿栖 24 小时云端核心编排（单容器轻量化，适用于轻量云主机 / NAS / 家用小主机）
+# Nisoo 24 小时云端核心编排（单容器轻量化，适用于轻量云主机 / NAS / 家用小主机）
 #
 # 用法：
 #   1. cp runtime.lite.env.example runtime.lite.env 并按需填写（也可启动后直接在 WebUI 向导填写）
@@ -10,7 +10,7 @@ name: erdai-companion-cloud
 
 services:
   erdai-companion:
-    image: ${ERDAI_RELEASE_IMAGE:-ghcr.io/margetrp-hub/nisoo:v1.4.0}
+    image: ${ERDAI_RELEASE_IMAGE:-ghcr.io/ohlao/nisoo:v2027.102.1}
     container_name: erdai-companion
     restart: unless-stopped
     ports:

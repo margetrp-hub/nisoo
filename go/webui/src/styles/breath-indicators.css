@@ -6,43 +6,43 @@
 }
 
 /* 1. 克制顶部静态语义细线（去夸张霓虹闪烁光条与内发光阴影） */
-.erdai-card-breath {
+.nisoo-card-breath {
   position: relative;
   contain: layout paint;
-  --erdai-breath-rgb: 22, 163, 74;
+  --nisoo-breath-rgb: 22, 163, 74;
   box-shadow: none;
 }
 
-.erdai-card-breath.is-breath-live {
-  --erdai-breath-rgb: 22, 163, 74;
+.nisoo-card-breath.is-breath-live {
+  --nisoo-breath-rgb: 22, 163, 74;
 }
 
-.erdai-card-breath.is-breath-working {
-  --erdai-breath-rgb: 59, 130, 246;
+.nisoo-card-breath.is-breath-working {
+  --nisoo-breath-rgb: 59, 130, 246;
 }
 
-.erdai-card-breath.is-breath-attention {
-  --erdai-breath-rgb: 245, 158, 11;
+.nisoo-card-breath.is-breath-attention {
+  --nisoo-breath-rgb: 245, 158, 11;
 }
 
-.erdai-card-breath.is-breath-alert {
-  --erdai-breath-rgb: 239, 68, 68;
+.nisoo-card-breath.is-breath-alert {
+  --nisoo-breath-rgb: 239, 68, 68;
 }
 
-.erdai-card-breath::before {
+.nisoo-card-breath::before {
   content: '';
   position: absolute;
   inset-block-start: 0;
   inset-inline: 0;
   height: 2px;
   border-radius: 0;
-  background: rgba(var(--erdai-breath-rgb), 0.72);
+  background: rgba(var(--nisoo-breath-rgb), 0.72);
   pointer-events: none;
   z-index: 4;
 }
 
 /* 静态清晰状态小圆点（去无限脉冲扩散圈） */
-.erdai-breath-dot {
+.nisoo-breath-dot {
   position: relative;
   display: inline-block;
   width: 7px;
@@ -50,38 +50,38 @@
   flex: none;
   border-radius: 50%;
   contain: layout style;
-  --erdai-dot-color: #16a34a;
-  background: var(--erdai-dot-color);
+  --nisoo-dot-color: #16a34a;
+  background: var(--nisoo-dot-color);
 }
 
-.erdai-breath-dot.is-live {
-  --erdai-dot-color: #16a34a;
+.nisoo-breath-dot.is-live {
+  --nisoo-dot-color: #16a34a;
 }
 
-.erdai-breath-dot.is-working {
-  --erdai-dot-color: #3b82f6;
+.nisoo-breath-dot.is-working {
+  --nisoo-dot-color: #3b82f6;
 }
 
-.erdai-breath-dot.is-attention {
-  --erdai-dot-color: #f59e0b;
+.nisoo-breath-dot.is-attention {
+  --nisoo-dot-color: #f59e0b;
 }
 
-.erdai-breath-dot.is-alert {
-  --erdai-dot-color: #ef4444;
+.nisoo-breath-dot.is-alert {
+  --nisoo-dot-color: #ef4444;
 }
 
-.erdai-breath-dot::after {
+.nisoo-breath-dot::after {
   display: none;
 }
 
 /* 2. GPU 合成层扫光骨架屏（1500ms 零重排） */
-.erdai-shimmer {
+.nisoo-shimmer {
   position: relative;
   overflow: hidden;
-  background: var(--muse-surface-muted, #f3f4f6);
+  background: var(--nisoo-surface-muted, #f3f4f6);
 }
 
-.erdai-shimmer::after {
+.nisoo-shimmer::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -92,12 +92,12 @@
     rgba(255, 255, 255, 0.58) 50%,
     transparent 100%
   );
-  animation: erdaiShimmerSweep 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: nisooShimmerSweep 1.5s var(--ui-ease-in-out) infinite;
   pointer-events: none;
 }
 
-html[data-erdai-theme="ohlao"] .erdai-shimmer::after,
-html[data-erdai-theme="midnight"] .erdai-shimmer::after {
+html[data-nisoo-theme="ohlao"] .nisoo-shimmer::after,
+html[data-nisoo-theme="midnight"] .nisoo-shimmer::after {
   background: linear-gradient(
     90deg,
     transparent 0%,
@@ -106,37 +106,37 @@ html[data-erdai-theme="midnight"] .erdai-shimmer::after {
   );
 }
 
-@keyframes erdaiShimmerSweep {
+@keyframes nisooShimmerSweep {
   to {
     transform: translateX(100%);
   }
 }
 
-.muse-task-skeletons {
+.nisoo-task-skeletons {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 4px 0;
 }
 
-.muse-sk-row {
+.nisoo-sk-row {
   display: block;
   height: 36px;
   border-radius: 10px;
 }
 
-html[data-page-hidden="true"] .erdai-card-breath::before,
-html[data-page-hidden="true"] .erdai-breath-dot::after,
-html[data-page-hidden="true"] .erdai-shimmer::after {
+html[data-page-hidden="true"] .nisoo-card-breath::before,
+html[data-page-hidden="true"] .nisoo-breath-dot::after,
+html[data-page-hidden="true"] .nisoo-shimmer::after {
   animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .erdai-card-breath::before {
+  .nisoo-card-breath::before {
     opacity: 0.72;
     transform: none;
   }
-  .erdai-breath-dot::after {
+  .nisoo-breath-dot::after {
     display: none;
   }
 }
@@ -163,7 +163,7 @@ html[data-ui-font="mono"] {
 }
 
 html[data-ui-font] body,
-html[data-ui-font] .erdai-agent-studio,
+html[data-ui-font] .nisoo-agent-studio,
 html[data-ui-font] .admin-ui-theme-root {
   font-family: var(--font-sans);
 }
@@ -172,29 +172,29 @@ html[data-ui-density="compact"] {
   font-size: 14px;
 }
 
-html[data-ui-density="compact"] .muse-msg-group {
+html[data-ui-density="compact"] .nisoo-msg-group {
   margin-bottom: 10px;
 }
 
-html[data-ui-density="compact"] .muse-tracking-item {
+html[data-ui-density="compact"] .nisoo-tracking-item {
   padding-block: 7px;
 }
 
-html[data-ui-density="compact"] .muse-feed-card {
+html[data-ui-density="compact"] .nisoo-feed-card {
   padding: 11px 14px;
 }
 
-html[data-ui-density="compact"] .muse-action-row,
-html[data-ui-density="compact"] .muse-task-row {
+html[data-ui-density="compact"] .nisoo-action-row,
+html[data-ui-density="compact"] .nisoo-inspector-task-row {
   padding-block: 6px;
 }
 
 /* 4. 双弹簧物理滑块指示器（收敛即停零常驻 RAF） */
-.muse-segmented-tabs {
+.nisoo-segmented-tabs {
   position: relative;
 }
 
-.muse-segmented-tabs[data-indicator-ready="true"]::before {
+.nisoo-segmented-tabs[data-indicator-ready="true"]::before {
   content: '';
   position: absolute;
   inset-block: 3px;
@@ -203,25 +203,25 @@ html[data-ui-density="compact"] .muse-task-row {
   transform: translate3d(var(--ui-tab-indicator-x, 0px), 0, 0);
   opacity: var(--ui-tab-indicator-opacity, 0);
   border-radius: 999px;
-  background: var(--muse-surface, #ffffff);
+  background: var(--nisoo-surface, var(--ui-surface));
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1);
   pointer-events: none;
   z-index: 0;
 }
 
-.muse-segmented-tabs .muse-seg-tab {
+.nisoo-segmented-tabs .nisoo-seg-tab {
   position: relative;
   z-index: 1;
 }
 
-.muse-segmented-tabs[data-indicator-ready="true"] .muse-seg-tab.is-active {
+.nisoo-segmented-tabs[data-indicator-ready="true"] .nisoo-seg-tab.is-active {
   background: transparent;
   box-shadow: none;
 }
 
 /* 5. 登录页四角色双栏舞台补充适配 */
 
-.erdai-secret-eye-btn {
+.nisoo-secret-eye-btn {
   display: grid;
   place-items: center;
   width: 28px;
@@ -229,14 +229,14 @@ html[data-ui-density="compact"] .muse-task-row {
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: var(--muse-text-secondary, var(--muted));
+  color: var(--nisoo-text-secondary, var(--muted));
   cursor: pointer;
   flex: none;
 }
 
-.erdai-secret-eye-btn:hover {
-  color: var(--muse-text, var(--text));
-  background: var(--muse-surface-muted, rgba(0, 0, 0, 0.05));
+.nisoo-secret-eye-btn:hover {
+  color: var(--nisoo-text, var(--text));
+  background: var(--nisoo-surface-muted, rgba(0, 0, 0, 0.05));
 }
 
 /* The native shell has just one connection form, including on tablets. */

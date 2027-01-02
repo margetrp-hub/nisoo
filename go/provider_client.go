@@ -188,6 +188,9 @@ func (a *AgentRuntime) chatCompletionWithTargets(
 		}
 		if lastErr == nil {
 			clearEndpointDegraded(target.EndpointID)
+			if target.EndpointID != "" {
+				_ = a.recordProviderHealth(target.EndpointID, true, int(time.Since(attemptStarted).Milliseconds()), "")
+			}
 			return completion, targetIndex, nil
 		}
 		var httpErr *providerHTTPError
@@ -555,7 +558,6 @@ func stripThinkingTags(content string) (cleaned string, extracted string) {
 			if tail := strings.TrimSpace(content[openEnd:]); tail != "" {
 				thoughts = append(thoughts, tail)
 			}
-			cursor = len(content)
 			break
 		}
 		out.WriteString(content[cursor:openEnd])

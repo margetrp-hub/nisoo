@@ -36,7 +36,7 @@ import (
 	"syscall"
 	"time"
 
-	"erdai-agent-core/internal/desktop"
+	"nisoo-core/internal/desktop"
 )
 
 const (
@@ -55,11 +55,22 @@ type loginAttemptState struct {
 const (
 	defaultCoreListenAddr  = "127.0.0.1:6280"
 	defaultAdminListenAddr = "127.0.0.1:6282"
-	adminTokenHeader       = "X-Erdai-Admin-Token"
-	adminSessionCookie     = "erdai_admin_session"
+	adminTokenHeader       = "X-Nisoo-Admin-Token"
+	legacyAdminTokenHeader = "X-Erdai-Admin-Token"
+	adminSessionCookie     = "nisoo_admin_session"
 	adminSessionTTL        = 8 * time.Hour
 	maxAdminSessions       = 64
 )
+
+func requestAdminToken(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if v := strings.TrimSpace(r.Header.Get(adminTokenHeader)); v != "" {
+		return v
+	}
+	return strings.TrimSpace(r.Header.Get(legacyAdminTokenHeader))
+}
 
 // The UI is embedded so the gateway has no runtime filesystem dependency.
 //
@@ -95,6 +106,10 @@ type Gateway struct {
 
 func main() {
 	opts := parseStartupOptions(os.Args[1:])
+	if opts.AndroidMode {
+		_ = os.Setenv("NISOO_ANDROID_MODE", "1")
+	}
+	installAndroidDNSFallback()
 	if handled, err := handleCLI(opts.CLIArgs); handled {
 		if err != nil {
 			log.Fatal(err)
@@ -102,15 +117,15 @@ func main() {
 		return
 	}
 	if opts.DesktopMode {
-		if strings.TrimSpace(os.Getenv("ERDAI_DESKTOP_MODE")) == "" {
-			_ = os.Setenv("ERDAI_DESKTOP_MODE", "1")
+		if strings.TrimSpace(nisooEnv("DESKTOP_MODE")) == "" {
+			_ = os.Setenv("NISOO_DESKTOP_MODE", "1")
 		}
 		releaseLock, alreadyRunning, lockErr := desktop.AcquireInstanceLock(opts.DataDir)
 		if lockErr != nil {
 			log.Fatalf("desktop instance lock failed: %v", lockErr)
 		}
 		if alreadyRunning {
-			log.Fatalf("another ErDai desktop kernel is already running in %s", opts.DataDir)
+			log.Fatalf("another Nisoo desktop kernel is already running in %s", opts.DataDir)
 		}
 		defer releaseLock()
 	}
@@ -122,60 +137,67 @@ func main() {
 			log.Fatalf("lite bootstrap failed: %v", liteErr)
 		}
 	}
-	coreListen := envOr("ERDAI_CORE_LISTEN", defaultCoreListenAddr)
-	adminListen := envOr("ERDAI_ADMIN_LISTEN", defaultAdminListenAddr)
+	coreListen := envOr("NISOO_CORE_LISTEN", defaultCoreListenAddr)
+	adminListen := envOr("NISOO_ADMIN_LISTEN", defaultAdminListenAddr)
 	if opts.PortSet {
 		if opts.Port == 0 {
 			coreListen = "127.0.0.1:0"
 			adminListen = "127.0.0.1:0"
 		} else {
 			adminListen = fmt.Sprintf("127.0.0.1:%d", opts.Port)
-			if strings.TrimSpace(os.Getenv("ERDAI_CORE_LISTEN")) == "" {
+			if strings.TrimSpace(nisooEnv("CORE_LISTEN")) == "" {
 				coreListen = "127.0.0.1:0"
 			}
 		}
 	}
 	if coreListen == adminListen && !strings.HasSuffix(coreListen, ":0") {
-		log.Fatal("ERDAI_CORE_LISTEN and ERDAI_ADMIN_LISTEN must be different")
+		log.Fatal("NISOO_CORE_LISTEN and NISOO_ADMIN_LISTEN must be different")
 	}
 	if err := loadManagedCredentialsFile(managedCredentialPath()); err != nil {
 		log.Printf("managed credentials unavailable: %v", err)
 	}
 	adminToken := nisooEnv("ADMIN_TOKEN")
 	if len(adminToken) < 32 {
-		log.Fatal("ERDAI_ADMIN_TOKEN must contain at least 32 characters")
+		log.Fatal("NISOO_ADMIN_TOKEN must contain at least 32 characters")
 	}
 	if opts.SafeMode {
 		_ = os.Setenv("NISOO_SAFE_MODE", "1")
 	}
 	runtimeDBPath, configDBPath := resolveDatabasePaths()
+	// Non-lite installs may also carry a pre-rename database next to the
+	// canonical one; migrate it before the runtime opens anything.
+	if !opts.LiteMode && filepath.Base(runtimeDBPath) == canonicalDBName {
+		if err := migrateLegacyLiteDatabase(filepath.Dir(runtimeDBPath)); err != nil {
+			log.Printf("nisoo: legacy database migration failed, continuing without it: %v", err)
+		}
+	}
 	runtime, err := NewAgentRuntime(RuntimeConfig{
-		DatabasePath:         runtimeDBPath,
-		ConfigDatabasePath:   configDBPath,
-		AdminToken:           adminToken,
-		CentralPointsURL:          "",
-		CentralPointsToken:        "",
-		RuntimeToken:              nisooEnv("RUNTIME_TOKEN"),
-		ModelAPIKey:               nisooEnv("MODEL_API_KEY"),
-		GrokAPIKey:                nisooEnv("GROK_API_KEY"),
-		SearchBaseURL:             envOr("ERDAI_SEARCH_BASE_URL", defaultSearchBaseURL),
-		ImageAPIKey:               nisooEnv("IMAGE_API_KEY"),
-		OpsToken:                  nisooEnv("OPS_TOKEN"),
-		EncryptionKey:             nisooEnv("RUN_ENCRYPTION_KEY"),
-		IdentitySecret:            nisooEnv("RUNTIME_IDENTITY_SECRET"),
-		MediaDir:                  envOr("ERDAI_MEDIA_DIR", "/data/media"),
-		UpdateRepository:          envOrFirst("margetrp-hub/nisoo", "NISOO_UPDATE_REPOSITORY", "ERDAI_UPDATE_REPOSITORY"),
-		UpdateAPIBaseURL:          envOrFirst("https://api.github.com", "NISOO_UPDATE_API_BASE_URL", "ERDAI_UPDATE_API_BASE_URL"),
-		ModelTimeout:              parseDurationSeconds(os.Getenv("ERDAI_MODEL_TIMEOUT_SECONDS"), 120),
-		VideoAsyncHandoffAfter:    parseDurationSeconds(os.Getenv("ERDAI_VIDEO_ASYNC_HANDOFF_SECONDS"), 90),
-		SafeMode:                  opts.SafeMode,
+		DatabasePath:           runtimeDBPath,
+		ConfigDatabasePath:     configDBPath,
+		AdminToken:             adminToken,
+		CentralPointsURL:       "",
+		CentralPointsToken:     "",
+		RuntimeToken:           nisooEnv("RUNTIME_TOKEN"),
+		ModelAPIKey:            nisooEnv("MODEL_API_KEY"),
+		GrokAPIKey:             nisooEnv("GROK_API_KEY"),
+		SearchBaseURL:          envOr("NISOO_SEARCH_BASE_URL", defaultSearchBaseURL),
+		ImageAPIKey:            nisooEnv("IMAGE_API_KEY"),
+		OpsToken:               nisooEnv("OPS_TOKEN"),
+		EncryptionKey:          nisooEnv("RUN_ENCRYPTION_KEY"),
+		IdentitySecret:         nisooEnv("RUNTIME_IDENTITY_SECRET"),
+		MediaDir:               envOr("NISOO_MEDIA_DIR", "/data/media"),
+		UpdateRepository:       envOrFirst("ohlao/nisoo", "NISOO_UPDATE_REPOSITORY", "ERDAI_UPDATE_REPOSITORY"),
+		UpdateAPIBaseURL:       envOrFirst("https://api.github.com", "NISOO_UPDATE_API_BASE_URL", "ERDAI_UPDATE_API_BASE_URL"),
+		ModelTimeout:           parseDurationSeconds(nisooEnv("MODEL_TIMEOUT_SECONDS"), 120),
+		VideoAsyncHandoffAfter: parseDurationSeconds(nisooEnv("VIDEO_ASYNC_HANDOFF_SECONDS"), 90),
+		SafeMode:               opts.SafeMode,
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
 	applyQuickStartupModelIfPresent(runtime)
 	if liteSummary.Enabled {
-		log.Printf("ErDai Lite 模式已启动 | 数据目录: %s | 密钥文件: %s", liteSummary.DataDir, liteSummary.SecretsFile)
+		log.Printf("Nisoo Lite 模式已启动 | 数据目录: %s | 密钥文件: %s", liteSummary.DataDir, liteSummary.SecretsFile)
 		log.Printf("管理控制台: http://%s | 随身聊天台: http://%s/chat", adminListen, adminListen)
 	}
 	adminUsername := nisooEnv("ADMIN_USERNAME")
@@ -184,11 +206,7 @@ func main() {
 		adminPasswordHash = hashAdminPassword(nisooEnv("ADMIN_PASSWORD"))
 	}
 	defer runtime.Close()
-	if !opts.SafeMode {
-		if err = runtime.StartPlatformConnectors(context.Background()); err != nil {
-			log.Printf("platform connectors unavailable: %v", err)
-		}
-	} else {
+	if opts.SafeMode {
 		log.Printf("Nisoo 安全模式已启用：已跳过外部平台连接器自动启动与后台外联任务")
 	}
 	coreGateway := NewGateway("")
@@ -210,7 +228,7 @@ func main() {
 		log.Fatalf("listen admin (%s): %v", adminListen, err)
 	}
 	if liteSummary.Enabled {
-		log.Printf("ErDai Lite 模式已启动 | 数据目录: %s | 密钥文件: %s", liteSummary.DataDir, liteSummary.SecretsFile)
+		log.Printf("Nisoo Lite 模式已启动 | 数据目录: %s | 密钥文件: %s", liteSummary.DataDir, liteSummary.SecretsFile)
 		log.Printf("管理控制台: http://%s | 随身聊天台: http://%s/chat", resolvedAdminAddr, resolvedAdminAddr)
 	}
 	if opts.DesktopMode {
@@ -224,7 +242,7 @@ func main() {
 			CoreURL:  "http://" + resolvedCoreAddr,
 			BootPath: bootPath,
 			DataDir:  opts.DataDir,
-			Version:  erdaiRuntimeVersion,
+			Version:  nisooRuntimeVersion,
 		})
 		fmt.Println(desktop.ReadyPrefix + string(banner))
 	}
@@ -248,12 +266,21 @@ func main() {
 			errCh <- entry.server.Serve(entry.ln)
 		}(entry)
 	}
+	if !opts.SafeMode {
+		runtime.StartBrainSyncLoop(stop)
+		go func() {
+			if err := runtime.StartPlatformConnectors(context.Background()); err != nil {
+				log.Printf("platform connectors unavailable: %v", err)
+			}
+		}()
+	}
 	var serveErr error
 	select {
 	case <-stop.Done():
 	case serveErr = <-errCh:
 		cancel()
 	}
+	runtime.CloseCompanionEventHub()
 	shutdownContext, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
 	for _, entry := range servers {
@@ -275,7 +302,7 @@ func handleCLI(args []string) (bool, error) {
 		return true, serveLocalMCPStdio(os.Stdin, os.Stdout)
 	}
 	if len(args) != 2 || args[0] != "--check-sqlite" {
-		return true, errors.New("usage: erdai-agent-core --health-check | --mcp-stdio | --check-sqlite <database-path>")
+		return true, errors.New("usage: nisoo-core --health-check | --mcp-stdio | --check-sqlite <database-path>")
 	}
 	if err := checkSQLiteIntegrity(args[1]); err != nil {
 		return true, err
@@ -323,11 +350,17 @@ func checkSQLiteIntegrity(databasePath string) error {
 }
 
 func resolveDatabasePaths() (string, string) {
-	base := envOr("ERDAI_DATABASE_PATH", "/data/erdai-agent-core.sqlite3")
-	return envOr("ERDAI_RUNTIME_DATABASE", base), envOr("ERDAI_CONFIG_DATABASE", base)
+	base := envOr("NISOO_DATABASE_PATH", "/data/nisoo.sqlite3")
+	return envOr("NISOO_RUNTIME_DATABASE", base), envOr("NISOO_CONFIG_DATABASE", base)
 }
 
 func envOr(name, fallback string) string {
+	if strings.HasPrefix(name, "ERDAI_") || strings.HasPrefix(name, "NISOO_") {
+		if value := strings.TrimSpace(nisooEnv(name)); value != "" {
+			return value
+		}
+		return fallback
+	}
 	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
 		return value
 	}
@@ -402,7 +435,7 @@ func isAllowedNativeClientOrigin(origin string) bool {
 	if strings.HasPrefix(o, "http://localhost:") || strings.HasPrefix(o, "http://127.0.0.1:") || strings.HasPrefix(o, "https://localhost:") {
 		return true
 	}
-	if extra := strings.TrimSpace(os.Getenv("ERDAI_ALLOWED_ORIGINS")); extra != "" {
+	if extra := nisooEnv("ALLOWED_ORIGINS"); extra != "" {
 		for _, item := range strings.Split(extra, ",") {
 			if strings.EqualFold(strings.TrimSpace(item), o) {
 				return true
@@ -421,7 +454,7 @@ func handleNativeClientCORS(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Vary", "Origin")
 	w.Header().Set("Access-Control-Allow-Credentials", "true")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-Erdai-Admin-Token")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-Nisoo-Admin-Token, X-Erdai-Admin-Token")
 	w.Header().Set("Access-Control-Max-Age", "86400")
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
@@ -469,6 +502,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		serveArtifactSandboxFrame(w, r)
 		return
 	}
+	if r.URL.Path == "/widget-sandbox" {
+		serveWidgetSandboxFrame(w, r)
+		return
+	}
 	if (g.adminToken != "" || (g.adminUsername != "" && g.adminPasswordHash != "")) && strings.HasPrefix(r.URL.Path, "/auth/") {
 		g.handleAdminAuth(w, r)
 		return
@@ -479,6 +516,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if g.runtime != nil && g.runtime.handleOpenAIGateway(w, r) {
+		return
+	}
+	if g.runtime != nil && g.runtime.handleMobileRelayWS(w, r) {
 		return
 	}
 	if g.runtime != nil && g.runtime.handleOpsNotify(w, r) {
@@ -502,7 +542,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if g.runtime != nil {
 			if g.adminToken != "" {
-				headerAuthenticated := tokenMatches(r.Header.Get(adminTokenHeader), g.adminToken)
+				headerAuthenticated := tokenMatches(requestAdminToken(r), g.adminToken)
 				sessionAuthenticated := false
 				if !headerAuthenticated {
 					sessionAuthenticated = g.validAdminSession(r)
@@ -544,11 +584,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if isHeadlessCloudMode() {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"service":       "nisoo-cloud-core",
-			"mode":          "headless_cloud",
-			"webuiRetired":  true,
-			"message":       "云端持久化核心运行中，请使用Nisoo · 阿栖桌面客户端或 Android 原生客户端连接。",
-			"health":        "/healthz",
+			"service":      "nisoo-cloud-core",
+			"mode":         "headless_cloud",
+			"webuiRetired": true,
+			"message":      "云端持久化核心运行中，请使用 Nisoo 桌面客户端或 Android 原生客户端连接。",
+			"health":       "/healthz",
 		})
 		return
 	}
@@ -576,7 +616,7 @@ func (g *Gateway) handleAdminAuth(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 			return
 		}
-		authenticated := g.validAdminSession(r) || (g.adminToken != "" && tokenMatches(r.Header.Get(adminTokenHeader), g.adminToken))
+		authenticated := g.validAdminSession(r) || (g.adminToken != "" && tokenMatches(requestAdminToken(r), g.adminToken))
 		sessionData := map[string]any{"authenticated": authenticated}
 		if authenticated && g.adminToken != "" {
 			sessionData["mediaToken"] = g.readOnlyMediaToken()
@@ -999,7 +1039,7 @@ func setStaticHeaders(w http.ResponseWriter, immutableAsset bool) {
 	} else {
 		w.Header().Set("cache-control", "private, max-age=0, must-revalidate")
 	}
-	w.Header().Set("content-security-policy", "default-src 'self'; connect-src 'self' https://craft.ohlao.cfd/nisoo-index.json https://craft.ohlao.cfd/api/v1/submit; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+	w.Header().Set("content-security-policy", "default-src 'self'; connect-src 'self' http://nisoo-assets.localhost nisoo-assets: https://nisoogo.cv/nisoo-index.json https://nisoogo.cv/api/v1/submit; img-src 'self' http://nisoo-assets.localhost nisoo-assets: data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 }
 
 func ifNoneMatchMatches(header, etag string) bool {
@@ -1106,16 +1146,109 @@ func serveArtifactSandboxFrame(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = io.WriteString(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /></head><body><script>
 window.addEventListener("message", function (ev) {
-  if (ev.source !== window.parent || ev.origin !== window.location.origin || !ev.data || ev.data.type !== "erdai-artifact-render") return;
+  if (ev.source !== window.parent || ev.origin !== window.location.origin || !ev.data || (ev.data.type !== "nisoo-artifact-render" && ev.data.type !== "erdai-artifact-render")) return;
   var html = String(ev.data.html || "");
   document.open();
   document.write(html);
   document.close();
 });
 if (window.parent && window.parent !== window) {
-  window.parent.postMessage({ type: "erdai-sandbox-ready" }, window.location.origin);
+  window.parent.postMessage({ type: "nisoo-sandbox-ready" }, window.location.origin);
 }
 </script></body></html>`)
+}
+
+func serveWidgetSandboxFrame(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	w.Header().Set("content-type", "text/html; charset=utf-8")
+	w.Header().Set("cache-control", "private, max-age=300")
+	w.Header().Set("content-security-policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; frame-ancestors 'self'")
+	w.Header().Set("referrer-policy", "no-referrer")
+	w.Header().Set("x-content-type-options", "nosniff")
+	w.Header().Set("x-frame-options", "SAMEORIGIN")
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	_, _ = io.WriteString(w, `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>
+  :root {
+    --w-bg:#ffffff;--w-surface:#f8f9fb;--w-border:rgba(15,23,42,0.09);
+    --w-text:#0f172a;--w-muted:#64748b;--w-accent:#2563eb;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; background: transparent; color: var(--w-text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 13px; line-height: 1.5; overflow: hidden;
+  }
+  #nisoo-widget-root { padding: 12px 14px; }
+  #nisoo-widget-root button { white-space: nowrap; }
+</style>
+</head>
+<body>
+<div id="nisoo-widget-root"></div>
+<script>
+(function(){
+  var currentId = "";
+  var parentOrigin = "";
+  var lastHtml = null;
+  var ro = null;
+  window.__nisooWidgetErrors = [];
+  window.addEventListener("error", function(e){
+    window.__nisooWidgetErrors.push(String(e && e.message || e));
+  });
+  function sendHeight(){
+    if (!currentId || !parentOrigin || !window.parent || window.parent === window) return;
+    var root = document.getElementById("nisoo-widget-root");
+    var h = Math.ceil((root ? Math.max(root.scrollHeight, root.getBoundingClientRect().height) : document.body.scrollHeight) + 4);
+    window.parent.postMessage({ type: "nisoo-widget-resize", id: currentId, height: Math.max(48, Math.min(720, h)) }, parentOrigin);
+  }
+  window.addEventListener("message", function(ev){
+    if (ev.source !== window.parent || !ev.data || ev.data.type !== "nisoo-widget-render") return;
+    if (!ev.origin || ev.origin === "null") return;
+    parentOrigin = ev.origin;
+    currentId = String(ev.data.id || "");
+    if (ev.data.themeVars && typeof ev.data.themeVars === "object") {
+      var vars = ev.data.themeVars;
+      Object.keys(vars).forEach(function(k){
+        if (k.indexOf("--w-") === 0) document.documentElement.style.setProperty(k, String(vars[k]));
+      });
+    }
+    var nextHtml = String(ev.data.html || "");
+    if (nextHtml === lastHtml) {
+      sendHeight();
+      return;
+    }
+    lastHtml = nextHtml;
+    var root = document.getElementById("nisoo-widget-root");
+    root.innerHTML = nextHtml;
+    var scripts = Array.prototype.slice.call(root.querySelectorAll("script"));
+    scripts.forEach(function(oldScript){
+      var s = document.createElement("script");
+      s.textContent = oldScript.textContent || "";
+      oldScript.parentNode.replaceChild(s, oldScript);
+    });
+    if (typeof ResizeObserver !== "undefined") {
+      if (ro) ro.disconnect();
+      ro = new ResizeObserver(sendHeight);
+      ro.observe(root);
+    }
+    sendHeight();
+    setTimeout(sendHeight, 40);
+    setTimeout(sendHeight, 160);
+  });
+})();
+</script>
+</body>
+</html>`)
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

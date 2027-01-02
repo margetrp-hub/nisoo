@@ -1,6 +1,6 @@
 import { createDelayedLoading } from '@ai-design-system/effects';
-import { UiPopconfirm, UiSkeleton, useToast } from '@ai-design-system/react';
-import { Trash2, X } from 'lucide-react';
+import { UiDrawer, UiPopconfirm, UiSkeleton, useToast, type DrawerPager } from '@ai-design-system/react';
+import { Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ApiError, apiRequest } from '../lib/api';
 
@@ -33,10 +33,16 @@ export function MemoryDetailDialog({
   target,
   onClose,
   onMutated,
+  pager,
+  onPrev,
+  onNext,
 }: {
   target: MemoryDetailTarget | null;
   onClose: () => void;
   onMutated?: () => void;
+  pager?: DrawerPager;
+  onPrev?: () => void;
+  onNext?: () => void;
 }) {
   const toast = useToast();
   const [record, setRecord] = useState<ManagedMemoryRecord | null>(null);
@@ -54,15 +60,6 @@ export function MemoryDetailDialog({
   }, [loading]);
 
   useEffect(() => {
-    if (!target) return;
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape' && !ev.isComposing) onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [target, onClose]);
-
-  useEffect(() => {
     if (!target) {
       setRecord(null);
       return;
@@ -70,6 +67,9 @@ export function MemoryDetailDialog({
     const ctrl = new AbortController();
     setLoading(true);
     setError('');
+    setRecord(null);
+    setContent(target.summary || '');
+    setKind(target.kind || 'fact');
     const qs = new URLSearchParams({
       personaId: target.personaId,
       scopeKind: target.scopeKind || 'user',
@@ -158,20 +158,45 @@ export function MemoryDetailDialog({
   }
 
   return (
-    <div className="nisoo-modal-backdrop" role="presentation" onClick={onClose}>
-      <div
-        className="nisoo-modal-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label="单条记忆详情"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="nisoo-modal-head">
-          <h3>单条记忆详情与溯源</h3>
-          <button type="button" className="muse-icon-circle-sm" aria-label="关闭记忆详情" onClick={onClose}>
-            <X size={16} />
-          </button>
-        </header>
+    <UiDrawer
+      open={Boolean(target)}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      side="right"
+      title="单条记忆详情与溯源"
+      pager={pager}
+      onPrev={onPrev}
+      onNext={onNext}
+      className="nisoo-memory-drawer"
+      footer={
+        <div className="nisoo-modal-actions nisoo-memory-drawer-footer">
+          <UiPopconfirm
+            tone="danger"
+            title="彻底删除这条记忆？"
+            description="删除后写入防复活墓碑，不再召回且不可恢复。"
+            confirmLabel="彻底删除"
+            cancelLabel="取消"
+            disabled={saving}
+            onConfirm={() => void handleDelete()}
+            trigger={
+              <button type="button" className="nisoo-goal-btn-ghost is-danger" disabled={saving}>
+                <Trash2 size={14} /> 彻底删除
+              </button>
+            }
+          />
+          <div className="nisoo-modal-actions-right">
+            <button type="button" className="nisoo-goal-btn-ghost" disabled={saving} onClick={onClose}>
+              取消
+            </button>
+            <button type="button" className="nisoo-goal-btn-primary" disabled={saving || !content.trim()} onClick={() => void handleSave()}>
+              保存修改
+            </button>
+          </div>
+        </div>
+      }
+    >
+      <div className="nisoo-memory-drawer-body">
         {showSkeleton ? <UiSkeleton lines={3} /> : null}
         {error ? <p className="nisoo-receipt-err" role="alert">{error}</p> : null}
         <div className="nisoo-modal-meta">
@@ -192,37 +217,13 @@ export function MemoryDetailDialog({
         <label className="nisoo-field">
           <span>记忆内容</span>
           <textarea
-            rows={4}
+            rows={6}
             value={content}
             onChange={(e) => setContent(e.target.value)}
             disabled={saving}
           />
         </label>
-        <footer className="nisoo-modal-actions">
-          <UiPopconfirm
-            tone="danger"
-            title="彻底删除这条记忆？"
-            description="删除后写入防复活墓碑，不再召回且不可恢复。"
-            confirmLabel="彻底删除"
-            cancelLabel="取消"
-            disabled={saving}
-            onConfirm={() => void handleDelete()}
-            trigger={
-              <button type="button" className="muse-goal-btn-ghost is-danger" disabled={saving}>
-                <Trash2 size={14} /> 彻底删除
-              </button>
-            }
-          />
-          <div className="nisoo-modal-actions-right">
-            <button type="button" className="muse-goal-btn-ghost" disabled={saving} onClick={onClose}>
-              取消
-            </button>
-            <button type="button" className="muse-goal-btn-primary" disabled={saving || !content.trim()} onClick={() => void handleSave()}>
-              保存修改
-            </button>
-          </div>
-        </footer>
       </div>
-    </div>
+    </UiDrawer>
   );
 }

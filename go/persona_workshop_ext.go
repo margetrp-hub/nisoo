@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 )
 
 func (s *coreConfigStore) savePersonaWorkshopBlueprintMeta(personaID string, bp PersonaWorkshopBlueprint) error {

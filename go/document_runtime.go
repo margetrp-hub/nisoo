@@ -200,16 +200,6 @@ func openZipPartBudget(archive *zip.Reader, name string, partLimit int64, archiv
 	return nil, errDocumentPartMissing
 }
 
-func readZipFile(archive *zip.Reader, name string, limit int64) ([]byte, error) {
-	remaining := limit
-	reader, err := openZipPartBudget(archive, name, limit, &remaining)
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	return io.ReadAll(reader)
-}
-
 func sortOfficeNumberedParts(names []string, prefix, suffix string) {
 	partNum := func(name string) (int, bool) {
 		trimmed := strings.TrimSuffix(strings.TrimPrefix(name, prefix), suffix)
@@ -277,10 +267,6 @@ func extractXMLTextStream(ctx context.Context, reader io.Reader, maxRunes int) (
 		}
 	}
 	return output.String(), nil
-}
-
-func extractXMLText(value []byte) (string, error) {
-	return extractXMLTextStream(context.Background(), bytes.NewReader(value), 0)
 }
 
 func extractDocx(ctx context.Context, archive *zip.Reader, partLimit int64, archiveRemaining *int64, maxRunes int) (string, error) {
@@ -382,10 +368,6 @@ func extractSharedStringsStream(ctx context.Context, reader io.Reader) ([]string
 	return stringsList, nil
 }
 
-func extractSharedStrings(value []byte) ([]string, error) {
-	return extractSharedStringsStream(context.Background(), bytes.NewReader(value))
-}
-
 func extractWorksheetStream(ctx context.Context, reader io.Reader, shared []string, maxRunes int) (string, error) {
 	decoder := xml.NewDecoder(reader)
 	var output strings.Builder
@@ -414,9 +396,10 @@ func extractWorksheetStream(ctx context.Context, reader io.Reader, shared []stri
 				insideCell, cellRef, cellType = true, "", ""
 				cellValue.Reset()
 				for _, attribute := range typed.Attr {
-					if attribute.Name.Local == "r" {
+					switch attribute.Name.Local {
+					case "r":
 						cellRef = attribute.Value
-					} else if attribute.Name.Local == "t" {
+					case "t":
 						cellType = attribute.Value
 					}
 				}
@@ -460,10 +443,6 @@ func extractWorksheetStream(ctx context.Context, reader io.Reader, shared []stri
 		}
 	}
 	return output.String(), nil
-}
-
-func extractWorksheet(value []byte, shared []string) (string, error) {
-	return extractWorksheetStream(context.Background(), bytes.NewReader(value), shared, 0)
 }
 
 func extractXlsx(ctx context.Context, archive *zip.Reader, partLimit int64, archiveRemaining *int64, maxRunes int) (string, error) {
@@ -679,10 +658,6 @@ func imageFollowUpIntent(message string) bool {
 		}
 	}
 	return false
-}
-
-func recentAttachmentFollowUpIntent(message string) bool {
-	return documentFollowUpIntent(message) || imageFollowUpIntent(message)
 }
 
 func (a *AgentRuntime) rememberRecentDocuments(run runRecord) {

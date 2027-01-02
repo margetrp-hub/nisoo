@@ -37,7 +37,7 @@ type runtimeCompanionContextPolicy struct {
 	ContextTokenBudget       int    `json:"contextTokenBudget"`
 	SummaryIntervalMessages  int    `json:"summaryIntervalMessages"`
 	SummaryWindowMessages    int    `json:"summaryWindowMessages"`
-	TopicTtlHours            int    `json:"topicTtlHours"`
+	TopicTTLHours            int    `json:"topicTtlHours"`
 	MaxMessagesPerGroup      int    `json:"maxMessagesPerGroup"`
 	MessageRetentionHours    int    `json:"messageRetentionHours"`
 	ColdRecallEnabled        bool   `json:"coldRecallEnabled"`
@@ -126,7 +126,7 @@ func (a *AgentRuntime) companionContextPolicy(ctx context.Context) runtimeCompan
 		ContextTokenBudget:       6000,
 		SummaryIntervalMessages:  12,
 		SummaryWindowMessages:    12,
-		TopicTtlHours:            6,
+		TopicTTLHours:            6,
 		MaxMessagesPerGroup:      20000,
 		MessageRetentionHours:    365 * 24,
 		ColdRecallEnabled:        true,
@@ -151,8 +151,8 @@ func (a *AgentRuntime) companionContextPolicy(ctx context.Context) runtimeCompan
 	if policy.SummaryWindowMessages < 2 || policy.SummaryWindowMessages > 200 {
 		policy.SummaryWindowMessages = 12
 	}
-	if policy.TopicTtlHours < 1 || policy.TopicTtlHours > 720 {
-		policy.TopicTtlHours = 6
+	if policy.TopicTTLHours < 1 || policy.TopicTTLHours > 720 {
+		policy.TopicTTLHours = 6
 	}
 	if policy.MaxMessagesPerGroup < 100 || policy.MaxMessagesPerGroup > 100000 {
 		policy.MaxMessagesPerGroup = 20000

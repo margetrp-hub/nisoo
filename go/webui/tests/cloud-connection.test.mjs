@@ -19,7 +19,7 @@ test('native first launch and invalid legacy bindings stay offline', async t => 
   const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ data: { authenticated: true } }));
   assert.equal(await getSession(), false);
   for (const serverUrl of ['http://legacy.example', 'https://localhost/', 'https://u:p@host.example', 'https://a.example/?key=x', 'https://a.example/#frag', 'https:bad', 'invalid']) {
-    store.set('erdai:cloud-connection:v1', JSON.stringify({ ...previous, serverUrl }));
+    store.set('nisoo:cloud-connection:v1', JSON.stringify({ ...previous, serverUrl }));
     assert.equal(await getSession(), false);
     assert.equal(getCloudConnectionConfig().token, '');
     await assert.rejects(connectCloud({ ...candidate, serverUrl }), /HTTPS/);
@@ -35,7 +35,7 @@ test('probe is isolated and commits a new binding only after positive Core authe
   assert.deepEqual(getCloudConnectionConfig(), previous);
   const [url, init] = request.mock.calls[0].arguments;
   assert.equal(url, 'https://next.example/base/auth/session');
-  assert.equal(init.headers['X-Erdai-Admin-Token'], 'new');
+  assert.equal(init.headers['X-Nisoo-Admin-Token'], 'new');
   assert.equal(init.credentials, 'omit');
   assert.equal(init.redirect, 'error');
   await connectCloud(candidate);

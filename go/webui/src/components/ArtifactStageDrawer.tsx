@@ -1,4 +1,5 @@
-import { Code2, Download, Eye, LayoutTemplate, Maximize2, Minimize2, RotateCw, X } from 'lucide-react';
+import { UiDrawer, UiTabs, type DrawerPager } from '@ai-design-system/react';
+import { Download, Maximize2, Minimize2, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ArtifactPreviewItem } from './chat/types';
 import { Button } from './ui';
@@ -36,10 +37,18 @@ function buildSandboxedDocument(item: ArtifactPreviewItem): string {
 
 export function ArtifactStageDrawer({
   item,
+  open = true,
   onClose,
+  pager,
+  onPrev,
+  onNext,
 }: {
   item: ArtifactPreviewItem;
+  open?: boolean;
   onClose: () => void;
+  pager?: DrawerPager;
+  onPrev?: () => void;
+  onNext?: () => void;
 }) {
   const [viewMode, setViewMode] = useState<'preview' | 'code'>('preview');
   const [wideMode, setWideMode] = useState(false);
@@ -54,7 +63,7 @@ export function ArtifactStageDrawer({
     const win = iframeRef.current?.contentWindow;
     if (!win || renderedRef.current) return;
     renderedRef.current = true;
-    win.postMessage({ type: 'erdai-artifact-render', html: srcDoc }, '*');
+    win.postMessage({ type: 'nisoo-artifact-render', html: srcDoc }, '*');
   }, [srcDoc]);
 
   useEffect(() => {
@@ -63,7 +72,7 @@ export function ArtifactStageDrawer({
 
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
-      if (ev.source === iframeRef.current?.contentWindow && ev.data?.type === 'erdai-sandbox-ready') {
+      if (ev.source === iframeRef.current?.contentWindow && ev.data?.type === 'nisoo-sandbox-ready') {
         postToSandbox();
       }
     };
@@ -84,35 +93,33 @@ export function ArtifactStageDrawer({
   };
 
   return (
-    <aside
-      className={`artifact-stage-drawer ${wideMode ? 'is-wide' : ''}`}
-      aria-label="交互式沙箱画布预览"
+    <UiDrawer
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      side="right"
+      title={item.title || '交互式沙箱画布'}
+      description={`隔离沙箱运行 (${item.language.toUpperCase()} · allow-scripts · 无同源权限)`}
+      pager={pager}
+      onPrev={onPrev}
+      onNext={onNext}
+      className={`artifact-stage-drawer${wideMode ? ' is-wide' : ''}`}
     >
-      <header className="artifact-stage-head">
-        <div className="artifact-stage-title">
-          <LayoutTemplate size={15} />
-          <div>
-            <strong>{item.title || '交互式沙箱画布'}</strong>
-            <small>隔离沙箱运行 ({item.language.toUpperCase()} · allow-scripts · 无同源权限)</small>
-          </div>
-        </div>
+      <div className="artifact-stage-toolbar">
+        <UiTabs
+          variant="segment"
+          size="sm"
+          hidePanels
+          label="画布视图模式"
+          value={viewMode}
+          onValueChange={(next) => setViewMode(next as 'preview' | 'code')}
+          items={[
+            { value: 'preview', label: '预览' },
+            { value: 'code', label: '源码' },
+          ]}
+        />
         <div className="artifact-stage-actions">
-          <Button
-            type="button"
-            variant={viewMode === 'preview' ? 'primary' : 'ghost'}
-            icon={<Eye size={13} />}
-            onClick={() => setViewMode('preview')}
-          >
-            预览
-          </Button>
-          <Button
-            type="button"
-            variant={viewMode === 'code' ? 'primary' : 'ghost'}
-            icon={<Code2 size={13} />}
-            onClick={() => setViewMode('code')}
-          >
-            源码
-          </Button>
           <Button
             type="button"
             variant="ghost"
@@ -137,22 +144,15 @@ export function ArtifactStageDrawer({
             title="下载离线单文件"
             aria-label="下载画布源码"
           />
-          <Button
-            type="button"
-            variant="ghost"
-            icon={<X size={14} />}
-            onClick={onClose}
-            aria-label="关闭画布"
-          />
         </div>
-      </header>
+      </div>
 
       <div className="artifact-stage-body">
         {viewMode === 'preview' ? (
           <iframe
             ref={iframeRef}
             key={frameKey}
-            title={item.title || '阿栖交互画布'}
+            title={item.title || 'Nisoo 交互画布'}
             className="artifact-stage-iframe"
             sandbox="allow-scripts"
             referrerPolicy="no-referrer"
@@ -163,6 +163,6 @@ export function ArtifactStageDrawer({
           <pre className="artifact-stage-code"><code>{item.code}</code></pre>
         )}
       </div>
-    </aside>
+    </UiDrawer>
   );
 }

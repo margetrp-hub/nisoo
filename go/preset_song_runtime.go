@@ -498,7 +498,7 @@ func (a *AgentRuntime) trimAudioViaMediaCheck(ctx context.Context, srcName strin
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(os.Getenv("ERDAI_MEDIA_CHECK_TOKEN")))
+	req.Header.Set("Authorization", "Bearer "+nisooEnv("MEDIA_CHECK_TOKEN"))
 	client := http.DefaultClient
 	if a.client != nil {
 		c := *a.client

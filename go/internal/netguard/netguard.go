@@ -10,9 +10,14 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
+
+// TunFakeIPPrefix is the RFC 2544 benchmark range commonly used by local desktop
+// TUN proxies (Clash / Mihomo / Sing-box) to resolve public domain names.
+var TunFakeIPPrefix = netip.MustParsePrefix("198.18.0.0/15")
 
 // BlockedPrefixes lists RFC-reserved, loopback, link-local, carrier-grade NAT,
 // multicast, and documentation IPv4/IPv6 ranges denied for public fetches.
@@ -102,6 +107,23 @@ func ValidateQuickSetupBaseURL(ctx context.Context, rawURL string) (*url.URL, er
 	return parsed, nil
 }
 
+// AllowDomainResolvedTunFakeIP returns true when a real public domain name
+// resolves into the local TUN fake-IP range (198.18.0.0/15, e.g. Clash/Mihomo).
+// Literal IP URLs (https://198.18.0.1/...) and reserved/internal hostnames stay blocked.
+func AllowDomainResolvedTunFakeIP(host string, addr netip.Addr) bool {
+	if strings.TrimSpace(os.Getenv("NISOO_BLOCK_TUN_FAKE_IP")) == "1" {
+		return false
+	}
+	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if h == "" || !strings.Contains(h, ".") || IsReservedHost(h) {
+		return false
+	}
+	if _, err := netip.ParseAddr(strings.TrimPrefix(strings.TrimSuffix(h, "]"), "[")); err == nil {
+		return false
+	}
+	return TunFakeIPPrefix.Contains(addr.Unmap())
+}
+
 // IsBlockedAddr reports whether addr falls within a denied non-public range.
 func IsBlockedAddr(addr netip.Addr, allowLoopback bool) bool {
 	addr = addr.Unmap()
@@ -155,7 +177,7 @@ func ValidateSafePublicURL(ctx context.Context, rawURL string, allowLoopback boo
 		if !ok {
 			continue
 		}
-		if IsBlockedAddr(addr.Unmap(), allowLoopback) {
+		if IsBlockedAddr(addr.Unmap(), allowLoopback) && !AllowDomainResolvedTunFakeIP(host, addr) {
 			return nil, errors.New("blocked_private_network")
 		}
 	}
@@ -199,7 +221,7 @@ func SafePublicDialContext(allowLoopback bool, onBlocked func(host, reason strin
 				continue
 			}
 			ipAddr = ipAddr.Unmap()
-			if IsBlockedAddr(ipAddr, allowLoopback) {
+			if IsBlockedAddr(ipAddr, allowLoopback) && !AllowDomainResolvedTunFakeIP(lowerHost, ipAddr) {
 				notify(lowerHost, "dns_resolved_private_ip")
 				return nil, errors.New("blocked_private_network")
 			}

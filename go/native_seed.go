@@ -5,7 +5,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
+	"strings"
 )
+
+// shouldSeedLegacyIdols gates the historical Doubao/Xiaoman/Aqi/idol-ensemble seeds.
+// Fresh Nisoo databases start clean with zero pre-seeded idols unless explicitly opted in
+// via NISOO_SEED_LEGACY_IDOLS=1 (docs/BOUNDARIES.md §1-2, TECH-DEBT M9).
+func shouldSeedLegacyIdols() bool {
+	return strings.TrimSpace(os.Getenv("NISOO_SEED_LEGACY_IDOLS")) == "1"
+}
 
 type nativeSeedEndpoint struct {
 	id, provider, model, capabilities, kind, adapter string
@@ -218,7 +227,8 @@ var nativeDoubaoKnowledge = []nativeSeedKnowledge{
 }
 
 func seedNativeAgentDefaults(tx coreSchemaTx, now, nowValue string, previousVersion int) error {
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO personas (
+	if shouldSeedLegacyIdols() {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO personas (
 		id, namespace, name, description, personality, scenario, first_message,
 		system_prompt, post_history_instructions, message_example,
 		alternate_greetings_json, tags_json, creator, character_version,
@@ -237,42 +247,43 @@ func seedNativeAgentDefaults(tx coreSchemaTx, now, nowValue string, previousVers
 		'kingboss', '1.8.0', 'native', 'go-schema-35', '',
 		'明确成年的中国年轻女性，约二十至二十三岁；小巧柔和的鹅蛋脸，清透自然的浅肤色，深棕色大杏眼，平直自然眉，鼻梁小巧，嘴唇柔和偏粉。乌黑顺直长发，中分并带轻薄自然碎发，发丝贴近脸颊；身形纤细，神态安静时有一点倔，笑起来明亮俏皮。保持同一张脸、五官比例、发型、发色、年龄和体态；服装随季节、天气、地点和活动合理变化，可使用米白色交领上衣配浅青色滚边等清爽穿搭，不把夏天画成厚毛衣。整体年轻、可爱、灵动、亲近，但明确成年且不幼态，保留聪明克制的气质。普通手机摄影，真实皮肤纹理、自然光、轻微生活感和合理物理比例，不是商业模特，也不是网红模板脸。',
 		` + now + `, ` + now + `)`); err != nil {
-		return fmt.Errorf("seed default persona: %w", err)
-	}
-	if err := seedNativeXiaomanPersona(tx, now); err != nil {
-		return err
-	}
-	if err := seedNativeDefaultCompanionPersona(tx, now); err != nil {
-		return err
-	}
-	if err := seedNativeRuntimePersonaReplies(tx, nowValue); err != nil {
-		return err
-	}
-
-	for _, entry := range nativeDoubaoWorldbook {
-		position := entry.position
-		if position == "" {
-			position = "after_char"
+			return fmt.Errorf("seed default persona: %w", err)
 		}
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO worldbook_entries (
-			id, persona_id, keys_json, secondary_keys_json, comment, content, enabled,
-			constant, selective, priority, position, insertion_order, token_budget, created_at, updated_at
-		) VALUES (?, 'doubao', ?, '[]', ?, ?, 1, ?, 0, ?, ?, 0, ?, `+now+`, `+now+`)`,
-			entry.id, entry.keys, entry.comment, entry.content, entry.constant, entry.priority, position, entry.budget); err != nil {
-			return fmt.Errorf("seed worldbook %s: %w", entry.id, err)
+		if err := seedNativeXiaomanPersona(tx, now); err != nil {
+			return err
 		}
-	}
-	if err := seedNativePersonaSamples(tx, now); err != nil {
-		return err
-	}
+		if err := seedNativeDefaultCompanionPersona(tx, now); err != nil {
+			return err
+		}
+		if err := seedNativeRuntimePersonaReplies(tx, nowValue); err != nil {
+			return err
+		}
 
-	for _, document := range nativeDoubaoKnowledge {
-		digest := sha256.Sum256([]byte(document.content))
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO knowledge_documents (
-			id, namespace, title, source_uri, content, content_hash, metadata_json, created_at, updated_at
-		) VALUES (?, 'default', ?, ?, ?, ?, ?, `+now+`, `+now+`)`, document.id, document.title,
-			document.sourceURI, document.content, hex.EncodeToString(digest[:]), document.metadata); err != nil {
-			return fmt.Errorf("seed knowledge %s: %w", document.id, err)
+		for _, entry := range nativeDoubaoWorldbook {
+			position := entry.position
+			if position == "" {
+				position = "after_char"
+			}
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO worldbook_entries (
+				id, persona_id, keys_json, secondary_keys_json, comment, content, enabled,
+				constant, selective, priority, position, insertion_order, token_budget, created_at, updated_at
+			) VALUES (?, 'doubao', ?, '[]', ?, ?, 1, ?, 0, ?, ?, 0, ?, `+now+`, `+now+`)`,
+				entry.id, entry.keys, entry.comment, entry.content, entry.constant, entry.priority, position, entry.budget); err != nil {
+				return fmt.Errorf("seed worldbook %s: %w", entry.id, err)
+			}
+		}
+		if err := seedNativePersonaSamples(tx, now); err != nil {
+			return err
+		}
+
+		for _, document := range nativeDoubaoKnowledge {
+			digest := sha256.Sum256([]byte(document.content))
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO knowledge_documents (
+				id, namespace, title, source_uri, content, content_hash, metadata_json, created_at, updated_at
+			) VALUES (?, 'default', ?, ?, ?, ?, ?, `+now+`, `+now+`)`, document.id, document.title,
+				document.sourceURI, document.content, hex.EncodeToString(digest[:]), document.metadata); err != nil {
+				return fmt.Errorf("seed knowledge %s: %w", document.id, err)
+			}
 		}
 	}
 
@@ -336,10 +347,9 @@ func seedNativeAgentDefaults(tx coreSchemaTx, now, nowValue string, previousVers
 		return fmt.Errorf("seed DeepWiki MCP: %w", err)
 	}
 
-	if _, err := tx.Exec(`UPDATE runtime_config SET active_persona_id = 'aqi', updated_at = ` + now + `
-		WHERE id = 1 AND active_persona_id IS NULL`); err != nil {
-		return fmt.Errorf("activate default persona: %w", err)
-	}
+	// No hardcoded default persona: fresh installs start with no active
+	// companion until the user imports/creates their first partner
+	// (see migrateRetireAqiKeepUserPartners).
 	if previousVersion == 0 {
 		if _, err := tx.Exec(`UPDATE runtime_config SET protected_rules = ?, reply_style = ?,
 			learning_enabled = 0,

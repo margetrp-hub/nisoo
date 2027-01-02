@@ -27,7 +27,7 @@ export const integrationFields: Record<string, string[]> = Object.fromEntries(Ob
   channel_platforms: 'instances',
 }).map(([id, value]) => [id, keys(value)]));
 
-const personaFields = keys('name description personality scenario firstMessage systemPrompt postHistoryInstructions messageExample alternateGreetings tags creator characterVersion sourceFormat sourceVersion avatarDataUri visualDescription');
+const personaFields = keys('name description personality scenario firstMessage systemPrompt postHistoryInstructions messageExample alternateGreetings tags creator characterVersion sourceFormat sourceVersion avatarDataUri visualDescription foregroundActive lifecycleTier invitedBy invitedSessionId preferredEngine sourceKind memoryScope permissionLevel');
 const platformFields = keys('displayName enabled credentialConfigured settings credentialRefs');
 const modelFields = keys('provider model enabled capabilities inputCostPerMillion outputCostPerMillion qualityScore priority maxContextTokens executionKind adapterRef connectionId');
 const personaRuntimeProfileFields = keys('chatEndpointId taskEndpointId decisionEndpointId allowedToolIds deniedToolIds proactiveEnabled participationMode initialReplyProbability afterReplyProbability participationStyle unaddressedMode addressKeywords maxReplyChars maxReplySentences memoryPolicy searchMode searchReplyStyle visualPromptOverride visualStyle expressionPrompt catchphrases');

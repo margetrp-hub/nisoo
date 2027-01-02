@@ -2,6 +2,7 @@ import { createResident } from './roomResident';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { isGloballyHidden, subscribeGlobalVisibility } from '../stage/ChibiStateStageMedia';
 import type { HomesteadPlacement as Placement, HomesteadRoomRecord } from './HomesteadView';
 
@@ -58,7 +59,13 @@ export function createRoom(host: HTMLElement, events: Events) {
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.18;
+  renderer.toneMappingExposure = 1.16;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envRoom = new RoomEnvironment();
+  const envTarget = pmrem.fromScene(envRoom, 0.04);
+  envRoom.dispose();
+  scene.environment = envTarget.texture;
+  scene.environmentIntensity = 0.52;
   const canvas = renderer.domElement;
   canvas.className = 'homestead-game-canvas';
   canvas.setAttribute('aria-label','三维家园，拖动旋转，双指或滚轮缩放');
@@ -74,6 +81,89 @@ export function createRoom(host: HTMLElement, events: Events) {
   sun.shadow.camera.updateProjectionMatrix();
   const fillLight = new THREE.DirectionalLight('#d9ecff',.45);
   scene.add(hemi,sun,fillLight);
+
+  // Dynamic 3D Ambience Particle System (stardust | rain | sakura | fireflies | snow)
+  const AMBIENCE_COUNT = touch ? 36 : 64;
+  const ambPositions = new Float32Array(AMBIENCE_COUNT * 3);
+  const ambPhases = new Float32Array(AMBIENCE_COUNT);
+  for (let i = 0; i < AMBIENCE_COUNT; i++) {
+    ambPositions[i * 3] = (Math.random() - 0.5) * 6.4;
+    ambPositions[i * 3 + 1] = 0.4 + Math.random() * 3.8;
+    ambPositions[i * 3 + 2] = (Math.random() - 0.5) * 5.2;
+    ambPhases[i] = Math.random() * Math.PI * 2;
+  }
+  const ambGeo = new THREE.BufferGeometry();
+  ambGeo.setAttribute('position', new THREE.BufferAttribute(ambPositions, 3));
+  const ambMat = new THREE.PointsMaterial({
+    color: '#dbeafe',
+    size: 0.10,
+    transparent: true,
+    opacity: 0.65,
+    depthWrite: false,
+    sizeAttenuation: true,
+  });
+  const ambPoints = new THREE.Points(ambGeo, ambMat);
+  ambPoints.frustumCulled = false;
+  scene.add(ambPoints);
+  let activeAmbience = events.initialRoom?.ambienceId || 'amb_stardust';
+  let lastAmbTick = performance.now();
+
+  function applyAmbienceStyle(ambienceId: string) {
+    activeAmbience = ambienceId || 'amb_stardust';
+    const presets: Record<string, { color: string; size: number; opacity: number }> = {
+      amb_stardust: { color: '#dbeafe', size: 0.095, opacity: 0.65 },
+      amb_soft_rain: { color: '#99f6e4', size: 0.075, opacity: 0.55 },
+      amb_sakura_petals: { color: '#fbcfe8', size: 0.145, opacity: 0.82 },
+      amb_fireflies: { color: '#fde047', size: 0.135, opacity: 0.88 },
+      amb_winter_snow: { color: '#f1f5f9', size: 0.115, opacity: 0.78 },
+    };
+    const cfg = presets[activeAmbience] || presets.amb_stardust;
+    ambMat.color.set(cfg.color);
+    ambMat.size = cfg.size;
+    ambMat.opacity = cfg.opacity;
+  }
+  applyAmbienceStyle(activeAmbience);
+
+  function stepAmbience(now: number) {
+    const dt = Math.min(0.12, Math.max(0.008, (now - lastAmbTick) / 1000));
+    lastAmbTick = now;
+    if (reduced.matches) return;
+    const t = now * 0.001;
+    const pos = ambGeo.attributes.position as THREE.BufferAttribute;
+    const arr = pos.array as Float32Array;
+    for (let i = 0; i < AMBIENCE_COUNT; i++) {
+      const ix = i * 3;
+      const ph = ambPhases[i];
+      if (activeAmbience === 'amb_soft_rain') {
+        arr[ix] -= dt * 0.42;
+        arr[ix + 1] -= dt * 3.1;
+        if (arr[ix + 1] < 0.15) { arr[ix + 1] = 4.3; arr[ix] = (Math.random() - 0.5) * 6.4; }
+      } else if (activeAmbience === 'amb_sakura_petals') {
+        arr[ix] += Math.sin(t * 1.2 + ph) * dt * 0.34;
+        arr[ix + 1] -= dt * 0.46;
+        arr[ix + 2] += Math.cos(t * 0.9 + ph) * dt * 0.22;
+        if (arr[ix + 1] < 0.15) { arr[ix + 1] = 4.2; arr[ix] = (Math.random() - 0.5) * 6.2; }
+      } else if (activeAmbience === 'amb_winter_snow') {
+        arr[ix] += Math.sin(t * 0.7 + ph) * dt * 0.18;
+        arr[ix + 1] -= dt * 0.36;
+        if (arr[ix + 1] < 0.15) { arr[ix + 1] = 4.2; arr[ix] = (Math.random() - 0.5) * 6.2; }
+      } else if (activeAmbience === 'amb_fireflies') {
+        arr[ix] += Math.sin(t * 0.95 + ph) * dt * 0.28;
+        arr[ix + 1] += Math.cos(t * 1.3 + ph) * dt * 0.22;
+        arr[ix + 2] += Math.sin(t * 0.75 + ph * 1.7) * dt * 0.22;
+        if (arr[ix + 1] < 0.35) arr[ix + 1] = 0.45;
+        if (arr[ix + 1] > 3.9) arr[ix + 1] = 3.8;
+      } else {
+        arr[ix] += Math.sin(t * 0.45 + ph) * dt * 0.08;
+        arr[ix + 1] += dt * 0.14;
+        if (arr[ix + 1] > 4.2) { arr[ix + 1] = 0.35; arr[ix] = (Math.random() - 0.5) * 6.2; }
+      }
+    }
+    if (activeAmbience === 'amb_fireflies') {
+      ambMat.opacity = 0.56 + 0.34 * (0.5 + 0.5 * Math.sin(t * 2.4));
+    }
+    pos.needsUpdate = true;
+  }
   camera.position.set(8,10,12);
   const controls = new OrbitControls(camera,canvas);
   controls.target.set(0,2,0);
@@ -87,7 +177,7 @@ export function createRoom(host: HTMLElement, events: Events) {
   controls.rotateSpeed = .55;
   controls.update();
   let closed = false, frame = 0;
-  let resident = createResident(events.persona);
+  let resident = createResident(events.persona, () => draw());
   let activePersonaId = events.persona;
   scene.add(resident.root);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -194,6 +284,7 @@ export function createRoom(host: HTMLElement, events: Events) {
       renderer.shadowMap.needsUpdate = true;
       shadowDirty = false;
     }
+    stepAmbience(now);
     renderer.render(scene,camera);
     clearTimeout(timer);
     if (!editing && !live && inViewport && !isGloballyHidden() && !reduced.matches) {
@@ -270,6 +361,7 @@ export function createRoom(host: HTMLElement, events: Events) {
         }
       }
     });
+    applyAmbienceStyle(next.ambienceId);
     markShadowDirty();
     draw();
   }
@@ -339,7 +431,7 @@ export function createRoom(host: HTMLElement, events: Events) {
     const prevPos = resident.root.position.clone();
     scene.remove(resident.root);
     resident.dispose();
-    resident = createResident(nextPersonaId);
+    resident = createResident(nextPersonaId, () => draw());
     resident.root.position.copy(prevPos);
     scene.add(resident.root);
     markShadowDirty();
@@ -523,7 +615,12 @@ export function createRoom(host: HTMLElement, events: Events) {
       }
     }),()=>{});
     previewMaterial.dispose();
+    ambGeo.dispose();
+    ambMat.dispose();
     sun.shadow.dispose();
+    scene.environment = null;
+    envTarget.dispose();
+    pmrem.dispose();
     scene.clear();
     renderer.dispose();
     canvas.remove();

@@ -569,7 +569,7 @@ func TestMediaQualityPrunePreservesResultAndIssueCounts(t *testing.T) {
 
 func TestMediaQualityVideoCreateUncertainIsNotRetried(t *testing.T) {
 	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); http.Error(w, "gateway failed", 502) }))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); http.Error(w, "gateway failed", http.StatusBadGateway) }))
 	defer server.Close()
 	runtime := newIdleRuntime(t)
 	defer runtime.Close()

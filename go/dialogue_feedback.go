@@ -83,10 +83,6 @@ func dialogueOutputFeedbackSummary(events []RecalledGroupEvent, sender string, n
 	return result
 }
 
-func dialogueAssistantTargetMatches(events []RecalledGroupEvent, userIndex int, sender string) bool {
-	return dialogueAssistantTargetMatchesMemo(events, userIndex, sender, nil)
-}
-
 func dialogueAssistantTargetMatchesMemo(events []RecalledGroupEvent, userIndex int, sender string, memo *dialogueTargetMemo) bool {
 	for index := userIndex - 1; index >= 0; index-- {
 		event := events[index]

@@ -898,10 +898,6 @@ func (a *AgentRuntime) autoCurateGeneratedPresetVideo(personaID, prompt string, 
 	`, pid, pid, maxAutoCuratedVideosPerPersona)
 }
 
-func (a *AgentRuntime) findLatestSessionMediaAttachment(conversationRef, wantKind string) (agentAttachment, string, bool) {
-	return a.findLatestSessionMediaAttachmentForRun(runRecord{ConversationRef: conversationRef}, wantKind)
-}
-
 func (a *AgentRuntime) findLatestSessionMediaAttachmentForRun(run runRecord, wantKind string) (agentAttachment, string, bool) {
 	conversationRef := strings.TrimSpace(run.ConversationRef)
 	if a == nil || a.db == nil || conversationRef == "" {

@@ -1,13 +1,21 @@
 #!/bin/sh
 set -eu
 
-root=${ERDAI_INSTALL_ROOT:-/opt/erdai-agent}
-request_file=${ERDAI_UPDATE_REQUEST_FILE:-$root/data/update-request.json}
-status_file=${ERDAI_UPDATE_STATUS_FILE:-$root/update-status/update-status.json}
-work_root=${ERDAI_UPDATE_WORK_DIR:-$root/data/update-work}
-poll_seconds=${ERDAI_UPDATE_POLL_SECONDS:-5}
-heartbeat_seconds=${ERDAI_UPDATE_HEARTBEAT_SECONDS:-30}
-allowed_repository=${ERDAI_UPDATE_REPOSITORY:-}
+if [ -n "${NISOO_INSTALL_ROOT:-}" ]; then
+  root=$NISOO_INSTALL_ROOT
+elif [ -n "${ERDAI_INSTALL_ROOT:-}" ]; then
+  root=$ERDAI_INSTALL_ROOT
+elif [ -d /opt/stacks/erdai ]; then
+  root=/opt/stacks/erdai
+else
+  root=/opt/erdai-agent
+fi
+request_file=${NISOO_UPDATE_REQUEST_FILE:-${ERDAI_UPDATE_REQUEST_FILE:-$root/data/update-request.json}}
+status_file=${NISOO_UPDATE_STATUS_FILE:-${ERDAI_UPDATE_STATUS_FILE:-$root/update-status/update-status.json}}
+work_root=${NISOO_UPDATE_WORK_DIR:-${ERDAI_UPDATE_WORK_DIR:-$root/data/update-work}}
+poll_seconds=${NISOO_UPDATE_POLL_SECONDS:-${ERDAI_UPDATE_POLL_SECONDS:-5}}
+heartbeat_seconds=${NISOO_UPDATE_HEARTBEAT_SECONDS:-${ERDAI_UPDATE_HEARTBEAT_SECONDS:-30}}
+allowed_repository=${NISOO_UPDATE_REPOSITORY:-${ERDAI_UPDATE_REPOSITORY:-}}
 running_script_digest=$(sha256sum "$0" | awk '{print $1}')
 
 case "$poll_seconds" in *[!0-9]*|'') poll_seconds=5 ;; esac

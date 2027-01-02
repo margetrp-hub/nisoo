@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
 	"io"
 	"net/http"
 	"os"
@@ -34,18 +35,20 @@ var validPuppetImageExts = map[string]string{
 	".jpeg": "image/jpeg",
 }
 
-// puppetPartPromptSpec describes one transparent 2D puppet rig layer and its AI part-cut prompt.
+// puppetPartPromptSpec describes one 2D puppet rig layer and its pixel-locked chroma-key AI prompt.
 type puppetPartPromptSpec struct {
 	ID     string  `json:"id"`
 	Label  string  `json:"label"`
 	Role   string  `json:"role"`
 	Z      int     `json:"z"`
 	Depth  float64 `json:"depth"`
+	Spring float64 `json:"spring,omitempty"`
+	ClipTo string  `json:"clipTo,omitempty"`
 	Group  string  `json:"group"`
 	Prompt string  `json:"prompt"`
 }
 
-const puppetMasterPromptTemplate = "Front-facing anime/stylized 2D character bust portrait strictly aligned to a neutral vertical center axis, clear symmetrical eyes looking forward, relaxed closed mouth, crisp silhouette, clean solid neutral backdrop, high-resolution master reference suitable for 2D layered puppet rigging (no text, no watermark, no cropping at top of hair)."
+const puppetMasterPromptTemplate = "Front-facing anime/stylized 2D character bust-to-waist portrait strictly centered on the vertical axis, clear symmetrical eyes looking straight forward, relaxed gentle closed smile, arms slightly away from torso, crisp dark line art, soft flat studio lighting with zero cast shadows, on a 100% flat uniform solid chroma-key green (#00FF00) background with generous headroom above hair/ears (no text, no watermark, no checkerboard, no green clothing)."
 
 var curatedPuppetPartPrompts = []puppetPartPromptSpec{
 	{
@@ -54,116 +57,130 @@ var curatedPuppetPartPrompts = []puppetPartPromptSpec{
 		Role:   "back_hair",
 		Z:      10,
 		Depth:  -0.35,
+		Spring: 0.85,
 		Group:  "hair",
-		Prompt: "Isolate ONLY the character's back hair layer behind the neck and shoulders from the reference portrait, preserving exact hair color, silhouette, and lighting on a 100% transparent PNG background; remove face, body, and front bangs completely.",
+		Prompt: "STRICT 1:1 PIXEL-LOCKED EDIT of the reference portrait: keep ONLY the character's back hair layer behind the head, neck, and shoulders (cleanly inpainting continuous hair behind where the neck and shoulders sat). Remove face, body, outfit, cat ears, and front bangs completely onto a 100% flat uniform solid chroma-key green (#00FF00) background (zero checkerboard, zero shadows, zero camera shift).",
 	},
 	{
 		ID:     "body",
 		Label:  "身体与服饰",
 		Role:   "body",
 		Z:      20,
-		Depth:  -0.15,
+		Depth:  0.0,
+		Spring: 0.08,
 		Group:  "body",
-		Prompt: "Isolate ONLY the character's neck, shoulders, torso, and outfit below the chin from the reference portrait, completing the upper neck cleanly on a 100% transparent PNG background; remove head, face, and floating hair strands.",
+		Prompt: "STRICT 1:1 PIXEL-LOCKED EDIT of the reference portrait: keep ONLY the character's neck, shoulders, torso, arms, and outfit below the chin (smoothly completing the upper neck stump and shoulder collar where hair overlapped). Remove the entire head, face, ears, and all hair onto a 100% flat uniform solid chroma-key green (#00FF00) background (zero checkerboard, zero shadows, zero camera shift).",
 	},
 	{
 		ID:     "face_base",
 		Label:  "基础脸型",
 		Role:   "face_base",
 		Z:      30,
-		Depth:  0.0,
+		Depth:  0.35,
 		Group:  "head",
-		Prompt: "Isolate ONLY the character's bare head, ears, skin shading, nose, and blush from the reference portrait on a 100% transparent PNG background; erase eyes, eyebrows, mouth, and overhanging front bangs cleanly with smooth skin fill.",
+		Prompt: "STRICT 1:1 PIXEL-LOCKED EDIT of the reference portrait: keep ONLY the character's bare head contour and smooth face skin (blush, tiny nose, freckles). Erase ALL eyes, eyebrows, mouth, front bangs, side hair, back hair, ears, neck, and outfit, smoothly inpainting the bare forehead skin onto a 100% flat uniform solid chroma-key green (#00FF00) background (zero checkerboard, zero shadows, zero camera shift).",
 	},
 	{
 		ID:     "eye_whites",
 		Label:  "眼白底盘",
 		Role:   "eye_white",
 		Z:      40,
-		Depth:  0.10,
+		Depth:  0.52,
 		Group:  "eyes",
-		Prompt: "Isolate ONLY the left and right eye whites (sclera shapes) in exact alignment with the reference portrait on a 100% transparent PNG background; remove irises, pupils, eyelashes, and surrounding skin.",
+		Prompt: "STRICT 1:1 PIXEL-LOCKED EDIT of the reference portrait: isolate ONLY the left and right eye whites (sclera shapes) in exact pixel alignment onto a 100% flat uniform solid chroma-key green (#00FF00) background; remove irises, lashes, hair, skin, and clothes completely.",
 	},
 	{
 		ID:     "irises",
 		Label:  "瞳孔与虹膜",
 		Role:   "iris",
-		Z:      50,
-		Depth:  0.16,
+		Z:      45,
+		Depth:  0.62,
+		ClipTo: "eye_whites",
 		Group:  "eyes",
-		Prompt: "Isolate ONLY the detailed colored irises, pupils, and specular eye highlights from the reference portrait in exact pixel alignment on a 100% transparent PNG background; remove sclera, lashes, and skin.",
+		Prompt: "STRICT 1:1 PIXEL-LOCKED EDIT of the reference portrait: isolate ONLY the detailed colored irises, pupils, and specular highlights in exact pixel alignment onto a 100% flat uniform solid chroma-key green (#00FF00) background; remove sclera, lashes, hair, skin, and clothes completely.",
 	},
 	{
 		ID:     "lashes",
 		Label:  "睫毛与眼框",
 		Role:   "lash",
-		Z:      60,
-		Depth:  0.22,
+		Z:      50,
+		Depth:  0.58,
 		Group:  "eyes",
-		Prompt: "Isolate ONLY the upper and lower eyelashes, eyelid crease lines, and eye framing strokes from the reference portrait on a 100% transparent PNG background; leave the center opening transparent.",
+		Prompt: "STRICT 1:1 PIXEL-LOCKED EDIT of the reference portrait: isolate ONLY the upper and lower eyelashes and eyelid crease strokes in exact pixel alignment onto a 100% flat uniform solid chroma-key green (#00FF00) background; leave the center eye opening pure #00FF00 green.",
 	},
 	{
 		ID:     "eyes_closed",
 		Label:  "闭眼表情",
 		Role:   "eyes_closed",
-		Z:      62,
-		Depth:  0.22,
+		Z:      52,
+		Depth:  0.58,
 		Group:  "eyes",
-		Prompt: "Generate ONLY gently closed curved sleeping/blinking eyelashes matching the reference character's exact eye position, line weight, and skin-matched upper lid on a 100% transparent PNG background.",
+		Prompt: "STRICT 1:1 PIXEL-LOCKED EDIT of the reference portrait: keep ONLY gently closed curved sleeping/blinking eyelashes aligned to the exact eye coordinates onto a 100% flat uniform solid chroma-key green (#00FF00) background; remove everything else.",
 	},
 	{
 		ID:     "eyes_happy",
 		Label:  "笑眼表情",
 		Role:   "eyes_happy",
-		Z:      64,
-		Depth:  0.22,
+		Z:      53,
+		Depth:  0.58,
 		Group:  "eyes",
-		Prompt: "Generate ONLY cheerful upward-curving crescent smiling eyes matching the reference character's exact eye position and line art style on a 100% transparent PNG background.",
+		Prompt: "STRICT 1:1 PIXEL-LOCKED EDIT of the reference portrait: keep ONLY cheerful upward-curving crescent smiling eyes (^ ^) aligned to the exact eye coordinates onto a 100% flat uniform solid chroma-key green (#00FF00) background; remove everything else.",
 	},
 	{
 		ID:     "brows",
 		Label:  "眉毛层",
 		Role:   "brow",
-		Z:      70,
-		Depth:  0.26,
+		Z:      56,
+		Depth:  0.62,
 		Group:  "eyes",
-		Prompt: "Isolate ONLY both eyebrows in exact pixel alignment with the reference portrait on a 100% transparent PNG background; preserve exact brow thickness, color, and curve.",
+		Prompt: "STRICT 1:1 PIXEL-LOCKED EDIT of the reference portrait: isolate ONLY both eyebrows in exact pixel alignment onto a 100% flat uniform solid chroma-key green (#00FF00) background; remove everything else.",
 	},
 	{
 		ID:     "mouth_X",
 		Label:  "闭口 / 静默 (X)",
 		Role:   "mouth",
-		Z:      80,
-		Depth:  0.24,
+		Z:      60,
+		Depth:  0.64,
 		Group:  "mouth",
-		Prompt: "Isolate ONLY the character's relaxed closed neutral mouth line and subtle lip tint in exact pixel alignment with the reference portrait on a 100% transparent PNG background.",
+		Prompt: "STRICT 1:1 PIXEL-LOCKED EDIT of the reference portrait: isolate ONLY the character's relaxed closed neutral mouth line in exact pixel alignment onto a 100% flat uniform solid chroma-key green (#00FF00) background; remove everything else.",
 	},
 	{
 		ID:     "mouth_A",
 		Label:  "开口发声 (A)",
 		Role:   "mouth",
-		Z:      82,
-		Depth:  0.24,
+		Z:      61,
+		Depth:  0.64,
 		Group:  "mouth",
-		Prompt: "Generate ONLY a natural medium-wide open talking mouth ('A' viseme with subtle interior shading and upper teeth) aligned to the reference character's exact mouth position on a 100% transparent PNG background.",
+		Prompt: "STRICT 1:1 PIXEL-LOCKED EDIT of the reference portrait: isolate ONLY a natural medium-wide open talking mouth ('A' viseme with subtle interior shading) aligned to the exact mouth position onto a 100% flat uniform solid chroma-key green (#00FF00) background; remove everything else.",
 	},
 	{
 		ID:     "mouth_O",
 		Label:  "圆唇发声 (O)",
 		Role:   "mouth",
-		Z:      84,
-		Depth:  0.24,
+		Z:      62,
+		Depth:  0.64,
 		Group:  "mouth",
-		Prompt: "Generate ONLY a rounded open talking mouth ('O' viseme) aligned to the reference character's exact mouth position and art style on a 100% transparent PNG background.",
+		Prompt: "STRICT 1:1 PIXEL-LOCKED EDIT of the reference portrait: isolate ONLY a cute rounded open talking mouth ('O' viseme) aligned to the exact mouth position onto a 100% flat uniform solid chroma-key green (#00FF00) background; remove everything else.",
 	},
 	{
 		ID:     "front_hair",
-		Label:  "前刘海与饰品",
+		Label:  "前刘海与侧发",
 		Role:   "front_hair",
-		Z:      90,
-		Depth:  0.42,
+		Z:      75,
+		Depth:  0.90,
+		Spring: 0.95,
 		Group:  "hair",
-		Prompt: "Isolate ONLY the character's front bangs, face-framing side hair locks, and hairpins/hair accessories in exact pixel alignment with the reference portrait on a 100% transparent PNG background.",
+		Prompt: "STRICT 1:1 PIXEL-LOCKED EDIT of the reference portrait: isolate ONLY the character's front bangs, top scalp dome, and face-framing side hair locks in exact pixel alignment onto a 100% flat uniform solid chroma-key green (#00FF00) background; remove face, eyes, ears, hairpins, back hair, and clothes completely.",
+	},
+	{
+		ID:     "accessory",
+		Label:  "猫耳与头饰",
+		Role:   "accessory",
+		Z:      85,
+		Depth:  1.0,
+		Spring: 0.45,
+		Group:  "accessory",
+		Prompt: "STRICT 1:1 PIXEL-LOCKED EDIT of the reference portrait: isolate ONLY the character's head accessories (cat ears, hairpins, ribbons, or glasses) in exact pixel alignment onto a 100% flat uniform solid chroma-key green (#00FF00) background; remove all hair, face, and clothes completely.",
 	},
 }
 
@@ -186,8 +203,12 @@ func buildSuggestedPuppetManifest(rigMode, masterFile string, partFiles map[stri
 			"role":    spec.Role,
 			"z":       spec.Z,
 			"depth":   spec.Depth,
+			"spring":  spec.Spring,
 			"group":   spec.Group,
 			"visible": true,
+		}
+		if spec.ClipTo != "" {
+			item["clipTo"] = spec.ClipTo
 		}
 		if strings.HasPrefix(spec.ID, "mouth_") {
 			item["viseme"] = strings.TrimPrefix(spec.ID, "mouth_")
@@ -500,7 +521,7 @@ func (a *AgentRuntime) handleCompanionAvatarPuppetUpload(w http.ResponseWriter, 
 				return coreInvalid("unsupported puppet asset extension: " + relSlash)
 			}
 			// Only allow top-level master.* or rig/<name>.<imgExt> (no arbitrary nested folders).
-			destRel := relSlash
+			var destRel string
 			if strings.HasPrefix(lower, "master.") && !strings.Contains(lower, "/") {
 				destRel = "master" + ext
 			} else if strings.HasPrefix(lower, "rig/") {
@@ -706,7 +727,8 @@ func (a *AgentRuntime) handleCompanionPuppetDecompose(w http.ResponseWriter, r *
 	if _, ok := sanitizeAvatarPersonaID(body.PersonaID); !ok {
 		return coreInvalid("invalid personaId")
 	}
-	if _, _, err := validateImageDataURI(body.ImageDataURI); err != nil {
+	refMime, refBytes, err := validateImageDataURI(body.ImageDataURI)
+	if err != nil {
 		return err
 	}
 
@@ -732,7 +754,8 @@ func (a *AgentRuntime) handleCompanionPuppetDecompose(w http.ResponseWriter, r *
 
 	suggested := buildSuggestedPuppetManifest(puppetRigModePortraitMesh, "master.png", nil)
 
-	// Probe whether Nisoo's image-generation/edit pipeline is actually enabled before attempting calls.
+	// Probe Gemini native image-edit first (Nano Banana / gemini-2.5-flash-image), then configured image_policy.
+	geminiTarget, hasGemini := a.resolveGeminiPuppetImageTarget()
 	var imagePolicy struct {
 		Enabled bool `json:"enabled"`
 	}
@@ -742,12 +765,12 @@ func (a *AgentRuntime) handleCompanionPuppetDecompose(w http.ResponseWriter, r *
 			imageEnabled = true
 		}
 	}
-	if !imageEnabled {
+	if !hasGemini && !imageEnabled {
 		mgmtWriteData(w, http.StatusOK, map[string]any{
 			"ok":                     true,
 			"mode":                   puppetRigModePortraitMesh,
 			"fallbackToPortraitMesh": true,
-			"notice":                 "当前未启用或未配置支持图像编辑拆层的生图模型，已自动降级为零成本 2.5D 单图人像网格模式（Portrait-Mesh）；可直接使用实时呼吸/眨眼/视线追踪与口型，或复制下方 13 部件 Prompt 手动出图后打包上传。",
+			"notice":                 "当前未检测到 Gemini API Key 或支持参考图拆层的生图通道，已自动降级为零成本 2.5D 单图人像网格模式（Portrait-Mesh）；填入 Gemini Key 后即可一键绿幕像素锁定拆层，或复制下方 14 部件 Prompt 手动出图后打包上传。",
 			"suggestedManifest":      suggested,
 			"prompts":                selectedPrompts,
 		})
@@ -756,6 +779,8 @@ func (a *AgentRuntime) handleCompanionPuppetDecompose(w http.ResponseWriter, r *
 
 	generatedParts := map[string]string{}
 	partRelMap := map[string]string{}
+	partBounds := map[string]image.Rectangle{}
+	canvasW, canvasH := 0, 0
 	var failedParts []string
 	presetNote := strings.TrimSpace(body.Preset)
 	for _, spec := range selectedPrompts {
@@ -763,17 +788,35 @@ func (a *AgentRuntime) handleCompanionPuppetDecompose(w http.ResponseWriter, r *
 		if presetNote != "" {
 			prompt += " Character style anchor: " + presetNote + "."
 		}
-		partCtx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
-		res, genErr := a.generateImageOnce(partCtx, prompt, true, body.ImageDataURI)
+		var rawBytes []byte
+		var mimeType string
+		var genErr error
+		partCtx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
+		if hasGemini {
+			rawBytes, mimeType, genErr = a.callGeminiNativeImageEdit(partCtx, geminiTarget, prompt, refMime, refBytes)
+		}
+		if (genErr != nil || len(rawBytes) == 0) && imageEnabled {
+			res, fallbackErr := a.generateImageOnce(partCtx, prompt, true, body.ImageDataURI)
+			if fallbackErr == nil && len(res.Attachments) > 0 {
+				rawBytes, mimeType, genErr = readNativeMedia(res.Attachments[0])
+			} else if genErr == nil {
+				genErr = fallbackErr
+			}
+		}
 		cancel()
-		if genErr != nil || len(res.Attachments) == 0 {
+		if genErr != nil || len(rawBytes) == 0 {
 			failedParts = append(failedParts, spec.ID)
 			continue
 		}
-		rawBytes, mimeType, readErr := readNativeMedia(res.Attachments[0])
-		if readErr != nil || len(rawBytes) == 0 {
-			failedParts = append(failedParts, spec.ID)
-			continue
+		if cleanPNG, rect, wPx, hPx, cErr := extractChromaKeyTransparentPNG(rawBytes); cErr == nil && len(cleanPNG) > 0 {
+			rawBytes = cleanPNG
+			mimeType = "image/png"
+			if !rect.Empty() {
+				partBounds[spec.ID] = rect
+			}
+			if canvasW == 0 && wPx > 0 && hPx > 0 {
+				canvasW, canvasH = wPx, hPx
+			}
 		}
 		if strings.TrimSpace(mimeType) == "" {
 			_, detected := imageFormat(rawBytes)
@@ -798,6 +841,7 @@ func (a *AgentRuntime) handleCompanionPuppetDecompose(w http.ResponseWriter, r *
 
 	slices.Sort(failedParts)
 	layeredManifest := buildSuggestedPuppetManifest(puppetRigModeLayered, "master.png", partRelMap)
+	calibratePuppetManifestFromLayerBounds(layeredManifest, canvasW, canvasH, partBounds)
 	mgmtWriteData(w, http.StatusOK, map[string]any{
 		"ok":                     true,
 		"mode":                   puppetRigModeLayered,

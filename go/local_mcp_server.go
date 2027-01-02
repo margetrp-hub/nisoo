@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -155,7 +154,7 @@ func dispatchLocalMCP(db *sql.DB, request localMCPRequest) map[string]any {
 		return localMCPResponse(request.ID, map[string]any{
 			"protocolVersion": nativeMCPProtocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
-			"serverInfo":      map[string]string{"name": localMCPServerName, "version": erdaiRuntimeVersion},
+			"serverInfo":      map[string]string{"name": localMCPServerName, "version": nisooRuntimeVersion},
 		})
 	case "tools/list":
 		return localMCPResponse(request.ID, map[string]any{"tools": localMCPTools()})
@@ -277,7 +276,7 @@ func localMCPTaskStatus(db *sql.DB, arguments map[string]any) (any, error) {
 }
 
 func serveLocalMCPStdio(input io.Reader, output io.Writer) error {
-	database, err := openLocalMCPDatabase(strings.TrimSpace(os.Getenv("ERDAI_CONFIG_DATABASE")))
+	database, err := openLocalMCPDatabase(nisooEnv("CONFIG_DATABASE"))
 	if err != nil {
 		return err
 	}

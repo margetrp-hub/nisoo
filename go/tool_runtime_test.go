@@ -286,7 +286,7 @@ func testAgentToolLoopMediaQuality(t *testing.T, validImage, modelFailure bool) 
 			if r.URL.Query().Get("token") != "ops-test-token" {
 				t.Fatal("OPS token missing")
 			}
-			if r.Header.Get("User-Agent") != "ErDai-Agent-OPS/"+erdaiRuntimeVersion {
+			if r.Header.Get("User-Agent") != "ErDai-Agent-OPS/"+nisooRuntimeVersion {
 				t.Fatalf("OPS user agent = %q", r.Header.Get("User-Agent"))
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"data": []any{
@@ -1120,14 +1120,6 @@ func TestProgressDeliveryAckDoesNotFinishRun(t *testing.T) {
 func toolCallResponse(id, name, arguments string) map[string]any {
 	return map[string]any{
 		"id": id, "type": "function", "function": map[string]string{"name": name, "arguments": arguments},
-	}
-}
-
-func fakeRuntimeTool(name, adapter string) map[string]any {
-	return map[string]any{
-		"id": name, "name": name, "description": name, "riskLevel": 0,
-		"adapterRef": adapter, "approvalMode": "auto", "timeoutSeconds": 10,
-		"inputSchema": map[string]any{"type": "object", "additionalProperties": true},
 	}
 }
 

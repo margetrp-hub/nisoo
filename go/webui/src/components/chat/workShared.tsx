@@ -85,8 +85,8 @@ export type WorkProps = {
   onTrack?: (id: string) => void;
 };
 
-const primary = 'muse-goal-btn-primary';
-const ghost = 'muse-goal-btn-ghost';
+const primary = 'nisoo-goal-btn-primary';
+const ghost = 'nisoo-goal-btn-ghost';
 
 export function WorkPlan({
   item: v,

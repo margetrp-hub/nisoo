@@ -400,10 +400,6 @@ func personaSampleMatchScorePrepared(sample nativePersonaSample, query preparedP
 	return score, matched
 }
 
-func personaSampleMatchScore(sample nativePersonaSample, query personaSampleQuery) (float64, bool) {
-	return personaSampleMatchScorePrepared(sample, preparePersonaSampleQuery(query))
-}
-
 func (s *coreConfigStore) selectPersonaSamples(personaID, message string, limit int) ([]nativePersonaSample, error) {
 	return s.selectContextualPersonaSamples(personaID, personaSampleQuery{Message: message}, limit)
 }
@@ -456,24 +452,6 @@ func (s *coreConfigStore) selectContextualPersonaSamples(
 		values = append(values, item.value)
 	}
 	return values, nil
-}
-
-func recentMessageContains(messages []string, tag string) bool {
-	for _, message := range messages {
-		if strings.Contains(strings.ToLower(message), tag) {
-			return true
-		}
-	}
-	return false
-}
-
-func personaContextMatches(sampleValue, currentValue string) bool {
-	sampleValue = strings.ToLower(strings.TrimSpace(sampleValue))
-	currentValue = strings.ToLower(strings.TrimSpace(currentValue))
-	if sampleValue == "" || currentValue == "" {
-		return false
-	}
-	return strings.Contains(sampleValue, currentValue) || strings.Contains(currentValue, sampleValue)
 }
 
 func compilePersonaSamples(samples []nativePersonaSample) string {

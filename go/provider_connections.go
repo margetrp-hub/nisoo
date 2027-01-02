@@ -162,7 +162,7 @@ func (s *coreConfigStore) handleProviderConnections(w http.ResponseWriter, r *ht
 		return coreInvalid("provider, apiBase and timeoutSeconds are required; timeout must be 1-600 seconds")
 	}
 	switch current.Protocol {
-	case "openai_chat_completion", "google_gemini", "openai_chat_rerank", "openai_compatible", "openai_embeddings", "cohere_rerank", "xai_responses":
+	case "openai_chat_completion", "google_gemini", "openai_chat_rerank", "openai_compatible", "openai_embeddings", "cohere_rerank", "xai_responses", providerProtocolMuseMedia, providerProtocolComfyUI:
 	default:
 		return coreInvalid("protocol is not supported")
 	}
@@ -226,7 +226,7 @@ func (a *AgentRuntime) handleProviderConnectionTest(w http.ResponseWriter, r *ht
 		}
 		return err
 	}
-	_ = a.checkOneProvider(r.Context(), endpointID, provider, model, executionKind, capabilities)
+	_ = a.checkOneProviderDirect(r.Context(), endpointID, provider, model, executionKind, capabilities)
 	var routingHealthy, checkedHealthy int
 	var latency, failures int
 	var message, checkedAt string
@@ -268,6 +268,8 @@ func providerDriverCatalog() []providerDriver {
 		{ID: "google_gemini", Label: "Google Gemini 原生接口", Description: "兼容 Gemini v1beta generateContent 的文本、视觉与工具调用", Capabilities: []string{"chat", "vision", "tool_calling", "json_output"}, ExecutionKinds: []string{"llm", "tool"}, ProbePath: "/models"},
 		{ID: "xai_responses", Label: "xAI Responses", Description: "兼容 /responses，可挂 web_search 等原生工具", Capabilities: []string{"chat", "web_search", "tool_calling"}, ExecutionKinds: []string{"llm", "tool"}, ProbePath: "/models"},
 		{ID: "openai_compatible", Label: "OpenAI Compatible", Description: "通用 OpenAI 风格网关，也可承载图像和视频端点", Capabilities: []string{"chat", "vision", "tool_calling", "image_generation", "video_generation"}, ExecutionKinds: []string{"llm", "tool", "media"}, ProbePath: "/models"},
+		{ID: providerProtocolMuseMedia, Label: "Muse Image / Video", Description: "对接 muse2api / AI2Key / Meta Muse 兼容网关（支持 /v1/videos、多图参考 images[]、4–30s 与 16KB 导演提示词）", Capabilities: []string{"image_generation", "video_generation"}, ExecutionKinds: []string{"media"}, ProbePath: "/models"},
+		{ID: providerProtocolComfyUI, Label: "ComfyUI 工作流 (本地 / 自托管)", Description: "对接本地或自托管 ComfyUI API（/prompt + /history + /view），支持导入自定义节点工作流与 LoRA 分场景路由", Capabilities: []string{"image_generation"}, ExecutionKinds: []string{"media"}, ProbePath: "/system_stats"},
 		{ID: "openai_embeddings", Label: "OpenAI Embeddings", Description: "Embedding 向量服务", Capabilities: []string{"embedding"}, ExecutionKinds: []string{"tool"}, ProbePath: "/embeddings"},
 		{ID: "openai_chat_rerank", Label: "OpenAI Chat Rerank", Description: "用聊天协议完成候选重排", Capabilities: []string{"rerank"}, ExecutionKinds: []string{"tool"}, ProbePath: "/chat/completions"},
 		{ID: "cohere_rerank", Label: "Cohere Rerank", Description: "Cohere 风格 rerank 接口", Capabilities: []string{"rerank"}, ExecutionKinds: []string{"tool"}, ProbePath: "/rerank"},

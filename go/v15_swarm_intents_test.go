@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"erdai-agent-core/internal/swarmguard"
+	"nisoo-core/internal/swarmguard"
 )
 
 func TestSchemaMigrationV89ToV90PreservesReceiptsAndAllowsDecisionCard(t *testing.T) {

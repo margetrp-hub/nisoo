@@ -15,18 +15,20 @@ const (
 )
 
 type declarativeAdapterManifest struct {
-	ID              string   `json:"id"`
-	DisplayName     string   `json:"displayName"`
-	Kind            string   `json:"kind"`     // cli | mcp
-	Category        string   `json:"category"` // assistant | tool
-	Protocol        string   `json:"protocol"` // local_responses_cli | acp_stdio | streamable_http | stdio
-	Binary          string   `json:"binary,omitempty"`
-	Args            []string `json:"args,omitempty"`
-	Capabilities    []string `json:"capabilities"`
-	PermissionLevel string   `json:"permissionLevel"` // read_only | confirm_write | local_scoped
-	VersionRange    string   `json:"versionRange"`
-	ReadOnly        bool     `json:"readOnly"`
-	Custom          bool     `json:"custom,omitempty"`
+	ID                   string   `json:"id"`
+	DisplayName          string   `json:"displayName"`
+	Kind                 string   `json:"kind"`     // cli | mcp | native_bot
+	Category             string   `json:"category"` // assistant | tool
+	Protocol             string   `json:"protocol"` // local_responses_cli | acp_stdio | streamable_http | stdio | meta_responses_api | muse_space_webhook
+	Binary               string   `json:"binary,omitempty"`
+	Args                 []string `json:"args,omitempty"`
+	Capabilities         []string `json:"capabilities"`
+	PermissionLevel      string   `json:"permissionLevel"` // read_only | confirm_write | local_scoped
+	VersionRange         string   `json:"versionRange"`
+	ReadOnly             bool     `json:"readOnly"`
+	CloudComputerManaged bool     `json:"cloudComputerManaged"`
+	InteractionMode      string   `json:"interactionMode,omitempty"` // full_session | single_turn | async_webhook | readonly_tool
+	Custom               bool     `json:"custom,omitempty"`
 }
 
 var adapterIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
@@ -113,6 +115,71 @@ func builtinAdapterManifests() []declarativeAdapterManifest {
 			ReadOnly:        false,
 		},
 		{
+			ID:              "opencode",
+			DisplayName:     "OpenCode (opencode acp)",
+			Kind:            "cli",
+			Category:        "assistant",
+			Protocol:        "acp_stdio",
+			Binary:          "opencode",
+			Args:            []string{"acp"},
+			Capabilities:    []string{"text_turn", "thread_resume", "work_context_preview"},
+			PermissionLevel: "local_scoped",
+			VersionRange:    ">=0.1.0",
+			ReadOnly:        false,
+		},
+		{
+			ID:              "cursor",
+			DisplayName:     "Cursor Agent (cursor-agent acp)",
+			Kind:            "cli",
+			Category:        "assistant",
+			Protocol:        "acp_stdio",
+			Binary:          "cursor-agent",
+			Args:            []string{"acp"},
+			Capabilities:    []string{"text_turn", "thread_resume", "work_context_preview"},
+			PermissionLevel: "local_scoped",
+			VersionRange:    ">=0.1.0",
+			ReadOnly:        false,
+		},
+		{
+			ID:              "grok",
+			DisplayName:     "Grok Build (grok acp)",
+			Kind:            "cli",
+			Category:        "assistant",
+			Protocol:        "acp_stdio",
+			Binary:          "grok",
+			Args:            []string{"acp"},
+			Capabilities:    []string{"text_turn", "thread_resume", "work_context_preview"},
+			PermissionLevel: "local_scoped",
+			VersionRange:    ">=0.1.0",
+			ReadOnly:        false,
+		},
+		{
+			ID:              "codync",
+			DisplayName:     "Codync Host (codync-host 桥接)",
+			Kind:            "cli",
+			Category:        "assistant",
+			Protocol:        "codync_cli",
+			Binary:          "codync-host",
+			Args:            []string{"send", "--wait", "--json"},
+			Capabilities:    []string{"text_turn", "multi_bot", "worktree_threads"},
+			PermissionLevel: "local_scoped",
+			VersionRange:    ">=0.1.0",
+			ReadOnly:        false,
+		},
+		{
+			ID:                   "muse",
+			DisplayName:          "Meta Muse 原生 Bot",
+			Kind:                 "native_bot",
+			Category:             "assistant",
+			Protocol:             "meta_responses_api",
+			Capabilities:         []string{"text_turn", "thread_resume", "work_context_preview", "space_webhook_optional"},
+			PermissionLevel:      "read_only",
+			VersionRange:         ">=1.0.0",
+			ReadOnly:             false,
+			CloudComputerManaged: false,
+			InteractionMode:      "full_session",
+		},
+		{
 			ID:              "openai-docs-readonly",
 			DisplayName:     "官方文档只读查询 (MCP)",
 			Kind:            "mcp",
@@ -122,6 +189,7 @@ func builtinAdapterManifests() []declarativeAdapterManifest {
 			PermissionLevel: "read_only",
 			VersionRange:    ">=1.0.0",
 			ReadOnly:        true,
+			InteractionMode: "readonly_tool",
 		},
 	}
 }
@@ -139,18 +207,21 @@ func validateAdapterManifest(m declarativeAdapterManifest) []string {
 		errs = append(errs, "声明文件禁止包含任何明文凭据或密钥")
 	}
 	switch m.Kind {
-	case "cli", "mcp":
+	case "cli", "mcp", "native_bot":
 	default:
-		errs = append(errs, "kind 必须为 cli 或 mcp")
+		errs = append(errs, "kind 必须为 cli、mcp 或 native_bot")
+	}
+	if m.Kind == "native_bot" && m.CloudComputerManaged {
+		errs = append(errs, "厂商原生 Bot 的云电脑不归 Nisoo 管理，cloudComputerManaged 必须为 false")
 	}
 	// MCP servers are tools and must never declare themselves as chat assistants (A33).
 	if m.Kind == "mcp" && m.Category == "assistant" {
 		errs = append(errs, "MCP 连接器仅允许归类为 tool，禁止混入对话助手列表")
 	}
 	switch m.Protocol {
-	case "local_responses_cli", "acp_stdio", "streamable_http", "stdio":
+	case "local_responses_cli", "acp_stdio", "codync_cli", "streamable_http", "stdio", "meta_responses_api", "muse_space_webhook":
 	default:
-		errs = append(errs, "protocol 必须为 local_responses_cli、acp_stdio、streamable_http 或 stdio")
+		errs = append(errs, "protocol 必须为 local_responses_cli、acp_stdio、codync_cli、streamable_http、stdio、meta_responses_api 或 muse_space_webhook")
 	}
 	if m.Protocol == "acp_stdio" && strings.TrimSpace(m.Binary) != "" && !safeBinaryPattern.MatchString(strings.TrimSpace(m.Binary)) {
 		errs = append(errs, "binary 仅允许安全程序名，禁止包含路径分隔符或 Shell 字符")
@@ -238,6 +309,7 @@ func (a *AgentRuntime) handleAdapterManifests(w http.ResponseWriter, r *http.Req
 			if _, err := decodeCoreObject(r, coreFieldSet(
 				"id", "displayName", "kind", "category", "protocol", "binary", "args",
 				"capabilities", "permissionLevel", "versionRange", "readOnly",
+				"cloudComputerManaged", "interactionMode",
 			), "adapter manifest", &m); err != nil {
 				return err
 			}
@@ -280,6 +352,7 @@ ON CONFLICT(id) DO UPDATE SET manifest_json=excluded.manifest_json, status='veri
 		if _, err := decodeCoreObject(r, coreFieldSet(
 			"id", "displayName", "kind", "category", "protocol", "binary", "args",
 			"capabilities", "permissionLevel", "versionRange", "readOnly",
+			"cloudComputerManaged", "interactionMode",
 		), "adapter manifest", &m); err != nil {
 			return err
 		}

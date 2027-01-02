@@ -246,7 +246,7 @@ func safeOfficeFilename(value, fallback, extension string) string {
 		value = string(runes[:80])
 	}
 	if value == "" {
-		value = "阿栖文档"
+		value = "Nisoo 文档"
 	}
 	return value + extension
 }

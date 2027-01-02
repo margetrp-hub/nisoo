@@ -10,12 +10,10 @@ import (
 )
 
 const (
-	winProcessQueryLimitedInfo = 0x1000
-	winStillActive             = 259
-	lockfileFailImmediately    = 0x00000001
-	lockfileExclusiveLock      = 0x00000002
-	errSharingViolation        = syscall.Errno(32)
-	errLockViolation           = syscall.Errno(33)
+	lockfileFailImmediately = 0x00000001
+	lockfileExclusiveLock   = 0x00000002
+	errSharingViolation     = syscall.Errno(32)
+	errLockViolation        = syscall.Errno(33)
 )
 
 var (
@@ -49,20 +47,4 @@ func unlockFile(f *os.File) {
 	}
 	var ol syscall.Overlapped
 	_, _, _ = procUnlockFileEx.Call(f.Fd(), 0, 1, 0, uintptr(unsafe.Pointer(&ol)))
-}
-
-func probeProcessAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	handle, err := syscall.OpenProcess(winProcessQueryLimitedInfo, false, uint32(pid))
-	if err != nil || handle == 0 {
-		return false
-	}
-	defer func() { _ = syscall.CloseHandle(handle) }()
-	var exitCode uint32
-	if err := syscall.GetExitCodeProcess(handle, &exitCode); err != nil {
-		return false
-	}
-	return exitCode == winStillActive
 }

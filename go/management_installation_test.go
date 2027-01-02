@@ -50,13 +50,13 @@ func TestManagementInstallationStatusExcludesOptionalPlugins(t *testing.T) {
 // build, so this suite survives every release bump instead of hardcoding one.
 func nextStableTestVersion(t *testing.T) string {
 	t.Helper()
-	parts := strings.Split(erdaiRuntimeVersion, ".")
+	parts := strings.Split(nisooRuntimeVersion, ".")
 	if len(parts) != 3 {
-		t.Fatalf("unexpected runtime version %q", erdaiRuntimeVersion)
+		t.Fatalf("unexpected runtime version %q", nisooRuntimeVersion)
 	}
 	minor, err := strconv.Atoi(parts[1])
 	if err != nil {
-		t.Fatalf("unexpected runtime version %q", erdaiRuntimeVersion)
+		t.Fatalf("unexpected runtime version %q", nisooRuntimeVersion)
 	}
 	return parts[0] + "." + strconv.Itoa(minor+1) + ".0"
 }

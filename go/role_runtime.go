@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -252,6 +251,10 @@ func personaRuntimeAllowsAnyTool(profile personaRuntimeProfile, toolIDs ...strin
 }
 
 func (s *coreConfigStore) personaRuntimePrompt(personaID *string, instanceID string) string {
+	return s.personaRuntimePromptForMode(personaID, instanceID, TurnModeChitchat)
+}
+
+func (s *coreConfigStore) personaRuntimePromptForMode(personaID *string, instanceID string, mode TurnMode) string {
 	if personaID == nil {
 		return ""
 	}
@@ -270,18 +273,21 @@ func (s *coreConfigStore) personaRuntimePrompt(personaID *string, instanceID str
 	if len(phrases) > 0 {
 		parts = append(parts, "专属口头禅池："+strings.Join(phrases, " / ")+"（仅在语境自然贴合时偶尔点缀 1 个，每 3~5 轮最多带出一次，严禁每句机械复读或生硬套用）。")
 	}
-	if profile.MaxReplyChars != nil && *profile.MaxReplyChars > 0 {
-		parts = append(parts, "本角色默认回复不超过"+itoa(*profile.MaxReplyChars)+"字。")
-	}
-	if profile.MaxReplySentences != nil && *profile.MaxReplySentences > 0 {
-		parts = append(parts, "本角色默认最多"+itoa(*profile.MaxReplySentences)+"句。")
-	}
-	if profile.SearchReplyStyle != "" {
-		parts = append(parts, "联网表达："+searchReplyInstruction(profile.SearchReplyStyle))
-	}
-	if profile.ParticipationStyle == "social" {
-		parts = append(parts, "群聊定位：像普通群友一样社交。普通知识问句不是邀请，不主动讲课或给完整百科答案；没有自然反应就保持安静，被明确问到也可以坦率说不知道。")
-		parts = append(parts, "需要联网时，搜索结果只是你心里的参考，不要原样播报资料、标题、百科名称或搜索过程。先用自己的口吻接住话，再用一两句说结论；不确定就自然承认，不要变成客服、百科或检索报告。")
+	// TECH-DEBT M2: Group-chat char/sentence caps and social-only posture apply ONLY in chitchat mode.
+	if mode != TurnModeWork {
+		if profile.MaxReplyChars != nil && *profile.MaxReplyChars > 0 {
+			parts = append(parts, "本角色默认回复不超过"+itoa(*profile.MaxReplyChars)+"字。")
+		}
+		if profile.MaxReplySentences != nil && *profile.MaxReplySentences > 0 {
+			parts = append(parts, "本角色默认最多"+itoa(*profile.MaxReplySentences)+"句。")
+		}
+		if profile.SearchReplyStyle != "" {
+			parts = append(parts, "联网表达："+searchReplyInstruction(profile.SearchReplyStyle))
+		}
+		if profile.ParticipationStyle == "social" {
+			parts = append(parts, "群聊定位：像普通群友一样社交。普通知识问句不是邀请，不主动讲课或给完整百科答案；没有自然反应就保持安静，被明确问到也可以坦率说不知道。")
+			parts = append(parts, "需要联网时，搜索结果只是你心里的参考，不要原样播报资料、标题、百科名称或搜索过程。先用自己的口吻接住话，再用一两句说结论；不确定就自然承认，不要变成客服、百科或检索报告。")
+		}
 	}
 	if len(parts) == 0 {
 		return ""
@@ -606,7 +612,7 @@ func (a *AgentRuntime) trustedRoleSwitch(run runRecord) bool {
 	if !run.IsAdmin {
 		return false
 	}
-	roleSwitchOverride := strings.TrimSpace(os.Getenv("ERDAI_ROLE_SWITCH_OPENIDS"))
+	roleSwitchOverride := nisooEnv("ROLE_SWITCH_OPENIDS")
 	trusted := []string{}
 	transport := strings.ToLower(strings.TrimSpace(run.Transport))
 	if roleSwitchOverride != "" {

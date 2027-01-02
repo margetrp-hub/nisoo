@@ -149,10 +149,6 @@ func dialogueAssistantTarget(events []RecalledGroupEvent, assistantIndex int) (s
 	return target, false
 }
 
-func dialogueQuestionAnswer(events []RecalledGroupEvent, questionIndex, currentIndex int, target string, current RecalledGroupEvent) RecalledGroupEvent {
-	return dialogueQuestionAnswerMemo(events, questionIndex, currentIndex, target, current, nil)
-}
-
 func dialogueQuestionAnswerMemo(events []RecalledGroupEvent, questionIndex, currentIndex int, target string, current RecalledGroupEvent, memo *dialogueTargetMemo) RecalledGroupEvent {
 	question := events[questionIndex]
 	var recorded RecalledGroupEvent

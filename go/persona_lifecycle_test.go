@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 )
 
 func testSolidPNGBase64(t *testing.T, w, h int, clr color.NRGBA) string {

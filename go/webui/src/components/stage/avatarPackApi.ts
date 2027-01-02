@@ -1,4 +1,9 @@
 import { apiRequest, resolveMediaUrl } from '../../lib/api';
+import { resolveDesktopAssetUrl } from '../../lib/desktopBridge';
+import {
+  DEFAULT_COMPANION_ID,
+  OFFICIAL_PRETUNED_REGISTRY_URL,
+} from '../../config/nisooConfig';
 import type { CompanionActivityItem } from '../chat/types';
 
 export type AvatarPackMode = 'builtin' | 'states' | 'live2d' | 'puppet' | '3d';
@@ -117,8 +122,149 @@ export const AVATAR_STATE_SLOTS: ReadonlyArray<{
   { slot: 'sleeping', label: '深夜休眠', hint: '深夜时段或困倦语气状态' },
 ];
 
-export const DEFAULT_AVATAR_PERSONA_ID = 'aqi';
-const STARTUP_PLAYED_SESSION_KEY = 'erdai:startup-played:v1';
+export const DEFAULT_AVATAR_PERSONA_ID = DEFAULT_COMPANION_ID;
+
+export type HomesteadStandeeSpec = {
+  idleUrl: string;
+  waveUrl: string;
+  rimColor?: string;
+};
+
+export type OfficialPretunedPuppetEntry = {
+  id: string;
+  label: string;
+  tagline: string;
+  badge: string;
+  manifestUrl: string;
+  masterUrl: string;
+  thumbUrl: string;
+  partCount: number;
+  stickersManifestUrl?: string;
+  homesteadStandee?: HomesteadStandeeSpec;
+};
+
+/**
+ * 出厂离线精调 2.5D 角色注册表由 `/puppets/registry.json` 单一数据源驱动，
+ * 不在前端组件里散落硬编码角色路径；增补新角色只需在注册表新增一条即可自动生效。
+ */
+let pretunedRegistryCache: ReadonlyArray<OfficialPretunedPuppetEntry> = [];
+let pretunedRegistryMap: Readonly<Record<string, OfficialPretunedPuppetEntry>> = {};
+let pretunedRegistryInflight: Promise<ReadonlyArray<OfficialPretunedPuppetEntry>> | null = null;
+let pretunedRegistryLoaded = false;
+const pretunedRegistryListeners = new Set<() => void>();
+
+function normalizePretunedEntryUrls(item: OfficialPretunedPuppetEntry): OfficialPretunedPuppetEntry {
+  return {
+    ...item,
+    manifestUrl: resolveDesktopAssetUrl(item.manifestUrl),
+    masterUrl: resolveDesktopAssetUrl(item.masterUrl),
+    thumbUrl: resolveDesktopAssetUrl(item.thumbUrl),
+    stickersManifestUrl: item.stickersManifestUrl ? resolveDesktopAssetUrl(item.stickersManifestUrl) : undefined,
+    homesteadStandee: item.homesteadStandee
+      ? {
+          ...item.homesteadStandee,
+          idleUrl: resolveDesktopAssetUrl(item.homesteadStandee.idleUrl),
+          waveUrl: resolveDesktopAssetUrl(item.homesteadStandee.waveUrl),
+        }
+      : undefined,
+  };
+}
+
+function indexPretunedEntries(entries: ReadonlyArray<OfficialPretunedPuppetEntry>) {
+  const normalized = entries
+    .filter((e) => Boolean(e?.id && e?.manifestUrl))
+    .map(normalizePretunedEntryUrls);
+  const nextMap: Record<string, OfficialPretunedPuppetEntry> = {};
+  for (const item of normalized) {
+    const key = (item.id || '').trim().toLowerCase();
+    if (key && item.manifestUrl) {
+      nextMap[key] = item;
+    }
+  }
+  pretunedRegistryCache = normalized;
+  pretunedRegistryMap = nextMap;
+  pretunedRegistryLoaded = true;
+  pretunedRegistryListeners.forEach((fn) => fn());
+}
+
+export function subscribeOfficialPretunedRegistry(listener: () => void): () => void {
+  pretunedRegistryListeners.add(listener);
+  if (!pretunedRegistryLoaded && typeof window !== 'undefined') {
+    void fetchOfficialPretunedRegistry();
+  }
+  return () => {
+    pretunedRegistryListeners.delete(listener);
+  };
+}
+
+export function getOfficialPretunedPuppetList(): ReadonlyArray<OfficialPretunedPuppetEntry> {
+  return pretunedRegistryCache;
+}
+
+export function getOfficialPretunedRegistryMap(): Readonly<Record<string, OfficialPretunedPuppetEntry>> {
+  return pretunedRegistryMap;
+}
+
+export async function fetchOfficialPretunedRegistry(
+  signal?: AbortSignal,
+): Promise<ReadonlyArray<OfficialPretunedPuppetEntry>> {
+  if (pretunedRegistryLoaded) return pretunedRegistryCache;
+  if (!pretunedRegistryInflight) {
+    const primaryUrl = resolveDesktopAssetUrl(OFFICIAL_PRETUNED_REGISTRY_URL);
+    const loadRegistry = async () => {
+      const tryFetch = async (url: string) => {
+        const resp = await fetch(url, { cache: 'no-cache' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return (await resp.json()) as { items?: OfficialPretunedPuppetEntry[] };
+      };
+      try {
+        const data = await tryFetch(primaryUrl);
+        indexPretunedEntries(Array.isArray(data?.items) ? data.items : []);
+        return pretunedRegistryCache;
+      } catch {
+        if (primaryUrl !== OFFICIAL_PRETUNED_REGISTRY_URL) {
+          try {
+            const data = await tryFetch(OFFICIAL_PRETUNED_REGISTRY_URL);
+            indexPretunedEntries(Array.isArray(data?.items) ? data.items : []);
+            return pretunedRegistryCache;
+          } catch {
+            // fall through
+          }
+        }
+        pretunedRegistryInflight = null;
+        return pretunedRegistryCache;
+      }
+    };
+    pretunedRegistryInflight = loadRegistry();
+  }
+  if (!signal) return pretunedRegistryInflight;
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve(pretunedRegistryCache);
+      return;
+    }
+    const onAbort = () => resolve(pretunedRegistryCache);
+    signal.addEventListener('abort', onAbort, { once: true });
+    void pretunedRegistryInflight!.then((items) => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(items);
+    });
+  });
+}
+
+export function resolveOfficialPretunedPuppet(personaId?: string): OfficialPretunedPuppetEntry | null {
+  const key = (personaId || '').trim().toLowerCase();
+  if (!key) return null;
+  if (!pretunedRegistryLoaded && typeof window !== 'undefined') {
+    void fetchOfficialPretunedRegistry();
+  }
+  if (!Object.prototype.hasOwnProperty.call(pretunedRegistryMap, key)) {
+    return null;
+  }
+  return pretunedRegistryMap[key];
+}
+
+const STARTUP_PLAYED_SESSION_KEY = 'nisoo:startup-played:v1';
 
 export function hasStartupPlayedInSession(): boolean {
   try {
@@ -138,7 +284,7 @@ export function markStartupPlayedInSession(): void {
   }
 }
 
-export const AVATAR_PACK_UPDATED_EVENT = 'erdai:avatar-pack-updated';
+export const AVATAR_PACK_UPDATED_EVENT = 'nisoo:avatar-pack-updated';
 
 const avatarPackInflight = new Map<string, Promise<AvatarPackInfo>>();
 const avatarPackCache = new Map<string, { value: AvatarPackInfo; at: number }>();
@@ -268,7 +414,7 @@ function isDocumentConservingResources(): boolean {
   if (typeof document === 'undefined') return true;
   if (document.hidden) return true;
   const root = document.documentElement;
-  if (root.getAttribute('data-page-hidden') === 'true' || root.classList.contains('erdai-tray-hidden')) {
+  if (root.getAttribute('data-page-hidden') === 'true' || root.classList.contains('nisoo-tray-hidden')) {
     return true;
   }
   const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { connection?: { saveData?: boolean } }) : undefined;

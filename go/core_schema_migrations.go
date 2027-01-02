@@ -102,10 +102,6 @@ func syncProviderConnection(tx coreSchemaTx) error {
 	return err
 }
 
-func ensureCoreSchemaColumn(tx coreSchemaTx, table, column, definition string) error {
-	return ensureCoreSchemaColumnCached(tx, nil, table, column, definition)
-}
-
 func ensureCoreSchemaColumnCached(tx coreSchemaTx, cache map[string]map[string]bool, table, column, definition string) error {
 	var cols map[string]bool
 	if cache != nil {

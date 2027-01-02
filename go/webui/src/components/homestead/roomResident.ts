@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import {
+  fetchOfficialPretunedRegistry,
+  resolveOfficialPretunedPuppet,
+} from '../stage/avatarPackApi';
 
 // Collectible figures share a rig. Keep a stable appearance for all 20 public + 2 private roles.
 const looks: Record<string, [number, number, number]> = {
@@ -30,8 +34,155 @@ const looks: Record<string, [number, number, number]> = {
   'luna-lab': [0x312e4a, 0x262338, 0xf43f5e],
 };
 
-export function createResident(id: string) {
+function parseHexColor(hex?: string, fallback = 0xc4b5fd): number {
+  if (!hex) return fallback;
+  const cleaned = hex.replace(/^#/, '');
+  const parsed = Number.parseInt(cleaned, 16);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function resolveAcrylicStandeeSpec(personaKey: string): { idle: string; wave: string; rimColor: number } | null {
+  const entry = resolveOfficialPretunedPuppet(personaKey);
+  if (!entry?.homesteadStandee?.idleUrl) return null;
+  return {
+    idle: entry.homesteadStandee.idleUrl,
+    wave: entry.homesteadStandee.waveUrl || entry.homesteadStandee.idleUrl,
+    rimColor: parseHexColor(entry.homesteadStandee.rimColor, 0xc4b5fd),
+  };
+}
+
+export function warmHomesteadStandeeRegistry(): Promise<unknown> {
+  return fetchOfficialPretunedRegistry();
+}
+
+function createAcrylicStandeeResident(
+  spec: { idle: string; wave: string; rimColor: number },
+  onTextureReady?: () => void,
+) {
+  const root = new THREE.Group();
+  const standeePivot = new THREE.Group();
+  root.add(standeePivot);
+
+  // Sleek frosted-porcelain circular acrylic base casting real shadow on wooden room floor
+  const baseGeo = new THREE.CylinderGeometry(0.46, 0.50, 0.065, 36);
+  const baseMat = new THREE.MeshStandardMaterial({
+    color: 0xf8f7fb,
+    roughness: 0.28,
+    metalness: 0.08,
+  });
+  const baseMesh = new THREE.Mesh(baseGeo, baseMat);
+  baseMesh.position.y = 0.0325;
+  baseMesh.castShadow = true;
+  baseMesh.receiveShadow = true;
+  root.add(baseMesh);
+
+  const ringGeo = new THREE.TorusGeometry(0.465, 0.016, 12, 40);
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: spec.rimColor,
+    roughness: 0.25,
+    metalness: 0.28,
+  });
+  const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+  ringMesh.rotation.x = Math.PI / 2;
+  ringMesh.position.y = 0.065;
+  root.add(ringMesh);
+
+  const texLoader = new THREE.TextureLoader();
+  let idleTex: THREE.Texture | null = null;
+  let waveTex: THREE.Texture | null = null;
+  let disposed = false;
+
+  const configureTex = (tex: THREE.Texture) => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+  };
+
+  const cardGeo = new THREE.PlaneGeometry(1.44, 1.44);
+  const cardMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    alphaTest: 0.08,
+    side: THREE.DoubleSide,
+  });
+  const cardMesh = new THREE.Mesh(cardGeo, cardMat);
+  cardMesh.position.y = 0.77;
+  standeePivot.add(cardMesh);
+
+  // Subtle frosted-acrylic back backing sheet (0.025 behind) for authentic collectible standee depth
+  const backMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.22,
+    alphaTest: 0.08,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const backMesh = new THREE.Mesh(cardGeo, backMat);
+  backMesh.position.set(0, 0.77, -0.024);
+  backMesh.scale.set(1.03, 1.03, 1);
+  standeePivot.add(backMesh);
+
+  texLoader.load(spec.idle, (tex) => {
+    if (disposed) {
+      tex.dispose();
+      return;
+    }
+    configureTex(tex);
+    idleTex = tex;
+    cardMat.map = tex;
+    cardMat.needsUpdate = true;
+    backMat.alphaMap = tex;
+    backMat.needsUpdate = true;
+    onTextureReady?.();
+  });
+  texLoader.load(spec.wave, (tex) => {
+    if (disposed) {
+      tex.dispose();
+      return;
+    }
+    configureTex(tex);
+    waveTex = tex;
+  });
+
+  function pose(yaw: number, _tilt: number, t: number, jump: number, _blink: boolean) {
+    standeePivot.rotation.y = yaw;
+    const breath = 1 + 0.018 * Math.sin(t * 2.2);
+    standeePivot.scale.set(1 / Math.sqrt(breath), breath, 1);
+    standeePivot.rotation.z = 0.028 * Math.sin(t * 1.15) + jump * 0.12 * Math.sin(t * 14);
+    standeePivot.position.y = jump * 0.22;
+    const activeTex = jump > 0.06 && waveTex ? waveTex : idleTex;
+    if (activeTex && cardMat.map !== activeTex) {
+      cardMat.map = activeTex;
+      cardMat.needsUpdate = true;
+    }
+  }
+
+  return {
+    root,
+    pose,
+    dispose() {
+      disposed = true;
+      baseGeo.dispose();
+      baseMat.dispose();
+      ringGeo.dispose();
+      ringMat.dispose();
+      cardGeo.dispose();
+      cardMat.dispose();
+      backMat.dispose();
+      idleTex?.dispose();
+      waveTex?.dispose();
+    },
+  };
+}
+
+export function createResident(id: string, onTextureReady?: () => void) {
   const key = (id || 'aqi').trim().toLowerCase();
+  const standeeSpec = resolveAcrylicStandeeSpec(key);
+  if (standeeSpec) {
+    return createAcrylicStandeeResident(standeeSpec, onTextureReady);
+  }
   const palette = Object.values(looks);
   const fallback = palette[Array.from(key).reduce((n, c) => (31 * n + c.charCodeAt(0)) >>> 0, 0) % palette.length];
   const [hair, coat, pin] = Object.hasOwn(looks, key) ? looks[key] : fallback;

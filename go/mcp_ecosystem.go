@@ -365,7 +365,7 @@ func builtinMCPPresetTemplates() []mcpPresetTemplate {
 			Name:               "ErDai Dev Bridge（多引擎显式调度与 IDE 桥梁）",
 			Category:           "files",
 			Description:        "独立的纯 Go 开发机桥梁，支持你在主人私聊中显式点名指挥 agy、codex、claude、opencode、gemini 等外部引擎在独立 git worktree 沙箱干活，并按 Plan-First 审批和联动 IDE。",
-			DocsURL:            "https://github.com/margetrp-hub/nisoo",
+			DocsURL:            "https://github.com/ohlao/nisoo",
 			Transport:          "http",
 			Endpoint:           "http://127.0.0.1:6390/mcp",
 			ToolPrefix:         "dev_",
@@ -375,7 +375,7 @@ func builtinMCPPresetTemplates() []mcpPresetTemplate {
 			ApprovalMode:       "admin_private_only",
 			TimeoutSeconds:     45,
 			RequiresConfig:     true,
-			InstallHint:        "在本机或开发机运行 erdai-dev-bridge（设置 BRIDGE_AUTH_TOKEN 与 ERDAI_MCP_ALLOWED_HOSTS）；若是云端阿栖遥控本机，请填入 Tailscale 内网地址。",
+			InstallHint:        "在本机或开发机运行 nisoo-dev-bridge（设置 BRIDGE_AUTH_TOKEN 与 ERDAI_MCP_ALLOWED_HOSTS）；若是云端 Nisoo 遥控本机，请填入 Tailscale 内网地址。",
 		},
 	}
 }

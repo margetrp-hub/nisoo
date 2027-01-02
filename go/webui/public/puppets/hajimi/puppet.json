@@ -1,0 +1,192 @@
+{
+  "version": 1,
+  "name": "哈吉米 · 2.5D 分层纸偶 (Nano Banana Pixel-Locked)",
+  "rigMode": "layered",
+  "width": 768,
+  "height": 1024,
+  "master": "master.png",
+  "pivots": {
+    "head": [
+      0.5,
+      0.3022
+    ],
+    "neck": [
+      0.5,
+      0.4415
+    ],
+    "waist": [
+      0.5,
+      0.8589
+    ],
+    "faceRadius": 0.1406
+  },
+  "eyes": {
+    "l": [
+      0.4315,
+      0.3405
+    ],
+    "r": [
+      0.5679,
+      0.3413
+    ],
+    "size": 0.058
+  },
+  "mouth": {
+    "x": 0.4993,
+    "y": 0.3989,
+    "w": 0.1237
+  },
+  "physics": {
+    "hairStiffness": 175,
+    "hairDamping": 13,
+    "breathAmp": 0.013,
+    "breathHz": 0.28,
+    "windAmp": 0.22
+  },
+  "parts": [
+    {
+      "id": "back_hair",
+      "label": "后发层",
+      "src": "rig/back_hair.png",
+      "role": "back_hair",
+      "z": 10,
+      "depth": -0.35,
+      "spring": 0.85,
+      "visible": true
+    },
+    {
+      "id": "body",
+      "label": "身体与服饰",
+      "src": "rig/body.png",
+      "role": "body",
+      "z": 20,
+      "depth": 0.0,
+      "spring": 0.08,
+      "visible": true
+    },
+    {
+      "id": "face_base",
+      "label": "基础脸型",
+      "src": "rig/face_base.png",
+      "role": "face_base",
+      "z": 30,
+      "depth": 0.35,
+      "spring": 0.0,
+      "visible": true
+    },
+    {
+      "id": "eye_whites",
+      "label": "眼白底盘",
+      "src": "rig/eye_whites.png",
+      "role": "eye_white",
+      "z": 40,
+      "depth": 0.52,
+      "spring": 0.0,
+      "visible": true
+    },
+    {
+      "id": "irises",
+      "label": "异色虹膜",
+      "src": "rig/irises.png",
+      "role": "iris",
+      "z": 45,
+      "depth": 0.62,
+      "spring": 0.0,
+      "clipTo": "eye_whites",
+      "visible": true
+    },
+    {
+      "id": "lashes",
+      "label": "睫毛与眼框",
+      "src": "rig/lashes.png",
+      "role": "lash",
+      "z": 50,
+      "depth": 0.58,
+      "spring": 0.0,
+      "visible": true
+    },
+    {
+      "id": "eyes_closed",
+      "label": "闭眼表情",
+      "src": "rig/eyes_closed.png",
+      "role": "eyes_closed",
+      "z": 52,
+      "depth": 0.58,
+      "spring": 0.0,
+      "visible": true
+    },
+    {
+      "id": "eyes_happy",
+      "label": "笑眼表情",
+      "src": "rig/eyes_happy.png",
+      "role": "eyes_happy",
+      "z": 53,
+      "depth": 0.58,
+      "spring": 0.0,
+      "visible": true
+    },
+    {
+      "id": "brows",
+      "label": "眉毛层",
+      "src": "rig/brows.png",
+      "role": "brow",
+      "z": 56,
+      "depth": 0.62,
+      "spring": 0.0,
+      "visible": true
+    },
+    {
+      "id": "mouth_X",
+      "label": "闭口 (X)",
+      "src": "rig/mouth_X.png",
+      "role": "mouth",
+      "viseme": "X",
+      "z": 60,
+      "depth": 0.64,
+      "spring": 0.0,
+      "visible": true
+    },
+    {
+      "id": "mouth_A",
+      "label": "开口 (A)",
+      "src": "rig/mouth_A.png",
+      "role": "mouth",
+      "viseme": "A",
+      "z": 61,
+      "depth": 0.64,
+      "spring": 0.0,
+      "visible": true
+    },
+    {
+      "id": "mouth_O",
+      "label": "圆唇 (O)",
+      "src": "rig/mouth_O.png",
+      "role": "mouth",
+      "viseme": "O",
+      "z": 62,
+      "depth": 0.64,
+      "spring": 0.0,
+      "visible": true
+    },
+    {
+      "id": "front_hair",
+      "label": "前刘海与侧发",
+      "src": "rig/front_hair.png",
+      "role": "front_hair",
+      "z": 75,
+      "depth": 0.9,
+      "spring": 0.95,
+      "visible": true
+    },
+    {
+      "id": "accessory",
+      "label": "猫耳与星星发夹",
+      "src": "rig/accessory.png",
+      "role": "accessory",
+      "z": 85,
+      "depth": 1.0,
+      "spring": 0.48,
+      "visible": true
+    }
+  ]
+}

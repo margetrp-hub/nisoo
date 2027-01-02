@@ -1,0 +1,244 @@
+/* =========================================================================
+   Nisoo Toolbox Panel (Nisoo guardrails & brain vault panel)
+   100% OHLao Craft UI semantic tokens, zero hardcoded hex colors
+   ========================================================================= */
+
+.nisoo-toolbox-root {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.nisoo-tb-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nisoo-tb-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.nisoo-tb-head h3 {
+  margin: 0 0 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ui-text, var(--nisoo-text));
+}
+
+.nisoo-tb-guard-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.nisoo-tb-toggle-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
+  cursor: pointer;
+  transition: border-color 140ms var(--ui-ease-out);
+}
+
+.nisoo-tb-toggle-card:hover {
+  border-color: var(--ui-accent);
+}
+
+.nisoo-tb-toggle-card input[type='checkbox'] {
+  margin-top: 2px;
+  accent-color: var(--ui-accent);
+  flex-shrink: 0;
+}
+
+.nisoo-tb-toggle-card.is-stepper {
+  align-items: center;
+  justify-content: space-between;
+  cursor: default;
+}
+
+.nisoo-tb-toggle-card span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.nisoo-tb-toggle-card strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-text, var(--nisoo-text));
+}
+
+.nisoo-tb-toggle-card small {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+}
+
+.nisoo-tb-toggle-card select {
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface, var(--nisoo-surface));
+  color: var(--ui-text, var(--nisoo-text));
+  font: inherit;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.nisoo-tb-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.nisoo-tb-preset-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 13px;
+  border-radius: 13px;
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
+  min-width: 0;
+}
+
+.nisoo-tb-preset-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.nisoo-tb-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ui-accent);
+}
+
+.nisoo-tb-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.nisoo-tb-preset-card h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-text, var(--nisoo-text));
+}
+
+.nisoo-tb-preset-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+  flex: 1;
+}
+
+.nisoo-tb-preset-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
+.nisoo-tb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nisoo-tb-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
+}
+
+.nisoo-tb-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.nisoo-tb-row-main strong {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-text, var(--nisoo-text));
+}
+
+.nisoo-tb-row-main small {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+}
+
+.nisoo-tb-brain-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.nisoo-tb-brain-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
+}
+
+.nisoo-tb-brain-form-row {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.nisoo-tb-brain-form select,
+.nisoo-tb-brain-form input,
+.nisoo-tb-brain-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface, var(--nisoo-surface));
+  color: var(--ui-text, var(--nisoo-text));
+  font: inherit;
+  font-size: 12.5px;
+}
+
+@media (max-width: 820px) {
+  .nisoo-tb-guard-grid,
+  .nisoo-tb-preset-grid,
+  .nisoo-tb-brain-form-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

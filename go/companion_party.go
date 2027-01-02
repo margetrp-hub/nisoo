@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"strings"
 	"time"
 )
@@ -76,8 +77,8 @@ func (a *AgentRuntime) resolvePartyPersonaMeta(personaID string) (id string, nam
 			voiceID = b.VoiceID
 			return id, name, customPrompt, voiceID, false
 		}
-		if id == "erdai" || id == "doubao" {
-			name = "阿栖"
+		if id == "nisoo" || id == "erdai" {
+			name = "Nisoo"
 		} else {
 			name = id
 		}
@@ -205,11 +206,11 @@ func (a *AgentRuntime) executePartyChatRound(
 			break
 		}
 
-		execModel := "erdai"
+		execModel := "nisoo"
 		if existsInDB {
-			execModel = "erdai/" + resolvedID
+			execModel = "nisoo/" + resolvedID
 		} else if strings.TrimSpace(primaryPersonaID) != "" {
-			execModel = "erdai/" + strings.TrimSpace(primaryPersonaID)
+			execModel = "nisoo/" + strings.TrimSpace(primaryPersonaID)
 		}
 
 		// Suppress inner token delta streaming so we emit clean turn-separated Markdown sections.
@@ -219,7 +220,12 @@ func (a *AgentRuntime) executePartyChatRound(
 			if idx == 0 {
 				return nil, "", err
 			}
-			// Non-first turn failure falls back gracefully so user still receives earlier turns.
+			// Non-first turn failure falls back gracefully so user still receives earlier turns,
+			// while recording an explicit log and SSE notice (TECH-DEBT M8).
+			log.Printf("[nisoo:party] session=%s member=%s (%s) failed: %v", sessionID, resolvedID, displayName, err)
+			if sink := streamEventSinkFromContext(ctx); sink != nil && sink.OnStatus != nil {
+				sink.OnStatus(displayName + " 暂时离线未回应，已继续下一位")
+			}
 			continue
 		}
 		cleanText, extractedThought := extractCompanionInnerThought(strings.TrimSpace(reply.Text))

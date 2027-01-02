@@ -1,7 +1,6 @@
-import { trackDualSpringIndicator } from '@ai-design-system/effects';
+import { UiTabs } from '@ai-design-system/react';
 import '../styles/personal-space.css';
 import {
-  Activity,
   BookOpen,
   Check,
   CheckCircle2,
@@ -21,7 +20,7 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
-import { type ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest, collectionItems, type JsonMap } from '../lib/api';
 import { MarkdownText } from './MarkdownText';
 import { Button } from './ui';
@@ -117,6 +116,18 @@ type BridgeJobItem = {
 
 type SpaceTabId = 'feed' | 'notes' | 'graph' | 'goals' | 'digests' | 'assets';
 
+function readCssColor(
+  styles: CSSStyleDeclaration,
+  vars: readonly string[],
+  fallback: string,
+): string {
+  for (const name of vars) {
+    const val = styles.getPropertyValue(name).trim();
+    if (val) return val;
+  }
+  return fallback;
+}
+
 function StarMapCanvas({
   graph,
   onSelectNode,
@@ -126,12 +137,52 @@ function StarMapCanvas({
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const positionsRef = useRef<Array<{ id: string; title: string; x: number; y: number; r: number; color: string; localOnly: boolean }>>([]);
+  const [themeVersion, setThemeVersion] = useState(0);
+
+  useEffect(() => {
+    const bump = () => setThemeVersion((v) => v + 1);
+    const observer = new MutationObserver(bump);
+    const attrFilter = [
+      'data-nisoo-theme',
+      'data-ui-palette',
+      'data-ui-mode',
+      'data-ui-design',
+      'data-mode',
+      'class',
+      'style',
+    ];
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: attrFilter });
+    if (document.body) {
+      observer.observe(document.body, { attributes: true, attributeFilter: attrFilter });
+    }
+    const mq = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : null;
+    mq?.addEventListener?.('change', bump);
+    const canvas = canvasRef.current;
+    const ro = typeof ResizeObserver !== 'undefined' && canvas ? new ResizeObserver(bump) : null;
+    if (canvas && ro) ro.observe(canvas);
+    return () => {
+      observer.disconnect();
+      mq?.removeEventListener?.('change', bump);
+      ro?.disconnect();
+    };
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !graph || !graph.nodes.length) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+
+    const styles = getComputedStyle(canvas);
+    const textColor = readCssColor(styles, ['--ui-text', '--nisoo-text', '--text'], '#18181b');
+    const mutedColor = readCssColor(styles, ['--ui-muted', '--nisoo-text-secondary', '--muted'], '#6b7280');
+    const borderColor = readCssColor(styles, ['--ui-border', '--nisoo-border-strong', '--line'], '#d4d4d8');
+    const accentColor = readCssColor(styles, ['--ui-accent', '--accent', '--cyan'], '#c85a38');
+    const successColor = readCssColor(styles, ['--ui-success', '--green'], '#16a34a');
+    const warningColor = readCssColor(styles, ['--ui-warning', '--amber'], '#d97706');
+    const infoColor = readCssColor(styles, ['--ui-info', '--violet', '--ui-accent', '--cyan'], '#7c629c');
 
     const w = canvas.clientWidth || 380;
     const h = canvas.clientHeight || 280;
@@ -148,12 +199,12 @@ function StarMapCanvas({
       const angle = ((idx % 10) / Math.min(10, nodes.length)) * Math.PI * 2 + ring * 0.45;
       const dist = 28 + ring * 42 + ((idx * 17) % 18);
       const color = n.localOnly
-        ? '#f59e0b'
+        ? warningColor
         : n.category === 'goal'
-          ? '#a78bfa'
+          ? infoColor
           : n.category === 'digest'
-            ? '#34d399'
-            : '#38bdf8';
+            ? successColor
+            : accentColor;
       return {
         id: n.id,
         title: n.title,
@@ -169,8 +220,10 @@ function StarMapCanvas({
     const byID = new Map(placed.map((p) => [p.id, p]));
     ctx.clearRect(0, 0, w, h);
 
+    ctx.save();
     ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.globalAlpha = 0.34;
+    ctx.strokeStyle = mutedColor;
     for (const edge of graph.edges) {
       const a = byID.get(edge.source);
       const b = byID.get(edge.target);
@@ -180,6 +233,7 @@ function StarMapCanvas({
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
     }
+    ctx.restore();
 
     ctx.font = '11px system-ui, sans-serif';
     for (const p of placed) {
@@ -187,11 +241,20 @@ function StarMapCanvas({
       ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
       ctx.fillStyle = p.color;
       ctx.fill();
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.88)';
+      ctx.save();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = borderColor;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = textColor;
       const short = p.title.length > 10 ? `${p.title.slice(0, 10)}…` : p.title;
       ctx.fillText(short, p.x + p.r + 4, p.y + 3);
+      ctx.restore();
     }
-  }, [graph]);
+  }, [graph, themeVersion]);
 
   return (
     <canvas
@@ -230,16 +293,8 @@ export const PersonalSpaceDrawer = memo(function PersonalSpaceDrawer({
 }) {
   const onOverviewSyncedRef = useRef(onOverviewSynced);
   onOverviewSyncedRef.current = onOverviewSynced;
-  const spaceTabsRef = useRef<HTMLElement | null>(null);
 
   const [tab, setTab] = useState<SpaceTabId>('feed');
-
-  useEffect(() => {
-    if (!open) return;
-    const el = spaceTabsRef.current;
-    if (!el) return;
-    return trackDualSpringIndicator(el, { selector: '[aria-selected="true"]' });
-  }, [open]);
   const [overview, setOverview] = useState<SpaceOverview | null>(null);
   const [graph, setGraph] = useState<GraphPayload | null>(null);
   const [notes, setNotes] = useState<NoteSummary[]>([]);
@@ -409,26 +464,23 @@ export const PersonalSpaceDrawer = memo(function PersonalSpaceDrawer({
   };
 
   const tabs = useMemo(() => {
-    const items: Array<{ id: SpaceTabId; label: string; icon: ReactNode; show: boolean }> = [
-      { id: 'feed', label: '动态', icon: <Activity size={14} />, show: true },
-      { id: 'notes', label: `书房 (${overview?.totalNotes ?? 0})`, icon: <BookOpen size={14} />, show: true },
-      { id: 'graph', label: '星图', icon: <Orbit size={14} />, show: true },
+    const items: Array<{ id: SpaceTabId; label: string; badge?: number; show: boolean }> = [
+      { id: 'feed', label: '动态', show: true },
+      { id: 'notes', label: '书房', badge: overview?.totalNotes ?? 0, show: true },
+      { id: 'graph', label: '星图', show: true },
       {
         id: 'goals',
         label: '笔记待办',
-        icon: <Target size={14} />,
         show: Boolean(overview?.facets.goals || bridgeConfigured),
       },
       {
         id: 'digests',
         label: '简报',
-        icon: <Newspaper size={14} />,
         show: Boolean(overview?.facets.digests),
       },
       {
         id: 'assets',
         label: '资产箱',
-        icon: <Server size={14} />,
         show: Boolean(overview?.facets.assets),
       },
     ];
@@ -455,7 +507,7 @@ export const PersonalSpaceDrawer = memo(function PersonalSpaceDrawer({
           author: `开发桥梁 · ${job.runner}`,
           timeLabel: job.status === 'awaiting_approval' ? '等待确认' : '正在推进',
           title: job.goal,
-          body: job.planText?.slice(0, 180) || job.summary || '阿栖正在协调任务执行阶段，可随时审批或讨论。',
+          body: job.planText?.slice(0, 180) || job.summary || '正在协调任务执行阶段，可随时审批或讨论。',
           breath: job.status === 'awaiting_approval' ? 'attention' : 'working',
         });
       }
@@ -471,7 +523,7 @@ export const PersonalSpaceDrawer = memo(function PersonalSpaceDrawer({
         : '刚刚';
       entries.push({
         id: `run-${id}`,
-        author: '阿栖动态',
+        author: '伙伴动态',
         timeLabel,
         title: summary.slice(0, 48),
         body: summary,
@@ -532,54 +584,51 @@ export const PersonalSpaceDrawer = memo(function PersonalSpaceDrawer({
         </div>
       </div>
 
-      <nav ref={spaceTabsRef} className="personal-space-tabs" role="tablist" aria-label="空间视图">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.id}
-            className={`personal-space-tab ${tab === t.id ? 'is-active' : ''}`}
-            onClick={() => setTab(t.id)}
-          >
-            {t.icon} {t.label}
-          </button>
-        ))}
-      </nav>
+      <div className="personal-space-tabs-bar">
+        <UiTabs
+          variant="segment"
+          size="sm"
+          hidePanels
+          label="空间视图"
+          value={tab}
+          onValueChange={(next) => setTab(next as SpaceTabId)}
+          items={tabs.map((t) => ({ value: t.id, label: t.label, badge: t.badge }))}
+        />
+      </div>
 
       {error ? <div className="personal-space-error" role="alert">{error}</div> : null}
 
       <div className="personal-space-body">
         {tab === 'feed' ? (
-          <div className="muse-feed-pane">
-            <div className="muse-feed-header">
+          <div className="nisoo-feed-pane">
+            <div className="nisoo-feed-header">
               <h2>动态</h2>
-              <span className="muse-feed-status-badge">
-                <span className={`erdai-breath-dot ${loading ? 'is-working' : 'is-live'}`} aria-hidden="true" />
+              <span className="nisoo-feed-status-badge">
+                <span className={`nisoo-breath-dot ${loading ? 'is-working' : 'is-live'}`} aria-hidden="true" />
                 <span>{loading ? '同步动态中…' : '实时聚合'}</span>
               </span>
             </div>
 
             {loading && !feedEntries.length ? (
-              <div className="muse-feed-skeleton-list" aria-busy="true" aria-label="正在加载动态流">
+              <div className="nisoo-feed-skeleton-list" aria-busy="true" aria-label="正在加载动态流">
                 {[0, 1, 2].map((idx) => (
-                  <div key={idx} className="muse-feed-skeleton-item">
-                    <span className="muse-feed-sk-avatar erdai-shimmer" />
-                    <div className="muse-feed-sk-col">
-                      <div className="muse-feed-sk-top">
-                        <span className="muse-feed-sk-bar is-mid erdai-shimmer" />
-                        <span className="muse-feed-sk-meta">
-                          <span className="muse-feed-sk-chip erdai-shimmer" />
-                          <span className="muse-feed-sk-dot erdai-shimmer" />
+                  <div key={idx} className="nisoo-feed-skeleton-item">
+                    <span className="nisoo-feed-sk-avatar nisoo-shimmer" />
+                    <div className="nisoo-feed-sk-col">
+                      <div className="nisoo-feed-sk-top">
+                        <span className="nisoo-feed-sk-bar is-mid nisoo-shimmer" />
+                        <span className="nisoo-feed-sk-meta">
+                          <span className="nisoo-feed-sk-chip nisoo-shimmer" />
+                          <span className="nisoo-feed-sk-dot nisoo-shimmer" />
                         </span>
                       </div>
-                      <span className="muse-feed-sk-bar is-long erdai-shimmer" />
-                      <span className="muse-feed-sk-bar is-wide erdai-shimmer" />
-                      {idx < 2 ? <span className="muse-feed-sk-media erdai-shimmer" /> : null}
-                      <div className="muse-feed-sk-footer">
-                        <span className="muse-feed-sk-dot erdai-shimmer" />
-                        <span className="muse-feed-sk-dot erdai-shimmer" />
-                        <span className="muse-feed-sk-pill erdai-shimmer" />
+                      <span className="nisoo-feed-sk-bar is-long nisoo-shimmer" />
+                      <span className="nisoo-feed-sk-bar is-wide nisoo-shimmer" />
+                      {idx < 2 ? <span className="nisoo-feed-sk-media nisoo-shimmer" /> : null}
+                      <div className="nisoo-feed-sk-footer">
+                        <span className="nisoo-feed-sk-dot nisoo-shimmer" />
+                        <span className="nisoo-feed-sk-dot nisoo-shimmer" />
+                        <span className="nisoo-feed-sk-pill nisoo-shimmer" />
                       </div>
                     </div>
                   </div>
@@ -589,31 +638,31 @@ export const PersonalSpaceDrawer = memo(function PersonalSpaceDrawer({
               <div className="personal-space-empty">
                 <Compass size={22} />
                 <strong>暂时还没有动态更新</strong>
-                <p>随着你与阿栖对话、推进目标或收藏空间笔记，这里会自动汇聚最新动态与阶段摘要。</p>
+                <p>随着你与伙伴对话、推进目标或收藏空间笔记，这里会自动汇聚最新动态与阶段摘要。</p>
               </div>
             ) : (
-              <div className="muse-feed-list">
+              <div className="nisoo-feed-list">
                 {feedEntries.map((item, idx) => (
                   <article
                     key={item.id}
-                    className={`muse-feed-card${item.breath ? ` erdai-card-breath is-breath-${item.breath}` : ''}`}
+                    className={`nisoo-feed-card${item.breath ? ` nisoo-card-breath is-breath-${item.breath}` : ''}`}
                     style={{ '--stagger': Math.min(idx, 8) } as React.CSSProperties}
                   >
-                    <div className="muse-feed-card-top">
-                      <div className="muse-feed-card-author">
-                        <span className={`erdai-breath-dot ${item.breath ? `is-${item.breath}` : 'is-live'}`} aria-hidden="true" />
+                    <div className="nisoo-feed-card-top">
+                      <div className="nisoo-feed-card-author">
+                        <span className={`nisoo-breath-dot ${item.breath ? `is-${item.breath}` : 'is-live'}`} aria-hidden="true" />
                         <strong>{item.author}</strong>
                       </div>
                       <small>{item.timeLabel}</small>
                     </div>
-                    <h3 className="muse-feed-card-title">{item.title}</h3>
-                    <p className="muse-feed-card-body">{item.body}</p>
-                    <div className="muse-feed-card-ops">
+                    <h3 className="nisoo-feed-card-title">{item.title}</h3>
+                    <p className="nisoo-feed-card-body">{item.body}</p>
+                    <div className="nisoo-feed-card-ops">
                       <button
                         type="button"
                         onClick={() => onDiscussInChat(`结合这条动态「${item.title}」跟我聊聊下一步：`)}
                       >
-                        <MessageCircle size={13} /> 和阿栖聊聊
+                        <MessageCircle size={13} /> 回到对话聊聊
                       </button>
                       {item.notePath ? (
                         <button type="button" onClick={() => void openNoteDetail(item.notePath!)}>
@@ -697,7 +746,7 @@ export const PersonalSpaceDrawer = memo(function PersonalSpaceDrawer({
                         onDiscussInChat(`请结合我空间里的笔记《${selectedNote.title}》（${selectedNote.path}）跟我继续讨论或梳理下一步：`);
                       }}
                     >
-                      带入对话问阿栖
+                      带入对话讨论
                     </Button>
                   )}
                 </div>
@@ -833,7 +882,7 @@ export const PersonalSpaceDrawer = memo(function PersonalSpaceDrawer({
               <div className="personal-space-empty">
                 <Newspaper size={22} />
                 <strong>还没有资讯或网页简报</strong>
-                <p>在聊天中让阿栖净读网页后点「＋ 存入知识库」，或创建带 `source_url` 的笔记，即可在这里阅读整理好的简报。</p>
+                <p>在聊天中净读网页后点「＋ 存入知识库」，或创建带 `source_url` 的笔记，即可在这里阅读整理好的简报。</p>
               </div>
             ) : (
               overview.digests.map((d) => (
@@ -855,7 +904,7 @@ export const PersonalSpaceDrawer = memo(function PersonalSpaceDrawer({
               <div className="personal-space-empty">
                 <Server size={22} />
                 <strong>尚未配置本地资产清单</strong>
-                <p>如需统一管理本机服务器或设备清单，可在你的工作区根目录创建 `.erdai-assets.json` 数组文件。</p>
+                <p>如需统一管理本机服务器或设备清单，可在你的工作区根目录创建 `.nisoo-assets.json` 数组文件。</p>
               </div>
             ) : (
               <div className="personal-space-card-stack">

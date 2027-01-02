@@ -1,3 +1,5 @@
+// Package textguard redacts secrets and applies bounded head/tail truncation to
+// command receipts and execution logs.
 package textguard
 
 import (

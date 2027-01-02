@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
 )
 
 const dailyTheaterPolicyIntegrationKey = "companion_theater_policy"
+
+const companionTheaterMinInterval = 3 * time.Hour
 
 type companionTheaterPolicy struct {
 	Enabled     bool   `json:"enabled"`
@@ -129,6 +132,13 @@ func (a *AgentRuntime) triggerCompanionDailyTheater(ctx context.Context, now tim
 	if !force && pol.TodayCount >= pol.MaxPerDay {
 		return map[string]any{"skipped": true, "reason": "daily_limit_reached", "todayCount": pol.TodayCount}, nil
 	}
+	if !force && pol.TodayCount > 0 {
+		if last, parseErr := time.Parse(companionSortableTimeFormat, strings.TrimSpace(pol.UpdatedAt)); parseErr == nil {
+			if now.Sub(last) < companionTheaterMinInterval {
+				return map[string]any{"skipped": true, "reason": "too_soon", "todayCount": pol.TodayCount}, nil
+			}
+		}
+	}
 
 	// Strictly read ONLY public persona metadata (name/role), NEVER private memories, core blocks, or personal space!
 	type castMember struct {
@@ -148,17 +158,17 @@ func (a *AgentRuntime) triggerCompanionDailyTheater(ctx context.Context, now tim
 	}
 	if len(cast) < 2 {
 		cast = []castMember{
-			{ID: "aqi", Name: "阿栖"},
-			{ID: "doubao", Name: "SEED豆包"},
+			{ID: "primary", Name: "主控"},
+			{ID: "partner", Name: "常驻伙伴"},
 		}
 	}
 	first := cast[pol.TodayCount%len(cast)]
 	second := cast[(pol.TodayCount+1)%len(cast)]
 	if second.ID == first.ID {
-		if first.ID == "aqi" {
-			second = castMember{ID: "doubao", Name: "SEED豆包"}
+		if first.ID == "primary" {
+			second = castMember{ID: "partner", Name: "常驻伙伴"}
 		} else {
-			second = castMember{ID: "aqi", Name: "阿栖"}
+			second = castMember{ID: "primary", Name: "主控"}
 		}
 	}
 
@@ -251,14 +261,16 @@ func (a *AgentRuntime) handleCompanionTheaterAPI(w http.ResponseWriter, r *http.
 			return mgmtMethodNotAllowed()
 		}
 		var input struct {
-			PersonaID string `json:"personaId"`
-			SessionID string `json:"sessionId"`
-			Topic     string `json:"topic"`
+			PersonaID    string `json:"personaId"`
+			SessionID    string `json:"sessionId"`
+			Topic        string `json:"topic"`
+			RespectGuard bool   `json:"respectGuard"`
 		}
 		if r.Body != nil && r.ContentLength != 0 {
 			_ = decodeJSONBody(r, &input)
 		}
-		res, err := a.triggerCompanionProactiveCare(r.Context(), input.PersonaID, input.SessionID, input.Topic, time.Now().UTC())
+		force := strings.TrimSpace(r.URL.Query().Get("force")) == "1"
+		res, err := a.triggerCompanionProactiveCareWithPolicy(r.Context(), input.PersonaID, input.SessionID, input.Topic, time.Now().UTC(), input.RespectGuard, force)
 		if err != nil {
 			return err
 		}
@@ -270,11 +282,26 @@ func (a *AgentRuntime) handleCompanionTheaterAPI(w http.ResponseWriter, r *http.
 	}
 }
 
-// triggerCompanionProactiveCare composes a memory-aware, time-of-day proactive reach-out
+// triggerCompanionProactiveCare composes a memory-aware, scene-continuous, time-of-day proactive reach-out
 // message from the active companion persona, persists it with an inner thought, and pushes via SSE.
-func (a *AgentRuntime) triggerCompanionProactiveCare(ctx context.Context, personaID, sessionID, topic string, now time.Time) (map[string]any, error) {
+func (a *AgentRuntime) triggerCompanionProactiveCare(ctx context.Context, personaID, sessionID, topic string, now time.Time, force bool) (map[string]any, error) {
+	return a.triggerCompanionProactiveCareWithPolicy(ctx, personaID, sessionID, topic, now, false, force)
+}
+
+func (a *AgentRuntime) triggerCompanionProactiveCareWithPolicy(ctx context.Context, personaID, sessionID, topic string, now time.Time, respectGuard, force bool) (map[string]any, error) {
 	if a == nil || a.configStore == nil || a.configStore.db == nil {
 		return nil, coreInvalid("runtime store is unavailable")
+	}
+	if !force {
+		pol, polErr := a.configStore.loadCompanionTheaterPolicy()
+		if polErr == nil {
+			if !pol.Enabled {
+				return map[string]any{"skipped": true, "reason": "disabled"}, nil
+			}
+			if isWithinTheaterQuietWindow(now, pol.QuietStart, pol.QuietEnd) {
+				return map[string]any{"skipped": true, "reason": "quiet_hours"}, nil
+			}
+		}
 	}
 	pid := strings.TrimSpace(personaID)
 	if pid == "" {
@@ -287,9 +314,49 @@ func (a *AgentRuntime) triggerCompanionProactiveCare(ctx context.Context, person
 	personaName := pid
 	if err := a.configStore.db.QueryRowContext(ctx, `SELECT name FROM personas WHERE id = ? LIMIT 1`, pid).Scan(&personaName); err != nil || strings.TrimSpace(personaName) == "" {
 		if pid == "aqi" {
-			personaName = "阿栖"
+			personaName = "主控"
 		} else {
 			personaName = pid
+		}
+	}
+
+	targetSession := strings.TrimSpace(sessionID)
+	if targetSession == "" || !a.configStore.companionSessionExists(targetSession) {
+		sessions, _ := a.configStore.listCompanionSessions(pid, "", 1)
+		if len(sessions) > 0 {
+			targetSession = sessions[0].ID
+		} else if created, cErr := a.configStore.createCompanionSession(pid, personaName+"的主动关怀", "", true, false); cErr == nil {
+			targetSession = created.ID
+		}
+	}
+
+	sceneState, _ := a.configStore.loadCompanionDirectorState(targetSession, pid)
+	if respectGuard {
+		cfg := defaultProactiveCadenceConfig()
+		var lastUserAt, lastProactiveAt time.Time
+		if targetSession != "" {
+			var rawUserTS string
+			if a.configStore.db.QueryRowContext(ctx, `SELECT created_at FROM companion_messages WHERE session_id = ? AND role = 'user' ORDER BY created_at DESC LIMIT 1`, targetSession).Scan(&rawUserTS) == nil {
+				if parsed, pErr := time.Parse(time.RFC3339Nano, rawUserTS); pErr == nil {
+					lastUserAt = parsed
+				}
+			}
+		}
+		if strings.TrimSpace(sceneState.LastProactiveAt) != "" {
+			if parsed, pErr := time.Parse(time.RFC3339Nano, sceneState.LastProactiveAt); pErr == nil {
+				lastProactiveAt = parsed
+			}
+		}
+		// Deterministic jitter roll from current second fraction unless random is needed.
+		roll := float64(now.UnixNano()%1000) / 1000.0
+		verdict := evaluateProactiveOutreachGuard(now, cfg, lastUserAt, lastProactiveAt, roll)
+		if !verdict.Allowed {
+			return map[string]any{
+				"skipped":   true,
+				"reason":    verdict.Reason,
+				"personaId": pid,
+				"sessionId": targetSession,
+			}, nil
 		}
 	}
 
@@ -337,19 +404,20 @@ func (a *AgentRuntime) triggerCompanionProactiveCare(ctx context.Context, person
 		}
 		thought = "只要听见你回一句，今天就算踏实收尾啦。"
 	}
+	// Prefer continuing active scene continuity card (pending promise / location) when no explicit topic overrides it.
 	if strings.TrimSpace(topic) != "" {
 		text = fmt.Sprintf("突然想起你刚才惦记的「%s」——现在进展怎么样了？有需要搭把手随时喊我。", truncateRunes(strings.TrimSpace(topic), 28))
 		thought = "怕你一个人死磕太累，顺口来问一句。"
-	}
-
-	targetSession := strings.TrimSpace(sessionID)
-	if targetSession == "" || !a.configStore.companionSessionExists(targetSession) {
-		sessions, _ := a.configStore.listCompanionSessions(pid, "", 1)
-		if len(sessions) > 0 {
-			targetSession = sessions[0].ID
-		} else if created, cErr := a.configStore.createCompanionSession(pid, personaName+"的主动关怀", "", true, false); cErr == nil {
-			targetSession = created.ID
+	} else if sceneState.PendingPromise != "" {
+		where := ""
+		if sceneState.Location != "" {
+			where = "还在「" + truncateRunes(sceneState.Location, 18) + "」这边，"
 		}
+		text = fmt.Sprintf("%s我还记着咱俩刚才说好的「%s」呢——现在方便继续吗？", where, truncateRunes(sceneState.PendingPromise, 32))
+		thought = "怕刚才的小约定被忙忘了，忍不住轻轻来提醒一下。"
+	} else if sceneState.Location != "" {
+		text = fmt.Sprintf("刚从「%s」缓过神来，想起刚才没聊完的话题——你这边忙完一阵儿了吗？", truncateRunes(sceneState.Location, 22))
+		thought = "还留着刚才那段场景的余韵呢。"
 	}
 
 	var savedMsg *companionMessageRecord
@@ -358,6 +426,8 @@ func (a *AgentRuntime) triggerCompanionProactiveCare(ctx context.Context, person
 			savedMsg = &msg
 		}
 	}
+	sceneState.LastProactiveAt = now.UTC().Format(time.RFC3339Nano)
+	_, _ = a.configStore.saveCompanionDirectorState(sceneState)
 
 	evt := a.publishCompanionEvent(companionEvent{
 		Type:      "proactive_message",
@@ -385,4 +455,27 @@ func (a *AgentRuntime) triggerCompanionProactiveCare(ctx context.Context, person
 		"event":        evt,
 		"message":      savedMsg,
 	}, nil
+}
+
+func (a *AgentRuntime) startCompanionTheaterWorker(ctx context.Context) {
+	if a == nil {
+		return
+	}
+	a.workers.Add(1)
+	go func() {
+		defer a.workers.Done()
+		timer := time.NewTimer(45 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-timer.C:
+				if _, err := a.triggerCompanionDailyTheater(ctx, now.UTC(), false); err != nil && ctx.Err() == nil {
+					log.Printf("companion theater tick failed: %v", err)
+				}
+				timer.Reset(30 * time.Minute)
+			}
+		}
+	}()
 }

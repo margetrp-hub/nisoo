@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { memo, useEffect, useRef, useState } from 'react';
 import { createResident } from '../homestead/roomResident';
 import { speakingLevelStore } from '../chat/speakingLevelStore';
@@ -175,13 +176,19 @@ export const ThreeDStageCanvas = memo(function ThreeDStageCanvas({
     renderer.setClearColor(0x000000, 0);
 
     const canvas = renderer.domElement;
-    canvas.className = 'erdai-3d-stage-canvas';
+    canvas.className = 'nisoo-3d-stage-canvas';
     canvas.style.width = '100%';
     canvas.style.height = '100%';
     canvas.style.display = 'block';
     host.appendChild(canvas);
 
     const scene = new THREE.Scene();
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envRoom = new RoomEnvironment();
+    const envTarget = pmrem.fromScene(envRoom, 0.04);
+    envRoom.dispose();
+    scene.environment = envTarget.texture;
+    scene.environmentIntensity = 0.65;
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 40);
     camera.position.set(0, 1.06, 3.65);
     camera.lookAt(0, 0.92, 0);
@@ -452,6 +459,9 @@ export const ThreeDStageCanvas = memo(function ThreeDStageCanvas({
         stagePivot.remove(builtinResident.root);
         builtinResident.dispose();
       }
+      scene.environment = null;
+      envTarget.dispose();
+      pmrem.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       if (canvas.parentElement === host) {
@@ -463,11 +473,11 @@ export const ThreeDStageCanvas = memo(function ThreeDStageCanvas({
   return (
     <div
       ref={hostRef}
-      className="erdai-3d-stage-host"
+      className="nisoo-3d-stage-host"
       role="img"
-      aria-label={ariaLabel || `${personaName || personaId || '阿栖'} 3D 交互形象`}
+      aria-label={ariaLabel || `${personaName || personaId || '伙伴'} 3D 交互形象`}
     >
-      {loadingCustom ? <div className="erdai-stage-loading">加载 3D 模型…</div> : null}
+      {loadingCustom ? <div className="nisoo-stage-loading">加载 3D 模型…</div> : null}
     </div>
   );
 });

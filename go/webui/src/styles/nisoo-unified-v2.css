@@ -1,0 +1,5006 @@
+/* =========================================================================
+   Nisoo Unified 4-Zone Companion + Agent Workspace (v1.5 Prototype Architecture)
+   100% custom-property tokenized colors (0 directColors, 0 !important, 0 backdrop-filter)
+   ========================================================================= */
+
+:root {
+  --nu-rail-bg: #1e1b1a;
+  --nu-rail-surface: #302b28;
+  --nu-rail-fg: #b4aba3;
+  --nu-rail-fg-active: #fff8f1;
+  --nu-rail-brand-bg: #c85a38;
+  --nu-rail-brand-fg: #fffaf5;
+  --nu-amber: #c97b18;
+  --nu-amber-soft: #fff8eb;
+  --nu-amber-border: #ebd0a3;
+  --nu-amber-text: #8c5310;
+  --nu-green: #15803d;
+  --nu-blue: #2563eb;
+  --nu-col-bg: #f4efe8;
+  --nu-col-card: #fffdf9;
+  --nu-col-border: #e5ddd2;
+  --nu-center-bg: #faf7f2;
+  --nu-user-bubble: #c85a38;
+  --nu-user-fg: #fffaf5;
+  --nu-send-bg: #c85a38;
+  --nu-send-fg: #fffaf5;
+  --nu-user-badge-bg: #354761;
+  --nu-user-badge-fg: #fffaf5;
+  --nu-ai-bubble: #fffdf9;
+  --nu-link-blue: #9a472c;
+  --nu-ok-green: #15803d;
+  --nu-peek-bg: #f5efe6;
+  --nu-popover-solid: #fffdf9;
+  --nu-velvet-a: #fceee6;
+  --nu-velvet-b: #eef3fb;
+  --nu-white: #ffffff;
+  --nu-ink: #0f172a;
+  --nu-ink-dark: #111827;
+  --nu-ink-slate: #18181b;
+  --nu-ink-charcoal: #1f2937;
+  --nu-ink-zinc: #27272a;
+  --nu-muted-slate: #94a3b8;
+  --nu-muted-zinc: #a1a1aa;
+  --nu-danger: #dc2626;
+  --nu-ok-vivid: #16a34a;
+  --nu-ok-dot: #22c55e;
+  --nu-ok-bright: #4ade80;
+  --nu-warn-amber: #d97706;
+  --nu-warn-deep: #b45309;
+  --nu-tone-codex: #10a37f;
+  --nu-tone-claude: #c86d4b;
+  --nu-tone-muse: #5b63f6;
+  --nu-tone-grok: #27272a;
+  --nu-tone-agent-fg: #0f766e;
+  --nu-tone-bot-fg: #4f46e5;
+  --nu-tint-03: rgba(0, 0, 0, 0.03);
+  --nu-tint-04: rgba(0, 0, 0, 0.04);
+  --nu-slate-06: rgba(15, 23, 42, 0.06);
+  --nu-slate-07: rgba(15, 23, 42, 0.07);
+  --nu-slate-08: rgba(15, 23, 42, 0.08);
+  --nu-slate-09: rgba(15, 23, 42, 0.09);
+  --nu-slate-10: rgba(15, 23, 42, 0.1);
+  --nu-slate-12: rgba(15, 23, 42, 0.12);
+  --nu-slate-14: rgba(15, 23, 42, 0.14);
+  --nu-slate-16: rgba(15, 23, 42, 0.16);
+  --nu-slate-24: rgba(15, 23, 42, 0.24);
+  --nu-white-28: rgba(255, 255, 255, 0.28);
+  --nu-muted-28: rgba(148, 163, 184, 0.28);
+  --nisoo-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --nisoo-dur-fast: 140ms;
+  --nisoo-dur-ui: 200ms;
+  --nu-popover-shadow: 0 14px 36px -12px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.05);
+  --nu-shadow-card: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --nu-shadow-soft: 0 4px 14px -6px rgba(15, 23, 42, 0.09);
+  --nu-shadow-float: 0 10px 26px -12px rgba(15, 23, 42, 0.14);
+}
+
+:root[data-mode="dark"],
+:root[data-ui-mode="dark"],
+:root.dark,
+html[data-nisoo-theme="midnight"],
+html[data-nisoo-theme="ohlao"] {
+  --nu-rail-bg: color-mix(in srgb, var(--ui-bg, #0d0c0b) 88%, var(--nu-ink));
+  --nu-rail-surface: color-mix(in srgb, var(--ui-surface, #1a1816) 86%, var(--ui-text, #f5f2eb));
+  --nu-rail-fg: var(--ui-muted, #9a968e);
+  --nu-rail-fg-active: var(--ui-text, #f8f5ef);
+  --nu-rail-brand-bg: var(--ui-accent, #e2993b);
+  --nu-rail-brand-fg: var(--ui-on-accent, #12100d);
+  --nu-col-bg: var(--ui-bg, #11100f);
+  --nu-col-card: var(--ui-surface, #191715);
+  --nu-col-border: var(--ui-border, rgba(255, 255, 255, 0.08));
+  --nu-popover-solid: #1a1815;
+  --nu-center-bg: color-mix(in srgb, var(--ui-surface, #181614) 52%, var(--ui-bg, #11100f));
+  --nisoo-text-muted: var(--ui-muted, #97938c);
+  --nisoo-text-secondary: color-mix(in srgb, var(--ui-text, #f5f2eb) 72%, var(--ui-muted, #97938c));
+  --nu-amber-soft: color-mix(in srgb, var(--ui-accent, #e2993b) 14%, transparent);
+  --nu-amber-border: color-mix(in srgb, var(--ui-accent, #e2993b) 36%, transparent);
+  --nu-amber-text: color-mix(in srgb, var(--ui-accent, #e2993b) 72%, var(--ui-text, #f8f5ef));
+  --nu-user-bubble: color-mix(in srgb, var(--ui-surface, #24211e) 82%, var(--ui-accent, #e2993b));
+  --nu-user-fg: var(--ui-text, #f4f7fb);
+  --nu-send-bg: var(--ui-accent, #e2993b);
+  --nu-send-fg: var(--ui-on-accent, #14110c);
+  --nu-user-badge-bg: color-mix(in srgb, var(--ui-surface, #24211e) 76%, var(--ui-accent, #e2993b));
+  --nu-user-badge-fg: var(--ui-text, #f8fafc);
+  --nu-ai-bubble: var(--ui-surface, #191715);
+  --nu-link-blue: color-mix(in srgb, var(--ui-accent, #e2993b) 78%, var(--ui-text, #f8f5ef));
+  --nu-ok-green: #34d399;
+  --nu-peek-bg: var(--ui-bg, #11100f);
+  --nu-velvet-a: color-mix(in srgb, var(--ui-accent, #e2993b) 12%, var(--ui-surface, #191715));
+  --nu-velvet-b: color-mix(in srgb, var(--ui-text, #f8f5ef) 6%, var(--ui-surface, #191715));
+  --nu-shadow-card: 0 2px 6px rgba(0, 0, 0, 0.32), 0 1px 2px rgba(0, 0, 0, 0.24);
+  --nu-shadow-soft: 0 8px 22px -10px rgba(0, 0, 0, 0.52);
+  --nu-shadow-float: 0 16px 40px -14px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.36);
+  --nu-popover-shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.72), 0 2px 10px rgba(0, 0, 0, 0.42);
+}
+
+/* 1. Far-left 44px Dark Permanent Icon Rail */
+.nisoo-dark-rail {
+  width: 48px;
+  flex: 0 0 48px;
+  height: 100%;
+  background: var(--nu-rail-bg);
+  border-inline-end: 1px solid var(--nu-col-border);
+  color: var(--nu-rail-fg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 0 14px;
+  gap: 8px;
+  z-index: var(--ui-z-raised);
+  user-select: none;
+}
+
+.nisoo-dark-rail-brand {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--nu-rail-brand-bg);
+  color: var(--nu-rail-brand-fg);
+  font-size: 16px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.nisoo-dark-rail-center {
+  margin-top: 6px;
+  margin-bottom: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.nisoo-dark-rail-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.nisoo-dark-rail-sep {
+  width: 20px;
+  height: 1px;
+  background: color-mix(in srgb, var(--nu-rail-fg) 24%, transparent);
+  margin: 2px 0;
+}
+
+.nisoo-dark-rail-seats {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.nisoo-rail-seat-btn {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1.5px solid transparent;
+  border-radius: 9px;
+  background: var(--nu-rail-surface);
+  color: var(--nu-rail-fg-active);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 650;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  overflow: visible;
+  transition: border-color 120ms ease, transform 110ms ease, background-color 120ms ease;
+}
+
+.nisoo-rail-seat-btn.is-role {
+  border-radius: 999px;
+}
+
+.nisoo-rail-seat-btn.is-role img {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  object-fit: cover;
+  object-position: center 15%;
+  display: block;
+}
+
+.nisoo-rail-seat-btn.is-tone-codex {
+  background: var(--nu-tone-codex);
+  color: var(--nu-white);
+}
+
+.nisoo-rail-seat-btn.is-tone-claude {
+  background: var(--nu-tone-claude);
+  color: var(--nu-white);
+}
+
+.nisoo-rail-seat-btn.is-tone-muse {
+  background: var(--nu-tone-muse);
+  color: var(--nu-white);
+}
+
+.nisoo-rail-seat-btn.is-tone-grok {
+  background: var(--nu-ink-zinc);
+  color: var(--nu-white);
+}
+
+.nisoo-rail-seat-btn:hover {
+  border-color: color-mix(in srgb, var(--nu-rail-fg-active) 45%, transparent);
+}
+
+.nisoo-rail-seat-btn.is-active {
+  border-color: var(--nu-rail-fg-active);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nu-rail-fg-active) 20%, transparent);
+}
+
+.nisoo-rail-seat-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 1.5px solid var(--nu-rail-bg);
+  background: var(--nu-ok-dot);
+}
+
+.nisoo-rail-seat-count {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--nu-rail-brand-bg);
+  color: var(--nu-rail-brand-fg);
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+
+.nisoo-rail-seat-add {
+  width: 28px;
+  height: 28px;
+  border: 1px dashed color-mix(in srgb, var(--nu-rail-fg) 38%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--nu-rail-fg);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.nisoo-rail-seat-add:hover {
+  border-color: var(--nu-rail-fg-active);
+  color: var(--nu-rail-fg-active);
+  background: var(--nu-rail-surface);
+}
+
+.nisoo-dark-rail-bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.nisoo-dark-rail-btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--nu-rail-fg);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nisoo-dark-rail-btn:hover {
+  background: var(--nu-rail-surface);
+  color: var(--nu-rail-fg-active);
+}
+
+.md-table-wrap {
+  margin: 8px 0;
+  width: 100%;
+  overflow-x: auto;
+  border-radius: 10px;
+  border: 1px solid var(--nu-col-border);
+  background: color-mix(in srgb, var(--nu-center-bg) 55%, var(--nu-col-card));
+}
+
+.md-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.md-table th,
+.md-table td {
+  padding: 7px 11px;
+  text-align: left;
+  border-bottom: 1px solid var(--nu-col-border);
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.md-table th {
+  font-weight: 600;
+  font-size: 11.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  background: color-mix(in srgb, var(--nisoo-text, var(--ui-text)) 4%, transparent);
+  white-space: nowrap;
+}
+
+.md-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.md-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--nisoo-text, var(--ui-text)) 3%, transparent);
+}
+
+.nisoo-dark-rail-btn.is-active {
+  background: var(--nu-rail-surface);
+  color: var(--nu-rail-fg-active);
+  box-shadow: var(--nu-shadow-card);
+}
+
+.nisoo-dark-rail-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--nu-amber);
+}
+
+.nisoo-dark-rail-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3.5px;
+  border-radius: 999px;
+  background: var(--nu-amber);
+  color: var(--nu-user-fg);
+  font-size: 10px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+
+.nisoo-dark-rail-user {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--nu-col-border);
+  border-radius: 999px;
+  background: var(--nu-rail-surface);
+  color: var(--nu-rail-fg-active);
+  box-shadow: var(--nu-shadow-card);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+/* 2. Left Session Column (~236px, clean cool-grey paper surface, zero legacy black border) */
+.nisoo-studio .nisoo-u-session-col {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--nu-col-bg);
+  border-inline-end: 1px solid var(--nu-col-border);
+  padding: 12px 10px 10px;
+  gap: 8px;
+}
+
+/* Atmospheric Command-Deck backdrop with dual-horizon subtle ambient depth (zero raw color literals) */
+.nisoo-studio .nisoo-center-pane {
+  background-color: var(--nu-center-bg);
+  background-image:
+    radial-gradient(
+      ellipse 72% 46% at 50% -4%,
+      color-mix(in srgb, var(--nu-rail-brand-bg) 12%, transparent),
+      transparent 68%
+    ),
+    radial-gradient(
+      ellipse 64% 48% at 88% 100%,
+      color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 5%, transparent),
+      transparent 72%
+    );
+}
+
+.nisoo-hero-partner-medallion {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  margin-bottom: 6px;
+  padding: 2px;
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--nu-rail-brand-bg) 38%, var(--nu-col-border));
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--nu-rail-brand-bg) 22%, var(--nu-col-card)),
+    var(--nu-col-card)
+  );
+  box-shadow:
+    0 12px 28px -10px color-mix(in srgb, var(--nu-rail-brand-bg) 36%, transparent),
+    var(--nu-shadow-soft);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 160ms var(--nisoo-ease-spring), border-color 140ms ease;
+}
+
+.nisoo-hero-partner-medallion:hover {
+  border-color: var(--nu-rail-brand-bg);
+}
+
+.nisoo-hero-partner-medallion img {
+  width: 100%;
+  height: 100%;
+  border-radius: 19px;
+  object-fit: cover;
+  object-position: 50% 18%;
+}
+
+.nisoo-hero-partner-medallion span {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--nisoo-text, var(--ui-text));
+}
+
+.nisoo-hero-medallion-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2.5px solid var(--nu-center-bg);
+  background: var(--nu-ok-green);
+}
+
+.nisoo-hero-medallion-dot.is-amber {
+  background: var(--nu-amber);
+}
+
+.nisoo-hero-role-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 11px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--nu-rail-brand-bg) 26%, var(--nu-col-border));
+  background: color-mix(in srgb, var(--nu-rail-brand-bg) 10%, var(--nu-col-card));
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-hero-role-name {
+  color: var(--nisoo-text, var(--ui-text));
+  font-weight: 600;
+}
+
+.nisoo-hero-role-sep {
+  opacity: 0.5;
+}
+
+/* Harness live tool execution timeline inside assistant bubble */
+.nisoo-harness-timeline {
+  margin-bottom: 10px;
+  border-radius: 11px;
+  border: 1px solid var(--nu-col-border);
+  background: color-mix(in srgb, var(--nu-center-bg) 52%, var(--nu-col-card));
+  overflow: hidden;
+}
+
+.nisoo-harness-timeline.is-running {
+  border-color: color-mix(in srgb, var(--nu-rail-brand-bg) 42%, var(--nu-col-border));
+}
+
+.nisoo-ht-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 11px;
+  border: 0;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.nisoo-ht-head:hover {
+  color: var(--nisoo-text, var(--ui-text));
+}
+
+.nisoo-ht-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.nisoo-ht-ico {
+  flex: 0 0 auto;
+  color: var(--nu-rail-brand-bg);
+}
+
+.nisoo-ht-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-ht-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.nisoo-ht-dur {
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+.nisoo-ht-list {
+  margin: 0;
+  padding: 4px 8px 8px;
+  list-style: none;
+  border-top: 1px solid var(--nu-col-border);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.nisoo-ht-row {
+  min-width: 0;
+}
+
+.nisoo-ht-row-btn {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--nisoo-text, var(--ui-text));
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nisoo-ht-row-btn:disabled {
+  cursor: default;
+}
+
+.nisoo-ht-row-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--nisoo-text, var(--ui-text)) 6%, transparent);
+}
+
+.nisoo-ht-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  background: var(--nu-ok-green);
+}
+
+.nisoo-ht-dot.is-running {
+  background: var(--nu-rail-brand-bg);
+}
+
+.nisoo-ht-dot.is-error {
+  background: var(--nu-danger);
+}
+
+.nisoo-ht-step-label {
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.nisoo-ht-step-cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-ht-step-ms {
+  font-size: 11px;
+  color: var(--nisoo-text-muted, var(--muted));
+  flex: 0 0 auto;
+}
+
+.nisoo-ht-output {
+  margin: 2px 0 4px 16px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-center-bg);
+  color: var(--nisoo-text-secondary, var(--muted));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.48;
+  max-height: 190px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.md-table-wrap {
+  margin: 8px 0;
+  width: 100%;
+  overflow-x: auto;
+  border-radius: 10px;
+  border: 1px solid var(--nu-col-border);
+  background: color-mix(in srgb, var(--nu-center-bg) 55%, var(--nu-col-card));
+}
+
+.md-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.md-table th,
+.md-table td {
+  padding: 7px 11px;
+  text-align: left;
+  border-bottom: 1px solid var(--nu-col-border);
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.md-table th {
+  font-weight: 600;
+  font-size: 11.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  background: color-mix(in srgb, var(--nisoo-text, var(--ui-text)) 4%, transparent);
+  white-space: nowrap;
+}
+
+.md-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.md-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--nisoo-text, var(--ui-text)) 3%, transparent);
+}
+
+.nisoo-dark-rail-btn.is-active {
+  background: color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 22%, var(--nu-rail-surface));
+  color: var(--nu-rail-fg-active);
+  box-shadow: inset 2px 0 0 var(--ui-accent, var(--nu-rail-brand-bg));
+}
+
+.nisoo-studio .assistant-msg-assistant .assistant-msg-bubble {
+  border: 1px solid var(--nu-col-border);
+  box-shadow: var(--nu-shadow-card);
+}
+
+.nisoo-proactive-briefing {
+  width: min(680px, 100%);
+  margin: 6px auto 4px;
+  padding: 16px 18px;
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 18%, var(--nu-col-border));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 5%, var(--nu-col-card)),
+    var(--nu-col-card)
+  );
+  box-shadow: var(--nu-shadow-soft);
+  display: grid;
+  gap: 12px;
+  text-align: left;
+}
+
+.nisoo-pb-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.nisoo-pb-pulse {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: var(--ui-accent, var(--nu-rail-brand-bg));
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 18%, transparent);
+  flex: 0 0 auto;
+}
+
+.nisoo-pb-head-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.nisoo-pb-head-copy strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--nisoo-text, var(--ui-text));
+  line-height: 1.35;
+}
+
+.nisoo-pb-summary {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 450;
+  color: var(--nisoo-text-secondary, var(--muted));
+  line-height: 1.45;
+}
+
+.nisoo-pb-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.nisoo-pb-refresh-btn:hover:not(:disabled) {
+  color: var(--nisoo-text, var(--ui-text));
+  border-color: color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 38%, var(--nu-col-border));
+  background: color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 6%, var(--nu-col-card));
+}
+
+.nisoo-pb-chip.is-clickable {
+  cursor: pointer;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.nisoo-pb-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nisoo-pb-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--nisoo-text, var(--nu-ink)) 6%, transparent);
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-pb-chip.is-accent {
+  background: color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 13%, transparent);
+  color: var(--ui-accent, var(--nu-rail-brand-bg));
+}
+
+.nisoo-pb-chip.is-ok {
+  background: color-mix(in srgb, var(--nu-ok-green) 12%, transparent);
+  color: var(--nu-ok-green);
+}
+
+.nisoo-pb-chip.is-warn {
+  background: var(--nu-amber-soft);
+  color: var(--nu-amber-text);
+  border: 1px solid var(--nu-amber-border);
+}
+
+.nisoo-pb-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 8px;
+}
+
+.nisoo-pb-action-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 11px 13px;
+  border-radius: 13px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+  color: var(--nisoo-text, var(--ui-text));
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.nisoo-pb-action-card:hover {
+  border-color: color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 42%, var(--nu-col-border));
+  background: color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 5%, var(--nu-col-card));
+  box-shadow: var(--nu-shadow-card);
+}
+
+.nisoo-pb-action-card.is-primary {
+  border-color: color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 34%, var(--nu-col-border));
+  background: color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 8%, var(--nu-col-card));
+}
+
+.nisoo-pb-action-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.nisoo-pb-action-top strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.nisoo-pb-action-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 14%, transparent);
+  color: var(--ui-accent, var(--nu-rail-brand-bg));
+  flex: 0 0 auto;
+}
+
+.nisoo-pb-action-card small {
+  font-size: 11.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  line-height: 1.4;
+}
+
+.nisoo-u-header.is-desktop-drag :is(button, a, input, select, [role="button"]),
+.desktop-window-controls,
+.desktop-window-controls * {
+  -webkit-app-region: no-drag;
+}
+
+.nisoo-board-sheet-body {
+  padding: 6px 2px 14px;
+}
+
+.nisoo-studio .nisoo-composer-dock.is-meta-floating {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  background: transparent;
+  padding: 4px clamp(12px, 2vw, 28px) calc(14px + env(safe-area-inset-bottom, 0px));
+}
+
+.nisoo-studio .nisoo-composer-wrap {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.nisoo-studio .nisoo-setup-inline-pill {
+  max-width: 100%;
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.nisoo-studio .assistant-chat-empty {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding-inline: 18px;
+}
+
+.nisoo-studio .assistant-chat-empty h2 {
+  max-width: 100%;
+  text-wrap: balance;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.nisoo-studio .assistant-chat-empty p {
+  max-width: 100%;
+  text-wrap: pretty;
+  overflow-wrap: break-word;
+}
+
+.nisoo-studio .nisoo-suggestion-pills {
+  max-width: 100%;
+}
+
+.nisoo-u-col-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 2px;
+}
+
+.nisoo-u-col-title {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--nisoo-text, var(--text));
+  letter-spacing: -0.015em;
+}
+
+.nisoo-u-col-head-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nisoo-u-micro-icon {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.nisoo-u-micro-icon:hover {
+  background: var(--nisoo-surface-hover, var(--panel-hover));
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-u-new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.nisoo-u-new-btn:hover {
+  background: var(--nisoo-surface-hover, var(--panel-hover));
+  color: var(--nisoo-text, var(--text));
+}
+
+/* Companion quick avatar row */
+.nisoo-u-companion-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 2px 2px 4px;
+}
+
+.nisoo-u-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.nisoo-u-av-chip {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1.5px solid transparent;
+  background: transparent;
+  cursor: pointer;
+}
+
+.nisoo-u-av-chip.is-active {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  border-color: var(--nu-amber);
+}
+
+.nisoo-u-av-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--nu-amber);
+  color: var(--nu-rail-fg-active);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.nisoo-u-av-inner img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 15%;
+  display: block;
+}
+
+.nisoo-u-av-online {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--nu-green);
+  border: 1.5px solid var(--nu-col-bg);
+}
+
+.nisoo-u-partner-more {
+  margin-left: auto;
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--nu-col-border);
+  border-radius: 999px;
+  background: var(--nu-col-card);
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.nisoo-u-party-row {
+  display: flex;
+  justify-content: flex-end;
+  padding-inline: 2px;
+}
+
+.nisoo-u-party-link {
+  border: 0;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: 5px;
+}
+
+.nisoo-u-party-link.is-active,
+.nisoo-u-party-link:hover {
+  color: var(--nu-amber);
+}
+
+/* 方案 A · 轻瓷键帽 + 无底槽悬浮分段（全部会话 | 旁聊） */
+.nisoo-u-filter-seg {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 0;
+  background: transparent;
+}
+
+.nisoo-u-filter-seg button {
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: background-color 130ms ease, border-color 130ms ease, box-shadow 130ms ease, color 130ms ease;
+}
+
+.nisoo-u-filter-seg button:hover {
+  color: var(--nisoo-text, var(--text));
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 4%, transparent);
+}
+
+.nisoo-u-filter-seg button.is-active {
+  background: var(--nu-col-card);
+  border-color: color-mix(in srgb, var(--nisoo-text, var(--text)) 9%, transparent);
+  color: var(--nisoo-text, var(--text));
+  font-weight: 500;
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--nisoo-text, var(--text)) 6%, transparent), 0 1px 2px color-mix(in srgb, var(--nisoo-text, var(--text)) 4%, transparent);
+}
+
+/* Time-grouped collapsible sessions + sleek thin hover-reveal scrollbar */
+.nisoo-u-sess-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.nisoo-u-sess-scroll:hover {
+  scrollbar-color: color-mix(in srgb, var(--nisoo-text, var(--text)) 18%, transparent) transparent;
+}
+
+.nisoo-u-sess-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.nisoo-u-sess-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.nisoo-u-sess-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: transparent;
+}
+
+.nisoo-u-sess-scroll:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 18%, transparent);
+}
+
+.nisoo-u-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.nisoo-u-group-head {
+  width: 100%;
+  padding: 2px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--nisoo-text-muted, var(--muted));
+  font: inherit;
+  font-size: 11px;
+  font-weight: 560;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.nisoo-u-group-head em {
+  font-style: normal;
+  opacity: 0.78;
+}
+
+.nisoo-u-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nisoo-u-sess-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  transition: background-color 110ms ease, box-shadow 110ms ease;
+}
+
+.nisoo-u-sess-row:hover {
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 5%, transparent);
+}
+
+.nisoo-u-sess-row.is-active {
+  border: 1px solid color-mix(in srgb, var(--nisoo-text, var(--text)) 9%, transparent);
+  background: var(--nu-col-card);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--nisoo-text, var(--text)) 5%, transparent), 0 1px 3px color-mix(in srgb, var(--nisoo-text, var(--text)) 4%, transparent);
+}
+
+.nisoo-u-sess-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--nisoo-text, var(--text)) 22%, transparent);
+  border-radius: 8px;
+}
+
+.nisoo-u-sess-btn {
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 9px;
+  border: 0;
+  background: transparent;
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.nisoo-u-sess-ico {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border-radius: 5px;
+  color: var(--nisoo-text-muted, var(--muted));
+  display: grid;
+  place-items: center;
+}
+
+.nisoo-u-sess-ico.is-active {
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-u-sess-ico.is-memory {
+  color: var(--nu-amber);
+}
+
+.nisoo-u-sess-alt-char {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--nu-amber-soft);
+  color: var(--nu-amber-text);
+  font-size: 10px;
+  font-weight: 650;
+  display: grid;
+  place-items: center;
+}
+
+.nisoo-u-sess-badge {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--nu-amber);
+  color: var(--nu-rail-fg-active);
+  font-size: 11px;
+  font-weight: 650;
+  display: grid;
+  place-items: center;
+}
+
+.nisoo-u-sess-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 15%;
+}
+
+.nisoo-u-sess-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.8px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nisoo-u-sess-row.is-active .nisoo-u-sess-title {
+  font-weight: 600;
+}
+
+.nisoo-u-sess-right {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.nisoo-u-sess-time {
+  font-size: 11px;
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-u-sess-ops {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px 3px 2px 6px;
+  border-radius: 7px;
+  background: var(--nu-col-card);
+  box-shadow: -10px 0 12px var(--nu-col-card);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 110ms ease;
+}
+
+.nisoo-u-sess-row:hover .nisoo-u-sess-right,
+.nisoo-u-sess-row:has(:focus-visible) .nisoo-u-sess-right {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.nisoo-u-sess-row:hover .nisoo-u-sess-ops,
+.nisoo-u-sess-row:has(:focus-visible) .nisoo-u-sess-ops,
+.nisoo-u-sess-row:has([aria-expanded="true"]) .nisoo-u-sess-ops {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.nisoo-u-sess-ops button {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.nisoo-u-sess-ops button:hover {
+  background: var(--nisoo-surface-hover, var(--panel-hover));
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 999px;
+  display: inline-block;
+  flex: none;
+}
+
+.nisoo-dot.is-amber {
+  background: var(--nu-amber);
+}
+
+.nisoo-dot.is-green {
+  background: var(--nu-green);
+}
+
+.nisoo-dot.is-blue {
+  background: var(--nu-blue);
+}
+
+.nisoo-dot.is-muted {
+  background: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-dot.is-err {
+  background: var(--ui-danger, var(--rose));
+}
+
+/* 3. Clean 1-line Center Header */
+.nisoo-u-header {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 46px;
+  min-height: 46px;
+  padding: 0 12px 0 18px;
+  border-bottom: 1px solid var(--nu-col-border);
+  background: var(--nu-center-bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.nisoo-u-header-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.nisoo-u-header-hash {
+  color: var(--nisoo-text-muted, var(--muted));
+  font-weight: 500;
+  flex: none;
+}
+
+.nisoo-u-header-title {
+  font-size: 13.5px;
+  font-weight: 620;
+  color: var(--nisoo-text, var(--text));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nisoo-u-header-sub {
+  font-size: 12px;
+  color: var(--nisoo-text-muted, var(--muted));
+  white-space: nowrap;
+  flex: none;
+}
+
+.nisoo-u-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.nisoo-u-header-icon-btn {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.nisoo-u-header-icon-btn:hover {
+  background: var(--nisoo-surface-hover, var(--panel-hover));
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-header-setup-chip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--nu-amber-border);
+  background: var(--nu-amber-soft);
+  color: var(--nu-amber-text);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 580;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nisoo-header-setup-chip.is-compact {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.nisoo-header-companion-chip {
+  height: 28px;
+  padding: 2px 9px 2px 3px;
+  border-radius: 999px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-bg);
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nisoo-header-companion-chip:hover {
+  background: var(--nisoo-surface-hover, var(--panel-hover));
+}
+
+.nisoo-hc-av {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  overflow: visible;
+  display: grid;
+  place-items: center;
+  background: var(--nu-amber);
+  color: var(--nu-rail-fg-active);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.nisoo-hc-av img {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  object-fit: cover;
+  object-position: center 15%;
+}
+
+.nisoo-hc-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--nu-green);
+  border: 1.5px solid var(--nu-col-bg);
+}
+
+.nisoo-mobile-header-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 4. Floating Companion Presence Widget (upper-right of chat stage) */
+.nisoo-chat-stage-wrap {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.nisoo-chat-stage-wrap > .nisoo-chat-column {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.nisoo-float-companion {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: var(--ui-z-sticky);
+  width: 150px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  pointer-events: auto;
+}
+
+.nisoo-float-companion.is-collapsed {
+  width: auto;
+}
+
+.nisoo-float-collapsed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px 4px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+  color: var(--nisoo-text, var(--text));
+  box-shadow: var(--nu-shadow-soft);
+  cursor: pointer;
+}
+
+.nisoo-float-mini-av {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--nu-amber);
+  color: var(--nu-rail-fg-active);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.nisoo-float-mini-av img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 15%;
+}
+
+.nisoo-float-online-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--nu-green);
+}
+
+.nisoo-float-bubble-row {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.nisoo-float-speech {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 12px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+  color: var(--nisoo-text, var(--text));
+  font-size: 11.2px;
+  line-height: 1.45;
+  box-shadow: var(--nu-shadow-soft);
+}
+
+.nisoo-float-collapse-btn {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: var(--nu-shadow-soft);
+}
+
+.nisoo-float-avatar-btn {
+  position: relative;
+  width: 104px;
+  height: 104px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.nisoo-float-avatar-box {
+  width: 100%;
+  height: 100%;
+  border-radius: 28px;
+  overflow: hidden;
+  display: block;
+  border: 0;
+  box-shadow: var(--nu-shadow-float);
+  background: var(--nu-col-card);
+}
+
+.nisoo-float-avatar-box img,
+.nisoo-float-avatar-box video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 14%;
+}
+
+.nisoo-float-status-dot {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: var(--nu-green);
+  border: 2.5px solid var(--nisoo-surface, var(--panel));
+}
+
+.nisoo-float-status-dot.is-busy {
+  background: var(--nu-amber);
+}
+
+.nisoo-float-status-dot.is-offline {
+  background: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-float-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 12.5px;
+}
+
+.nisoo-float-meta strong {
+  color: var(--nisoo-text, var(--text));
+  font-weight: 640;
+}
+
+.nisoo-float-status-text {
+  font-size: 11px;
+  color: var(--nu-green);
+  font-weight: 520;
+}
+
+.nisoo-float-actions {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-float-actions button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 2px 5px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.nisoo-float-actions button:hover,
+.nisoo-float-actions button.is-live {
+  color: var(--nu-amber);
+}
+
+.nisoo-float-actions .nisoo-float-more-btn {
+  width: 22px;
+  height: 22px;
+  justify-content: center;
+  padding: 0;
+}
+
+.nisoo-float-more-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  min-width: 118px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nisoo-surface, var(--ui-surface, var(--nu-white)));
+  box-shadow: var(--nu-popover-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 40;
+  animation: nisooPopIn 160ms var(--nisoo-ease-spring) both;
+}
+
+.nisoo-float-more-menu button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--nisoo-text, var(--text));
+  text-align: left;
+}
+
+.nisoo-float-more-menu button:hover {
+  background: color-mix(in srgb, var(--nisoo-text, var(--nu-ink)) 6%, transparent);
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-float-anchors {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-float-anchors button {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.nisoo-float-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--nu-col-border);
+}
+
+.nisoo-float-dot.is-active {
+  width: 6px;
+  height: 16px;
+  background: var(--nu-amber);
+}
+
+/* Give chat message stream clean right breathing room when floating companion card is expanded */
+@container nisoo-center (min-width: 600px) {
+  .nisoo-chat-stage-wrap.has-floating-companion .assistant-chat-messages {
+    padding-inline-end: 170px;
+  }
+  .nisoo-chat-stage-wrap.has-floating-companion .assistant-chat-empty {
+    max-width: 560px;
+    padding-block-start: 48px;
+  }
+}
+
+/* When center pane narrows (e.g. both sidebars dragged wide on desktop), dock floating companion into normal flow above scroll stream so it NEVER overlaps scrolled bubbles */
+@container nisoo-center (min-width: 420px) and (max-width: 599px) {
+  .nisoo-float-companion:not(.is-collapsed) {
+    position: relative;
+    top: auto;
+    right: auto;
+    align-self: flex-end;
+    flex: 0 0 auto;
+    margin: 8px 14px 2px;
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px 4px 5px;
+    border-radius: 999px;
+    border: 1px solid var(--nu-col-border);
+    background: var(--nu-col-card);
+    box-shadow: var(--nu-shadow-soft);
+  }
+  .nisoo-float-companion:not(.is-collapsed) .nisoo-float-bubble-row,
+  .nisoo-float-companion:not(.is-collapsed) .nisoo-float-actions,
+  .nisoo-float-companion:not(.is-collapsed) .nisoo-float-anchors {
+    display: none;
+  }
+  .nisoo-float-companion:not(.is-collapsed) .nisoo-float-avatar-btn {
+    width: 28px;
+    height: 28px;
+  }
+  .nisoo-float-companion:not(.is-collapsed) .nisoo-float-avatar-box {
+    border-radius: 999px;
+    box-shadow: none;
+  }
+  .nisoo-float-companion:not(.is-collapsed) .nisoo-float-status-dot {
+    width: 8px;
+    height: 8px;
+    right: 0;
+    bottom: 0;
+    border-width: 1.5px;
+  }
+  .nisoo-float-companion:not(.is-collapsed) .nisoo-float-meta {
+    font-size: 11.5px;
+  }
+}
+
+/* On desktop, FloatingCompanionCard owns the companion visual — never swap in a duplicate giant center hero avatar */
+@media (min-width: 768px) {
+  .nisoo-chat-stage-wrap.has-floating-companion .assistant-chat-empty .nisoo-empty-avatar-wrap,
+  .nisoo-chat-stage-wrap.has-floating-companion .assistant-chat-empty .nisoo-hero-presence-pill {
+    display: none;
+  }
+}
+
+@container nisoo-center (max-width: 419px) {
+  .nisoo-float-companion {
+    display: none;
+  }
+}
+
+@container nisoo-center (max-width: 680px) {
+  .nisoo-u-header-sub,
+  .nisoo-uc-telemetry {
+    display: none;
+  }
+  .nisoo-uc-select-chip > span {
+    display: none;
+  }
+  .nisoo-uc-select-chip select {
+    max-width: 82px;
+    font-size: 11.5px;
+  }
+}
+
+@container nisoo-center (max-width: 560px) {
+  .nisoo-studio .assistant-chat-empty h2 {
+    font-size: 21px;
+    line-height: 1.35;
+  }
+}
+
+/* 5. Right Board Panel (`看板`) + Collapsed Peek Strip (`< | 3 | 待确认`) */
+.nisoo-board-peek-strip {
+  width: 32px;
+  flex: 0 0 32px;
+  height: 100%;
+  border: 0;
+  border-inline-start: 1px solid var(--nu-col-border);
+  background: var(--nu-peek-bg);
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 13px 0;
+  gap: 10px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nisoo-board-peek-strip:hover {
+  background: var(--nu-col-bg);
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-board-peek-count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 10%, transparent);
+  color: var(--nisoo-text-secondary, var(--muted));
+  font-size: 11px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+
+.nisoo-board-peek-count.is-warn {
+  background: var(--nu-amber);
+  color: var(--nu-rail-fg-active);
+}
+
+.nisoo-board-peek-label {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  letter-spacing: 0.12em;
+  font-size: 11.5px;
+  font-weight: 560;
+}
+
+.nisoo-right-board {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--nu-col-bg);
+  border-inline-start: 1px solid var(--nu-col-border);
+  overflow: hidden;
+}
+
+.nisoo-board-head {
+  height: 42px;
+  flex: 0 0 42px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--nu-col-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nisoo-board-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-board-view-pills {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 6%, transparent);
+  margin-left: 4px;
+}
+
+.nisoo-board-view-pills button {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 520;
+  cursor: pointer;
+}
+
+.nisoo-board-view-pills button.is-active {
+  background: var(--nu-col-card);
+  color: var(--nisoo-text, var(--text));
+  font-weight: 600;
+}
+
+.nisoo-board-collapse-btn {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.nisoo-board-collapse-btn:hover {
+  background: var(--nisoo-surface-hover, var(--panel-hover));
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-board-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ui-text, var(--text)) 22%, transparent) transparent;
+  padding: 14px 12px 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.nisoo-board-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.nisoo-board-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ui-text, var(--text)) 20%, transparent);
+  border-radius: 999px;
+}
+
+.nisoo-board-scroll.is-persona {
+  padding: 10px 10px 36px;
+}
+
+.nisoo-board-scroll.is-persona .nisoo-velvet-card.is-crimson {
+  background: var(--nu-velvet-a);
+  color: var(--nisoo-text, var(--text));
+  border: 1px solid var(--nu-col-border);
+  box-shadow: var(--nu-shadow-soft);
+}
+
+.nisoo-board-scroll.is-persona .nisoo-velvet-card.is-cobalt {
+  background: var(--nu-velvet-b);
+  color: var(--nisoo-text, var(--text));
+  border: 1px solid var(--nu-col-border);
+  box-shadow: var(--nu-shadow-soft);
+}
+
+.nisoo-board-scroll.is-persona .nisoo-velvet-card :is(small, span, svg, .nisoo-velvet-bottom) {
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-board-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.nisoo-board-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-inline: 2px;
+}
+
+.nisoo-board-sec-head small {
+  font-size: 11px;
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-board-sec-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-board-count-pill {
+  font-style: normal;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-grid;
+  place-items: center;
+}
+
+.nisoo-board-count-pill.is-amber {
+  background: var(--nu-amber);
+  color: var(--nu-rail-fg-active);
+}
+
+.nisoo-board-count-text {
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--nisoo-text-muted, var(--muted));
+  font-weight: 500;
+}
+
+.nisoo-board-card-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.nisoo-board-approval-card {
+  position: relative;
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--nu-amber) 42%, var(--nu-col-border));
+  background: color-mix(in srgb, var(--nu-amber) 5%, var(--nu-col-card));
+  box-shadow: var(--nu-shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.nisoo-board-approval-card:hover {
+  border-color: var(--nu-amber-border);
+  box-shadow: var(--nu-shadow-soft);
+}
+
+.nisoo-board-card-time {
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--nu-amber-text);
+}
+
+.nisoo-board-card-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 640;
+  color: var(--nisoo-text, var(--text));
+  line-height: 1.35;
+}
+
+.nisoo-board-card-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  line-height: 1.48;
+}
+
+.nisoo-board-chain-note {
+  font-size: 11px;
+  color: var(--nu-amber-text);
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--nu-amber) 10%, transparent);
+}
+
+.nisoo-board-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+}
+
+.nisoo-btn-amber {
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--nu-amber);
+  color: var(--nu-rail-fg-active);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nisoo-btn-soft {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--nu-col-border);
+  border-radius: 8px;
+  background: var(--nu-col-card);
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 540;
+  cursor: pointer;
+}
+
+.nisoo-btn-link {
+  border: 0;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 4px 6px;
+}
+
+.nisoo-btn-link:hover {
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-board-empty-card {
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--nu-col-border) 70%, transparent);
+  background: color-mix(in srgb, var(--nisoo-text, var(--nu-ink)) 3%, var(--nu-col-card));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nisoo-board-empty-card strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.nisoo-board-empty-card p {
+  margin: 0;
+  font-size: 11.8px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  line-height: 1.5;
+}
+
+.nisoo-board-group-eyebrow {
+  font-size: 11.5px;
+  font-weight: 560;
+  color: var(--nisoo-text-muted, var(--muted));
+  padding-inline: 2px;
+}
+
+.nisoo-board-collapse-row {
+  width: 100%;
+  padding: 6px 4px;
+  border: 0;
+  border-top: 1px solid var(--nu-col-border);
+  background: transparent;
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.nisoo-board-progress-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nisoo-board-progress-item {
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.nisoo-board-progress-item strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-board-progress-item small {
+  font-size: 11.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-board-progress-empty {
+  padding: 6px 4px;
+  font-size: 11.5px;
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+/* 6. Unified Single-Bar Composer + Custom Upward Popover Menus (Module 2) */
+.nisoo-unified-composer {
+  position: relative;
+  overflow: visible;
+  box-sizing: border-box;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px 9px;
+  border-radius: 18px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+  box-shadow: var(--nu-shadow-float);
+  max-width: min(760px, 100%);
+  margin-inline: auto;
+  width: 100%;
+}
+
+.nisoo-uc-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  cursor: pointer;
+  transition: background-color 110ms ease;
+}
+
+.nisoo-uc-chip-btn:hover,
+.nisoo-uc-chip-btn.is-open {
+  background: var(--nisoo-surface-hover, var(--panel-hover));
+}
+
+.nisoo-uc-chip-k {
+  font-size: 11.5px;
+  color: var(--nisoo-text-muted, var(--muted));
+  font-weight: 450;
+}
+
+.nisoo-uc-chip-v {
+  font-weight: 580;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-uc-chip-btn svg {
+  color: var(--nisoo-text-secondary, var(--muted));
+  opacity: 0.85;
+  flex: none;
+  transition: transform 130ms ease;
+}
+
+.nisoo-uc-chip-btn.is-open svg {
+  transform: rotate(180deg);
+}
+
+.nisoo-uc-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  z-index: var(--ui-z-popover);
+  width: 228px;
+  max-width: calc(100% - 16px);
+  padding: 6px;
+  border-radius: 13px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+  box-shadow: var(--nu-popover-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nisoo-uc-popover.is-tall {
+  max-height: 368px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.nisoo-uc-popover-head {
+  padding: 4px 8px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--nisoo-text-muted, var(--muted));
+  letter-spacing: 0.02em;
+}
+
+.nisoo-uc-popover-item {
+  width: 100%;
+  border: 0;
+  border-radius: 9px;
+  padding: 7px 8px;
+  background: transparent;
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background-color 100ms ease;
+}
+
+.nisoo-uc-popover-item:hover {
+  background: var(--nisoo-surface-hover, var(--panel-hover));
+}
+
+.nisoo-uc-popover-item.is-active {
+  background: var(--nu-amber-soft);
+}
+
+.nisoo-uc-popover-icon {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border-radius: 7px;
+  background: var(--nu-col-bg);
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+}
+
+.nisoo-uc-popover-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.nisoo-uc-popover-copy strong {
+  font-size: 12.5px;
+  font-weight: 580;
+  color: var(--nisoo-text, var(--text));
+  line-height: 1.3;
+}
+
+.nisoo-uc-popover-copy small {
+  font-size: 11px;
+  color: var(--nisoo-text-muted, var(--muted));
+  line-height: 1.35;
+}
+
+.nisoo-uc-popover-check {
+  flex: none;
+  color: var(--nu-amber);
+}
+
+.nisoo-unified-composer textarea {
+  width: 100%;
+  min-height: 26px;
+  max-height: 168px;
+  border: 0;
+  background: transparent;
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  resize: none;
+  outline: none;
+}
+
+.nisoo-unified-composer-bar {
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nisoo-uc-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.nisoo-uc-icon-btn {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.nisoo-uc-icon-btn:hover,
+.nisoo-uc-icon-btn.is-live {
+  background: var(--nisoo-surface-hover, var(--panel-hover));
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-uc-select-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 0 4px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font-size: 11.5px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+
+.nisoo-uc-select-chip:hover {
+  background: var(--nisoo-surface-hover, var(--panel-hover));
+}
+
+.nisoo-uc-select-chip > span {
+  font-size: 11px;
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-uc-select-chip select {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  font-weight: 560;
+  padding-inline-end: 12px;
+  cursor: pointer;
+  outline: none;
+  max-width: 92px;
+  text-overflow: ellipsis;
+}
+
+.nisoo-uc-select-chip select option {
+  background: var(--nu-col-card);
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-uc-select-chip svg {
+  position: absolute;
+  right: 4px;
+  pointer-events: none;
+  color: var(--nisoo-text-secondary, var(--muted));
+  opacity: 0.85;
+}
+
+.nisoo-uc-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.nisoo-uc-telemetry {
+  font-size: 11.5px;
+  color: var(--nisoo-text-muted, var(--muted));
+  white-space: nowrap;
+}
+
+.nisoo-uc-telemetry em {
+  font-style: normal;
+  color: var(--nu-amber-text);
+  font-weight: 600;
+}
+
+.nisoo-uc-send-btn {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--nu-send-bg);
+  color: var(--nu-send-fg);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, opacity 120ms ease, transform 110ms ease;
+}
+
+.nisoo-uc-send-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.nisoo-uc-send-btn:disabled {
+  background: color-mix(in srgb, var(--nisoo-text, var(--ui-text)) 12%, transparent);
+  color: var(--nisoo-text-muted, var(--ui-muted));
+  box-shadow: none;
+  opacity: 0.72;
+  cursor: default;
+}
+
+.nisoo-uc-send-btn.is-stop {
+  background: var(--ui-danger, var(--rose));
+  color: var(--nu-rail-fg-active);
+}
+
+/* Mobile Header Board Trigger & Companion Chip */
+.nisoo-mobile-board-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 580;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.nisoo-mobile-board-btn em {
+  font-style: normal;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--nu-amber);
+  color: var(--nu-rail-fg-active);
+  font-size: 10.5px;
+  font-weight: 700;
+  display: inline-grid;
+  place-items: center;
+}
+
+/* Module 1: Crisp Chat Bubbles, User Badge, Quiet 2-Line Backend Trace & Inline Amber Approval Card */
+.nisoo-studio .nisoo-msg-avatar-img {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  object-fit: cover;
+  object-position: center 15%;
+  border: 1px solid var(--nu-col-border);
+}
+
+.nisoo-studio .nisoo-msg-avatar-col.is-user-badge {
+  flex: 0 0 28px;
+  width: 28px;
+  margin-inline-start: 8px;
+  display: flex;
+  align-items: flex-start;
+  padding-top: 2px;
+}
+
+.nisoo-user-avatar-chip {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--nu-user-badge-bg);
+  color: var(--nu-user-badge-fg);
+  font-size: 12px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  user-select: none;
+}
+
+.nisoo-studio .assistant-chat-messages {
+  padding-bottom: calc(var(--nisoo-island-h, 116px) + 28px);
+}
+
+.nisoo-studio .assistant-msg-actions.is-micro-bar {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  margin-top: 5px;
+  max-width: 100%;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.nisoo-studio .nisoo-msg-group.is-last-msg .assistant-msg-actions.is-micro-bar:not(.is-user),
+.nisoo-studio .assistant-msg:hover .assistant-msg-actions.is-micro-bar,
+.nisoo-studio .assistant-msg:focus-within .assistant-msg-actions.is-micro-bar {
+  opacity: 0.92;
+}
+
+.nisoo-studio .assistant-msg-actions.is-micro-bar:hover {
+  opacity: 1;
+}
+
+.nisoo-studio .assistant-msg-actions.is-micro-bar .nisoo-micro-icon-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nisoo-text-muted, var(--muted));
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.nisoo-studio .assistant-msg-actions.is-micro-bar .nisoo-micro-icon-btn:hover {
+  background: var(--nu-col-bg);
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-studio .assistant-msg-actions.is-micro-bar .nisoo-micro-icon-btn.is-active {
+  color: var(--nu-green);
+}
+
+.nisoo-studio .assistant-msg-actions.is-micro-bar .nisoo-micro-icon-btn.is-active-neg {
+  color: var(--nu-amber);
+}
+
+.nisoo-micro-time {
+  margin-inline-start: 6px;
+  font-size: 11px;
+  color: var(--nisoo-text-muted, var(--muted));
+  white-space: nowrap;
+  user-select: none;
+}
+
+/* Collapsed 1-line compact trace disclosure pill */
+.nisoo-trace-disclosure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 3px;
+}
+
+.nisoo-receipts-stack .nisoo-trace-disclosure {
+  margin-inline-start: 36px;
+}
+
+.nisoo-trace-summary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: min(460px, 100%);
+  padding: 0 8px 0 6px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--nisoo-text-muted, var(--muted));
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+
+.nisoo-trace-summary-btn:hover,
+.nisoo-trace-disclosure.is-open .nisoo-trace-summary-btn {
+  background: var(--nu-col-bg);
+  border-color: var(--nu-col-border);
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-trace-summary-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-trace-summary-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.nisoo-trace-summary-counts em {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.nisoo-trace-summary-counts em.is-ok {
+  color: var(--nu-green);
+}
+
+.nisoo-trace-summary-counts em.is-warn {
+  color: var(--nu-amber-text);
+}
+
+.nisoo-trace-summary-counts em.is-err {
+  color: var(--ui-danger, var(--nu-amber-text));
+}
+
+.nisoo-trace-drawer-card {
+  width: min(520px, 100%);
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+  box-shadow: var(--nu-shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nisoo-trace-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px 0;
+}
+
+.nisoo-trace-row + .nisoo-trace-row {
+  border-top: 1px solid var(--nu-col-border);
+  padding-top: 6px;
+}
+
+.nisoo-trace-drawer-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 3px;
+  border-top: 1px solid var(--nu-col-border);
+}
+
+.nisoo-board-mini-marks {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.nisoo-board-mini-marks i {
+  font-style: normal;
+}
+
+.nisoo-board-mini-marks i.is-warn {
+  color: var(--nu-amber-text);
+}
+
+.nisoo-board-mini-marks i.is-err {
+  color: var(--ui-danger, var(--nu-amber-text));
+}
+
+:root .nisoo-studio .assistant-msg-user .assistant-msg-bubble {
+  background: var(--nu-user-bubble);
+  color: var(--nu-user-fg);
+  border-radius: 14px;
+  padding: 10px 15px;
+  font-size: 13.8px;
+  line-height: 1.58;
+}
+
+:root .nisoo-studio .assistant-msg-assistant .assistant-msg-bubble {
+  background: var(--nu-ai-bubble);
+  border: 1px solid var(--nu-col-border);
+  border-radius: 14px;
+  padding: 11px 15px;
+  font-size: 13.8px;
+  line-height: 1.62;
+}
+
+/* Quiet 2-line dispatch trace strip tightly anchored under its AI reply */
+.nisoo-receipts-inline {
+  margin-top: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.nisoo-receipts-inline .nisoo-trace-strip {
+  margin: 0;
+  padding: 0 2px;
+}
+
+.nisoo-trace-strip {
+  margin: 4px 0 6px 36px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 680px;
+  transition: background-color 140ms ease;
+}
+
+.nisoo-trace-strip:hover {
+  background: var(--nu-col-bg);
+}
+
+.nisoo-trace-strip.is-inline-msg {
+  margin: 5px 0 2px 2px;
+}
+
+.nisoo-trace-strip.is-warn-box {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--nu-amber-border);
+  background: var(--nu-amber-soft);
+}
+
+.nisoo-trace-line-1 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.8px;
+  line-height: 1.45;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-trace-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nisoo-trace-status {
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.nisoo-trace-status.is-ok {
+  color: var(--nu-ok-green);
+}
+
+.nisoo-trace-status.is-warn {
+  color: var(--nu-amber-text);
+}
+
+.nisoo-trace-status.is-err {
+  color: var(--ui-danger, var(--rose));
+}
+
+.nisoo-trace-link,
+.nisoo-trace-expand {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 11.8px;
+  font-weight: 540;
+  cursor: pointer;
+}
+
+.nisoo-trace-link {
+  color: var(--nu-link-blue);
+}
+
+.nisoo-trace-link:hover {
+  text-decoration: underline;
+}
+
+.nisoo-trace-expand {
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-trace-expand:hover {
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-trace-line-2 {
+  font-size: 11.2px;
+  color: var(--nisoo-text-muted, var(--muted));
+  line-height: 1.4;
+}
+
+/* Quiet-luxury hairline approval card inside chat stream */
+.nisoo-inline-approval-card {
+  position: relative;
+  margin: 10px 0 10px 36px;
+  max-width: 600px;
+  padding: 14px 16px 14px 18px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--nu-amber) 42%, var(--nu-col-border));
+  background: color-mix(in srgb, var(--nu-amber) 5%, var(--nu-col-card));
+  box-shadow: var(--nu-shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nisoo-inline-approval-docked {
+  position: relative;
+  margin: 6px 0 4px 36px;
+  max-width: 520px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--nu-amber) 42%, var(--nu-col-border));
+  background: color-mix(in srgb, var(--nu-amber) 5%, var(--nu-col-card));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-inline-approval-docked-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.nisoo-inline-approval-docked-main strong {
+  font-weight: 560;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-inline-approval-docked-note {
+  flex: 0 0 auto;
+  font-size: 11.2px;
+  color: var(--nu-amber-text);
+}
+
+.nisoo-inline-approval-card.is-settled {
+  border-color: var(--nu-col-border);
+  background: var(--nu-col-card);
+}
+
+.nisoo-ia-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.nisoo-ia-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 640;
+  color: var(--nu-amber-text);
+}
+
+.nisoo-ia-title {
+  font-size: 14.5px;
+  font-weight: 660;
+  color: var(--nisoo-text, var(--text));
+  letter-spacing: -0.01em;
+}
+
+.nisoo-ia-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  line-height: 1.55;
+}
+
+.nisoo-ia-chain {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--nu-col-card);
+  border: 1px solid var(--nu-col-border);
+  font-size: 11.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-ia-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* Compact composer cleanly when SideChatDrawer shares the center pane */
+.nisoo-chat-view.has-sidechat .nisoo-uc-telemetry,
+.nisoo-chat-view.has-sidechat .nisoo-uc-chip-k {
+  display: none;
+}
+
+.nisoo-chat-view.has-sidechat .nisoo-uc-chip-btn {
+  padding: 0 5px;
+  font-size: 11.5px;
+  gap: 2px;
+}
+
+@container nisoo-center (max-width: 680px) {
+  .nisoo-uc-chip-k {
+    display: none;
+  }
+  .nisoo-uc-chip-btn {
+    padding: 0 5px;
+    font-size: 11.5px;
+    gap: 2px;
+  }
+  .nisoo-trace-strip,
+  .nisoo-inline-approval-card {
+    margin-inline-start: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  .nisoo-u-header {
+    padding: 0 10px;
+  }
+  .nisoo-u-header-sub,
+  .nisoo-uc-telemetry {
+    display: none;
+  }
+  .nisoo-studio .nisoo-composer-dock.is-meta-floating {
+    padding: 4px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+  .nisoo-unified-composer {
+    padding: 9px 10px 8px;
+    border-radius: 16px;
+  }
+  .nisoo-uc-icon-btn {
+    width: 28px;
+    height: 28px;
+    flex-basis: 28px;
+  }
+  .nisoo-uc-send-btn {
+    width: 28px;
+    height: 28px;
+    flex-basis: 28px;
+  }
+  .nisoo-uc-chip-k {
+    display: none;
+  }
+  .nisoo-uc-chip-btn {
+    padding: 0 4px;
+    font-size: 11px;
+    gap: 2px;
+  }
+  .nisoo-uc-select-chip > span {
+    display: none;
+  }
+  .nisoo-uc-select-chip select {
+    max-width: 72px;
+    font-size: 11px;
+  }
+  .nisoo-trace-strip,
+  .nisoo-inline-approval-card {
+    margin-inline-start: 0;
+  }
+  .nisoo-trace-line-1 {
+    gap: 5px;
+    font-size: 11px;
+  }
+  .nisoo-trace-line-2 {
+    font-size: 10.6px;
+  }
+  .nisoo-studio .assistant-chat-messages {
+    padding-bottom: calc(var(--nisoo-island-h, 116px) + 28px);
+  }
+  .nisoo-studio .assistant-msg-actions.is-micro-bar {
+    opacity: 0.9;
+    max-height: none;
+    overflow: visible;
+    pointer-events: auto;
+  }
+  .nisoo-receipts-stack .nisoo-trace-disclosure {
+    margin-inline-start: 0;
+  }
+}
+
+/* =========================================================================
+   Module 3: Floating Companion Card — Approval Whisper, Inline Call Wave & Real Anchors
+   ========================================================================= */
+
+.nisoo-float-speech.is-whisper-btn {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  text-align: left;
+  cursor: pointer;
+  border-color: var(--nu-col-border);
+  background: var(--nu-col-card);
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  font-size: 11.2px;
+  font-weight: 520;
+}
+
+.nisoo-float-speech.is-whisper-btn:hover {
+  border-color: var(--nu-amber-border);
+}
+
+.nisoo-float-speech.is-whisper-btn .nisoo-dot {
+  margin-top: 4px;
+}
+
+.nisoo-float-status-text.is-warn {
+  color: var(--nu-amber-text);
+}
+
+.nisoo-float-mini-badge {
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--nu-amber);
+  color: var(--nu-rail-fg-active);
+  font-size: 10px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+
+.nisoo-float-call-box {
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--nu-amber-border);
+  background: var(--nu-amber-soft);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.nisoo-float-call-wave {
+  width: 100%;
+}
+
+.nisoo-float-hangup-btn {
+  width: 100%;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--ui-danger, var(--rose));
+  color: var(--nu-rail-fg-active);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+@media (min-width: 768px) {
+  .nisoo-chat-stage-wrap.has-floating-companion .nisoo-voice-call-banner {
+    display: none;
+  }
+}
+
+.nisoo-float-anchor-btn {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.nisoo-float-anchor-btn:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+  color: var(--nisoo-text, var(--text));
+  font-size: 11px;
+  white-space: nowrap;
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: var(--nu-shadow-soft);
+  pointer-events: none;
+  z-index: var(--ui-z-popover);
+}
+
+.nisoo-float-dot.is-pending {
+  background: var(--nu-amber);
+}
+
+@keyframes nisooMsgFlash {
+  0% {
+    box-shadow: 0 0 0 0 var(--nu-amber-border);
+  }
+  35% {
+    box-shadow: 0 0 0 4px var(--nu-amber-border);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.nisoo-msg-flash .assistant-msg-bubble,
+.nisoo-inline-approval-card.nisoo-msg-flash {
+  animation: nisooMsgFlash 1.1s ease-out;
+}
+
+/* =========================================================================
+   Module 4: Left Session Column — Inline Multi-Select Group Picker, Stacked Group Avatar & Side-Chat Lineage
+   ========================================================================= */
+
+.nisoo-u-av-chip.is-picker {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-color: var(--nu-col-border);
+}
+
+.nisoo-u-av-chip.is-picker.is-active {
+  border-color: var(--nu-amber);
+}
+
+.nisoo-u-av-check {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 1.5px solid var(--nu-col-bg);
+  background: var(--nu-col-card);
+  color: var(--nu-rail-fg-active);
+  display: grid;
+  place-items: center;
+}
+
+.nisoo-u-av-check.is-checked {
+  background: var(--nu-amber);
+}
+
+.nisoo-u-group-tray {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 9px;
+  border: 1px solid var(--nu-amber-border);
+  background: var(--nu-amber-soft);
+}
+
+.nisoo-u-group-tray-info {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--nu-amber-text);
+  white-space: nowrap;
+}
+
+.nisoo-u-group-tray-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nisoo-u-tray-ghost {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--nu-col-border);
+  border-radius: 6px;
+  background: var(--nu-col-card);
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.nisoo-u-tray-amber {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--nu-amber);
+  color: var(--nu-rail-fg-active);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nisoo-u-tray-amber:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.nisoo-u-party-active-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background: var(--nu-col-card);
+  border: 1px solid var(--nu-col-border);
+}
+
+.nisoo-u-party-mentions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+}
+
+.nisoo-u-mention-pill {
+  height: 20px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--nu-amber-soft);
+  color: var(--nu-amber-text);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 580;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.nisoo-u-party-active-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.nisoo-u-seg-count {
+  font-style: normal;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--nu-amber-soft);
+  color: var(--nu-amber-text);
+  font-size: 10px;
+  font-weight: 650;
+  display: inline-grid;
+  place-items: center;
+}
+
+/* Stacked 2-avatar mini-collage for group sessions (Ref 1: nisoo 原型评审群) */
+.nisoo-u-sess-badge.is-group {
+  position: relative;
+  background: transparent;
+  overflow: visible;
+}
+
+.nisoo-u-group-mini {
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  border-radius: 5px;
+  overflow: hidden;
+  border: 1.5px solid var(--nu-col-bg);
+  background: var(--nu-amber);
+  color: var(--nu-rail-fg-active);
+  font-style: normal;
+  font-size: 8.5px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+
+.nisoo-u-group-mini img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 15%;
+}
+
+.nisoo-u-group-mini.is-a {
+  top: 0;
+  left: 0;
+  z-index: 2;
+}
+
+.nisoo-u-group-mini.is-b {
+  right: -1px;
+  bottom: -1px;
+  background: var(--nu-user-badge-bg);
+  z-index: 1;
+}
+
+.nisoo-u-group-head.is-static {
+  cursor: default;
+}
+
+.nisoo-u-side-branch-btn {
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.nisoo-u-side-branch-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.2px;
+  font-weight: 560;
+  color: var(--nisoo-text, var(--text));
+  min-width: 0;
+}
+
+.nisoo-u-side-branch-title > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nisoo-u-side-branch-origin {
+  font-size: 11px;
+  color: var(--nisoo-text-muted, var(--muted));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* =========================================================================
+   Module 5: Right Board Vertical Dispatch Timeline + Unified Secondary Views
+   (Files / Goals / Memories & Diary)
+   ========================================================================= */
+
+.nisoo-board-timeline {
+  list-style: none;
+  margin: 4px 0 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nisoo-bt-step {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.nisoo-bt-step:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 3.5px;
+  top: 12px;
+  bottom: -10px;
+  width: 1px;
+  background: var(--nu-col-border);
+}
+
+.nisoo-bt-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: var(--nu-green);
+}
+
+.nisoo-bt-step.is-waiting .nisoo-bt-dot {
+  background: var(--nu-amber);
+  box-shadow: 0 0 0 3px var(--nu-amber-soft);
+}
+
+.nisoo-bt-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.nisoo-bt-copy strong {
+  font-size: 11.8px;
+  font-weight: 600;
+  color: var(--nisoo-text, var(--text));
+  line-height: 1.35;
+}
+
+.nisoo-bt-copy small {
+  font-size: 10.8px;
+  color: var(--nisoo-text-muted, var(--muted));
+  line-height: 1.35;
+}
+
+/* Harmonize Secondary Views (Files, Goals, Memories) into unified calm surface language */
+.nisoo-studio .nisoo-materials-hub,
+.nisoo-studio .nisoo-goals-page {
+  background: var(--nu-center-bg);
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-studio .nisoo-materials-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 24px 64px;
+}
+
+.nisoo-studio .nisoo-space-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.nisoo-studio .nisoo-materials-header {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  max-width: none;
+  min-height: 0;
+  flex: 0 0 auto;
+  padding: 14px 16px;
+  gap: 10px;
+}
+
+.nisoo-studio .nisoo-materials-header,
+.nisoo-studio .nisoo-hub-card,
+.nisoo-studio .nisoo-goal-composer,
+.nisoo-studio .nisoo-goal-row,
+.nisoo-studio .nisoo-goal-bridge-card,
+.memory-drawer-dialog .memory-card,
+.nisoo-reminders-drawer .memory-card {
+  background: var(--nu-col-card);
+  border: 1px solid var(--nu-col-border);
+  border-radius: 14px;
+  box-shadow: var(--nu-shadow-soft);
+}
+
+.nisoo-studio .nisoo-hub-tab {
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-bg);
+  color: var(--nisoo-text-secondary, var(--muted));
+  border-radius: 9px;
+}
+
+.nisoo-studio .nisoo-hub-tab.is-active {
+  background: var(--nu-col-card);
+  border-color: var(--nu-amber-border);
+  color: var(--nisoo-text, var(--text));
+  font-weight: 600;
+}
+
+.nisoo-studio .nisoo-goal-btn-primary {
+  background: var(--nu-user-bubble);
+  color: var(--nu-user-fg);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.nisoo-studio .nisoo-goal-btn-primary:disabled {
+  background: var(--nu-col-bg);
+  color: var(--nisoo-text-muted, var(--muted));
+  border-color: var(--nu-col-border);
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.nisoo-studio .nisoo-goal-btn-ghost {
+  background: var(--nu-col-card);
+  color: var(--nisoo-text, var(--text));
+  border: 1px solid var(--nu-col-border);
+  border-radius: 9px;
+}
+
+.nisoo-studio .nisoo-goals-count-pill {
+  background: var(--nu-amber-soft);
+  border: 1px solid var(--nu-amber-border);
+  color: var(--nu-amber-text);
+}
+
+/* =========================================================================
+   Module 6: Mobile 390px Unified Parameter Sheet & Thumb-Friendly Composer
+   ========================================================================= */
+
+.nisoo-uc-mobile-params-btn {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-bg);
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 560;
+  white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.nisoo-uc-mobile-params-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nisoo-uc-mobile-params-btn.is-open {
+  border-color: var(--nu-amber-border);
+  background: var(--nu-amber-soft);
+  color: var(--nu-amber-text);
+}
+
+.nisoo-uc-popover.is-mobile-params {
+  left: 0;
+  right: 0;
+  width: 100%;
+  max-width: 100%;
+  padding: 10px;
+  gap: 10px;
+}
+
+.nisoo-uc-mp-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.nisoo-uc-mp-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-uc-mp-pills {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.nisoo-uc-mp-pills.is-wrap {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.nisoo-uc-mp-pills button {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-bg);
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 11.8px;
+  font-weight: 520;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.nisoo-uc-mp-pills button.is-active {
+  border-color: var(--nu-amber-border);
+  background: var(--nu-amber-soft);
+  color: var(--nu-amber-text);
+  font-weight: 620;
+}
+
+@media (max-width: 640px) {
+  .nisoo-uc-chip-btn {
+    display: none;
+  }
+  .nisoo-uc-mobile-params-btn {
+    display: inline-flex;
+  }
+}
+
+/* =========================================================================
+   60s Empty-Session Starter Cards & 3-State Honest Receipt Pills
+   ========================================================================= */
+
+.nisoo-starter-grid {
+  width: min(580px, 100%);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.nisoo-starter-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 7px;
+  padding: 13px 15px;
+  border-radius: 13px;
+  border: 1px solid color-mix(in srgb, var(--nu-col-border) 85%, transparent);
+  background: color-mix(in srgb, var(--nisoo-text, var(--nu-ink)) 2.5%, var(--nu-col-card));
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  cursor: pointer;
+  transition: border-color var(--nisoo-dur-fast) var(--nisoo-ease-spring), background-color var(--nisoo-dur-fast) var(--nisoo-ease-spring), box-shadow var(--nisoo-dur-fast) var(--nisoo-ease-spring);
+}
+
+.nisoo-starter-card:hover {
+  border-color: color-mix(in srgb, var(--nisoo-text, var(--text)) 22%, var(--nu-col-border));
+  background: var(--nu-col-card);
+  box-shadow: var(--nu-shadow-soft);
+}
+
+.nisoo-starter-card:active {
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 5%, var(--nu-col-card));
+}
+
+.nisoo-upstream-slim-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-amber-border);
+  background: var(--nu-amber-soft);
+  color: var(--nu-amber-text);
+  font-size: 12px;
+  animation: nisooSlideDownIn 180ms var(--nisoo-ease-spring) both;
+}
+
+.nisoo-upstream-slim-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-upstream-slim-copy strong {
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.nisoo-upstream-slim-copy span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.9;
+}
+
+.nisoo-upstream-slim-btn {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--nu-amber-border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: background-color 120ms ease;
+}
+
+.nisoo-upstream-slim-btn:hover {
+  background: color-mix(in srgb, var(--nu-amber) 14%, transparent);
+}
+
+.nisoo-starter-tag {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-starter-tag-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.nisoo-starter-arrow {
+  opacity: 0;
+  transform: translate(-2px, 2px);
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+
+.nisoo-starter-card:hover .nisoo-starter-arrow {
+  opacity: 0.75;
+  transform: translate(0, 0);
+}
+
+.nisoo-starter-text {
+  font-size: 12.4px;
+  line-height: 1.52;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-suggestion-pill.is-primary-starter {
+  background: var(--nu-user-bubble);
+  color: var(--nu-user-fg);
+  border-color: var(--nu-user-bubble);
+}
+
+.nisoo-board-receipt-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+}
+
+.nisoo-board-receipt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nisoo-board-receipt-row strong {
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--nisoo-text, var(--text));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-board-receipt-item small {
+  font-size: 11px;
+  color: var(--nisoo-text-muted, var(--muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-honesty-pill {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.nisoo-honesty-pill.is-ok {
+  background: color-mix(in srgb, var(--nu-green) 14%, var(--nu-col-card));
+  color: var(--nu-green);
+}
+
+.nisoo-honesty-pill.is-warn {
+  background: var(--nu-amber-soft);
+  color: var(--nu-amber-text);
+}
+
+.nisoo-honesty-pill.is-err {
+  background: color-mix(in srgb, var(--ui-danger, var(--nu-amber)) 14%, var(--nu-col-card));
+  color: var(--ui-danger, var(--nu-amber-text));
+}
+
+@media (max-width: 640px) {
+  .nisoo-starter-grid {
+    grid-template-columns: 1fr;
+  }
+  .nisoo-studio .assistant-chat-messages {
+    padding-bottom: calc(var(--nisoo-island-h, 112px) + 24px);
+  }
+  .nisoo-u-header {
+    padding-inline: 12px;
+  }
+  .nisoo-u-header button:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none;
+  }
+}
+
+.nisoo-settings-body {
+  padding-bottom: 36px;
+}
+
+.nisoo-settings-stack {
+  padding-bottom: 32px;
+}
+
+/* =========================================================================
+   Mobile Relay QR Pairing & Device Management Card
+   ========================================================================= */
+
+.nisoo-relay-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nisoo-relay-qr-stage {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.nisoo-relay-qr-frame {
+  flex: 0 0 auto;
+  padding: 8px;
+  border-radius: 14px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+  display: grid;
+  place-items: center;
+}
+
+.nisoo-relay-qr-frame img {
+  display: block;
+  border-radius: 6px;
+}
+
+.nisoo-relay-qr-meta {
+  flex: 1 1 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.nisoo-relay-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nisoo-relay-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-relay-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nisoo-relay-url-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.nisoo-relay-devices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nisoo-relay-devices-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-relay-devices-head small {
+  font-weight: 400;
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-relay-device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-bg);
+}
+
+.nisoo-relay-device-row strong {
+  display: block;
+  font-size: 12.5px;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-relay-device-row small {
+  font-size: 11px;
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+/* ==========================================================================
+   Phase 1: Scheme B — Per-Worker 1-Line Dot Rows + Thinking Process Inspector
+   ========================================================================== */
+.nisoo-worker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  width: min(560px, 100%);
+}
+
+.nisoo-receipts-stack .nisoo-worker-list {
+  margin-inline-start: 36px;
+}
+
+.nisoo-receipts-stack {
+  padding-bottom: 16px;
+}
+
+.nisoo-worker-row {
+  border-radius: 9px;
+  border: 1px solid transparent;
+  transition: background-color 140ms var(--ui-ease-out, ease), border-color 140ms var(--ui-ease-out, ease);
+}
+
+.nisoo-worker-row:hover {
+  background: var(--nu-col-bg);
+  border-color: var(--nu-col-border);
+}
+
+.nisoo-worker-row.is-open {
+  background: var(--nu-col-card);
+  border-color: var(--nu-col-border);
+  box-shadow: var(--nu-shadow-card);
+}
+
+.nisoo-worker-row-btn {
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--nisoo-text-muted, var(--muted));
+  text-align: left;
+  cursor: pointer;
+}
+
+.nisoo-worker-row.is-open .nisoo-worker-row-btn,
+.nisoo-worker-row-btn:hover {
+  color: var(--nisoo-text, var(--text));
+}
+
+/* Minimal circular status dots */
+.nisoo-status-circle {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+  display: inline-block;
+  background: var(--nisoo-text-muted, var(--nu-muted-slate));
+}
+
+.nisoo-status-circle.is-ok {
+  background: var(--nu-green, var(--nu-ok-vivid));
+}
+
+.nisoo-status-circle.is-warn {
+  background: var(--nu-amber, var(--nu-warn-amber));
+}
+
+.nisoo-status-circle.is-err {
+  background: var(--ui-danger, var(--nu-danger));
+}
+
+.nisoo-status-circle.is-muted {
+  background: transparent;
+  border: 1.5px solid var(--nisoo-text-muted, var(--nu-muted-slate));
+}
+
+.nisoo-status-circle.is-running {
+  background: transparent;
+  border: 1.8px solid var(--nu-amber, var(--nu-warn-amber));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nu-amber, var(--nu-warn-amber)) 22%, transparent);
+  animation: nisooDotPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes nisooDotPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.18); opacity: 0.65; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nisoo-status-circle.is-running { animation: none; }
+}
+
+.nisoo-worker-role {
+  font-weight: 600;
+  color: var(--nisoo-text, var(--text));
+  flex: 0 0 auto;
+}
+
+.nisoo-worker-engine {
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--nu-col-bg);
+  border: 1px solid var(--nu-col-border);
+  color: var(--nisoo-text-muted, var(--muted));
+  flex: 0 0 auto;
+}
+
+.nisoo-worker-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-worker-summary svg {
+  vertical-align: -2px;
+  margin-inline-end: 4px;
+}
+
+.nisoo-worker-duration {
+  font-size: 10.5px;
+  color: var(--nisoo-text-muted, var(--muted));
+  flex: 0 0 auto;
+}
+
+.nisoo-worker-chevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--nisoo-text-muted, var(--muted));
+  flex: 0 0 auto;
+}
+
+.nisoo-worker-detail {
+  padding: 6px 10px 9px 22px;
+  border-top: 1px solid var(--nu-col-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nisoo-worker-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-worker-cost-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-bg);
+  font-size: 10.5px;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-worker-section-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--nisoo-text-muted, var(--muted));
+  margin-bottom: 4px;
+}
+
+.nisoo-worker-thinking-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 16px;
+  border-left: 1.5px solid var(--nu-col-border);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.nisoo-thinking-step {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.nisoo-thinking-step-dot {
+  position: absolute;
+  left: -20px;
+  top: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--nu-col-border);
+  border: 1.5px solid var(--nu-col-card);
+}
+
+.nisoo-thinking-step-body {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-thinking-step-body strong {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-thinking-step-body p {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.nisoo-worker-thinking-empty {
+  font-size: 11px;
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-worker-tools-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nisoo-worker-tool-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: var(--nu-col-bg);
+  font-size: 11px;
+}
+
+.nisoo-worker-tool-name {
+  font-family: var(--font-mono, monospace);
+  font-size: 10.5px;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-worker-tool-target {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-worker-tool-dur {
+  font-size: 10.5px;
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-worker-waypoints {
+  font-size: 10.5px;
+  color: var(--nisoo-text-muted, var(--muted));
+}
+
+.nisoo-worker-rerun-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--nu-green, var(--nu-ok-vivid));
+}
+
+.nisoo-worker-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--nu-col-border);
+}
+
+.nisoo-worker-act-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--nu-col-border);
+  background: transparent;
+  color: var(--nisoo-text-muted, var(--muted));
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nisoo-worker-act-btn:hover {
+  background: var(--nu-col-bg);
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-worker-act-btn.is-end {
+  margin-inline-start: auto;
+  border-color: transparent;
+}
+
+/* ==========================================================================
+   Native Desktop Islands Craft Layer (Arc / Linear / Cursor / Codex Grade)
+   100% custom-property & color-mix tokenized (0 raw colors, 0 !important)
+   ========================================================================== */
+
+/* 1. Ultra-thin custom desktop scrollbars across the entire studio */
+.nisoo-studio *::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.nisoo-studio *::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.nisoo-studio *::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nisoo-text, var(--nu-rail-fg)) 16%, transparent);
+}
+
+.nisoo-studio *::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--nisoo-text, var(--nu-rail-fg)) 30%, transparent);
+}
+
+/* 2. Unified desktop chassis + floating machined workspace islands (Light & Dark safe!) */
+@media (min-width: 768px) {
+  .nisoo-studio .nisoo-shell {
+    box-sizing: border-box;
+    background: var(--nu-col-bg);
+  }
+
+  .nisoo-studio .nisoo-dark-rail {
+    background: var(--nu-rail-bg);
+    border-inline-end: 1px solid color-mix(in srgb, var(--nu-white) 6%, transparent);
+  }
+
+  .nisoo-studio .nisoo-u-session-col {
+    background: var(--nu-col-bg);
+    border-inline-end: 0;
+    padding: 10px 10px 10px 8px;
+  }
+
+  .nisoo-studio .nisoo-center-pane {
+    box-sizing: border-box;
+    margin: 6px 6px 6px 0;
+    align-self: stretch;
+    min-height: 0;
+    border-radius: 13px;
+    border: 1px solid color-mix(in srgb, var(--nu-white) 9%, var(--nu-col-border));
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, var(--nu-white) 7%, transparent),
+      var(--nu-shadow-float);
+    overflow: hidden;
+  }
+
+  .nisoo-studio .nisoo-right-board {
+    box-sizing: border-box;
+    margin: 6px 6px 6px 0;
+    align-self: stretch;
+    min-height: 0;
+    border-radius: 13px;
+    border: 1px solid color-mix(in srgb, var(--nu-white) 8%, var(--nu-col-border));
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, var(--nu-white) 6%, transparent),
+      var(--nu-shadow-soft);
+  }
+
+  .nisoo-studio .nisoo-board-peek-strip {
+    position: fixed;
+    right: 10px;
+    top: 56px;
+    height: auto;
+    width: 30px;
+    padding: 10px 0;
+    border-radius: 10px;
+    border: 1px solid var(--nu-col-border);
+    box-shadow: var(--nu-shadow-soft);
+    z-index: 25;
+  }
+}
+
+/* 3. Cohesive machined left-rail brand & seat medallions (no clashing neon rings) */
+.nisoo-dark-rail-brand {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--nu-white) 34%, transparent),
+    0 4px 12px -4px color-mix(in srgb, var(--nu-rail-brand-bg) 55%, transparent);
+}
+
+.nisoo-rail-seat-btn {
+  border-color: color-mix(in srgb, var(--nu-white) 10%, transparent);
+  background: color-mix(in srgb, var(--nu-rail-surface) 92%, var(--nu-rail-bg));
+  color: var(--nu-rail-fg-active);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--nu-white) 8%, transparent);
+}
+
+.nisoo-rail-seat-btn.is-tone-muse {
+  background: color-mix(in srgb, var(--nu-tone-muse) 24%, var(--nu-rail-surface));
+  border-color: color-mix(in srgb, var(--nu-tone-muse) 44%, transparent);
+  color: var(--nu-rail-fg-active);
+}
+
+.nisoo-rail-seat-btn.is-tone-codex {
+  background: color-mix(in srgb, var(--nu-tone-codex) 22%, var(--nu-rail-surface));
+  border-color: color-mix(in srgb, var(--nu-tone-codex) 42%, transparent);
+  color: var(--nu-rail-fg-active);
+}
+
+.nisoo-rail-seat-btn.is-tone-claude {
+  background: color-mix(in srgb, var(--nu-tone-claude) 24%, var(--nu-rail-surface));
+  border-color: color-mix(in srgb, var(--nu-tone-claude) 44%, transparent);
+  color: var(--nu-rail-fg-active);
+}
+
+.nisoo-rail-seat-btn.is-active {
+  border-color: color-mix(in srgb, var(--nu-rail-brand-bg) 82%, var(--nu-white));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--nu-white) 16%, transparent),
+    0 0 0 2px color-mix(in srgb, var(--nu-rail-brand-bg) 24%, transparent);
+}
+
+.nisoo-dark-rail-user {
+  border-color: color-mix(in srgb, var(--nu-white) 12%, transparent);
+  background: var(--nu-rail-surface);
+  color: var(--nu-rail-fg-active);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--nu-white) 10%, transparent);
+}
+
+/* 4. Native desktop titlebar & machined 7px toolbar actions */
+.nisoo-studio .nisoo-u-header {
+  height: 42px;
+  min-height: 42px;
+  padding: 0 10px 0 16px;
+  background: color-mix(in srgb, var(--nu-col-card) 46%, var(--nu-center-bg));
+  border-bottom: 1px solid color-mix(in srgb, var(--nu-white) 6%, var(--nu-col-border));
+}
+
+.nisoo-studio .nisoo-u-header-title {
+  letter-spacing: -0.015em;
+}
+
+.nisoo-studio .nisoo-header-action-pill {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border-color: color-mix(in srgb, var(--nu-white) 8%, var(--nu-col-border));
+  background: color-mix(in srgb, var(--nu-col-card) 72%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--nu-white) 6%, transparent);
+  font-size: 11.8px;
+}
+
+.nisoo-studio .nisoo-header-action-pill:hover {
+  background: color-mix(in srgb, var(--nu-white) 6%, var(--nu-col-card));
+  border-color: color-mix(in srgb, var(--nu-white) 15%, var(--nu-col-border));
+}
+
+.nisoo-studio .nisoo-header-action-pill:active {
+  transform: translateY(0.5px);
+}
+
+.nisoo-studio .nisoo-header-companion-chip {
+  height: 26px;
+  border-radius: 7px;
+  padding: 2px 8px 2px 3px;
+  border-color: color-mix(in srgb, var(--nu-white) 8%, var(--nu-col-border));
+  background: color-mix(in srgb, var(--nu-col-card) 72%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--nu-white) 6%, transparent);
+}
+
+/* 5. Recessed spotlight search + machined active session rows */
+.nisoo-studio .nisoo-u-search-field {
+  height: 30px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--nu-col-card) 82%, var(--nu-col-bg));
+  border: 1px solid color-mix(in srgb, var(--nu-white) 7%, var(--nu-col-border));
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--nu-ink) 8%, transparent);
+}
+
+.nisoo-studio .nisoo-u-search-field:focus-within {
+  border-color: color-mix(in srgb, var(--nu-rail-brand-bg) 52%, var(--nu-col-border));
+  background: var(--nu-col-card);
+}
+
+.nisoo-studio .nisoo-u-sess-row {
+  border-radius: 8px;
+}
+
+.nisoo-studio .nisoo-u-sess-row.is-active {
+  background: color-mix(in srgb, var(--nu-col-card) 86%, var(--nu-rail-surface));
+  border: 1px solid color-mix(in srgb, var(--nu-white) 9%, var(--nu-col-border));
+  box-shadow:
+    inset 2.5px 0 0 var(--nu-rail-brand-bg),
+    inset 0 1px 0 color-mix(in srgb, var(--nu-white) 7%, transparent),
+    var(--nu-shadow-card);
+}
+
+/* 6. Machined floating Composer, Briefing, Bubbles, Timeline, and Settings cards */
+.nisoo-studio .nisoo-unified-composer {
+  border-radius: 15px;
+  padding: 12px 14px 9px;
+  border: 1px solid color-mix(in srgb, var(--nu-white) 10%, var(--nu-col-border));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--nu-white) 2.5%, var(--nu-col-card)),
+    var(--nu-col-card)
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--nu-white) 9%, transparent),
+    var(--nu-shadow-float);
+  transition: border-color 150ms ease, box-shadow 180ms ease;
+}
+
+.nisoo-studio .nisoo-unified-composer:focus-within {
+  border-color: color-mix(in srgb, var(--nu-rail-brand-bg) 52%, var(--nu-col-border));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--nu-white) 12%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--nu-rail-brand-bg) 14%, transparent),
+    var(--nu-shadow-float);
+}
+
+.nisoo-studio .nisoo-uc-controls {
+  padding-top: 7px;
+  border-top: 1px solid color-mix(in srgb, var(--nu-white) 5%, var(--nu-col-border));
+}
+
+.nisoo-studio .nisoo-uc-send-btn {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--nu-white) 32%, transparent),
+    0 4px 12px -4px color-mix(in srgb, var(--nu-send-bg) 55%, transparent);
+}
+
+.nisoo-studio .nisoo-proactive-briefing {
+  border-radius: 14px;
+  border-color: color-mix(in srgb, var(--nu-white) 8%, var(--nu-col-border));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--nu-white) 7%, transparent),
+    var(--nu-shadow-soft);
+}
+
+.nisoo-studio .nisoo-pb-action-card {
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--nu-center-bg) 50%, var(--nu-col-card));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--nu-white) 5%, transparent);
+}
+
+.nisoo-studio .assistant-msg-assistant .assistant-msg-bubble {
+  border-radius: 14px;
+  border-color: color-mix(in srgb, var(--nu-white) 7%, var(--nu-col-border));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--nu-white) 6%, transparent),
+    var(--nu-shadow-card);
+}
+
+.nisoo-studio .nisoo-harness-timeline {
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--nu-rail-bg) 45%, transparent);
+}
+
+.nisoo-settings-card {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--nu-white) 6%, transparent),
+    var(--nu-shadow-card);
+}
+
+.nisoo-studio .nisoo-empty-focus-hero h1 {
+  letter-spacing: -0.025em;
+  font-weight: 650;
+}
+
+/* 7. Whisper-quiet 28px Native Desktop Status Bar */
+.nisoo-desktop-statusbar {
+  height: 28px;
+  flex: 0 0 28px;
+  padding: 0 14px;
+  border-top: 1px solid color-mix(in srgb, var(--nu-white) 6%, var(--nu-col-border));
+  background: color-mix(in srgb, var(--nu-col-card) 42%, var(--nu-center-bg));
+  color: var(--nisoo-text-muted, var(--muted));
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  user-select: none;
+}
+
+.nisoo-dsb-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.nisoo-dsb-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--nisoo-text-muted, var(--muted));
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.nisoo-dsb-item:hover {
+  background: color-mix(in srgb, var(--nisoo-text, var(--nu-rail-fg-active)) 7%, transparent);
+  color: var(--nisoo-text, var(--nu-rail-fg-active));
+}
+
+.nisoo-dsb-sep {
+  opacity: 0.32;
+  font-size: 10px;
+}
+
+.nisoo-dsb-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--nu-ok-green);
+}
+
+.nisoo-dsb-dot.is-busy {
+  background: var(--nu-rail-brand-bg);
+}
+
+.nisoo-dsb-kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--nu-white) 10%, var(--nu-col-border));
+  background: color-mix(in srgb, var(--nu-col-card) 85%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9.5px;
+  line-height: 1;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-msg-avatar-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--nu-rail-brand-bg) 32%, var(--nu-col-border));
+  background: color-mix(in srgb, var(--nu-rail-brand-bg) 16%, var(--nu-col-card));
+  color: var(--nisoo-text, var(--ui-text));
+  font-size: 11px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--nu-white) 10%, transparent);
+}
+
+/* 8. Cross-platform macOS Traffic Lights inset & OS window focus/blur chrome polish */
+html.is-macos-desktop {
+  --nu-macos-rail-top: 40px;
+  --nu-macos-drag-inset: 78px;
+}
+
+html.is-macos-desktop .nisoo-dark-rail {
+  padding-top: var(--nu-macos-rail-top);
+}
+
+html.is-macos-desktop .desktop-top-drag-strip {
+  padding-inline-start: var(--nu-macos-drag-inset);
+}
+
+html.is-window-blurred .nisoo-studio .nisoo-u-header,
+html.is-window-blurred .nisoo-dark-rail,
+html.is-window-blurred .nisoo-desktop-statusbar {
+  opacity: 0.88;
+}
+
+html.is-window-blurred .nisoo-studio .nisoo-u-header-title,
+html.is-window-blurred .desktop-window-controls {
+  opacity: 0.72;
+}
+
+/* 9. Header 干活/闲聊 segmented switch, unified setup chip radius & 3+1 assistant action popover */
+.nisoo-header-mode-segment {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--nu-white) 8%, var(--nu-col-border));
+  background: color-mix(in srgb, var(--nu-col-bg) 72%, transparent);
+}
+
+.nisoo-header-seg-btn {
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nisoo-header-seg-btn.is-active {
+  background: var(--nu-col-card);
+  color: var(--nisoo-text, var(--ui-text));
+  font-weight: 600;
+  box-shadow: var(--nu-shadow-card);
+}
+
+.nisoo-studio .nisoo-header-setup-chip {
+  border-radius: 7px;
+  height: 26px;
+}
+
+.nisoo-studio .nisoo-u-group-head {
+  min-height: 26px;
+}
+
+.nisoo-studio .assistant-msg-actions.is-micro-bar {
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.nisoo-studio .assistant-msg-actions.is-micro-bar.is-pinned-bar {
+  opacity: 0.92;
+}
+
+.nisoo-studio .nisoo-msg-group .assistant-msg-actions.is-micro-bar.is-menu-open,
+.nisoo-studio .nisoo-msg-group .assistant-msg:hover .assistant-msg-actions.is-micro-bar,
+.nisoo-studio .nisoo-msg-group .assistant-msg:focus-within .assistant-msg-actions.is-micro-bar {
+  opacity: 1;
+}
+
+.nisoo-msg-more-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.nisoo-msg-more-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  min-width: 162px;
+  padding: 5px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--ui-border, var(--nu-col-border)) 88%, var(--ui-text, var(--text)) 12%);
+  background: var(--nu-popover-solid);
+  box-shadow: var(--nu-popover-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 60;
+}
+
+.nisoo-msg-more-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ui-text, var(--nisoo-text));
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 110ms ease;
+}
+
+.nisoo-msg-more-item:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ui-text, var(--text)) 7%, transparent);
+}
+
+.nisoo-msg-more-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.nisoo-msg-more-item.is-active {
+  color: var(--ui-accent, var(--nu-rail-brand-bg));
+}
+
+.nisoo-msg-more-item.is-active-neg {
+  color: var(--ui-danger, var(--nu-danger));
+}
+
+.nisoo-msg-more-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--ui-border, var(--nu-col-border));
+}
+
+.nisoo-msg-more-vote-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+}
+
+.nisoo-interrupted-resume-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 34%, var(--ui-border, var(--nu-col-border)));
+  background: color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 8%, transparent);
+  font-size: 12px;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+}
+
+.nisoo-studio .nisoo-uc-chip-btn {
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--nu-col-border) 78%, transparent);
+  background: color-mix(in srgb, var(--nu-col-bg) 52%, transparent);
+}
+
+.nisoo-studio .nisoo-uc-chip-btn:hover {
+  border-color: color-mix(in srgb, var(--ui-text, var(--text)) 20%, var(--nu-col-border));
+  background: color-mix(in srgb, var(--ui-text, var(--text)) 6%, var(--nu-col-card));
+}
+
+.nisoo-studio .nisoo-rail-seat-add {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--nu-white) 14%, transparent);
+}

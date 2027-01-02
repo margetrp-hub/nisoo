@@ -1,3 +1,5 @@
+// Package workbench manages the local personal space vault, markdown notes,
+// link graph, and privacy filters for Nisoo.
 package workbench
 
 import (

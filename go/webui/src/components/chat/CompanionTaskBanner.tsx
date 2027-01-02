@@ -1,3 +1,4 @@
+import { UiStepper, type StepperItem } from '@ai-design-system/react';
 import { ArrowRight, CheckCircle2, Clock, Sparkles } from 'lucide-react';
 import { memo } from 'react';
 import type { ExecutionReceiptItem } from './ExecutionReceiptCards';
@@ -34,6 +35,41 @@ function delegationBadge(state: string): { label: string; tone: string } {
     default:
       return { label: state, tone: 'is-muted' };
   }
+}
+
+function buildDelegationSteps(item: SwarmDelegationItem): StepperItem[] {
+  const isError =
+    item.state === 'failed' ||
+    item.state === 'budget_blocked' ||
+    item.state === 'unknown_after_crash';
+  const isQueued = item.state === 'queued';
+  const isRunning = item.state === 'running';
+  const isWaiting = item.state === 'waiting_human';
+  const isDone = item.state === 'completed';
+
+  return [
+    {
+      id: 'dispatch',
+      title: '已派发',
+      status: isQueued ? 'current' : 'done',
+    },
+    {
+      id: 'execute',
+      title: item.progressCount > 0 ? `推进中 (${item.progressCount})` : '推进中',
+      status: isError
+        ? 'error'
+        : isDone || isWaiting
+          ? 'done'
+          : isRunning
+            ? 'current'
+            : 'pending',
+    },
+    {
+      id: 'finish',
+      title: isWaiting ? '等你拍板' : '已收口',
+      status: isDone ? 'done' : isWaiting ? 'current' : 'pending',
+    },
+  ];
 }
 
 export function deriveCompanionTaskPhase(
@@ -145,7 +181,7 @@ export const CompanionTaskBanner = memo(function CompanionTaskBanner({
         <ul className="nisoo-task-rows">
           {visible.map((item) => {
             const badge = delegationBadge(item.state);
-            const pct = item.state === 'completed' ? 100 : item.state === 'running' ? 62 : 25;
+            const steps = buildDelegationSteps(item);
             return (
               <li key={item.delegationId} className="nisoo-task-row">
                 <div className="nisoo-task-row-top">
@@ -153,9 +189,12 @@ export const CompanionTaskBanner = memo(function CompanionTaskBanner({
                   <span className="nisoo-task-row-goal">{item.goal}</span>
                   <span className={`nisoo-receipt-badge ${badge.tone}`}>{badge.label}</span>
                 </div>
-                <div className="nisoo-task-progress-track" aria-hidden="true">
-                  <span className="nisoo-task-progress-fill" style={{ width: `${pct}%` }} />
-                </div>
+                <UiStepper
+                  variant="dots"
+                  className="nisoo-task-stepper"
+                  label={`${item.toAgent} 协作阶段`}
+                  steps={steps}
+                />
               </li>
             );
           })}
@@ -173,22 +212,22 @@ export const CompanionTaskBanner = memo(function CompanionTaskBanner({
             <Sparkles size={14} /> 全部完成，本轮已收口
           </span>
           {onDismissCompletion ? (
-            <button type="button" className="muse-goal-btn-ghost" onClick={onDismissCompletion}>
+            <button type="button" className="nisoo-goal-btn-ghost" onClick={onDismissCompletion}>
               <CheckCircle2 size={13} /> 收工归档
             </button>
           ) : null}
         </div>
         <div className="nisoo-task-metrics">
           <div className="nisoo-task-metric">
-            <strong>{summary.completedCount}</strong>
+            <strong className="tabular-nums">{summary.completedCount}</strong>
             <span>已完成步骤</span>
           </div>
           <div className="nisoo-task-metric">
-            <strong>{Math.max(1, summary.agentCount)}</strong>
+            <strong className="tabular-nums">{Math.max(1, summary.agentCount)}</strong>
             <span>参与助手</span>
           </div>
           <div className="nisoo-task-metric">
-            <strong>0</strong>
+            <strong className="tabular-nums">0</strong>
             <span>待跟进事项</span>
           </div>
         </div>

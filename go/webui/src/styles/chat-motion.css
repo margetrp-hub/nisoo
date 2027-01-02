@@ -1,5 +1,5 @@
 /* 5. 全站统一丝滑过渡与层级动效系统 */
-@keyframes erdaiViewEnter {
+@keyframes nisooViewEnter {
   from {
     opacity: 0;
     transform: translateY(8px) scale(0.992);
@@ -10,7 +10,7 @@
   }
 }
 
-@keyframes erdaiPopIn {
+@keyframes nisooPopIn {
   from {
     opacity: 0;
     transform: scale(0.94) translateY(-4px);
@@ -21,7 +21,7 @@
   }
 }
 
-@keyframes erdaiSlideDownIn {
+@keyframes nisooSlideDownIn {
   from {
     opacity: 0;
     transform: translateY(-6px);
@@ -32,7 +32,7 @@
   }
 }
 
-@keyframes erdaiFadeUpStagger {
+@keyframes nisooFadeUpStagger {
   from {
     opacity: 0;
     transform: translateY(7px);
@@ -43,7 +43,7 @@
   }
 }
 
-@keyframes erdaiDrawerSlideRight {
+@keyframes nisooDrawerSlideRight {
   from {
     opacity: 0;
     transform: translateX(-14px);
@@ -54,7 +54,7 @@
   }
 }
 
-@keyframes erdaiDrawerSlideLeft {
+@keyframes nisooDrawerSlideLeft {
   from {
     opacity: 0;
     transform: translateX(14px);
@@ -65,12 +65,12 @@
   }
 }
 
-@keyframes erdaiBackdropFade {
+@keyframes nisooBackdropFade {
   from { opacity: 0; }
   to { opacity: 1; }
 }
 
-@keyframes erdaiModalSpring {
+@keyframes nisooModalSpring {
   from {
     opacity: 0;
     transform: scale(0.95) translateY(8px);
@@ -81,50 +81,50 @@
   }
 }
 
-.erdai-view-enter {
-  animation: erdaiViewEnter 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+.nisoo-view-enter {
+  animation: nisooViewEnter 260ms var(--ui-ease-out) both;
 }
 
-.muse-sessions-flyout {
-  animation: erdaiDrawerSlideRight 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+.nisoo-sessions-flyout {
+  animation: nisooDrawerSlideRight 220ms var(--ui-ease-out) both;
 }
 
-.muse-inspector {
-  animation: erdaiDrawerSlideLeft 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+.nisoo-inspector {
+  animation: nisooDrawerSlideLeft 220ms var(--ui-ease-out) both;
 }
 
-.muse-tab-pane-enter {
-  animation: erdaiFadeUpStagger 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+.nisoo-tab-pane-enter {
+  animation: nisooFadeUpStagger 200ms var(--ui-ease-out) both;
 }
 
-.muse-avatar-menu,
-.muse-rail-popover,
+.nisoo-avatar-menu,
+.nisoo-rail-popover,
 .agent-popover-panel {
-  animation: erdaiPopIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: nisooPopIn 180ms var(--ui-ease-out) both;
 }
 
-.erdai-subbars > * {
-  animation: erdaiSlideDownIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+.nisoo-subbars > * {
+  animation: nisooSlideDownIn 220ms var(--ui-ease-out) both;
 }
 
-.muse-shortcut-card {
-  animation: erdaiModalSpring 240ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+.nisoo-shortcut-card {
+  animation: nisooModalSpring 240ms var(--ui-ease-spring-soft) both;
 }
 
-.muse-msg-group,
-.muse-tracking-item,
-.muse-feed-card {
+.nisoo-msg-group,
+.nisoo-tracking-item,
+.nisoo-feed-card {
   contain: layout style;
 }
 
 /* 长对话历史消息与长会话列表跳过视口外布局与绘制 */
-.muse-msg-group:not(.is-last-msg) {
+.nisoo-msg-group:not(.is-last-msg) {
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
 }
 
-.muse-sidechat-msg,
-.muse-archetype-card {
+.nisoo-sidechat-msg,
+.nisoo-archetype-card {
   content-visibility: auto;
   contain-intrinsic-size: auto 72px;
 }
@@ -135,56 +135,60 @@
   contain-intrinsic-size: auto 54px;
 }
 
-.muse-msg-group {
-  animation: erdaiFadeUpStagger 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+.nisoo-msg-group {
+  animation: nisooFadeUpStagger 200ms var(--ui-ease-out) both;
 }
 
 .agent-starter-card,
-.muse-tracking-item,
-.muse-feed-card {
-  animation: erdaiFadeUpStagger 240ms cubic-bezier(0.16, 1, 0.3, 1) calc(var(--stagger, 0) * 35ms) both;
+.nisoo-tracking-item,
+.nisoo-feed-card,
+.nisoo-lookbook-card,
+.nisoo-archetype-shell,
+.nisoo-partner-row,
+.nisoo-b2a-item {
+  animation: nisooFadeUpStagger 240ms var(--ui-ease-out) calc(var(--stagger, 0) * 35ms) both;
 }
 
-.muse-pill-btn,
+.nisoo-pill-btn,
 .ui-button,
-.muse-rail-btn,
-.muse-action-row,
-.muse-seg-tab {
+.nisoo-rail-btn,
+.nisoo-action-row,
+.nisoo-seg-tab {
   transition:
-    background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 150ms var(--ui-ease-out),
+    border-color 150ms var(--ui-ease-out),
     color 150ms ease,
-    transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+    transform 120ms var(--ui-ease-out);
 }
 
-.muse-pill-btn:active:not(:disabled),
+.nisoo-pill-btn:active:not(:disabled),
 .ui-button:active:not(:disabled),
-.muse-seg-tab:active:not(:disabled) {
+.nisoo-seg-tab:active:not(:disabled) {
   transform: scale(0.97);
 }
 
 /* 克制高质感按钮微动效 */
-.muse-send-btn svg {
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+.nisoo-send-btn svg {
+  transition: transform 180ms var(--ui-ease-out-soft);
 }
 
-.muse-send-btn:hover:not(:disabled):not(.is-stop) svg {
+.nisoo-send-btn:hover:not(:disabled):not(.is-stop) svg {
   transform: translateY(-1.5px);
 }
 
 /* 纯 GPU transform + opacity 脉冲环，避免 box-shadow 每帧重绘 */
-.muse-mic-btn.is-live {
+.nisoo-mic-btn.is-live {
   position: relative;
 }
 
-.muse-mic-btn.is-live::after {
+.nisoo-mic-btn.is-live::after {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
   border: 1.5px solid rgba(22, 163, 74, 0.52);
   pointer-events: none;
-  animation: museMicPulseRing 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: museMicPulseRing 1.8s var(--ui-ease-out-soft) infinite;
 }
 
 @keyframes museMicPulseRing {
@@ -212,8 +216,18 @@ html[data-page-hidden="true"] *::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .erdai-breath-dot::after,
-  .muse-mic-btn.is-live::after {
+  .nisoo-breath-dot::after,
+  .nisoo-mic-btn.is-live::after {
     display: none;
+  }
+
+  .agent-starter-card,
+  .nisoo-tracking-item,
+  .nisoo-feed-card,
+  .nisoo-lookbook-card,
+  .nisoo-archetype-shell,
+  .nisoo-partner-row,
+  .nisoo-b2a-item {
+    animation: none;
   }
 }

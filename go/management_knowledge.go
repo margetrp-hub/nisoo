@@ -126,10 +126,6 @@ func (s *coreConfigStore) mgmtKnowledgeContext(ctx context.Context, namespace, i
 	return value, err == nil, err
 }
 
-func (s *coreConfigStore) mgmtKnowledgeList(namespace string, limit, offset int) (map[string]any, error) {
-	return s.mgmtKnowledgeListContext(context.Background(), namespace, limit, offset)
-}
-
 func (s *coreConfigStore) mgmtKnowledgeListContext(ctx context.Context, namespace string, limit, offset int) (map[string]any, error) {
 	var total int64
 	if err := s.readOrPrimaryDB().QueryRowContext(ctx,
@@ -379,10 +375,7 @@ func (s *coreConfigStore) mgmtSearchKnowledge(namespace, query string, limit int
 	}
 	items := make([]mgmtKnowledgeHit, 0, len(hits))
 	for _, hit := range hits {
-		items = append(items, mgmtKnowledgeHit{
-			ID: hit.ID, Namespace: hit.Namespace, Title: hit.Title, SourceURI: hit.SourceURI,
-			Snippet: hit.Snippet, Rank: hit.Rank, Metadata: hit.Metadata,
-		})
+		items = append(items, mgmtKnowledgeHit(hit))
 	}
 	return items, nil
 }
@@ -505,10 +498,6 @@ func (s *coreConfigStore) mgmtDirectiveContext(ctx context.Context, id string) (
 		return value, false, nil
 	}
 	return value, err == nil, err
-}
-
-func (s *coreConfigStore) mgmtDirectiveList(limit, offset int) (map[string]any, error) {
-	return s.mgmtDirectiveListContext(context.Background(), limit, offset)
 }
 
 func (s *coreConfigStore) mgmtDirectiveListContext(ctx context.Context, limit, offset int) (map[string]any, error) {
@@ -734,10 +723,6 @@ func (s *coreConfigStore) mgmtCandidateContext(ctx context.Context, id string) (
 		return value, false, nil
 	}
 	return value, err == nil, err
-}
-
-func (s *coreConfigStore) mgmtCandidateList(status string, limit, offset int) (map[string]any, error) {
-	return s.mgmtCandidateListContext(context.Background(), status, limit, offset)
 }
 
 func (s *coreConfigStore) mgmtCandidateListContext(ctx context.Context, status string, limit, offset int) (map[string]any, error) {

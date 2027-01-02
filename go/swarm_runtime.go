@@ -2,14 +2,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
 
-	"erdai-agent-core/internal/swarmguard"
+	"nisoo-core/internal/swarmguard"
 )
 
 const (
@@ -36,47 +35,24 @@ type swarmDelegationRecord struct {
 
 func (a *AgentRuntime) swarmGuardInstance() *swarmguard.Guard {
 	a.swarmGuardOnce.Do(func() {
-		a.swarmGuard = swarmguard.New(swarmguard.DefaultBudgetConfig())
+		g := swarmguard.New(swarmguard.DefaultBudgetConfig())
+		if raw, ok := a.loadRuntimeSecurityKV(context.Background(), securityNSStationSwarmGuard, securityKeySwarmGuardState); ok {
+			if err := g.ImportState(raw); err != nil {
+				log.Printf("[nisoo:swarmguard] restore persisted state failed: %v", err)
+			}
+		}
+		g.SetOnChange(func() {
+			raw, err := g.ExportState()
+			if err != nil {
+				return
+			}
+			if saveErr := a.saveRuntimeSecurityKV(context.Background(), securityNSStationSwarmGuard, securityKeySwarmGuardState, raw); saveErr != nil {
+				log.Printf("[nisoo:swarmguard] persist state failed: %v", saveErr)
+			}
+		})
+		a.swarmGuard = g
 	})
 	return a.swarmGuard
-}
-
-func swarmInvokeRuntimeTool() runtimeTool {
-	return runtimeTool{
-		ID:             "core-swarm-invoke",
-		Name:           "swarm_invoke",
-		Description:    "以结构化、受防环预算保护的方式将独立子任务委派给指定协作者/助手执行，并通过完成回执自动唤醒当前会话（免轮询，仅管理员可用）。",
-		AdapterRef:     "core:swarm_invoke",
-		ApprovalMode:   "admin_only",
-		RiskLevel:      1,
-		TimeoutSeconds: 90,
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"targetAgent": map[string]any{
-					"type":        "string",
-					"description": "目标协作者或只读调研执行器标识（例如 researcher / reviewer / tester）",
-				},
-				"goal": map[string]any{
-					"type":        "string",
-					"description": "明确、可判定的子任务目标",
-				},
-				"contextHint": map[string]any{
-					"type":        "string",
-					"description": "可选简短补充上下文",
-				},
-				"hopDepth": map[string]any{
-					"type":        "integer",
-					"description": "当前调用链深度（默认 1，上限 3）",
-				},
-				"maxSteps": map[string]any{
-					"type":        "integer",
-					"description": "子执行器最大工具轮数（1-4，默认 3）",
-				},
-			},
-			"required": []string{"targetAgent", "goal"},
-		},
-	}
 }
 
 func (a *AgentRuntime) upsertSwarmDelegation(ctx context.Context, rec swarmDelegationRecord) (swarmDelegationRecord, error) {
@@ -125,8 +101,8 @@ func (a *AgentRuntime) listSwarmDelegations(ctx context.Context, sessionID, work
 	          FROM swarm_delegations WHERE 1=1`
 	var args []any
 	if s := strings.TrimSpace(sessionID); s != "" {
-		query += ` AND session_id = ?`
-		args = append(args, s)
+		query += ` AND (session_id = ? OR session_id = ?)`
+		args = append(args, s, "mobile:"+strings.TrimPrefix(s, "mobile:"))
 	}
 	if w := strings.TrimSpace(workID); w != "" {
 		query += ` AND work_id = ?`
@@ -153,113 +129,6 @@ func (a *AgentRuntime) listSwarmDelegations(ctx context.Context, sessionID, work
 		items = append(items, rec)
 	}
 	return items, rows.Err()
-}
-
-func (a *AgentRuntime) executeSwarmInvokeTool(ctx context.Context, run runRecord, args map[string]any) (toolResult, error) {
-	if !run.IsAdmin {
-		return toolResult{}, errors.New("swarm_invoke is restricted to administrators")
-	}
-	targetAgent := strings.ToLower(strings.TrimSpace(stringArgument(args, "targetAgent")))
-	goal := strings.TrimSpace(stringArgument(args, "goal"))
-	if targetAgent == "" || goal == "" {
-		return toolResult{}, errors.New("targetAgent and goal are required")
-	}
-	fromAgent := strings.ToLower(strings.TrimSpace(run.PersonaID))
-	if fromAgent == "" {
-		fromAgent = "steward"
-	}
-	hopDepth := intArgument(args, "hopDepth", 1)
-	if hopDepth <= 0 {
-		hopDepth = 1
-	}
-	scopeKey := firstNonEmpty(strings.TrimSpace(run.ConversationRef), strings.TrimSpace(run.ID), "default")
-
-	guard := a.swarmGuardInstance()
-	decision := guard.CheckAndRecord(swarmguard.CheckRequest{
-		ScopeKey:             scopeKey,
-		FromAgent:            fromAgent,
-		ToAgent:              targetAgent,
-		HopDepth:             hopDepth,
-		StructuredDelegation: true,
-		Now:                  time.Now().UTC(),
-	})
-
-	delegRec := swarmDelegationRecord{
-		ParentRunID: run.ID,
-		SessionID:   run.ConversationRef,
-		FromAgent:   fromAgent,
-		ToAgent:     targetAgent,
-		HopDepth:    hopDepth,
-		Goal:        truncateRunes(goal, 500),
-		State:       "running",
-	}
-	if !decision.Allowed {
-		delegRec.State = "budget_blocked"
-		delegRec.ErrorMessage = decision.Message
-		delegRec, _ = a.upsertSwarmDelegation(ctx, delegRec)
-		encoded, _ := json.Marshal(map[string]any{
-			"ok":           false,
-			"blocked":      true,
-			"reasonCode":   decision.ReasonCode,
-			"message":      decision.Message,
-			"delegationId": delegRec.DelegationID,
-			"snapshot":     decision.Snapshot,
-		})
-		return toolResult{Content: string(encoded)}, nil
-	}
-
-	delegRec, err := a.upsertSwarmDelegation(ctx, delegRec)
-	if err != nil {
-		return toolResult{}, err
-	}
-
-	// Non-polling completion wakeup: run isolated read-only subagent in a goroutine and deliver
-	// the structured completion receipt through a buffered channel.
-	type wakeOutcome struct {
-		res toolResult
-		err error
-	}
-	doneCh := make(chan wakeOutcome, 1)
-	subArgs := map[string]any{
-		"goal":        fmt.Sprintf("[协作者:%s] %s", targetAgent, goal),
-		"contextHint": stringArgument(args, "contextHint"),
-		"maxSteps":    intArgument(args, "maxSteps", 3),
-	}
-	if guard.AllowProgressUpdate(delegRec.DelegationID, true) {
-		delegRec.ProgressCount++
-		delegRec, _ = a.upsertSwarmDelegation(ctx, delegRec)
-	}
-	go func() {
-		res, subErr := a.executeDelegateSubtaskTool(ctx, run, subArgs)
-		doneCh <- wakeOutcome{res: res, err: subErr}
-	}()
-
-	select {
-	case out := <-doneCh:
-		if out.err != nil {
-			delegRec.State = "failed"
-			delegRec.ErrorMessage = truncateRunes(out.err.Error(), 400)
-			_, _ = a.upsertSwarmDelegation(ctx, delegRec)
-			return toolResult{}, out.err
-		}
-		delegRec.State = "completed"
-		delegRec.ResultSummary = truncateRunes(out.res.Content, 2000)
-		delegRec, _ = a.upsertSwarmDelegation(ctx, delegRec)
-		encoded, _ := json.Marshal(map[string]any{
-			"ok":            true,
-			"delegationId":  delegRec.DelegationID,
-			"targetAgent":   targetAgent,
-			"hopDepth":      hopDepth,
-			"wakeupMode":    "completion_receipt",
-			"resultSummary": delegRec.ResultSummary,
-		})
-		return toolResult{Content: string(encoded)}, nil
-	case <-ctx.Done():
-		delegRec.State = "cancelled"
-		delegRec.ErrorMessage = ctx.Err().Error()
-		_, _ = a.upsertSwarmDelegation(context.Background(), delegRec)
-		return toolResult{}, ctx.Err()
-	}
 }
 
 func (a *AgentRuntime) handleSwarmDelegations(w http.ResponseWriter, r *http.Request) error {

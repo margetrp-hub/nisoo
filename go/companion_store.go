@@ -32,6 +32,11 @@ const companionSchemaSQL = `
 CREATE TABLE IF NOT EXISTS companion_sessions (
   id TEXT PRIMARY KEY,
   persona_id TEXT NOT NULL,
+  project_id TEXT NOT NULL DEFAULT '',
+  engine_id TEXT NOT NULL DEFAULT '',
+  native_thread_id TEXT NOT NULL DEFAULT '',
+  is_ephemeral INTEGER NOT NULL DEFAULT 0 CHECK (is_ephemeral IN (0, 1)),
+  mode TEXT NOT NULL DEFAULT '',
   title TEXT NOT NULL DEFAULT '',
   style_id TEXT NOT NULL DEFAULT '',
   pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
@@ -103,6 +108,7 @@ CREATE TABLE IF NOT EXISTS companion_persona_voices (
   voice_id TEXT NOT NULL DEFAULT '',
   rate TEXT NOT NULL DEFAULT '+0%',
   pitch TEXT NOT NULL DEFAULT '+0Hz',
+  style_prompt TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );
 
@@ -265,6 +271,9 @@ func ensureCompanionIndexesV2(db *sql.DB) error {
 	if err := ensureRuntimeColumn(db, "companion_reflection_logs", "after_cipher", "BLOB"); err != nil {
 		return err
 	}
+	if err := ensureRuntimeColumn(db, "companion_sessions", "project_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	if _, err := db.Exec(`
 		CREATE INDEX IF NOT EXISTS idx_companion_sessions_persona_order
 		  ON companion_sessions(persona_id, pinned DESC, updated_at DESC);
@@ -278,6 +287,31 @@ func ensureCompanionIndexesV2(db *sql.DB) error {
 		return err
 	}
 	markSchemaReady(db, "companion_indexes_v2")
+	return nil
+}
+
+func ensureCompanionSessionsV3(db *sql.DB) error {
+	if db == nil || isSchemaReady(db, "companion_sessions_v3") {
+		return nil
+	}
+	for _, col := range [][2]string{
+		{"project_id", "TEXT NOT NULL DEFAULT ''"},
+		{"engine_id", "TEXT NOT NULL DEFAULT ''"},
+		{"native_thread_id", "TEXT NOT NULL DEFAULT ''"},
+		{"is_ephemeral", "INTEGER NOT NULL DEFAULT 0"},
+		{"mode", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := ensureRuntimeColumn(db, "companion_sessions", col[0], col[1]); err != nil {
+			return err
+		}
+	}
+	_, _ = db.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_companion_sessions_engine_order
+		  ON companion_sessions(engine_id, updated_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_companion_sessions_project_order
+		  ON companion_sessions(project_id, updated_at DESC);
+	`)
+	markSchemaReady(db, "companion_sessions_v3")
 	return nil
 }
 
@@ -301,11 +335,21 @@ func ensureCompanionSchema(db *sql.DB) error {
 		if err := ensureCompanionIndexesV2(db); err != nil {
 			return err
 		}
+		if err := ensureCompanionSessionsV3(db); err != nil {
+			return err
+		}
+		if err := ensurePersistenceExtensionsSchema(db); err != nil {
+			return err
+		}
 		if !isSchemaReady(db, "aqi_full_migration_v2") {
 			migrateLegacyPrimaryPersonaToAqi(db)
 			migrateLegacyPrimaryPersonaToAqiV2(db)
 			markSchemaReady(db, "aqi_full_migration_v2")
 		}
+		// Databases created before the aqi retirement take this early-return
+		// path; the retire migration is marker-idempotent, so run it here
+		// too or upgraded installs keep aqi as foreground forever.
+		migrateRetireAqiKeepUserPartners(db)
 		return nil
 	}
 	if _, err := db.Exec(companionSchemaSQL); err != nil {
@@ -353,16 +397,172 @@ func ensureCompanionSchema(db *sql.DB) error {
 	if err := ensureRuntimeColumn(db, "companion_messages", "inner_thought", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	if err := ensureRuntimeColumn(db, "personas", "foreground_active", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+		return err
+	}
+	if err := ensureRuntimeColumn(db, "personas", "lifecycle_tier", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureRuntimeColumn(db, "personas", "invited_by", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureRuntimeColumn(db, "personas", "invited_session_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureRuntimeColumn(db, "personas", "preferred_engine", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureRuntimeColumn(db, "personas", "source_kind", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureRuntimeColumn(db, "personas", "memory_scope", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureRuntimeColumn(db, "personas", "permission_level", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := ensureRuntimeColumn(db, "companion_messages", "tool_steps_json", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+		return err
+	}
 	if err := ensureCompanionIndexesV2(db); err != nil {
+		return err
+	}
+	if err := ensureCompanionSessionsV3(db); err != nil {
+		return err
+	}
+	if err := ensurePersistenceExtensionsSchema(db); err != nil {
 		return err
 	}
 	migrateLegacyPrimaryPersonaToAqi(db)
 	migrateLegacyPrimaryPersonaToAqiV2(db)
+	migrateSingleCompanionForegroundDefault(db)
+	migrateRetireAqiKeepUserPartners(db)
 	hydrateVaultEnvOnStartup(db, "")
 	markSchemaReady(db, "companion_vault_hydrated")
 	markSchemaReady(db, "companion_schema")
 	markSchemaReady(db, "aqi_full_migration_v2")
 	return nil
+}
+
+// migrateSingleCompanionForegroundDefault runs once per database so fresh installs
+// and upgrades default to only activating the canonical companion `aqi` (阿栖) in the
+// foreground while keeping immature built-in template personas archived (zero data deleted).
+func migrateSingleCompanionForegroundDefault(db *sql.DB) {
+	if db == nil {
+		return
+	}
+	const markerID = "nisoo_single_companion_foreground_v1"
+	var markerCount int
+	if err := db.QueryRow(`SELECT count(*) FROM integration_settings WHERE id = ?`, markerID).Scan(&markerCount); err == nil && markerCount > 0 {
+		return
+	}
+	nowISO := time.Now().UTC().Format(time.RFC3339)
+
+	// Archive immature built-in seed/template personas from foreground without deleting any row, memory, voice or session.
+	_, _ = db.Exec(`
+		UPDATE personas
+		SET foreground_active = 0
+		WHERE id <> 'aqi'
+		  AND lower(id) IN (
+			'doubao','xiaoman','su-wan','xia-xingye','lin-zhixia','shen-qinghan',
+			'chen-jianan','bai-luowei','taotaonai','zero-cyber','gu-yan','lu-yao',
+			'kmei','qwen','glm','grok','cmei','gmei','hajimi','dafeiyu'
+		  )
+		  AND (creator IN ('erdai-curated','kingboss','') OR source_format IN ('native','archetype'))
+	`)
+	_, _ = db.Exec(`UPDATE personas SET foreground_active = 1 WHERE id = 'aqi'`)
+	_, _ = db.Exec(`
+		UPDATE runtime_config
+		SET active_persona_id = 'aqi', updated_at = ?
+		WHERE id = 1
+		  AND EXISTS (SELECT 1 FROM personas WHERE id = 'aqi')
+		  AND (active_persona_id IS NULL OR trim(active_persona_id) = '')
+	`, nowISO)
+	_, _ = db.Exec(
+		`INSERT OR IGNORE INTO integration_settings (id, config_json, updated_at) VALUES (?, '{"applied":true}', ?)`,
+		markerID, nowISO,
+	)
+}
+
+// migrateRetireAqiKeepUserPartners runs once per database to retire the legacy built-in
+// `aqi` (阿栖) persona from active foreground without deleting historical records.
+// If the user already has a locally imported/custom partner (such as `hajimi`), it
+// becomes the active primary partner automatically; otherwise active_persona_id clears
+// so fresh installs start clean and invite/import their own first partner.
+func migrateRetireAqiKeepUserPartners(db *sql.DB) {
+	if db == nil {
+		return
+	}
+	const markerID = "nisoo_retire_aqi_default_v1"
+	var markerCount int
+	if err := db.QueryRow(`SELECT count(*) FROM integration_settings WHERE id = ?`, markerID).Scan(&markerCount); err == nil && markerCount > 0 {
+		// Self-heal installs where seeding re-activated aqi after the
+		// retirement already ran: active points at an archived persona.
+		// A user who deliberately re-selects aqi un-archives it, so this
+		// condition does not fight a real choice.
+		var stale int
+		_ = db.QueryRow(`
+			SELECT count(*) FROM runtime_config rc
+			JOIN personas p ON p.id = rc.active_persona_id
+			WHERE rc.id = 1 AND rc.active_persona_id = 'aqi' AND p.lifecycle_tier = 'archived'
+		`).Scan(&stale)
+		if stale == 0 {
+			return
+		}
+	}
+	nowISO := time.Now().UTC().Format(time.RFC3339)
+
+	// Retire built-in aqi from foreground (preserving any historical sessions/memories intact).
+	_, _ = db.Exec(`
+		UPDATE personas
+		SET foreground_active = 0, lifecycle_tier = 'archived', updated_at = ?
+		WHERE id = 'aqi'
+		  AND (creator IN ('erdai-curated','kingboss','') OR source_format IN ('native','archetype'))
+	`, nowISO)
+
+	// Pick an existing user-owned / imported foreground partner (preferring hajimi if imported/active).
+	var nextPrimary string
+	_ = db.QueryRow(`
+		SELECT id FROM personas
+		WHERE namespace = 'default'
+		  AND id <> 'aqi'
+		  AND lower(id) NOT IN ('doubao','doubao-ai','qwen','glm','grok','cmei','gmei','kmei')
+		  AND (
+			COALESCE(foreground_active, 0) = 1
+			OR source_format IN ('partner_invite','conversational_create','sillytavern','card_v2','import')
+			OR lower(id) = 'hajimi'
+		  )
+		ORDER BY
+			CASE WHEN lower(id) = 'hajimi' THEN 0 ELSE 1 END,
+			CASE WHEN COALESCE(foreground_active, 0) = 1 THEN 0 ELSE 1 END,
+			updated_at DESC
+		LIMIT 1
+	`).Scan(&nextPrimary)
+	nextPrimary = strings.TrimSpace(nextPrimary)
+
+	if nextPrimary != "" {
+		_, _ = db.Exec(`
+			UPDATE personas
+			SET foreground_active = 1, lifecycle_tier = 'primary', updated_at = ?
+			WHERE namespace = 'default' AND id = ?
+		`, nowISO, nextPrimary)
+		_, _ = db.Exec(`
+			UPDATE runtime_config
+			SET active_persona_id = ?, updated_at = ?
+			WHERE id = 1 AND (active_persona_id IS NULL OR trim(active_persona_id) = '' OR active_persona_id = 'aqi')
+		`, nextPrimary, nowISO)
+	} else {
+		_, _ = db.Exec(`
+			UPDATE runtime_config
+			SET active_persona_id = NULL, updated_at = ?
+			WHERE id = 1 AND active_persona_id = 'aqi'
+		`, nowISO)
+	}
+
+	_, _ = db.Exec(
+		`INSERT OR IGNORE INTO integration_settings (id, config_json, updated_at) VALUES (?, '{"applied":true}', ?)`,
+		markerID, nowISO,
+	)
 }
 
 // migrateLegacyPrimaryPersonaToAqi upgrades legacy primary persona rows into the canonical `aqi` (阿栖) identity cleanly.
@@ -525,6 +725,11 @@ func (s *coreConfigStore) openRelationshipText(plain string, cipherBytes []byte)
 type companionSessionRecord struct {
 	ID                 string `json:"id"`
 	PersonaID          string `json:"personaId"`
+	ProjectID          string `json:"projectId,omitempty"`
+	EngineID           string `json:"engineId,omitempty"`
+	NativeThreadID     string `json:"nativeThreadId,omitempty"`
+	IsEphemeral        bool   `json:"isEphemeral"`
+	Mode               string `json:"mode,omitempty"`
 	Title              string `json:"title"`
 	StyleID            string `json:"styleId"`
 	Pinned             bool   `json:"pinned"`
@@ -545,6 +750,7 @@ type companionAttachment struct {
 	AvatarCandidateID string `json:"avatarCandidateId,omitempty"`
 	AvatarLabel       string `json:"avatarLabel,omitempty"`
 	AvatarApplied     bool   `json:"avatarApplied,omitempty"`
+	Prompt            string `json:"prompt,omitempty"`
 }
 
 type companionMessageRecord struct {
@@ -558,6 +764,7 @@ type companionMessageRecord struct {
 	Segments     []string              `json:"segments,omitempty"`
 	Images       []string              `json:"images,omitempty"`
 	Attachments  []companionAttachment `json:"attachments,omitempty"`
+	ToolSteps    []streamToolEvent     `json:"toolSteps,omitempty"`
 	AudioURL     string                `json:"audioUrl,omitempty"`
 	CreatedAt    string                `json:"createdAt"`
 }
@@ -633,49 +840,122 @@ func relationshipTitleHash(title string) string {
 
 func normalizeRelationshipCategory(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "nickname", "preference", "routine", "milestone", "recent":
+	case "nickname", "preference", "routine", "milestone", "recent", "partner_chat":
 		return strings.ToLower(strings.TrimSpace(raw))
 	default:
 		return "preference"
 	}
 }
 
+type companionSessionCreateOptions struct {
+	PersonaID      string
+	ProjectID      string
+	EngineID       string
+	NativeThreadID string
+	IsEphemeral    bool
+	Title          string
+	StyleID        string
+	BubbleMode     bool
+	AutoTTS        bool
+}
+
 func (s *coreConfigStore) createCompanionSession(personaID, title, styleID string, bubbleMode, autoTTS bool) (companionSessionRecord, error) {
+	return s.createCompanionSessionWithProject(personaID, "", title, styleID, bubbleMode, autoTTS)
+}
+
+func (s *coreConfigStore) createCompanionSessionWithProject(personaID, projectID, title, styleID string, bubbleMode, autoTTS bool) (companionSessionRecord, error) {
+	return s.createCompanionSessionWithOptions(companionSessionCreateOptions{
+		PersonaID:  personaID,
+		ProjectID:  projectID,
+		Title:      title,
+		StyleID:    styleID,
+		BubbleMode: bubbleMode,
+		AutoTTS:    autoTTS,
+	})
+}
+
+func (s *coreConfigStore) createCompanionSessionWithOptions(opts companionSessionCreateOptions) (companionSessionRecord, error) {
 	if s == nil || s.db == nil {
 		return companionSessionRecord{}, errors.New("configuration store is unavailable")
 	}
+	_ = ensureCompanionSessionsV3(s.db)
 	id, err := randomID("chat")
 	if err != nil {
 		return companionSessionRecord{}, err
 	}
-	personaID = strings.TrimSpace(personaID)
+	personaID := strings.TrimSpace(opts.PersonaID)
 	if personaID == "" {
 		personaID = "erdai"
 	}
-	title = truncateRunes(strings.TrimSpace(title), 60)
+	projectID := strings.TrimSpace(opts.ProjectID)
+	if opts.IsEphemeral {
+		projectID = ""
+	}
+	engineID := strings.ToLower(strings.TrimSpace(opts.EngineID))
+	nativeThreadID := strings.TrimSpace(opts.NativeThreadID)
+	title := truncateRunes(strings.TrimSpace(opts.Title), 60)
 	if title == "" {
-		title = "新对话"
+		if opts.IsEphemeral {
+			title = "临时活"
+		} else {
+			title = "新对话"
+		}
 	}
 	now := companionNowISO()
 	_, err = s.db.Exec(`
 		INSERT INTO companion_sessions (
-			id, persona_id, title, style_id, pinned, bubble_mode, auto_tts,
+			id, persona_id, project_id, engine_id, native_thread_id, is_ephemeral,
+			title, style_id, pinned, bubble_mode, auto_tts,
 			message_count, last_message_preview, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 0, ?, ?, 0, '', ?, ?)
-	`, id, personaID, title, strings.TrimSpace(styleID), boolInt(bubbleMode), boolInt(autoTTS), now, now)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, '', ?, ?)
+	`, id, personaID, projectID, engineID, nativeThreadID, boolInt(opts.IsEphemeral),
+		title, strings.TrimSpace(opts.StyleID), boolInt(opts.BubbleMode), boolInt(opts.AutoTTS), now, now)
 	if err != nil {
 		return companionSessionRecord{}, err
 	}
 	return companionSessionRecord{
-		ID:         id,
-		PersonaID:  personaID,
-		Title:      title,
-		StyleID:    strings.TrimSpace(styleID),
-		BubbleMode: bubbleMode,
-		AutoTTS:    autoTTS,
-		CreatedAt:  now,
-		UpdatedAt:  now,
+		ID:             id,
+		PersonaID:      personaID,
+		ProjectID:      projectID,
+		EngineID:       engineID,
+		NativeThreadID: nativeThreadID,
+		IsEphemeral:    opts.IsEphemeral,
+		Title:          title,
+		StyleID:        strings.TrimSpace(opts.StyleID),
+		BubbleMode:     opts.BubbleMode,
+		AutoTTS:        opts.AutoTTS,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}, nil
+}
+
+// pruneEmptyCompanionSessions deletes unpinned 0-message untouched "新对话" ghost sessions
+// older than olderThan so clicking "New" without sending never clutters the sidebar.
+func (s *coreConfigStore) pruneEmptyCompanionSessions(olderThan time.Duration) (int64, error) {
+	if s == nil || s.db == nil {
+		return 0, nil
+	}
+	_ = ensureCompanionSessionsV3(s.db)
+	if olderThan < 0 {
+		olderThan = 0
+	}
+	cutoff := time.Now().UTC().Add(-olderThan).Format(companionSortableTimeFormat)
+	res, err := s.db.Exec(`
+		DELETE FROM companion_sessions
+		WHERE pinned = 0
+		  AND message_count = 0
+		  AND COALESCE(engine_id, '') = ''
+		  AND COALESCE(is_ephemeral, 0) = 0
+		  AND (title = '' OR title = '新对话')
+		  AND updated_at <= ?
+		  AND NOT EXISTS (SELECT 1 FROM companion_messages m WHERE m.session_id = companion_sessions.id)
+		  AND NOT EXISTS (SELECT 1 FROM companion_party_rounds p WHERE p.session_id = companion_sessions.id)
+	`, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
 }
 
 func (s *coreConfigStore) listCompanionSessions(personaID, query string, limit int) ([]companionSessionRecord, error) {
@@ -696,6 +976,7 @@ func (s *coreConfigStore) listCompanionSessionsLimit(personaID, query string, li
 	if s == nil || s.db == nil {
 		return nil, errors.New("configuration store is unavailable")
 	}
+	_ = ensureCompanionSessionsV3(s.db)
 	var conds []string
 	var args []any
 	if pid := strings.TrimSpace(personaID); pid != "" {
@@ -713,7 +994,8 @@ func (s *coreConfigStore) listCompanionSessionsLimit(personaID, query string, li
 	}
 	args = append(args, limit)
 	rows, err := s.readOrPrimaryDB().Query(`
-		SELECT id, persona_id, title, style_id, pinned, bubble_mode, auto_tts,
+		SELECT id, persona_id, COALESCE(project_id, ''), COALESCE(engine_id, ''), COALESCE(native_thread_id, ''), COALESCE(is_ephemeral, 0),
+			COALESCE(mode, ''), title, style_id, pinned, bubble_mode, auto_tts,
 			message_count, last_message_preview, created_at, updated_at
 		FROM companion_sessions
 		`+where+`
@@ -727,13 +1009,15 @@ func (s *coreConfigStore) listCompanionSessionsLimit(personaID, query string, li
 	items := []companionSessionRecord{}
 	for rows.Next() {
 		var rec companionSessionRecord
-		var pinned, bubble, autoTTS int
+		var pinned, bubble, autoTTS, ephemeral int
 		if err := rows.Scan(
-			&rec.ID, &rec.PersonaID, &rec.Title, &rec.StyleID, &pinned, &bubble, &autoTTS,
+			&rec.ID, &rec.PersonaID, &rec.ProjectID, &rec.EngineID, &rec.NativeThreadID, &ephemeral,
+			&rec.Mode, &rec.Title, &rec.StyleID, &pinned, &bubble, &autoTTS,
 			&rec.MessageCount, &rec.LastMessagePreview, &rec.CreatedAt, &rec.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
+		rec.IsEphemeral = ephemeral != 0
 		rec.Pinned = pinned != 0
 		rec.BubbleMode = bubble != 0
 		rec.AutoTTS = autoTTS != 0
@@ -746,18 +1030,21 @@ func (s *coreConfigStore) getCompanionSessionMeta(id string) (companionSessionRe
 	if s == nil || s.db == nil {
 		return companionSessionRecord{}, errors.New("configuration store is unavailable")
 	}
+	_ = ensureCompanionSessionsV3(s.db)
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return companionSessionRecord{}, coreInvalid("session id is required")
 	}
 	var rec companionSessionRecord
-	var pinned, bubble, autoTTS int
+	var pinned, bubble, autoTTS, ephemeral int
 	err := s.readOrPrimaryDB().QueryRow(`
-		SELECT id, persona_id, title, style_id, pinned, bubble_mode, auto_tts,
+		SELECT id, persona_id, COALESCE(project_id, ''), COALESCE(engine_id, ''), COALESCE(native_thread_id, ''), COALESCE(is_ephemeral, 0),
+			COALESCE(mode, ''), title, style_id, pinned, bubble_mode, auto_tts,
 			message_count, last_message_preview, created_at, updated_at
 		FROM companion_sessions WHERE id = ?
 	`, id).Scan(
-		&rec.ID, &rec.PersonaID, &rec.Title, &rec.StyleID, &pinned, &bubble, &autoTTS,
+		&rec.ID, &rec.PersonaID, &rec.ProjectID, &rec.EngineID, &rec.NativeThreadID, &ephemeral,
+		&rec.Mode, &rec.Title, &rec.StyleID, &pinned, &bubble, &autoTTS,
 		&rec.MessageCount, &rec.LastMessagePreview, &rec.CreatedAt, &rec.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -766,6 +1053,7 @@ func (s *coreConfigStore) getCompanionSessionMeta(id string) (companionSessionRe
 	if err != nil {
 		return companionSessionRecord{}, err
 	}
+	rec.IsEphemeral = ephemeral != 0
 	rec.Pinned = pinned != 0
 	rec.BubbleMode = bubble != 0
 	rec.AutoTTS = autoTTS != 0
@@ -778,7 +1066,7 @@ func (s *coreConfigStore) getCompanionSession(id string) (companionSessionRecord
 		return companionSessionRecord{}, nil, err
 	}
 	rows, err := s.readOrPrimaryDB().Query(`
-		SELECT id, session_id, role, content, mood, COALESCE(inner_thought, ''), segments_json, images_json, attachments_json, audio_url, created_at
+		SELECT id, session_id, role, content, mood, COALESCE(inner_thought, ''), segments_json, images_json, attachments_json, COALESCE(tool_steps_json, '[]'), audio_url, created_at
 		FROM companion_messages
 		WHERE session_id = ?
 		ORDER BY created_at ASC, rowid ASC
@@ -790,10 +1078,10 @@ func (s *coreConfigStore) getCompanionSession(id string) (companionSessionRecord
 	messages := []companionMessageRecord{}
 	for rows.Next() {
 		var msg companionMessageRecord
-		var segRaw, imgRaw, attRaw string
+		var segRaw, imgRaw, attRaw, stepsRaw string
 		if err := rows.Scan(
 			&msg.ID, &msg.SessionID, &msg.Role, &msg.Content, &msg.Mood, &msg.InnerThought,
-			&segRaw, &imgRaw, &attRaw, &msg.AudioURL, &msg.CreatedAt,
+			&segRaw, &imgRaw, &attRaw, &stepsRaw, &msg.AudioURL, &msg.CreatedAt,
 		); err != nil {
 			return rec, nil, err
 		}
@@ -805,6 +1093,9 @@ func (s *coreConfigStore) getCompanionSession(id string) (companionSessionRecord
 		}
 		if attRaw != "" && attRaw != "[]" {
 			_ = json.Unmarshal([]byte(attRaw), &msg.Attachments)
+		}
+		if stepsRaw != "" && stepsRaw != "[]" {
+			_ = json.Unmarshal([]byte(stepsRaw), &msg.ToolSteps)
 		}
 		messages = append(messages, msg)
 	}
@@ -823,12 +1114,17 @@ func (s *coreConfigStore) companionSessionExists(id string) bool {
 }
 
 type companionSessionPatch struct {
-	Title      *string `json:"title"`
-	PersonaID  *string `json:"personaId"`
-	StyleID    *string `json:"styleId"`
-	Pinned     *bool   `json:"pinned"`
-	BubbleMode *bool   `json:"bubbleMode"`
-	AutoTTS    *bool   `json:"autoTts"`
+	Title          *string `json:"title"`
+	PersonaID      *string `json:"personaId"`
+	ProjectID      *string `json:"projectId"`
+	EngineID       *string `json:"engineId"`
+	NativeThreadID *string `json:"nativeThreadId"`
+	IsEphemeral    *bool   `json:"isEphemeral"`
+	Mode           *string `json:"mode"`
+	StyleID        *string `json:"styleId"`
+	Pinned         *bool   `json:"pinned"`
+	BubbleMode     *bool   `json:"bubbleMode"`
+	AutoTTS        *bool   `json:"autoTts"`
 }
 
 func (s *coreConfigStore) updateCompanionSession(id string, patch companionSessionPatch) (companionSessionRecord, error) {
@@ -843,6 +1139,24 @@ func (s *coreConfigStore) updateCompanionSession(id string, patch companionSessi
 	}
 	if patch.PersonaID != nil && strings.TrimSpace(*patch.PersonaID) != "" {
 		rec.PersonaID = strings.TrimSpace(*patch.PersonaID)
+	}
+	if patch.ProjectID != nil {
+		rec.ProjectID = strings.TrimSpace(*patch.ProjectID)
+	}
+	if patch.EngineID != nil {
+		rec.EngineID = strings.ToLower(strings.TrimSpace(*patch.EngineID))
+	}
+	if patch.NativeThreadID != nil {
+		rec.NativeThreadID = strings.TrimSpace(*patch.NativeThreadID)
+	}
+	if patch.IsEphemeral != nil {
+		rec.IsEphemeral = *patch.IsEphemeral
+		if rec.IsEphemeral {
+			rec.ProjectID = ""
+		}
+	}
+	if patch.Mode != nil {
+		rec.Mode = string(normalizeTurnMode(*patch.Mode))
 	}
 	if patch.StyleID != nil {
 		rec.StyleID = strings.TrimSpace(*patch.StyleID)
@@ -859,13 +1173,58 @@ func (s *coreConfigStore) updateCompanionSession(id string, patch companionSessi
 	rec.UpdatedAt = companionNowISO()
 	_, err = s.db.Exec(`
 		UPDATE companion_sessions
-		SET persona_id = ?, title = ?, style_id = ?, pinned = ?, bubble_mode = ?, auto_tts = ?, updated_at = ?
+		SET persona_id = ?, project_id = ?, engine_id = ?, native_thread_id = ?, is_ephemeral = ?, mode = ?,
+			title = ?, style_id = ?, pinned = ?, bubble_mode = ?, auto_tts = ?, updated_at = ?
 		WHERE id = ?
-	`, rec.PersonaID, rec.Title, rec.StyleID, boolInt(rec.Pinned), boolInt(rec.BubbleMode), boolInt(rec.AutoTTS), rec.UpdatedAt, rec.ID)
+	`, rec.PersonaID, rec.ProjectID, rec.EngineID, rec.NativeThreadID, boolInt(rec.IsEphemeral), rec.Mode,
+		rec.Title, rec.StyleID, boolInt(rec.Pinned), boolInt(rec.BubbleMode), boolInt(rec.AutoTTS), rec.UpdatedAt, rec.ID)
 	if err != nil {
 		return companionSessionRecord{}, err
 	}
 	return rec, nil
+}
+
+func (s *coreConfigStore) setCompanionSessionEngineThread(sessionID, engineID, nativeThreadID string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil
+	}
+	_ = ensureCompanionSessionsV3(s.db)
+	engineID = strings.ToLower(strings.TrimSpace(engineID))
+	nativeThreadID = strings.TrimSpace(nativeThreadID)
+	if engineID == "" && nativeThreadID == "" {
+		return nil
+	}
+	now := companionNowISO()
+	if engineID != "" && nativeThreadID != "" {
+		_, err := s.db.Exec(`UPDATE companion_sessions SET engine_id = ?, native_thread_id = ?, updated_at = ? WHERE id = ?`, engineID, nativeThreadID, now, sessionID)
+		return err
+	}
+	if engineID != "" {
+		_, err := s.db.Exec(`UPDATE companion_sessions SET engine_id = ?, updated_at = ? WHERE id = ?`, engineID, now, sessionID)
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE companion_sessions SET native_thread_id = ?, updated_at = ? WHERE id = ?`, nativeThreadID, now, sessionID)
+	return err
+}
+
+func (s *coreConfigStore) isCompanionSessionEphemeral(sessionID string) bool {
+	if s == nil || s.db == nil {
+		return false
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return false
+	}
+	_ = ensureCompanionSessionsV3(s.db)
+	var v int
+	if err := s.readOrPrimaryDB().QueryRow(`SELECT COALESCE(is_ephemeral, 0) FROM companion_sessions WHERE id = ?`, sessionID).Scan(&v); err != nil {
+		return false
+	}
+	return v != 0
 }
 
 func (s *coreConfigStore) deleteCompanionSession(id string) error {
@@ -898,6 +1257,16 @@ func (s *coreConfigStore) appendCompanionMessageWithThought(
 	attachments []companionAttachment,
 	audioURL string,
 ) (companionMessageRecord, error) {
+	return s.appendCompanionMessageFull(sessionID, role, content, mood, innerThought, segments, images, attachments, nil, audioURL)
+}
+
+func (s *coreConfigStore) appendCompanionMessageFull(
+	sessionID, role, content, mood, innerThought string,
+	segments, images []string,
+	attachments []companionAttachment,
+	toolSteps []streamToolEvent,
+	audioURL string,
+) (companionMessageRecord, error) {
 	if s == nil || s.db == nil {
 		return companionMessageRecord{}, errors.New("configuration store is unavailable")
 	}
@@ -919,9 +1288,13 @@ func (s *coreConfigStore) appendCompanionMessageWithThought(
 	if len(attachments) == 0 {
 		attachments = []companionAttachment{}
 	}
+	if len(toolSteps) == 0 {
+		toolSteps = []streamToolEvent{}
+	}
 	segRaw, _ := json.Marshal(segments)
 	imgRaw, _ := json.Marshal(images)
 	attRaw, _ := json.Marshal(attachments)
+	stepsRaw, _ := json.Marshal(toolSteps)
 	cleanThought := truncateRunes(strings.TrimSpace(innerThought), 80)
 
 	tx, err := s.db.Begin()
@@ -932,10 +1305,10 @@ func (s *coreConfigStore) appendCompanionMessageWithThought(
 
 	_, err = tx.Exec(`
 		INSERT INTO companion_messages (
-			id, session_id, role, content, mood, inner_thought, segments_json, images_json, attachments_json, audio_url, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			id, session_id, role, content, mood, inner_thought, segments_json, images_json, attachments_json, tool_steps_json, audio_url, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, id, sessionID, strings.TrimSpace(role), content, strings.TrimSpace(mood), cleanThought,
-		string(segRaw), string(imgRaw), string(attRaw), strings.TrimSpace(audioURL), now)
+		string(segRaw), string(imgRaw), string(attRaw), string(stepsRaw), strings.TrimSpace(audioURL), now)
 	if err != nil {
 		return companionMessageRecord{}, err
 	}

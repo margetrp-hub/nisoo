@@ -53,7 +53,7 @@ func resolveSkillsDirs(configDBPath string) []string {
 		}
 	}
 
-	if envDirs := strings.TrimSpace(os.Getenv("ERDAI_SKILLS_DIR")); envDirs != "" {
+	if envDirs := nisooEnv("SKILLS_DIR"); envDirs != "" {
 		for _, part := range filepath.SplitList(envDirs) {
 			addDir(part)
 		}
@@ -154,6 +154,15 @@ func loadSingleFileSkill(realRoot, slug, candidatePath string) (mgmtSkill, bool)
 		return mgmtSkill{}, false
 	}
 	skill := parseSkillMarkdown(slug, string(rawBytes), info.ModTime().UTC().Format("2006-01-02T15:04:05Z"))
+	// Merge optional sibling skill.yaml metadata (e.g. include_in_prompt: false, session_isolated: true).
+	yamlPath := filepath.Join(filepath.Dir(realPath), "skill.yaml")
+	if yReal, yErr := filepath.EvalSymlinks(yamlPath); yErr == nil && isPathWithinRoot(realRoot, yReal) {
+		if yInfo, sErr := os.Stat(yReal); sErr == nil && yInfo.Mode().IsRegular() && yInfo.Size() > 0 && yInfo.Size() <= 16*1024 {
+			if yBytes, rErr := os.ReadFile(yReal); rErr == nil {
+				applySiblingSkillYAML(&skill, string(yBytes))
+			}
+		}
+	}
 	ok := skill.Name != "" && skill.Instructions != ""
 	fileSkillCacheMu.Lock()
 	if len(fileSkillCache) >= maxFileSkillCount*4 {
@@ -232,6 +241,21 @@ func parseSkillMarkdown(slug, raw, modTime string) mgmtSkill {
 	}
 	requiredTools := nonEmptyFrontmatterList(meta, "required_tools", "requiredtools", "tools")
 	requiredMCP := nonEmptyFrontmatterList(meta, "required_mcp_servers", "requiredmcpservers", "mcp")
+	includeInPrompt := true
+	if rawInc := strings.ToLower(firstFrontmatterValue(meta, "include_in_prompt", firstFrontmatterValue(meta, "includeinprompt", ""))); rawInc == "false" || rawInc == "0" || rawInc == "no" {
+		includeInPrompt = false
+	}
+	sessionIsolated := !includeInPrompt
+	if rawIso := strings.ToLower(firstFrontmatterValue(meta, "session_isolated", firstFrontmatterValue(meta, "sessionisolated", ""))); rawIso == "true" || rawIso == "1" || rawIso == "yes" {
+		sessionIsolated = true
+		includeInPrompt = false
+	}
+	isolateMemory := sessionIsolated
+	if rawMem := strings.ToLower(firstFrontmatterValue(meta, "isolate_memory", firstFrontmatterValue(meta, "isolatememory", ""))); rawMem != "" {
+		isolateMemory = rawMem == "true" || rawMem == "1" || rawMem == "yes"
+	}
+
+	schedule := strings.TrimSpace(firstFrontmatterValue(meta, "schedule", firstFrontmatterValue(meta, "cron", "")))
 
 	return mgmtSkill{
 		ID:                 "file:" + slug,
@@ -241,6 +265,9 @@ func parseSkillMarkdown(slug, raw, modTime string) mgmtSkill {
 		Instructions:       body,
 		Enabled:            enabled,
 		ActivationMode:     activationMode,
+		IncludeInPrompt:    includeInPrompt,
+		SessionIsolated:    sessionIsolated,
+		IsolateMemory:      isolateMemory,
 		Triggers:           triggers,
 		AttachmentKinds:    nonEmptyFrontmatterList(meta, "attachment_kinds", "attachmentkinds", "attachments"),
 		RequiredTools:      requiredTools,
@@ -248,8 +275,38 @@ func parseSkillMarkdown(slug, raw, modTime string) mgmtSkill {
 		AllowedAuthorities: authorities,
 		PersonaIDs:         nonEmptyFrontmatterList(meta, "persona_ids", "personaids"),
 		Priority:           priority,
+		Schedule:           schedule,
 		CreatedAt:          modTime,
 		UpdatedAt:          modTime,
+	}
+}
+
+func applySiblingSkillYAML(skill *mgmtSkill, rawYAML string) {
+	if skill == nil || strings.TrimSpace(rawYAML) == "" {
+		return
+	}
+	meta := parseSkillFrontmatter(rawYAML)
+	if title := firstFrontmatterValue(meta, "title", firstFrontmatterValue(meta, "name", "")); title != "" && (skill.Name == "" || skill.Name == strings.TrimPrefix(skill.ID, "file:")) {
+		skill.Name = title
+	}
+	if desc := firstFrontmatterValue(meta, "description", ""); desc != "" && skill.Description == "" {
+		skill.Description = truncateRunes(desc, 240)
+	}
+	if rawEnabled := strings.ToLower(firstFrontmatterValue(meta, "enabled", "")); rawEnabled == "false" || rawEnabled == "0" || rawEnabled == "no" {
+		skill.Enabled = false
+	}
+	if rawInc := strings.ToLower(firstFrontmatterValue(meta, "include_in_prompt", firstFrontmatterValue(meta, "includeinprompt", ""))); rawInc == "false" || rawInc == "0" || rawInc == "no" {
+		skill.IncludeInPrompt = false
+		skill.SessionIsolated = true
+		skill.IsolateMemory = true
+	}
+	if rawIso := strings.ToLower(firstFrontmatterValue(meta, "session_isolated", firstFrontmatterValue(meta, "sessionisolated", ""))); rawIso == "true" || rawIso == "1" || rawIso == "yes" {
+		skill.SessionIsolated = true
+		skill.IncludeInPrompt = false
+		skill.IsolateMemory = true
+	}
+	if rawMem := strings.ToLower(firstFrontmatterValue(meta, "isolate_memory", firstFrontmatterValue(meta, "isolatememory", ""))); rawMem != "" {
+		skill.IsolateMemory = rawMem == "true" || rawMem == "1" || rawMem == "yes"
 	}
 }
 

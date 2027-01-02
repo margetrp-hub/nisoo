@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -1227,16 +1228,28 @@ func (a *AgentRuntime) handleCompanionAvatarFileServe(w http.ResponseWriter, r *
 		relOnDisk = sub
 	}
 
-	root, err := os.OpenRoot(rootDir)
+	openAvatarFile := func() (*os.Root, *os.File, error) {
+		root, rErr := os.OpenRoot(rootDir)
+		if rErr != nil {
+			return nil, nil, rErr
+		}
+		f, fErr := root.Open(filepath.FromSlash(relOnDisk))
+		if fErr != nil {
+			_ = root.Close()
+			return nil, nil, fErr
+		}
+		return root, f, nil
+	}
+	root, file, err := openAvatarFile()
+	if err != nil && errors.Is(err, os.ErrNotExist) {
+		if a.fetchMissingMediaFromPeers(r.Context(), r.URL.RequestURI(), filepath.Join(rootDir, filepath.FromSlash(relOnDisk)), r.Header.Get(brainSyncPeerFetchHeader) == "1") {
+			root, file, err = openAvatarFile()
+		}
+	}
 	if err != nil {
 		return mgmtNotFound("avatar file")
 	}
 	defer root.Close()
-
-	file, err := root.Open(filepath.FromSlash(relOnDisk))
-	if err != nil {
-		return mgmtNotFound("avatar file")
-	}
 	defer file.Close()
 
 	info, err := file.Stat()

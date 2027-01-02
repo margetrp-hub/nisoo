@@ -26,6 +26,12 @@ func (a *AgentRuntime) discoverCoreMCPTools(
 	return a.discoverCoreMCPToolsWithKind(ctx, policy, isAdmin, "", message)
 }
 
+type mcpDiscoveryFailure struct {
+	ServerID   string
+	ServerName string
+	Reason     string
+}
+
 func (a *AgentRuntime) discoverCoreMCPToolsWithKind(
 	ctx context.Context,
 	policy runtimeToolPolicy,
@@ -33,14 +39,26 @@ func (a *AgentRuntime) discoverCoreMCPToolsWithKind(
 	conversationKind string,
 	message string,
 ) ([]map[string]any, map[string]mcpBridgeRoute) {
+	defs, routes, _ := a.discoverCoreMCPToolsDetailed(ctx, policy, isAdmin, conversationKind, message)
+	return defs, routes
+}
+
+func (a *AgentRuntime) discoverCoreMCPToolsDetailed(
+	ctx context.Context,
+	policy runtimeToolPolicy,
+	isAdmin bool,
+	conversationKind string,
+	message string,
+) ([]map[string]any, map[string]mcpBridgeRoute, []mcpDiscoveryFailure) {
 	routes := make(map[string]mcpBridgeRoute)
 	definitions := make([]map[string]any, 0)
+	failures := make([]mcpDiscoveryFailure, 0)
 	authority := "member"
 	if isAdmin {
 		authority = "admin"
 	}
 	if policy.Authority != authority {
-		return definitions, routes
+		return definitions, routes, failures
 	}
 	type serverCandidate struct {
 		server   runtimeMCPServer
@@ -56,12 +74,13 @@ func (a *AgentRuntime) discoverCoreMCPToolsWithKind(
 		candidates = append(candidates, serverCandidate{server: server, approved: approved})
 	}
 	if len(candidates) == 0 {
-		return definitions, routes
+		return definitions, routes, failures
 	}
 
 	discoverCtx, cancelDiscover := context.WithTimeout(ctx, 4*time.Second)
 	defer cancelDiscover()
 	discoveredLists := make([][]nativeMCPTool, len(candidates))
+	discoveredErrs := make([]error, len(candidates))
 	var wg sync.WaitGroup
 	for i, cand := range candidates {
 		wg.Add(1)
@@ -70,12 +89,26 @@ func (a *AgentRuntime) discoverCoreMCPToolsWithKind(
 			tools, err := a.discoverNativeMCPToolsWithKind(discoverCtx, item.server, authority, conversationKind, item.approved)
 			if err == nil {
 				discoveredLists[idx] = tools
+			} else {
+				discoveredErrs[idx] = err
 			}
 		}(i, cand)
 	}
 	wg.Wait()
 
 	for i, cand := range candidates {
+		if discoveredErrs[i] != nil {
+			name := strings.TrimSpace(cand.server.Name)
+			if name == "" {
+				name = cand.server.ID
+			}
+			failures = append(failures, mcpDiscoveryFailure{
+				ServerID:   cand.server.ID,
+				ServerName: name,
+				Reason:     truncateRunes(redactConnectorError(discoveredErrs[i]), 140),
+			})
+			continue
+		}
 		for _, tool := range discoveredLists[i] {
 			if strings.TrimSpace(tool.Name) == "" {
 				continue
@@ -106,7 +139,7 @@ func (a *AgentRuntime) discoverCoreMCPToolsWithKind(
 			}
 		}
 	}
-	return definitions, routes
+	return definitions, routes, failures
 }
 
 func groupCasualSkipsMCP(conversationKind, message string, servers []runtimeMCPServer) bool {

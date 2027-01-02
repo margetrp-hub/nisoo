@@ -137,7 +137,7 @@ func (a *AgentRuntime) reportUpstreamIssue(endpointID, model string, statusCode 
 	}
 
 	msg := fmt.Sprintf("%s：%s", target, zhSummary)
-	if statusCode > 0 {
+	if statusCode > 0 && !strings.Contains(zhSummary, "HTTP ") {
 		msg = fmt.Sprintf("%s：%s（HTTP %d）", target, zhSummary, statusCode)
 	}
 	severity := "warning"

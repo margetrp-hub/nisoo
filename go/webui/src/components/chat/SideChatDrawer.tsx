@@ -1,6 +1,7 @@
-import { ArrowDown, ArrowUp, CornerDownLeft, GitBranch, Sparkles, Square, X } from 'lucide-react';
+import { UiPopconfirm } from '@ai-design-system/react';
+import { ArrowDown, ArrowUp, CornerDownLeft, GitBranch, Sparkles, Square, Trash2, X } from 'lucide-react';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { buildClientAuthHeaders, resolveApiUrl } from '../../lib/api';
+import { apiRequest, buildClientAuthHeaders, resolveApiUrl } from '../../lib/api';
 import { MarkdownText } from '../MarkdownText';
 import { createStreamDeltaCoalescer } from './streamCoalescer';
 
@@ -18,20 +19,26 @@ type SideChatMessage = {
 
 export const SideChatDrawer = memo(function SideChatDrawer({
   anchor,
+  sessionId = '',
+  sessionTitle = '',
   personaId,
   personaName,
   personaAvatarUrl,
   styleId,
   onClose,
   onBringToMain,
+  onDeleteBranch,
 }: {
   anchor: SideChatAnchor | null;
+  sessionId?: string;
+  sessionTitle?: string;
   personaId: string;
   personaName: string;
   personaAvatarUrl?: string;
   styleId?: string;
   onClose: () => void;
   onBringToMain: (summary: string) => void;
+  onDeleteBranch?: (anchorId: string) => void;
 }) {
   const [messages, setMessages] = useState<SideChatMessage[]>([]);
   const [draft, setDraft] = useState('');
@@ -58,15 +65,45 @@ export const SideChatDrawer = memo(function SideChatDrawer({
     setBusy(false);
     setNearBottom(true);
     let timer = 0;
+    let alive = true;
     if (anchor) {
       timer = window.setTimeout(() => inputRef.current?.focus(), 80);
+      void apiRequest<{ messages?: SideChatMessage[] }>(`/api/v1/companion/side-chats/${encodeURIComponent(anchor.id)}`)
+        .then((res) => {
+          if (alive && Array.isArray(res?.messages) && res.messages.length > 0) {
+            setMessages(res.messages);
+          }
+        })
+        .catch(() => {});
     }
     return () => {
+      alive = false;
       if (timer) window.clearTimeout(timer);
       abortRef.current?.abort();
       abortRef.current = null;
     };
   }, [anchor?.id]);
+
+  const persistSideChat = useCallback(
+    (nextMsgs: SideChatMessage[]) => {
+      if (!anchor) return;
+      const cleanMsgs = nextMsgs.filter((m) => m.text.trim().length > 0);
+      void apiRequest(`/api/v1/companion/side-chats/${encodeURIComponent(anchor.id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          id: anchor.id,
+          sessionId,
+          anchorMessageId: anchor.id,
+          anchorRole: anchor.role,
+          anchorText: anchor.text.slice(0, 240),
+          sessionTitle,
+          personaId,
+          messages: cleanMsgs,
+        }),
+      }).catch(() => {});
+    },
+    [anchor, personaId, sessionId, sessionTitle],
+  );
 
   useEffect(() => {
     if (!anchor) return;
@@ -215,9 +252,15 @@ export const SideChatDrawer = memo(function SideChatDrawer({
           }
         }
         coalescer.flush();
+        const finalMsgs: SideChatMessage[] = [...nextHistory, ...(acc.trim() ? [{ id: assistantId, role: 'assistant' as const, text: acc }] : [])];
+        persistSideChat(finalMsgs);
       } catch (cause) {
         coalescer.cancel();
-        if ((cause as { name?: string })?.name !== 'AbortError') {
+        if ((cause as { name?: string })?.name === 'AbortError') {
+          if (acc.trim()) {
+            persistSideChat([...nextHistory, { id: assistantId, role: 'assistant', text: acc }]);
+          }
+        } else {
           setErr(cause instanceof Error ? cause.message : '支线请求失败');
           setMessages((prev) => prev.filter((m) => m.id !== assistantId || Boolean(m.text)));
         }
@@ -228,7 +271,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
         setBusy(false);
       }
     },
-    [anchor, personaId, personaName, styleId],
+    [anchor, persistSideChat, personaId, personaName, styleId],
   );
 
   if (!anchor) return null;
@@ -248,10 +291,10 @@ export const SideChatDrawer = memo(function SideChatDrawer({
   }
 
   return (
-    <aside className="muse-sidechat-drawer" aria-label="支线小聊">
-      <header className="muse-sidechat-head">
-        <div className="muse-sidechat-title">
-          <span className="muse-sidechat-badge">
+    <aside className="nisoo-sidechat-drawer" aria-label="支线小聊">
+      <header className="nisoo-sidechat-head">
+        <div className="nisoo-sidechat-title">
+          <span className="nisoo-sidechat-badge">
             <GitBranch size={13} strokeWidth={2.2} />
           </span>
           <div>
@@ -259,28 +302,55 @@ export const SideChatDrawer = memo(function SideChatDrawer({
             <small>针对单条消息独立深聊，不打断主线</small>
           </div>
         </div>
-        <button
-          type="button"
-          className="muse-icon-circle-sm"
-          onClick={onClose}
-          title="关闭支线小聊 (Esc)"
-          aria-label="关闭支线小聊"
-        >
-          <X size={15} />
-        </button>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          {messages.length > 0 ? (
+            <UiPopconfirm
+              tone="danger"
+              title="删除这条支线小聊？"
+              description="删除后该支线的全部历史追问记录无法恢复。"
+              confirmLabel="删除支线"
+              cancelLabel="取消"
+              onConfirm={() => {
+                void apiRequest(`/api/v1/companion/side-chats/${encodeURIComponent(anchor.id)}`, { method: 'DELETE' }).catch(() => {});
+                setMessages([]);
+                onDeleteBranch?.(anchor.id);
+                onClose();
+              }}
+              trigger={
+                <button
+                  type="button"
+                  className="nisoo-icon-circle-sm"
+                  title="删除这条支线"
+                  aria-label="删除支线小聊"
+                >
+                  <Trash2 size={14} />
+                </button>
+              }
+            />
+          ) : null}
+          <button
+            type="button"
+            className="nisoo-icon-circle-sm"
+            onClick={onClose}
+            title="关闭支线小聊 (Esc)"
+            aria-label="关闭支线小聊"
+          >
+            <X size={15} />
+          </button>
+        </div>
       </header>
 
-      <div className="muse-sidechat-anchor">
-        <span className="muse-sidechat-anchor-label">
+      <div className="nisoo-sidechat-anchor">
+        <span className="nisoo-sidechat-anchor-label">
           {anchor.role === 'assistant' ? `${personaName} 原话` : '我的原话'}
         </span>
         <p>{anchor.text.replace(/\s+/g, ' ').trim()}</p>
       </div>
 
-      <div ref={listRef} className="muse-sidechat-stream" onScroll={handleListScroll}>
+      <div ref={listRef} className="nisoo-sidechat-stream" onScroll={handleListScroll}>
         {!messages.length ? (
-          <div className="muse-sidechat-empty">
-            <div className="muse-sidechat-empty-icon">
+          <div className="nisoo-sidechat-empty">
+            <div className="nisoo-sidechat-empty-icon">
               {personaAvatarUrl ? (
                 <img src={personaAvatarUrl} alt="" />
               ) : (
@@ -288,7 +358,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
               )}
             </div>
             <p>想针对这句话单独细聊哪部分？不会冲乱主聊天记录。</p>
-            <div className="muse-sidechat-chips">
+            <div className="nisoo-sidechat-chips">
               {quickSidePrompts.map((p) => (
                 <button key={p} type="button" onClick={() => void sendSide(p)}>
                   {p}
@@ -298,13 +368,13 @@ export const SideChatDrawer = memo(function SideChatDrawer({
           </div>
         ) : (
           messages.map((m) => (
-            <div key={m.id} className={`muse-sidechat-msg is-${m.role}`}>
-              <div className="muse-sidechat-bubble">
+            <div key={m.id} className={`nisoo-sidechat-msg is-${m.role}`}>
+              <div className="nisoo-sidechat-bubble">
                 {m.role === 'assistant' ? (
                   m.text ? (
                     <MarkdownText text={m.text} />
                   ) : (
-                    <span className="muse-typing-dots" aria-label="正在思考">
+                    <span className="nisoo-typing-dots" aria-label="正在思考">
                       <i />
                       <i />
                       <i />
@@ -317,11 +387,11 @@ export const SideChatDrawer = memo(function SideChatDrawer({
             </div>
           ))
         )}
-        {err ? <p className="muse-sidechat-err">{err}</p> : null}
+        {err ? <p className="nisoo-sidechat-err">{err}</p> : null}
       </div>
 
       {!nearBottom && messages.length > 0 ? (
-        <div className="muse-sidechat-jump">
+        <div className="nisoo-sidechat-jump">
           <button type="button" onClick={scrollSideToBottom} aria-label="回到底部查看最新支线回复">
             <ArrowDown size={12} /> 回到底部
           </button>
@@ -329,7 +399,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
       ) : null}
 
       {lastReply && !busy ? (
-        <div className="muse-sidechat-carry">
+        <div className="nisoo-sidechat-carry">
           <button
             type="button"
             onClick={() => {
@@ -343,7 +413,7 @@ export const SideChatDrawer = memo(function SideChatDrawer({
       ) : null}
 
       <form
-        className="muse-sidechat-composer"
+        className="nisoo-sidechat-composer"
         onSubmit={(e) => {
           e.preventDefault();
           void sendSide();
@@ -365,13 +435,13 @@ export const SideChatDrawer = memo(function SideChatDrawer({
           aria-label="支线追问输入"
         />
         {busy ? (
-          <button type="button" className="muse-send-btn is-stop" onClick={stopSide} aria-label="停止支线生成">
+          <button type="button" className="nisoo-send-btn is-stop" onClick={stopSide} aria-label="停止支线生成">
             <Square size={12} fill="currentColor" />
           </button>
         ) : (
           <button
             type="submit"
-            className="muse-send-btn"
+            className="nisoo-send-btn"
             disabled={!draft.trim()}
             aria-label="发送支线追问"
           >

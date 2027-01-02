@@ -55,6 +55,21 @@ func authorizedToolDefinitionsForPatchRoute(
 	route patchSidecarClassification,
 	routeOK bool,
 ) []map[string]any {
+	return authorizedToolDefinitionsForTurnMode(
+		policy, isAdmin, conversationKind, message,
+		hasDocument, hasImage, subagentMode, semanticTaskOrQA, route, routeOK, TurnModeChitchat,
+	)
+}
+
+func authorizedToolDefinitionsForTurnMode(
+	policy runtimeToolPolicy,
+	isAdmin bool,
+	conversationKind, message string,
+	hasDocument, hasImage, subagentMode, semanticTaskOrQA bool,
+	route patchSidecarClassification,
+	routeOK bool,
+	turnMode TurnMode,
+) []map[string]any {
 	expected := "member"
 	if isAdmin {
 		expected = "admin"
@@ -62,19 +77,24 @@ func authorizedToolDefinitionsForPatchRoute(
 	if policy.Authority != expected {
 		return nil
 	}
+	ownerWorkMode := turnMode == TurnModeWork && isAdmin
 	definitions := make([]map[string]any, 0, len(policy.Tools))
 	for _, tool := range policy.Tools {
-		if strings.TrimSpace(tool.Name) == "" || tool.InputSchema == nil ||
-			!toolPermittedForRoute(tool, isAdmin, conversationKind, message, hasImage, route, routeOK) {
+		if strings.TrimSpace(tool.Name) == "" || tool.InputSchema == nil {
+			continue
+		}
+		needsInteractiveApproval := isAdmin && tool.ApprovalMode == "approval_required"
+		if !needsInteractiveApproval &&
+			!toolPermittedForTurnMode(tool, isAdmin, conversationKind, message, hasImage, route, routeOK, turnMode) {
 			continue
 		}
 		if normalizeAdapterRef(tool.AdapterRef) == "read_document" && !hasDocument {
 			continue
 		}
-		if !subagentMode && !semanticTaskOrQA && canonicalToolAdapter(tool.AdapterRef) == "web_search" && !explicitWebSearchIntent(message) {
+		if !ownerWorkMode && !subagentMode && !semanticTaskOrQA && canonicalToolAdapter(tool.AdapterRef) == "web_search" && !explicitWebSearchIntent(message) {
 			continue
 		}
-		if !subagentMode && !isAdmin && normalizeAdapterRef(tool.AdapterRef) == "fetch_webpage" &&
+		if !ownerWorkMode && !subagentMode && !isAdmin && normalizeAdapterRef(tool.AdapterRef) == "fetch_webpage" &&
 			!strings.Contains(strings.ToLower(message), "http://") &&
 			!strings.Contains(strings.ToLower(message), "https://") {
 			continue
@@ -143,7 +163,25 @@ func (a *AgentRuntime) executeToolCall(
 	}
 	routeRes, routeOK := patchRouteForContextOrRun(ctx, run.ID)
 	hasImg, _, _ := attachmentKinds(run.Attachments)
-	if !toolPermittedForRoute(*selected, run.IsAdmin, run.ConversationKind, message, hasImg, routeRes, routeOK) {
+	execTurnMode := run.TurnMode
+	if execTurnMode == "" {
+		execTurnMode = turnModeFromContext(ctx)
+	}
+	if selected.ApprovalMode == "approval_required" && run.IsAdmin {
+		// TECH-DEBT E2: Emit a real pending approval_card and await user confirmation
+		// instead of silently failing closed with no visible card.
+		approved, receiptID, finalState := a.awaitInteractiveToolApproval(ctx, run, selected.Name, call.Function.Arguments, "partner_approve_gate")
+		if !approved {
+			body, _ := json.Marshal(map[string]any{
+				"ok":        false,
+				"error":     "approval_rejected",
+				"state":     finalState,
+				"receiptId": receiptID,
+				"tool":      selected.Name,
+			})
+			return toolResult{Content: string(body)}
+		}
+	} else if !toolPermittedForTurnMode(*selected, run.IsAdmin, run.ConversationKind, message, hasImg, routeRes, routeOK, execTurnMode) {
 		logRuntimeEvent("warn", "tool_permission_denied", "runId", run.ID, "tool", selected.Name, "isAdmin", run.IsAdmin)
 		return fail("approval_required")
 	}
@@ -191,8 +229,10 @@ func (a *AgentRuntime) executeToolCall(
 		if errors.As(err, &exceeded) {
 			return a.quotaToolResult(ctx, run, exceeded.Kind)
 		}
-		logRuntimeEvent("warn", "tool_failed", "runId", run.ID, "tool", selected.Name, "error", redactConnectorError(err))
-		return fail("tool_execution_failed")
+		detail := truncateRunes(redactConnectorError(err), 160)
+		logRuntimeEvent("warn", "tool_failed", "runId", run.ID, "tool", selected.Name, "error", detail)
+		body, _ := json.Marshal(map[string]any{"ok": false, "error": "tool_execution_failed", "tool": selected.Name, "detail": detail})
+		return toolResult{Content: string(body)}
 	}
 	return result
 }
@@ -216,11 +256,42 @@ func toolPermittedForRoute(
 	route patchSidecarClassification,
 	routeOK bool,
 ) bool {
+	return toolPermittedForTurnMode(tool, isAdmin, conversationKind, message, hasImage, route, routeOK, TurnModeChitchat)
+}
+
+func toolPermittedForTurnMode(
+	tool runtimeTool,
+	isAdmin bool,
+	conversationKind, message string,
+	hasImage bool,
+	route patchSidecarClassification,
+	routeOK bool,
+	turnMode TurnMode,
+) bool {
 	if tool.RiskLevel == 0 && tool.ApprovalMode == "auto" {
 		return true
 	}
 	if tool.ApprovalMode == "admin_private_only" {
 		return isAdmin && strings.EqualFold(strings.TrimSpace(conversationKind), "private")
+	}
+	// TECH-DEBT M6: In owner work mode, structural permission/approval gates govern tools
+	// rather than brittle Chinese keyword whitelists (explicit media still requires user intent).
+	if turnMode == TurnModeWork && isAdmin {
+		adapter := canonicalToolAdapter(tool.AdapterRef)
+		if tool.ApprovalMode == "confirm" && tool.RiskLevel <= 1 {
+			switch adapter {
+			case "memory_remember", "create_office_document":
+				return true
+			}
+		}
+		if tool.ApprovalMode == "admin_only" {
+			switch adapter {
+			case "memory_forget", "run_memory_dream", "manage_scheduled_job", "workspace_note",
+				"manage_mcp_ecosystem", "manage_reply_style", "install_skill_from_url",
+				"save_skill_file", "delegate_subtask", "dispatch_work", "swarm_invoke", "ask_human", "workspace_worktree":
+				return true
+			}
+		}
 	}
 	if toolPermittedInConversation(tool, isAdmin, conversationKind, message) {
 		return true
@@ -261,7 +332,7 @@ func toolPermittedForRoute(
 			return taskOrQA || personaMemory
 		case "install_skill_from_url", "save_skill_file":
 			return isPrivate && taskOrQA
-		case "delegate_subtask", "swarm_invoke", "ask_human", "workspace_worktree":
+		case "delegate_subtask", "dispatch_work", "swarm_invoke", "ask_human", "workspace_worktree":
 			return true
 		}
 	}
@@ -316,7 +387,7 @@ func toolPermittedInConversation(tool runtimeTool, isAdmin bool, conversationKin
 			return explicit("回复风格", "说话风格", "换个风格", "语气风格", "风格模板", "说话语气", "reply style", "style preset")
 		case "run_memory_dream":
 			return explicit("梦境", "做梦", "整理记忆", "沉淀记忆", "memory dream", "dream")
-		case "delegate_subtask", "swarm_invoke", "ask_human":
+		case "delegate_subtask", "dispatch_work", "swarm_invoke", "ask_human":
 			return true
 		case "workspace_worktree":
 			return explicit("worktree", "工作树", "分支隔离", "git worktree")
@@ -414,12 +485,37 @@ func (a *AgentRuntime) executeBuiltInWithMessage(ctx context.Context, run runRec
 		return a.executeRunMemoryDreamTool(ctx, run, arguments)
 	case "delegate_subtask":
 		return a.executeDelegateSubtaskTool(ctx, run, arguments)
+	case "dispatch_work":
+		return a.executeDispatchWorkTool(ctx, run, arguments)
+	case "ask_partner":
+		return a.executeAskPartnerTool(ctx, run, arguments)
 	case "swarm_invoke":
-		return a.executeSwarmInvokeTool(ctx, run, arguments)
+		if _, ok := arguments["target"]; !ok {
+			if ta := strings.TrimSpace(stringArgument(arguments, "targetAgent")); ta != "" {
+				arguments["target"] = ta
+			}
+		}
+		return a.executeDispatchWorkTool(ctx, run, arguments)
 	case "ask_human":
 		return a.executeAskHumanTool(ctx, run, arguments)
+	case "inspect_local_status":
+		return a.executeInspectLocalStatusTool(ctx, run, arguments)
+	case "run_command":
+		return a.executeRunCommandTool(ctx, run, arguments)
+	case "read_file":
+		return a.executeReadLocalFileTool(ctx, run, arguments)
+	case "list_dir":
+		return a.executeListLocalDirTool(ctx, run, arguments)
+	case "search_files":
+		return a.executeSearchLocalFilesTool(ctx, run, arguments)
+	case "write_file":
+		return a.executeWriteLocalFileTool(ctx, run, arguments)
 	case "workspace_worktree":
 		return a.executeWorkspaceWorktreeTool(ctx, run, arguments)
+	case "create_companion_persona":
+		return a.executeCreateCompanionPersonaTool(ctx, run, arguments)
+	case "manage_workspace_project":
+		return a.executeManageWorkspaceProjectTool(ctx, run, arguments)
 	default:
 		return toolResult{}, errors.New("tool adapter is not implemented")
 	}

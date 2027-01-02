@@ -4,11 +4,19 @@ import {
   ALL_FONTS,
   DEFAULT_FONTS,
   applyAppearanceToRoot,
+  resolveThemePack,
   withThemeTransition,
   type AppearanceBundleOption,
   type UiThemeOptions,
 } from '@ai-design-system/react';
+import {
+  applyDesktopShellPreferences,
+  resolveDesktopHostBackground,
+  type DesktopLayoutMode,
+  type DesktopMotionMode,
+} from '@ai-design-system/tokens/desktop-shell';
 import { useEffect, useState } from 'react';
+import { syncDesktopWindowAppearance } from './lib/desktopBridge';
 
 export type UiThemeId = 'muse' | 'ohlao' | 'standard' | 'midnight' | 'warm';
 
@@ -19,6 +27,8 @@ export type UiTheme = {
   colorScheme: 'light' | 'dark';
 };
 
+export type UiGlassVariant = 'clear' | 'regular' | 'tinted';
+
 export interface UiAppearanceState {
   mode: 'light' | 'dark';
   design: string;
@@ -26,10 +36,16 @@ export interface UiAppearanceState {
   font: string;
   fontSize: number;
   density: UiDensityId;
+  desktopLayout: DesktopLayoutMode;
+  motionMode: DesktopMotionMode;
   pack?: string;
   material?: 'solid' | 'frosted' | 'glass' | 'liquid';
+  glassVariant?: UiGlassVariant;
+  transparency?: number;
   decoration?: string;
 }
+
+export type { DesktopLayoutMode, DesktopMotionMode };
 
 export const UI_THEMES: readonly UiTheme[] = [
   {
@@ -77,12 +93,14 @@ export function resolveDesignSystemTheme(
       density: appearance.density,
       font: appearance.font as UiThemeOptions['font'],
       material: appearance.material ?? (appearance.design === 'ios' ? 'liquid' : appearance.design === 'glass' ? 'glass' : 'solid'),
+      glassVariant: normalizeGlassVariant(appearance.glassVariant),
+      transparency: normalizeTransparency(appearance.transparency),
       decoration: appearance.decoration as UiThemeOptions['decoration'],
     };
   }
   switch (id) {
     case 'muse':
-      return { skin: 'workspace', mode: 'light', design: 'geist', palette: 'neutral-black', material: 'solid' };
+      return { skin: 'console', mode: 'dark', design: 'glass', palette: 'black-gold', material: 'glass', glassVariant: 'regular' };
     case 'midnight':
       return { skin: 'console', mode: 'dark', design: 'geist', palette: 'neutral-black', material: 'solid' };
     case 'standard':
@@ -150,37 +168,54 @@ export const UI_DENSITIES: ReadonlyArray<{ id: UiDensityId; label: string }> = [
   { id: 'compact', label: '紧凑' },
 ];
 
-const APPEARANCE_STORAGE_KEY = 'erdai:appearance:v1';
-const STORAGE_KEY = 'erdai:ui-theme:v3';
-const BUBBLE_STORAGE_KEY = 'erdai:bubble-accent:v1';
-const FONT_STORAGE_KEY = 'erdai:ui-font:v1';
-const DENSITY_STORAGE_KEY = 'erdai:ui-density:v1';
-const APPEARANCE_EVENT = 'erdai:appearance-changed';
-const THEME_EVENT = 'erdai:theme-changed';
-const BUBBLE_EVENT = 'erdai:bubble-changed';
-const FONT_EVENT = 'erdai:font-changed';
-const DENSITY_EVENT = 'erdai:density-changed';
+const APPEARANCE_STORAGE_KEY = 'nisoo:appearance:v1';
+const APPEARANCE_DECK_UPGRADE_KEY = 'nisoo:appearance-deck-upgrade:v2';
+const STORAGE_KEY = 'nisoo:ui-theme:v3';
+const BUBBLE_STORAGE_KEY = 'nisoo:bubble-accent:v1';
+const FONT_STORAGE_KEY = 'nisoo:ui-font:v1';
+const DENSITY_STORAGE_KEY = 'nisoo:ui-density:v1';
+const APPEARANCE_EVENT = 'nisoo:appearance-changed';
+const THEME_EVENT = 'nisoo:theme-changed';
+const BUBBLE_EVENT = 'nisoo:bubble-changed';
+const FONT_EVENT = 'nisoo:font-changed';
+const DENSITY_EVENT = 'nisoo:density-changed';
 const DEFAULT_THEME: UiThemeId = 'muse';
 const DEFAULT_BUBBLE: BubbleAccentId = 'sky';
 const DEFAULT_FONT: UiFontId = 'system';
 const DEFAULT_DENSITY: UiDensityId = 'comfortable';
 const DEFAULT_FONT_SIZE = 16;
+const DEFAULT_GLASS_VARIANT: UiGlassVariant = 'clear';
+const DEFAULT_TRANSPARENCY = 86;
 
 const VALID_DESIGN_SET = new Set<string>(DEFAULT_DESIGNS.map((d) => d.value));
 const VALID_PALETTE_SET = new Set<string>(ALL_PALETTES.map((p) => p.value));
 const VALID_FONT_SET = new Set<string>(ALL_FONTS.map((f) => f.value));
 
 const DEFAULT_APPEARANCE: UiAppearanceState = {
-  mode: 'light',
-  pack: 'ink',
-  design: 'geist',
-  palette: 'neutral-black',
+  mode: 'dark',
+  pack: 'frost-gold',
+  design: 'glass',
+  palette: 'black-gold',
   font: 'geist',
   fontSize: DEFAULT_FONT_SIZE,
   density: 'comfortable',
-  material: 'solid',
+  desktopLayout: 'islands',
+  motionMode: 'system',
+  material: 'glass',
+  glassVariant: 'regular',
+  transparency: DEFAULT_TRANSPARENCY,
   decoration: 'none',
 };
+
+function normalizeDesktopLayout(raw: unknown): DesktopLayoutMode {
+  if (raw === 'classic' || raw === 'inverted' || raw === 'islands') return raw;
+  return 'islands';
+}
+
+function normalizeMotionMode(raw: unknown): DesktopMotionMode {
+  if (raw === 'full' || raw === 'reduced' || raw === 'system') return raw;
+  return 'system';
+}
 
 function normalizeThemeId(raw: string | null | undefined): UiThemeId {
   if (raw === 'muse' || raw === 'ohlao' || raw === 'midnight' || raw === 'warm' || raw === 'standard') {
@@ -224,6 +259,27 @@ function normalizeFontSize(raw: unknown): number {
   return Math.max(14, Math.min(18, Math.round(num)));
 }
 
+function normalizeGlassVariant(raw: unknown): UiGlassVariant {
+  if (raw === 'clear' || raw === 'regular' || raw === 'tinted') {
+    return raw;
+  }
+  return DEFAULT_GLASS_VARIANT;
+}
+
+function normalizeTransparency(raw: unknown): number {
+  if (raw === null || raw === undefined || raw === '') return DEFAULT_TRANSPARENCY;
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return DEFAULT_TRANSPARENCY;
+  return Math.max(0, Math.min(100, Math.round(num)));
+}
+
+function normalizePackId(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  return resolveThemePack(trimmed)?.id ?? trimmed;
+}
+
 function deriveLegacyThemeId(state: UiAppearanceState): UiThemeId {
   if (state.mode === 'dark') {
     if (
@@ -262,7 +318,11 @@ function appearanceFromLegacyTheme(id: UiThemeId, base?: Partial<UiAppearanceSta
     font: normalizeFontId(base?.font ?? getSavedUiFontRaw()),
     fontSize: normalizeFontSize(base?.fontSize ?? DEFAULT_FONT_SIZE),
     density: normalizeDensityId(base?.density ?? getSavedUiDensityRaw()),
+    desktopLayout: normalizeDesktopLayout(base?.desktopLayout),
+    motionMode: normalizeMotionMode(base?.motionMode),
     material: ds.material ?? 'solid',
+    glassVariant: normalizeGlassVariant(base?.glassVariant ?? ds.glassVariant),
+    transparency: normalizeTransparency(base?.transparency ?? ds.transparency),
     decoration: base?.decoration ?? 'none',
     pack: undefined,
   };
@@ -296,17 +356,39 @@ export function getSavedAppearance(): UiAppearanceState {
       const raw = window.localStorage.getItem(APPEARANCE_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<UiAppearanceState>;
-        return {
+        const resolved: UiAppearanceState = {
           mode: parsed.mode === 'dark' ? 'dark' : 'light',
           design: normalizeDesign(parsed.design),
           palette: normalizePalette(parsed.palette),
           font: normalizeFontId(parsed.font),
           fontSize: normalizeFontSize(parsed.fontSize),
           density: normalizeDensityId(parsed.density),
-          pack: typeof parsed.pack === 'string' && parsed.pack ? parsed.pack : undefined,
+          desktopLayout: normalizeDesktopLayout(parsed.desktopLayout),
+          motionMode: normalizeMotionMode(parsed.motionMode),
+          pack: normalizePackId(parsed.pack),
           material: parsed.material,
+          glassVariant: normalizeGlassVariant(parsed.glassVariant),
+          transparency: normalizeTransparency(parsed.transparency),
           decoration: typeof parsed.decoration === 'string' && parsed.decoration ? parsed.decoration : 'none',
         };
+        if (
+          !window.localStorage.getItem(APPEARANCE_DECK_UPGRADE_KEY) &&
+          resolved.mode === 'light' &&
+          ((resolved.design === 'geist' && resolved.palette === 'neutral-black') ||
+            (resolved.design === 'astryx' && resolved.palette === 'vermilion'))
+        ) {
+          window.localStorage.setItem(APPEARANCE_DECK_UPGRADE_KEY, '1');
+          return {
+            ...resolved,
+            mode: 'dark',
+            pack: 'frost-gold',
+            design: 'glass',
+            palette: 'black-gold',
+            material: 'glass',
+            glassVariant: 'regular',
+          };
+        }
+        return resolved;
       }
       const legacy = normalizeThemeId(window.localStorage.getItem(STORAGE_KEY));
       return appearanceFromLegacyTheme(legacy);
@@ -331,13 +413,32 @@ export function applyAppearanceState(
     font: patch.font !== undefined ? normalizeFontId(patch.font) : prev.font,
     fontSize: patch.fontSize !== undefined ? normalizeFontSize(patch.fontSize) : prev.fontSize,
     density: patch.density !== undefined ? normalizeDensityId(patch.density) : prev.density,
+    desktopLayout:
+      patch.desktopLayout !== undefined
+        ? normalizeDesktopLayout(patch.desktopLayout)
+        : normalizeDesktopLayout(prev.desktopLayout),
+    motionMode:
+      patch.motionMode !== undefined
+        ? normalizeMotionMode(patch.motionMode)
+        : normalizeMotionMode(prev.motionMode),
+    pack: 'pack' in patch ? normalizePackId(patch.pack) : normalizePackId(prev.pack),
+    glassVariant:
+      patch.glassVariant !== undefined
+        ? normalizeGlassVariant(patch.glassVariant)
+        : normalizeGlassVariant(prev.glassVariant),
+    transparency:
+      patch.transparency !== undefined
+        ? normalizeTransparency(patch.transparency)
+        : normalizeTransparency(prev.transparency),
   };
   const derivedTheme = deriveLegacyThemeId(next);
+  const desktopSurface = derivedTheme === 'warm' ? 'warm-paper' : 'cool-neutral';
+  const hostBg = resolveDesktopHostBackground(next.mode, desktopSurface);
   const applyDom = () => {
     if (typeof document !== 'undefined') {
       const root = document.documentElement;
       root.classList.add('ui-theme');
-      root.dataset.erdaiTheme = derivedTheme;
+      root.dataset.nisooTheme = derivedTheme;
       applyAppearanceToRoot(
         {
           mode: next.mode,
@@ -347,13 +448,22 @@ export function applyAppearanceState(
           font: next.font,
           fontSize: next.fontSize,
           material: next.material ?? (next.design === 'ios' ? 'liquid' : next.design === 'glass' ? 'glass' : 'solid'),
+          glassVariant: next.glassVariant,
+          transparency: next.transparency,
           decoration: next.decoration,
           pack: next.pack ?? null,
         },
         root,
-        { themeColor: next.mode === 'light' ? '#ffffff' : '#0b1115' },
+        { themeColor: hostBg.hex },
       );
+      applyDesktopShellPreferences({
+        root,
+        layout: next.desktopLayout,
+        motion: next.motionMode,
+        surface: desktopSurface,
+      });
     }
+    void syncDesktopWindowAppearance(hostBg.isDark, hostBg.r, hostBg.g, hostBg.b);
     applyBubbleAccent(getSavedBubbleAccent(), derivedTheme);
   };
   if (skipTransition || typeof document === 'undefined') {
@@ -414,8 +524,8 @@ export function applyBubbleAccent(accentId: BubbleAccentId, themeId?: UiThemeId)
   const opt = BUBBLE_ACCENTS.find((b) => b.id === next) || BUBBLE_ACCENTS[0];
   if (typeof document !== 'undefined') {
     const isDark = themeMeta.colorScheme === 'dark';
-    document.documentElement.style.setProperty('--muse-bubble-user', isDark ? opt.darkBg : opt.lightBg);
-    document.documentElement.style.setProperty('--muse-bubble-user-text', isDark ? opt.darkText : opt.lightText);
+    document.documentElement.style.setProperty('--nisoo-bubble-user', isDark ? opt.darkBg : opt.lightBg);
+    document.documentElement.style.setProperty('--nisoo-bubble-user-text', isDark ? opt.darkText : opt.lightText);
   }
   try {
     if (typeof window !== 'undefined') {
@@ -452,19 +562,32 @@ export function applyUiTheme(themeId: UiThemeId, skipTransition = false): UiThem
 }
 
 export function applyAppearanceBundle(bundle: AppearanceBundleOption): UiAppearanceState {
+  const saved = getSavedAppearance();
+  const resolved = resolveThemePack(bundle.packId ?? bundle.id);
+  const bundleTransparency = bundle.transparency ?? resolved?.transparency;
   return applyAppearanceState({
     mode: bundle.mode,
     design: bundle.design,
     palette: bundle.palette,
     material: bundle.material,
+    glassVariant: normalizeGlassVariant(bundle.glassVariant ?? resolved?.glassVariant ?? saved.glassVariant),
+    transparency:
+      bundleTransparency !== undefined
+        ? normalizeTransparency(bundleTransparency)
+        : normalizeTransparency(saved.transparency),
     decoration: bundle.decoration ?? 'none',
-    font: bundle.font ?? getSavedAppearance().font,
-    pack: bundle.packId ?? bundle.id,
+    font: bundle.font ?? saved.font,
+    pack: resolved?.id ?? bundle.packId ?? bundle.id,
   });
 }
 
 export function resetUiAppearance(): UiAppearanceState {
-  return applyAppearanceState({ ...DEFAULT_APPEARANCE, pack: undefined });
+  return applyAppearanceState({
+    ...DEFAULT_APPEARANCE,
+    pack: undefined,
+    glassVariant: DEFAULT_GLASS_VARIANT,
+    transparency: DEFAULT_TRANSPARENCY,
+  });
 }
 
 export function initializeUiTheme(): UiThemeId {
@@ -519,12 +642,18 @@ export function useUiTheme() {
     design: appearance.design,
     palette: appearance.palette,
     pack: appearance.pack,
+    glassVariant: normalizeGlassVariant(appearance.glassVariant),
+    transparency: normalizeTransparency(appearance.transparency),
     fontSize: appearance.fontSize,
     themes: UI_THEMES,
     setTheme: (id: UiThemeId) => applyUiTheme(id),
     setMode: (mode: 'light' | 'dark') => applyAppearanceState({ mode, pack: undefined }),
     setDesign: (design: string) => applyAppearanceState({ design, pack: undefined }),
     setPalette: (palette: string) => applyAppearanceState({ palette, pack: undefined }),
+    setGlassVariant: (glassVariant: UiGlassVariant) =>
+      applyAppearanceState({ glassVariant: normalizeGlassVariant(glassVariant) }, true),
+    setTransparency: (transparency: number) =>
+      applyAppearanceState({ transparency: normalizeTransparency(transparency) }, true),
     setFontSize: (fontSize: number) => applyAppearanceState({ fontSize }, true),
     setDecoration: (decoration: string) => applyAppearanceState({ decoration }, true),
     applyBundle: (bundle: AppearanceBundleOption) => applyAppearanceBundle(bundle),
@@ -539,5 +668,11 @@ export function useUiTheme() {
     densityId,
     densities: UI_DENSITIES,
     setDensity: (id: UiDensityId) => applyAppearanceState({ density: normalizeDensityId(id) }, true),
+    desktopLayout: normalizeDesktopLayout(appearance.desktopLayout),
+    setDesktopLayout: (layout: DesktopLayoutMode) =>
+      applyAppearanceState({ desktopLayout: normalizeDesktopLayout(layout) }, true),
+    motionMode: normalizeMotionMode(appearance.motionMode),
+    setMotionMode: (motionMode: DesktopMotionMode) =>
+      applyAppearanceState({ motionMode: normalizeMotionMode(motionMode) }, true),
   };
 }

@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	defaultMaxAgentSteps          = 6
+	defaultMaxAgentSteps          = 16
 	defaultChatCompletionMaxToken = 320
 	maxToolBody                   = 5 * 1024 * 1024
 	maxImageBytes                 = 20 * 1024 * 1024
@@ -87,6 +87,7 @@ type agentAttachment struct {
 	AvatarCandidateID string `json:"avatarCandidateId,omitempty"`
 	AvatarLabel       string `json:"avatarLabel,omitempty"`
 	AvatarApplied     bool   `json:"avatarApplied,omitempty"`
+	Prompt            string `json:"prompt,omitempty"`
 }
 
 type agentReply struct {
@@ -101,6 +102,8 @@ type agentReply struct {
 	// Only the chat finalize path sets it; commands, media results and
 	// failure notices stay instant.
 	TypingDelayMS int
+	// DegradedTools records human-readable tool/MCP discovery failures noticed during the turn (TECH-DEBT M4).
+	DegradedTools []string
 }
 
 type chatToolCall struct {
@@ -278,7 +281,14 @@ func (a *AgentRuntime) runAgentLoopWithTargetsAndHistory(
 	for index := range targets {
 		targets[index].APIBase = strings.TrimRight(strings.TrimSpace(targets[index].APIBase), "/")
 		parsed, err := url.Parse(targets[index].APIBase)
-		if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		if err != nil || parsed.Host == "" {
+			return agentReply{}, errors.New("provider API base is invalid")
+		}
+		host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
+		if host == "169.254.169.254" || host == "metadata.google.internal" || host == "metadata" || strings.HasPrefix(host, "169.254.") {
+			return agentReply{}, errors.New("provider API base is invalid")
+		}
+		if parsed.Scheme != "https" && (parsed.Scheme != "http" || !partnerHostIsPrivate(host)) {
 			return agentReply{}, errors.New("provider API base is invalid")
 		}
 	}
@@ -308,37 +318,90 @@ func (a *AgentRuntime) runAgentLoopWithTargetsAndHistory(
 	semanticTaskOrQA := routeOK && isPatchRouteTaskOrQA(routeRes) && !isSocialQuestion(strings.ToLower(stripMobileHistoryPrefix(message)))
 	semanticPersonaMemory := routeOK && isPatchRoutePersonaMemory(routeRes)
 	semanticVisualMedia := routeOK && isPatchRouteVisualMedia(routeRes)
-	tools := filterCasualChatToolsForRoute(
-		run.ConversationKind,
-		message,
-		hasImg || hasAud || hasDoc,
-		routeChitchat,
+	turnMode := run.TurnMode
+	if turnMode == "" {
+		turnMode = turnModeFromContext(ctx)
+	}
+	if turnMode == "" {
+		turnMode = resolveTurnMode("", run.ConversationKind, run.Transport, run.IsAdmin)
+	}
+	isOwnerWork := turnMode == TurnModeWork && run.IsAdmin
+	tools := authorizedToolDefinitionsForTurnMode(
+		policy, run.IsAdmin, run.ConversationKind, message,
+		hasReadableDocumentAttachment(run.Attachments, documentPolicy),
+		hasImg,
+		false,
 		semanticTaskOrQA,
-		semanticPersonaMemory,
-		semanticVisualMedia,
+		routeRes,
 		routeOK,
-		authorizedToolDefinitionsForPatchRoute(
-			policy, run.IsAdmin, run.ConversationKind, message,
-			hasReadableDocumentAttachment(run.Attachments, documentPolicy),
-			hasImg,
-			false,
-			semanticTaskOrQA,
-			routeRes,
-			routeOK,
-		),
+		turnMode,
 	)
+	if !isOwnerWork {
+		tools = filterCasualChatToolsForRoute(
+			run.ConversationKind,
+			message,
+			hasImg || hasAud || hasDoc,
+			routeChitchat,
+			semanticTaskOrQA,
+			semanticPersonaMemory,
+			semanticVisualMedia,
+			routeOK,
+			tools,
+		)
+	}
 	var mcpDefinitions []map[string]any
+	var mcpFailures []mcpDiscoveryFailure
 	mcpRoutes := map[string]mcpBridgeRoute{}
-	if !shouldSkipMCPForTurn(run.ConversationKind, message, policy.MCPServers, routeChitchat, semanticTaskOrQA) {
-		mcpDefinitions, mcpRoutes = a.discoverCoreMCPToolsWithKind(ctx, policy, run.IsAdmin, run.ConversationKind, message)
+	if isOwnerWork || !shouldSkipMCPForTurn(run.ConversationKind, message, policy.MCPServers, routeChitchat, semanticTaskOrQA) {
+		mcpDefinitions, mcpRoutes, mcpFailures = a.discoverCoreMCPToolsDetailed(ctx, policy, run.IsAdmin, run.ConversationKind, message)
 		tools = append(tools, mcpDefinitions...)
 	}
+	var degradedTools []string
+	if len(mcpFailures) > 0 {
+		failLines := make([]string, 0, len(mcpFailures))
+		failMeta := make([]map[string]string, 0, len(mcpFailures))
+		for _, f := range mcpFailures {
+			summary := fmt.Sprintf("%s (%s): %s", f.ServerName, f.ServerID, f.Reason)
+			degradedTools = append(degradedTools, summary)
+			failLines = append(failLines, "- "+summary)
+			failMeta = append(failMeta, map[string]string{"id": f.ServerID, "name": f.ServerName, "reason": f.Reason})
+		}
+		_ = a.recordRunStage(run.ID, "mcp_discovery_degraded", time.Now(), map[string]any{"failures": failMeta})
+		if sink := streamEventSinkFromContext(ctx); sink != nil && sink.OnStatus != nil {
+			sink.OnStatus(fmt.Sprintf("有 %d 项外部工具（%s）未接通，已记录回执", len(mcpFailures), mcpFailures[0].ServerName))
+		}
+		if sid := extractCompanionSessionID(run.ConversationRef); sid != "" {
+			_, _ = a.upsertExecutionReceipt(ctx, executionReceiptRecord{
+				ID:          "mcp_deg_" + randomHexID(6),
+				WorkspaceID: "default",
+				SessionID:   sid,
+				RunID:       run.ID,
+				Source:      "mcp",
+				EventID:     "mcp_deg_" + run.ID,
+				Kind:        "command_receipt",
+				State:       "failed",
+				HonestyMark: "failed",
+				Payload: map[string]any{
+					"target":  "MCP 工具发现降级",
+					"summary": strings.Join(degradedTools, "；"),
+				},
+			})
+		}
+		systemPrompt += "\n\n<runtime_tool_status>\n以下已启用的 MCP 工具服务本轮连接失败，无法调用：\n" +
+			strings.Join(failLines, "\n") +
+			"\n如用户请求依赖上述工具，请直接如实说明哪项工具未接通及失败原因，并提示在「设置 → 集成 → 工具扩展 / 密钥」检查地址与凭据，绝不编造查询结果。\n</runtime_tool_status>"
+	}
+	defer func() {
+		if len(degradedTools) > 0 {
+			reply.DegradedTools = append(reply.DegradedTools, degradedTools...)
+		}
+	}()
 	contractPrompt := systemPrompt
 	contract, err := a.taskModelContract(ctx, run, message, contractPrompt, policy, tools, mcpRoutes)
 	if err != nil {
 		return agentReply{}, err
 	}
-	systemPrompt = withNaturalReplyGuard(systemPrompt, message, recentReplies)
+	systemPrompt = withNaturalReplyGuardForMode(systemPrompt, message, recentReplies, turnMode)
 	messages := make([]map[string]any, 0, 2+len(historyTurns))
 	messages = append(messages, map[string]any{"role": "system", "content": systemPrompt})
 	for _, turn := range historyTurns {
@@ -358,6 +421,9 @@ func (a *AgentRuntime) runAgentLoopWithTargetsAndHistory(
 	targetIndex := 0
 	maxSteps := policy.MaxAgentSteps
 	if maxSteps <= 0 || maxSteps > 20 {
+		maxSteps = defaultMaxAgentSteps
+	}
+	if isOwnerWork && maxSteps < defaultMaxAgentSteps {
 		maxSteps = defaultMaxAgentSteps
 	}
 	for step := 0; step < maxSteps; step++ {
@@ -382,7 +448,7 @@ func (a *AgentRuntime) runAgentLoopWithTargetsAndHistory(
 				}
 			}
 		}
-		if len(tools) == 0 && len(run.Attachments) == 0 && inferNativeLane(message, false, false, false) == "chat" && !isVoicePerformanceRequest(message) && !semanticTaskOrQA && !semanticVisualMedia {
+		if !isOwnerWork && len(tools) == 0 && len(run.Attachments) == 0 && inferNativeLane(message, false, false, false) == "chat" && !isVoicePerformanceRequest(message) && !semanticTaskOrQA && !semanticVisualMedia {
 			payload["max_tokens"] = defaultChatCompletionMaxToken
 		}
 		if temp, ok := chatCompletionTemperature(message, len(run.Attachments) > 0, step); ok {
@@ -564,7 +630,26 @@ func (a *AgentRuntime) runAgentLoopWithTargetsAndHistory(
 				wg.Add(1)
 				go func(idx int, tc chatToolCall) {
 					defer wg.Done()
-					results[idx] = a.executePersistentToolCall(ctx, run, message, policy, mcpRoutes, step, modelStepID, tc)
+					stepKey := firstNonEmpty(strings.TrimSpace(tc.ID), fmt.Sprintf("s%d_%d", step, idx))
+					lbl, sum := humanToolStepMeta(tc.Function.Name, tc.Function.Arguments)
+					sink := streamEventSinkFromContext(ctx)
+					if sink != nil && sink.OnTool != nil {
+						sink.OnTool(streamToolEvent{ID: stepKey, Name: tc.Function.Name, Label: lbl, Summary: sum, Status: "running"})
+					}
+					started := time.Now()
+					res := a.executePersistentToolCall(ctx, run, message, policy, mcpRoutes, step, modelStepID, tc)
+					results[idx] = res
+					if sink != nil && sink.OnTool != nil {
+						okFlag, preview := summarizeToolResultForStream(res.Content)
+						st := "done"
+						if !okFlag {
+							st = "error"
+						}
+						sink.OnTool(streamToolEvent{
+							ID: stepKey, Name: tc.Function.Name, Label: lbl, Summary: sum,
+							Status: st, Output: preview, DurationMs: time.Since(started).Milliseconds(),
+						})
+					}
 				}(i, call)
 			}
 			wg.Wait()
@@ -620,11 +705,33 @@ func (a *AgentRuntime) runAgentLoopWithTargetsAndHistory(
 				return agentReply{Attachments: attachments}, errTaskModelCheckpoint
 			}
 			toolUsed = true
-			if sink := streamEventSinkFromContext(ctx); sink != nil && sink.OnStatus != nil {
-				sink.OnStatus("正在调用工具：" + call.Function.Name + "…")
+			stepKey := firstNonEmpty(strings.TrimSpace(call.ID), fmt.Sprintf("s%d_%s", step, call.Function.Name))
+			lbl, sum := humanToolStepMeta(call.Function.Name, call.Function.Arguments)
+			sink := streamEventSinkFromContext(ctx)
+			if sink != nil && sink.OnStatus != nil {
+				if sum != "" {
+					sink.OnStatus(lbl + "：" + sum)
+				} else {
+					sink.OnStatus("正在" + lbl + "…")
+				}
 			}
+			if sink != nil && sink.OnTool != nil {
+				sink.OnTool(streamToolEvent{ID: stepKey, Name: call.Function.Name, Label: lbl, Summary: sum, Status: "running"})
+			}
+			started := time.Now()
 			adapter := normalizeAdapterRef(call.Function.Name)
 			result := a.executePersistentToolCall(ctx, run, message, policy, mcpRoutes, step, modelStepID, call)
+			if sink != nil && sink.OnTool != nil {
+				okFlag, preview := summarizeToolResultForStream(result.Content)
+				st := "done"
+				if !okFlag {
+					st = "error"
+				}
+				sink.OnTool(streamToolEvent{
+					ID: stepKey, Name: call.Function.Name, Label: lbl, Summary: sum,
+					Status: st, Output: preview, DurationMs: time.Since(started).Milliseconds(),
+				})
+			}
 			attachments = append(attachments, result.Attachments...)
 			var failure struct {
 				Error string `json:"error"`
@@ -675,7 +782,17 @@ func allReadOnlyToolCalls(calls []chatToolCall) bool {
 	}
 	for _, call := range calls {
 		switch canonicalToolAdapter(call.Function.Name) {
-		case "web_search", "fetch_webpage", "fetch_rss_feed", "memory_recall", "query_ops_status", "read_document":
+		case "web_search", "fetch_webpage", "fetch_rss_feed", "memory_recall", "query_ops_status", "read_document",
+			"inspect_local_status", "read_file", "list_dir", "search_files":
+		case "run_command":
+			var args map[string]any
+			if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
+				return false
+			}
+			cmdStr := strings.TrimSpace(stringArgument(args, "command"))
+			if cmdStr == "" || classifyLocalCommand(cmdStr) != cmdRiskReadOnly {
+				return false
+			}
 		default:
 			if !isReadOnlyMCPToolName(call.Function.Name) {
 				return false
@@ -968,9 +1085,10 @@ func (a *AgentRuntime) finalizeAgentReplyForPersona(
 			text = safe
 		}
 	}
-	budgetApplies := compactReplyBudgetApplies(message, messagePolicy)
-	preserveFormatting := replyHasFormalLayout(text) && !budgetApplies
-	// Detailed explanations and other non-chat lanes are deliberately exempt
+	isWorkMode := turnModeFromContext(ctx) == TurnModeWork
+	budgetApplies := !isWorkMode && compactReplyBudgetApplies(message, messagePolicy)
+	preserveFormatting := isWorkMode || (replyHasFormalLayout(text) && !budgetApplies)
+	// Detailed explanations, work mode, and other non-chat lanes are deliberately exempt
 	// from the compact reply budget. Do not pass the chat caps into the
 	// natural-language rewrite either, otherwise a rewrite failure (or a
 	// perfectly valid longer rewrite) gets compacted on the way out.
@@ -979,14 +1097,19 @@ func (a *AgentRuntime) finalizeAgentReplyForPersona(
 		rewriteMaxChars = messagePolicy.MaxReplyChars
 		rewriteMaxSentences = messagePolicy.MaxReplySentences
 	}
-	vendorLeak := replyLeaksUnderlyingVendor(message, text) ||
-		replyLeaksWrongPersonaIdentity(personaID, text) ||
-		replyBreaksPersonaImmersion(personaID, message, text)
-	needRewrite := vendorLeak || (allowRewrite && !preserveFormatting)
+	// TECH-DEBT M3: In work mode, never rewrite or replace honest capability/tool statements
+	// via group-chat immersion or robotic-slop rewrites; keep only unbacked-media honesty checks.
+	vendorLeak := replyLeaksUnderlyingVendor(message, text)
+	if !isWorkMode {
+		vendorLeak = vendorLeak ||
+			replyLeaksWrongPersonaIdentity(personaID, text) ||
+			replyBreaksPersonaImmersion(personaID, message, text)
+	}
+	needRewrite := !isWorkMode && (vendorLeak || (allowRewrite && !preserveFormatting))
 	guardCtx := buildHumanGuardContext(personaID, reply.Attachments, message)
 	guardCallCtx := withHumanGuardContext(ctx, guardCtx)
 	var preGuard *patchSidecarClassification
-	if !needRewrite && strings.TrimSpace(text) != "" {
+	if !isWorkMode && !needRewrite && strings.TrimSpace(text) != "" {
 		if guard, ok := a.evaluateHumanReplyGuardWithContext(guardCallCtx, guardCtx, text); ok {
 			if isHumanGuardIdentityLeakForMessage(message, guard) ||
 				isHumanGuardUnbackedOrOOC(guard) ||
@@ -1011,9 +1134,9 @@ func (a *AgentRuntime) finalizeAgentReplyForPersona(
 		}
 	}
 	text = stripModelPrivateCiteTokens(text)
-	if replyLeaksUnderlyingVendor(message, text) ||
+	if !isWorkMode && (replyLeaksUnderlyingVendor(message, text) ||
 		replyLeaksWrongPersonaIdentity(personaID, text) ||
-		replyBreaksPersonaImmersion(personaID, message, text) {
+		replyBreaksPersonaImmersion(personaID, message, text)) {
 		text = personaIdentityFallback(personaID, recent)
 	}
 	if cleaned := sanitizeDanglingOrLeakedReply(personaID, text); cleaned != text {

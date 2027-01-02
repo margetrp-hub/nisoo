@@ -1,0 +1,32 @@
+services:
+  nisoo-sense:
+    build:
+      context: ../../patch-sidecar
+      dockerfile: Dockerfile
+    image: nisoo-sense:1.0.0
+    container_name: nisoo-sense
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    environment:
+      NISOO_SENSE_KEY: ${NISOO_SENSE_KEY:?NISOO_SENSE_KEY is required}
+      NISOO_SENSE_PROFILE: ${NISOO_SENSE_PROFILE:-full}
+      NISOO_SENSE_MODELS_DIR: /models
+      NISOO_SENSE_PORT: "8092"
+      ERDAI_PATCH_ORT_THREADS: ${ERDAI_PATCH_ORT_THREADS:-2}
+      ERDAI_PATCH_MEM_ARENA: ${ERDAI_PATCH_MEM_ARENA:-0}
+      TZ: Asia/Shanghai
+    volumes:
+      - ${NISOO_MODELS_DIR:-./weights}:/models:ro
+    ports:
+      - "${NISOO_SENSE_BIND:-127.0.0.1:8092}:8092"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/healthz', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3

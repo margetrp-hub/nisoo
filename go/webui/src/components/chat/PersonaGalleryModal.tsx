@@ -1,4 +1,5 @@
-import { UiSkeleton, useToast } from '@ai-design-system/react';
+import { UiSkeleton, UiTabs, useToast } from '@ai-design-system/react';
+import { UiCraftCard, UiRollingNumber } from '@ai-design-system/react/core';
 import {
   ArrowRight,
   Blocks,
@@ -13,8 +14,6 @@ import {
   Upload,
   Store,
   Search,
-  Armchair,
-  Palette,
   Users,
   Wand2,
   X,
@@ -36,6 +35,7 @@ import {
 } from 'react';
 import { apiRequest, resolveMediaUrl, collectionItems, type Persona } from '../../lib/api';
 import { isVideoMediaURL } from '../stage/avatarPackApi';
+import { NISOO_FEATURES } from '../../config/nisooConfig';
 import { useStageVisibilityPaused } from '../stage/ChibiStateStageMedia';
 import type { PersonaWorkshopBlueprint } from './PersonaWorkshopPanel';
 
@@ -48,9 +48,15 @@ const PersonaWorkshopPanel = lazy(() =>
 const PuppetStudioPanel = lazy(() =>
   import('../stage/PuppetStudioPanel').then((m) => ({ default: m.PuppetStudioPanel })),
 );
+const PersonaLookbookPanel = lazy(() =>
+  import('./PersonaLookbookPanel').then((m) => ({ default: m.PersonaLookbookPanel })),
+);
+const ExpressionPackStudio = lazy(() =>
+  import('../stage/ExpressionPackStudio').then((m) => ({ default: m.ExpressionPackStudio })),
+);
 
-export type WorkshopSection = 'archetypes' | 'home' | 'wardrobe';
-type GalleryTabId = WorkshopSection | 'puppet' | 'import' | 'custom';
+export type WorkshopSection = 'puppet' | 'archetypes' | 'home' | 'wardrobe';
+type GalleryTabId = WorkshopSection | 'lookbook' | 'expressions' | 'import' | 'custom';
 
 type CategoryFilterId = '我的' | 'all' | '模型天团' | '御姐清冷' | '甜妹活力' | '温柔治愈' | '赛博古风';
 export type AvatarVisualVariant = '2d' | '3d' | 'realistic';
@@ -59,11 +65,16 @@ const VISUAL_VARIANT_OPTIONS: ReadonlyArray<{
   id: AvatarVisualVariant;
   label: string;
   shortLabel: string;
-}> = [
-  { id: '2d', label: '二次元', shortLabel: '2D' },
-  { id: '3d', label: '3D 形象', shortLabel: '3D' },
-  { id: 'realistic', label: '真人写实', shortLabel: '真人' },
-];
+}> = NISOO_FEATURES.experimental3DStage
+  ? [
+      { id: '2d', label: '二次元', shortLabel: '2D' },
+      { id: '3d', label: '3D 形象', shortLabel: '3D' },
+      { id: 'realistic', label: '真人写实', shortLabel: '真人' },
+    ]
+  : [
+      { id: '2d', label: '二次元', shortLabel: '2D' },
+      { id: 'realistic', label: '真人写实', shortLabel: '真人' },
+    ];
 
 export type PersonaArchetypeItem = {
   id: string;
@@ -293,7 +304,7 @@ function ArchetypePortrait({ id, name, avatarUrl }: { id: string; name: string; 
   if (avatarUrl && !broken) {
     return (
       <img
-        className="muse-archetype-avatar-img"
+        className="nisoo-archetype-avatar-img ui-media-thumb"
         src={resolveMediaUrl(avatarUrl)}
         alt={name}
         loading="lazy"
@@ -302,7 +313,7 @@ function ArchetypePortrait({ id, name, avatarUrl }: { id: string; name: string; 
     );
   }
   return (
-    <div className="muse-archetype-avatar" style={{ background: resolveArchetypeGradient(id) }} aria-hidden="true">
+    <div className="nisoo-archetype-avatar ui-media-thumb" style={{ background: resolveArchetypeGradient(id) }} aria-hidden="true">
       {name.slice(0, 1)}
     </div>
   );
@@ -324,8 +335,8 @@ function MotionPreview({name, src}: {name: string; src: string}) {
   if (!isVideoMediaURL(src)) {
     return <ArchetypePortrait id={name} name={name} avatarUrl={src} />;
   }
-  if (failed) return <span className="muse-archetype-avatar" style={{background: resolveArchetypeGradient(name)}}>{name.slice(0,1)}</span>;
-  return <button ref={btnRef} className="studio-motion" type="button" aria-label={`${playing ? '暂停' : '预览'}${name}动作`} onClick={() => {
+  if (failed) return <span className="nisoo-archetype-avatar ui-media-thumb" style={{background: resolveArchetypeGradient(name)}}>{name.slice(0,1)}</span>;
+  return <button ref={btnRef} className="studio-motion ui-media-thumb" type="button" aria-label={`${playing ? '暂停' : '预览'}${name}动作`} onClick={() => {
     const el = ref.current;
     if (el?.paused) void el.play().catch(() => setFailed(true));
     else el?.pause();
@@ -360,7 +371,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
   const archetypesAbortRef = useRef<AbortController | null>(null);
 
   const [search, setSearch] = useState('');
-  const [tab, setTab] = useState<GalleryTabId>('archetypes');
+  const [tab, setTab] = useState<GalleryTabId>('puppet');
   const [puppetSeed, setPuppetSeed] = useState<{ url: string; name: string } | null>(null);
   const [globalVariant, setGlobalVariant] = useState<AvatarVisualVariant>('2d');
   const [cardVariants, setCardVariants] = useState<Record<string, AvatarVisualVariant>>({});
@@ -448,7 +459,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
 
   useEffect(() => {
     if (open) {
-      setTab(initialSection);
+      setTab(initialSection === 'archetypes' ? 'puppet' : initialSection);
       setSearch('');
       setReleaseNotice('');
       setCategoryFilter('all');
@@ -467,13 +478,13 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
   useEffect(() => {
     if (!open) return;
     const onOpenStudio = () => setTab('puppet');
-    window.addEventListener('erdai:open-puppet-studio', onOpenStudio);
-    return () => window.removeEventListener('erdai:open-puppet-studio', onOpenStudio);
+    window.addEventListener('nisoo:open-puppet-studio', onOpenStudio);
+    return () => window.removeEventListener('nisoo:open-puppet-studio', onOpenStudio);
   }, [open]);
 
   const activePersonaName = useMemo(() => {
     const found = localPersonas.find((p) => p.id === activePersonaId);
-    return found?.name || activePersonaId || '阿栖';
+    return found?.name || activePersonaId || '伙伴';
   }, [activePersonaId, localPersonas]);
 
   useEffect(() => {
@@ -790,97 +801,116 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
     }
   };
 
+  const [moreTabsOpen, setMoreTabsOpen] = useState(false);
+  const isSecondaryTab = tab === 'expressions' || tab === 'lookbook' || tab === 'import' || tab === 'custom';
+
   return (
     <dialog
       ref={dialogRef}
-      className="muse-gallery-dialog"
+      className="nisoo-gallery-dialog"
       aria-label="创意工坊"
     >
-      <div className={`muse-gallery-frame${tab === 'puppet' || (tab === 'custom' && customMode === 'workshop') ? ' is-workshop' : ''}`}>
-        <header className="muse-gallery-head">
-          <div className="muse-gallery-title-wrap">
-            <span className="muse-gallery-title-badge" aria-hidden="true">
+      <div className={`nisoo-gallery-frame${tab === 'puppet' || (tab === 'custom' && customMode === 'workshop') ? ' is-workshop' : ''}`}>
+        <header className="nisoo-gallery-head">
+          <div className="nisoo-gallery-title-wrap">
+            <span className="nisoo-gallery-title-badge" aria-hidden="true">
               <Store size={16} />
             </span>
             <div>
-              <h2>创意工坊</h2>
+              <h2>2.5D 外观</h2>
               <p>
                 {tab === 'home'
-                  ? '选一件家具，带回家摆放。'
+                  ? '选一件家具，带回家园摆放。'
                   : tab === 'wardrobe'
-                    ? '为当前伙伴换装，调整动态形象和主题。'
-                    : tab === 'puppet'
-                      ? '导入立绘或分层图，即时生成 2.5D 动效形象。'
-                      : '挑选伙伴，或创作自己的角色。'}
+                    ? '为当前伙伴切换主题装扮与舞台氛围。'
+                    : '选用官方出厂精调 2.5D 成品，或上传自用立绘。'}
               </p>
             </div>
           </div>
           <button
             type="button"
-            className="muse-icon-circle-sm"
+            className="nisoo-icon-circle-sm"
             onClick={() => onOpenChange(false)}
-            aria-label="关闭创意工坊"
+            aria-label="关闭外观工坊"
             autoFocus
           >
             <X size={16} />
           </button>
         </header>
 
-        <div className="muse-gallery-tabs" role="tablist" aria-label="创意工坊分类">
+        <div className="nisoo-gallery-tabs">
+          <UiTabs
+            className="nisoo-gallery-tabs-seg"
+            variant="segment"
+            size="sm"
+            hidePanels
+            label="外观与工坊分类"
+            value={tab}
+            onValueChange={(next) => {
+              setTab(next as GalleryTabId);
+              setMoreTabsOpen(false);
+            }}
+            items={[
+              { value: 'puppet', label: '2.5D 形象' },
+              { value: 'wardrobe', label: '装扮' },
+              { value: 'home', label: '家居' },
+            ]}
+          />
           <button
             type="button"
-            role="tab"
-            aria-selected={tab === 'archetypes'}
-            className={`muse-gallery-tab${tab === 'archetypes' ? ' is-active' : ''}`}
-            onClick={() => setTab('archetypes')}
+            className={`nisoo-gallery-tab${moreTabsOpen || isSecondaryTab ? ' is-active' : ''}`}
+            aria-expanded={moreTabsOpen || isSecondaryTab}
+            onClick={() => setMoreTabsOpen((v) => !v)}
           >
-            <Users size={14} />
-            <span>角色</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'wardrobe'}
-            className={`muse-gallery-tab${tab === 'wardrobe' ? ' is-active' : ''}`} onClick={() => setTab('wardrobe')}>
-            <Palette size={14}/><span>装扮</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'puppet'}
-            className={`muse-gallery-tab${tab === 'puppet' ? ' is-active' : ''}`}
-            onClick={() => setTab('puppet')}
-          >
-            <Sparkles size={14} />
-            <span>动效工坊</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'home'}
-            className={`muse-gallery-tab${tab === 'home' ? ' is-active' : ''}`} onClick={() => setTab('home')}>
-            <Armchair size={14}/><span>家居</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'import'}
-            className={`muse-gallery-tab${tab === 'import' ? ' is-active' : ''}`}
-            onClick={() => setTab('import')}
-          >
-            <Upload size={14} />
-            <span>角色包</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'custom'}
-            className={`muse-gallery-tab${tab === 'custom' ? ' is-active' : ''}`}
-            onClick={() => setTab('custom')}
-          >
-            <Blocks size={14} />
-            <span>六维库</span>
+            <SlidersHorizontal size={14} />
+            <span>{moreTabsOpen || isSecondaryTab ? '收起进阶' : '更多工坊'}</span>
           </button>
         </div>
 
-        <div className="muse-gallery-body" key={tab}>
+        {moreTabsOpen || isSecondaryTab ? (
+          <div className="nisoo-gallery-tabs is-secondary">
+            <UiTabs
+              className="nisoo-gallery-tabs-seg"
+              variant="segment"
+              size="sm"
+              hidePanels
+              label="进阶创意工坊"
+              value={tab}
+              onValueChange={(next) => setTab(next as GalleryTabId)}
+              items={[
+                { value: 'expressions', label: '表情工坊' },
+                { value: 'lookbook', label: '穿搭图鉴' },
+                { value: 'import', label: '角色包' },
+              ]}
+            />
+          </div>
+        ) : null}
+
+        <div className="nisoo-gallery-body" key={tab}>
           {open && tab === 'wardrobe' && <div role="tabpanel" aria-label="装扮">{wardrobe}</div>}
+          {open && tab === 'lookbook' && (
+            <div className="nisoo-gallery-pane" role="tabpanel" aria-label="穿搭图鉴">
+              <Suspense fallback={<UiSkeleton lines={5} />}>
+                <PersonaLookbookPanel
+                  personaId={activePersonaId || 'aqi'}
+                  personaName={activePersonaName}
+                />
+              </Suspense>
+            </div>
+          )}
+          {open && tab === 'expressions' && (
+            <div className="nisoo-gallery-pane" role="tabpanel" aria-label="表情工坊">
+              <Suspense fallback={<UiSkeleton lines={5} />}>
+                <ExpressionPackStudio
+                  personaId={activePersonaId || 'aqi'}
+                  personaName={activePersonaName}
+                  onUpdated={() => onAssetsChanged(activePersonaId || 'aqi')}
+                />
+              </Suspense>
+            </div>
+          )}
           {open && tab === 'puppet' && (
-            <div className="muse-gallery-pane" role="tabpanel" aria-label="动效工坊">
+            <div className="nisoo-gallery-pane" role="tabpanel" aria-label="动效工坊">
               <Suspense fallback={<UiSkeleton lines={5} />}>
                 <PuppetStudioPanel
                   personaId={activePersonaId || 'aqi'}
@@ -894,33 +924,33 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
           )}
           {open && tab === 'home' && <div role="tabpanel" aria-label="家居">{home}</div>}
           {tab === 'archetypes' ? (
-            <div className="muse-gallery-pane" role="tabpanel" aria-label="精选角色库">
-              <label className="studio-search"><Search size={16}/><input type="search" aria-label="搜索角色" placeholder="搜索名字、性格或故事" value={search} onChange={e => setSearch(e.target.value)}/><small>{filteredArchetypes.length} 位</small></label>
-              <div className="muse-gallery-filter-bar">
-                <div className="muse-gallery-filters" role="group" aria-label="按风格筛选">
+            <div className="nisoo-gallery-pane" role="tabpanel" aria-label="精选角色库">
+              <label className="studio-search"><Search size={16}/><input type="search" aria-label="搜索角色" placeholder="搜索名字、性格或故事" value={search} onChange={e => setSearch(e.target.value)}/><small className="tabular-nums"><UiRollingNumber value={filteredArchetypes.length} /> 位</small></label>
+              <div className="nisoo-gallery-filter-bar">
+                <div className="nisoo-gallery-filters" role="group" aria-label="按风格筛选">
                   {CATEGORY_FILTERS.map((cat) => (
                     <button
                       key={cat.id}
                       type="button"
-                      className={`muse-gallery-filter-chip${categoryFilter === cat.id ? ' is-active' : ''}`}
+                      className={`nisoo-gallery-filter-chip${categoryFilter === cat.id ? ' is-active' : ''}`}
                       onClick={() => setCategoryFilter(cat.id)}
                     >
                       <span>{cat.label}</span>
                       {allCatalogItems.length > 0 ? (
-                        <span className="muse-gallery-filter-count" aria-hidden="true">
+                        <span className="nisoo-gallery-filter-count" aria-hidden="true">
                           {categoryCounts[cat.id]}
                         </span>
                       ) : null}
                     </button>
                   ))}
                 </div>
-                <div className="muse-gallery-toolbar-right">
-                  <div className="muse-variant-switcher" role="group" aria-label="切换角色视觉形态">
+                <div className="nisoo-gallery-toolbar-right">
+                  <div className="nisoo-variant-switcher" role="group" aria-label="切换角色视觉形态">
                     {VISUAL_VARIANT_OPTIONS.map((opt) => (
                       <button
                         key={opt.id}
                         type="button"
-                        className={`muse-variant-pill${globalVariant === opt.id ? ' is-active' : ''}`}
+                        className={`nisoo-variant-pill${globalVariant === opt.id ? ' is-active' : ''}`}
                         aria-pressed={globalVariant === opt.id}
                         onClick={() => {
                           setGlobalVariant(opt.id);
@@ -934,7 +964,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                   {activePersonaId ? (
                     <button
                       type="button"
-                      className="muse-soft-pill-sm"
+                      className="nisoo-soft-pill-sm"
                       onClick={() => {
                         setImportedBlueprint(null);
                         setEditingPersonaId(activePersonaId);
@@ -949,12 +979,12 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                   ) : null}
                   <button
                     type="button"
-                    className="muse-soft-pill-sm"
+                    className="nisoo-soft-pill-sm"
                     onClick={() => void loadArchetypes()}
                     disabled={loadingArchetypes}
                     title="刷新精选角色库"
                   >
-                    <RefreshCw size={12.5} className={loadingArchetypes ? 'muse-spin' : ''} />
+                    <RefreshCw size={12.5} className={loadingArchetypes ? 'nisoo-spin' : ''} />
                     <span>刷新</span>
                   </button>
                 </div>
@@ -962,24 +992,24 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
 
               {releaseNotice && <div className="studio-notice" role="status">{releaseNotice}</div>}
               {archetypesError ? (
-                <div className="muse-settings-alert is-err">
+                <div className="nisoo-settings-alert is-err">
                   {archetypesError}
                 </div>
               ) : null}
 
               {loadingArchetypes && archetypes.length === 0 ? (
-                <div className="muse-gallery-empty">
-                  <LoaderCircle size={22} className="muse-spin" />
+                <div className="nisoo-gallery-empty">
+                  <LoaderCircle size={22} className="nisoo-spin" />
                   <span>正在加载精选拟人角色库…</span>
                 </div>
               ) : filteredArchetypes.length === 0 ? (
-                <div className="muse-gallery-empty">
+                <div className="nisoo-gallery-empty">
                   <Users size={20} />
-                  <span>没有匹配的角色</span><button type="button" className="muse-soft-pill-sm" onClick={() => { setSearch(''); setCategoryFilter('all'); }}>清除筛选</button>
+                  <span>没有匹配的角色</span><button type="button" className="nisoo-soft-pill-sm" onClick={() => { setSearch(''); setCategoryFilter('all'); }}>清除筛选</button>
                 </div>
               ) : (
-                <div className="muse-gallery-grid">
-                  {filteredArchetypes.map((item) => {
+                <div className="nisoo-gallery-grid">
+                  {filteredArchetypes.map((item, idx) => {
                     const targetId = item.personaId || item.id;
                     const installed = Boolean(item.installed) || existingIdSet.has(targetId);
                     const isCurrent = targetId === activePersonaId;
@@ -991,17 +1021,21 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                       open &&
                       Boolean(item.studio) &&
                       resolvedMedia.activeVariant === '2d';
-                    const cardStyle = item.accentColor
-                      ? ({ '--card-accent': item.accentColor } as CSSProperties)
-                      : undefined;
+                    const cardStyle = {
+                      '--stagger': Math.min(idx, 8),
+                      ...(item.accentColor ? { '--card-accent': item.accentColor } : {}),
+                    } as CSSProperties;
                     return (
-                      <article
+                      <UiCraftCard
                         key={item.id}
-                        className={`muse-archetype-card${installed ? ' is-installed' : ''}${puppetSourceUrl ? ' has-portrait' : ''}`}
+                        surface="porcelain"
+                        feel="fluid"
+                        className={`nisoo-archetype-shell${installed ? ' is-installed' : ''}`}
+                        innerClassName={`nisoo-archetype-card${installed ? ' is-installed' : ''}${puppetSourceUrl ? ' has-portrait' : ''}`}
                         style={cardStyle}
                       >
-                        <div className="muse-archetype-card-top">
-                          <div className="muse-archetype-portrait-col">
+                        <div className="nisoo-archetype-card-top">
+                          <div className="nisoo-archetype-portrait-col">
                             {useStudioMotion && item.studio ? (
                               <MotionPreview name={item.name} src={resolveMediaUrl(item.studio.preview)} />
                             ) : (
@@ -1013,7 +1047,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                             )}
                             {resolvedMedia.availableVariants.length > 1 ? (
                               <div
-                                className="muse-archetype-variant-row"
+                                className="nisoo-archetype-variant-row"
                                 role="group"
                                 aria-label={`${item.name}形象形态`}
                               >
@@ -1023,7 +1057,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                                   <button
                                     key={opt.id}
                                     type="button"
-                                    className={`muse-archetype-variant-btn${resolvedMedia.activeVariant === opt.id ? ' is-active' : ''}`}
+                                    className={`nisoo-archetype-variant-btn${resolvedMedia.activeVariant === opt.id ? ' is-active' : ''}`}
                                     aria-pressed={resolvedMedia.activeVariant === opt.id}
                                     onClick={() =>
                                       setCardVariants((prev) => ({
@@ -1039,51 +1073,51 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                               </div>
                             ) : null}
                           </div>
-                          <div className="muse-archetype-head-meta">
-                            <div className="muse-archetype-name-row">
+                          <div className="nisoo-archetype-head-meta">
+                            <div className="nisoo-archetype-name-row">
                               <h3>{item.name}</h3>
                               {installed ? (
-                                <span className="muse-archetype-status-badge">
+                                <span className="nisoo-archetype-status-badge">
                                   <Check size={11} />
                                   <span>{isCurrent ? '当前对话中' : '已安装'}</span>
                                 </span>
                               ) : item.category ? (
-                                <span className="muse-archetype-cat-badge">{item.category}</span>
+                                <span className="nisoo-archetype-cat-badge">{item.category}</span>
                               ) : null}
                             </div>
                             {item.emblem || item.specialty ? (
-                              <div className="muse-archetype-emblem-row">
+                              <div className="nisoo-archetype-emblem-row">
                                 {item.emblem ? (
-                                  <span className="muse-archetype-emblem-pill" title={`角色标识：${item.emblem}`}>
+                                  <span className="nisoo-archetype-emblem-pill" title={`角色标识：${item.emblem}`}>
                                     <Sparkles size={11} aria-hidden="true" />
                                     <span>{item.emblem}</span>
                                   </span>
                                 ) : null}
                                 {item.specialty ? (
-                                  <span className="muse-archetype-specialty-pill">{item.specialty}</span>
+                                  <span className="nisoo-archetype-specialty-pill">{item.specialty}</span>
                                 ) : null}
                               </div>
                             ) : null}
                             {item.tagline ? (
-                              <p className="muse-archetype-tagline">{item.studio ? item.tags?.slice(1, 4).join(' · ') || item.tagline : item.tagline}</p>
+                              <p className="nisoo-archetype-tagline">{item.studio ? item.tags?.slice(1, 4).join(' · ') || item.tagline : item.tagline}</p>
                             ) : null}
                           </div>
                         </div>
 
                         {!item.studio && item.description ? (
-                          <p className="muse-archetype-desc">{item.description}</p>
+                          <p className="nisoo-archetype-desc">{item.description}</p>
                         ) : null}
 
                         {item.firstMessage ? (
-                          <p className="muse-archetype-quote" title={item.firstMessage}>
+                          <p className="nisoo-archetype-quote" title={item.firstMessage}>
                             “{item.firstMessage}”
                           </p>
                         ) : null}
 
                         {!item.studio && Array.isArray(item.tags) && item.tags.length > 0 ? (
-                          <div className="muse-archetype-tags">
-                            {item.tags.slice(0, 4).map((tag) => (
-                              <span key={tag} className="muse-archetype-tag">
+                          <div className="nisoo-archetype-tags">
+                            {item.tags.slice(0, 2).map((tag) => (
+                              <span key={tag} className="nisoo-archetype-tag">
                                 {tag}
                               </span>
                             ))}
@@ -1096,20 +1130,20 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                           {item.studio.previous && <button type="button" disabled={!!installingId} onClick={() => void changeRelease(item, 'rollback')}>恢复上一版</button>}
                           {item.studio.active && <button type="button" disabled={!!installingId} title="保留角色、聊天和家园" onClick={() => void changeRelease(item, 'detach')}>移除扩展</button>}
                         </div>}
-                        <div className="muse-archetype-footer">
+                        <div className="nisoo-archetype-footer">
                           {item.voiceHint ? (
-                            <span className="muse-archetype-voice-hint" title={item.voiceHint}>
+                            <span className="nisoo-archetype-voice-hint" title={item.voiceHint}>
                               {item.voiceHint}
                             </span>
                           ) : (
-                            <span className="muse-archetype-voice-hint">{item.studio ? item.studio.active ? '扩展已安装' : '支持动作预览' : item.category === '我的' ? '个人角色' : '内置角色'}</span>
+                            <span className="nisoo-archetype-voice-hint">{item.studio ? item.studio.active ? '扩展已安装' : '支持动作预览' : item.category === '我的' ? '个人角色' : '内置角色'}</span>
                           )}
                           {installed ? (
-                            <div className="muse-archetype-footer-actions">
+                            <div className="nisoo-archetype-footer-actions">
                               {puppetSourceUrl ? (
                                 <button
                                   type="button"
-                                  className="muse-soft-pill-sm"
+                                  className="nisoo-soft-pill-sm"
                                   disabled={Boolean(installingId)}
                                   onClick={() => {
                                     setPuppetSeed({ url: resolveMediaUrl(puppetSourceUrl), name: item.name });
@@ -1123,7 +1157,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                               ) : null}
                               <button
                                 type="button"
-                                className="muse-soft-pill-sm"
+                                className="nisoo-soft-pill-sm"
                                 disabled={Boolean(installingId)}
                                 onClick={() => {
                                   setImportedBlueprint(null);
@@ -1138,13 +1172,13 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                               </button>
                               <button
                                 type="button"
-                                className="muse-soft-pill-sm"
+                                className="nisoo-soft-pill-sm"
                                 disabled={Boolean(installingId)}
                                 onClick={() => void handleInstallArchetype(item)}
                               >
                                 {isBusy ? (
                                   <>
-                                    <LoaderCircle size={13} className="muse-spin" />
+                                    <LoaderCircle size={13} className="nisoo-spin" />
                                     <span>切换中…</span>
                                   </>
                                 ) : (
@@ -1156,11 +1190,11 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                               </button>
                             </div>
                           ) : (
-                            <div className="muse-archetype-footer-actions">
+                            <div className="nisoo-archetype-footer-actions">
                               {puppetSourceUrl ? (
                                 <button
                                   type="button"
-                                  className="muse-soft-pill-sm"
+                                  className="nisoo-soft-pill-sm"
                                   disabled={Boolean(installingId)}
                                   onClick={() => {
                                     setPuppetSeed({ url: resolveMediaUrl(puppetSourceUrl), name: item.name });
@@ -1174,13 +1208,13 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                               ) : null}
                               <button
                                 type="button"
-                                className="muse-primary-pill-sm"
+                                className="nisoo-primary-pill-sm"
                                 disabled={Boolean(installingId)}
                                 onClick={() => void handleInstallArchetype(item)}
                               >
                                 {isBusy ? (
                                   <>
-                                    <LoaderCircle size={13} className="muse-spin" />
+                                    <LoaderCircle size={13} className="nisoo-spin" />
                                     <span>添加中…</span>
                                   </>
                                 ) : (
@@ -1193,7 +1227,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                             </div>
                           )}
                         </div>
-                      </article>
+                      </UiCraftCard>
                     );
                   })}
                 </div>
@@ -1202,11 +1236,11 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
           ) : null}
 
           {tab === 'import' ? (
-            <div className="muse-gallery-pane" role="tabpanel" aria-label="角色导入与导出">
+            <div className="nisoo-gallery-pane" role="tabpanel" aria-label="角色导入与导出">
               <Suspense
                 fallback={
-                  <div className="muse-gallery-empty">
-                    <LoaderCircle size={20} className="muse-spin" />
+                  <div className="nisoo-gallery-empty">
+                    <LoaderCircle size={20} className="nisoo-spin" />
                     <span>正在加载角色包工具…</span>
                   </div>
                 }
@@ -1225,12 +1259,12 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
               />
 
               {cardError ? (
-                <div className="muse-settings-alert is-err">{cardError}</div>
+                <div className="nisoo-settings-alert is-err">{cardError}</div>
               ) : null}
 
               {!cardPreview ? (
                 <div
-                  className={`muse-card-dropzone${dragOver ? ' is-drag-over' : ''}`}
+                  className={`nisoo-card-dropzone${dragOver ? ' is-drag-over' : ''}`}
                   onDragOver={(ev) => {
                     ev.preventDefault();
                     setDragOver(true);
@@ -1247,8 +1281,8 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                     }
                   }}
                 >
-                  <div className="muse-card-dropzone-icon">
-                    {cardBusy ? <LoaderCircle size={24} className="muse-spin" /> : <FileJson size={24} />}
+                  <div className="nisoo-card-dropzone-icon">
+                    {cardBusy ? <LoaderCircle size={24} className="nisoo-spin" /> : <FileJson size={24} />}
                   </div>
                   <strong>
                     {cardBusy ? '正在解析角色卡结构与内嵌世界书…' : '拖拽或点击选择 SillyTavern 角色卡'}
@@ -1256,37 +1290,37 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                   <p>
                     支持 <code>.png</code>（内嵌 chara / ccv3 数据块）与 <code>.json</code> V2/V3 角色卡，自动匹配语音与形象底座
                   </p>
-                  <span className="muse-primary-pill-sm">
+                  <span className="nisoo-primary-pill-sm">
                     <Upload size={13} />
                     <span>选择角色卡文件</span>
                   </span>
                 </div>
               ) : (
-                <div className="muse-card-preview-box">
-                  <div className="muse-card-preview-head">
+                <div className="nisoo-card-preview-box">
+                  <div className="nisoo-card-preview-head">
                     {cardPreview.persona.avatarDataUri ? (
                       <img
                         src={cardPreview.persona.avatarDataUri}
                         alt={cardPreview.persona.name}
-                        className="muse-card-preview-thumb"
+                        className="nisoo-card-preview-thumb ui-media-thumb"
                       />
                     ) : (
                       <div
-                        className="muse-archetype-avatar is-lg"
+                        className="nisoo-archetype-avatar is-lg ui-media-thumb"
                         style={{ background: resolveArchetypeGradient(cardPreview.persona.name) }}
                         aria-hidden="true"
                       >
                         {(cardPreview.persona.name || '卡').slice(0, 1)}
                       </div>
                     )}
-                    <div className="muse-card-preview-meta">
-                      <div className="muse-archetype-name-row">
+                    <div className="nisoo-card-preview-meta">
+                      <div className="nisoo-archetype-name-row">
                         <h3>{cardPreview.persona.name}</h3>
-                        <span className="muse-archetype-cat-badge">
+                        <span className="nisoo-archetype-cat-badge">
                           {cardPreview.spec} ({cardPreview.specVersion})
                         </span>
                       </div>
-                      <p className="muse-card-preview-sub">
+                      <p className="nisoo-card-preview-sub">
                         内嵌世界书 {cardPreview.worldbookCount} 条
                         {cardPreview.persona.creator ? ` · 作者：${cardPreview.persona.creator}` : ''}
                         {` · 文件：${cardPreview.file.name}`}
@@ -1294,7 +1328,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                     </div>
                   </div>
 
-                  <div className="muse-card-preview-details">
+                  <div className="nisoo-card-preview-details">
                     <div>
                       <strong>角色简介</strong>
                       <p>{cardPreview.persona.description || '未提供简介（导入后可在右侧人设栏补充）'}</p>
@@ -1308,15 +1342,15 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                   </div>
 
                   {cardPreview.warnings.length > 0 ? (
-                    <div className="muse-card-preview-warn">
+                    <div className="nisoo-card-preview-warn">
                       提醒：{cardPreview.warnings.join('；')}
                     </div>
                   ) : null}
 
-                  <div className="muse-card-preview-actions">
+                  <div className="nisoo-card-preview-actions">
                     <button
                       type="button"
-                      className="muse-soft-pill-sm"
+                      className="nisoo-soft-pill-sm"
                       disabled={cardBusy}
                       onClick={() => {
                         setCardPreview(null);
@@ -1329,7 +1363,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                     {cardPreview.workshopBlueprint ? (
                       <button
                         type="button"
-                        className="muse-soft-pill-sm"
+                        className="nisoo-soft-pill-sm"
                         disabled={cardBusy}
                         onClick={() => {
                           setEditingPersonaId('');
@@ -1344,13 +1378,13 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                     ) : null}
                     <button
                       type="button"
-                      className="muse-primary-pill-sm"
+                      className="nisoo-primary-pill-sm"
                       disabled={cardBusy}
                       onClick={() => void handleConfirmImportCard()}
                     >
                       {cardBusy ? (
                         <>
-                          <LoaderCircle size={13} className="muse-spin" />
+                          <LoaderCircle size={13} className="nisoo-spin" />
                           <span>导入中…</span>
                         </>
                       ) : (
@@ -1371,8 +1405,8 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
             customMode === 'workshop' ? (
               <Suspense
                 fallback={
-                  <div className="muse-gallery-empty">
-                    <LoaderCircle size={20} className="muse-spin" />
+                  <div className="nisoo-gallery-empty">
+                    <LoaderCircle size={20} className="nisoo-spin" />
                     <span>正在加载六维角色工坊…</span>
                   </div>
                 }
@@ -1391,15 +1425,15 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                 />
               </Suspense>
             ) : (
-              <form className="muse-gallery-pane muse-custom-form" onSubmit={(ev) => void handleSubmitCustom(ev)}>
-                <div className="muse-custom-template-row muse-workshop-simple-bar">
-                  <div className="muse-workshop-simple-chips">
+              <form className="nisoo-gallery-pane nisoo-custom-form" onSubmit={(ev) => void handleSubmitCustom(ev)}>
+                <div className="nisoo-custom-template-row nisoo-workshop-simple-bar">
+                  <div className="nisoo-workshop-simple-chips">
                     <span>灵感快填：</span>
                     {CUSTOM_QUICK_TEMPLATES.map((tpl) => (
                       <button
                         key={tpl.label}
                         type="button"
-                        className="muse-gallery-filter-chip"
+                        className="nisoo-gallery-filter-chip"
                         onClick={() => {
                           setCustomName(tpl.name);
                           setCustomTagline(tpl.tagline);
@@ -1415,7 +1449,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                   </div>
                   <button
                     type="button"
-                    className="muse-soft-pill-sm"
+                    className="nisoo-soft-pill-sm"
                     onClick={() => setCustomMode('workshop')}
                   >
                     <Blocks size={12.5} />
@@ -1424,11 +1458,11 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                 </div>
 
               {customError ? (
-                <div className="muse-settings-alert is-err">{customError}</div>
+                <div className="nisoo-settings-alert is-err">{customError}</div>
               ) : null}
 
-              <div className="muse-custom-form-grid">
-                <label className="muse-custom-field">
+              <div className="nisoo-custom-form-grid">
+                <label className="nisoo-custom-field">
                   <span>
                     角色名 <em>*</em>
                   </span>
@@ -1442,7 +1476,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                   />
                 </label>
 
-                <label className="muse-custom-field">
+                <label className="nisoo-custom-field">
                   <span>一句话标语</span>
                   <input
                     type="text"
@@ -1454,7 +1488,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                 </label>
               </div>
 
-              <label className="muse-custom-field">
+              <label className="nisoo-custom-field">
                 <span>性格设定</span>
                 <textarea
                   rows={3}
@@ -1464,7 +1498,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                 />
               </label>
 
-              <label className="muse-custom-field">
+              <label className="nisoo-custom-field">
                 <span>说话口吻提示</span>
                 <input
                   type="text"
@@ -1474,7 +1508,7 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                 />
               </label>
 
-              <label className="muse-custom-field">
+              <label className="nisoo-custom-field">
                 <span>外貌形象描述</span>
                 <textarea
                   rows={2}
@@ -1484,18 +1518,18 @@ export const PersonaGalleryModal = memo(function PersonaGalleryModal({
                 />
               </label>
 
-              <div className="muse-custom-form-footer">
-                <span className="muse-custom-form-tip">
+              <div className="nisoo-custom-form-footer">
+                <span className="nisoo-custom-form-tip">
                   创建后自动注入去 AI 味拟人红线与匹配音色，无需额外配置即可开聊
                 </span>
                 <button
                   type="submit"
-                  className="muse-primary-pill-sm"
+                  className="nisoo-primary-pill-sm"
                   disabled={creatingCustom}
                 >
                   {creatingCustom ? (
                     <>
-                      <LoaderCircle size={13} className="muse-spin" />
+                      <LoaderCircle size={13} className="nisoo-spin" />
                       <span>创建中…</span>
                     </>
                   ) : (

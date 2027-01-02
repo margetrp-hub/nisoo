@@ -1,5 +1,5 @@
 /* Warm companion theme & Midnight dark theme full design-token overrides */
-html[data-erdai-theme="warm"] {
+html[data-nisoo-theme="warm"] {
   color-scheme: light;
   color: #2a211b;
   --shell: #faf5ef;
@@ -29,12 +29,12 @@ html[data-erdai-theme="warm"] {
   --accent-soft: rgba(200, 100, 67, 0.14);
 }
 
-html[data-erdai-theme="warm"] body {
+html[data-nisoo-theme="warm"] body {
   background: #faf5ef;
   color: var(--text);
 }
 
-html[data-erdai-theme="warm"] :is(
+html[data-nisoo-theme="warm"] :is(
   .topbar-inner,
   .sidebar,
   .ui-panel,
@@ -50,38 +50,38 @@ html[data-erdai-theme="warm"] :is(
   background-color: var(--panel);
 }
 
-html[data-erdai-theme="warm"] .ui-button-primary {
+html[data-nisoo-theme="warm"] .ui-button-primary {
   color: var(--theme-button-text);
   background: var(--cyan);
   border-color: var(--cyan);
 }
 
-html[data-erdai-theme="warm"] .assistant-session-item {
+html[data-nisoo-theme="warm"] .assistant-session-item {
   color: var(--text);
 }
 
-html[data-erdai-theme="warm"] .assistant-session-item:hover {
+html[data-nisoo-theme="warm"] .assistant-session-item:hover {
   background: var(--panel-hover);
 }
 
-html[data-erdai-theme="warm"] .assistant-session-item.is-active {
+html[data-nisoo-theme="warm"] .assistant-session-item.is-active {
   background: rgba(200, 100, 67, 0.12);
   border-color: var(--cyan);
 }
 
-html[data-erdai-theme="warm"] .assistant-msg-user .assistant-msg-bubble {
+html[data-nisoo-theme="warm"] .assistant-msg-user .assistant-msg-bubble {
   background: #c85f3e;
   border-color: #c85f3e;
-  color: #ffffff;
+  color: var(--theme-button-text, var(--ui-on-accent));
 }
 
-html[data-erdai-theme="warm"] .assistant-msg-assistant .assistant-msg-bubble {
+html[data-nisoo-theme="warm"] .assistant-msg-assistant .assistant-msg-bubble {
   background: #fffdf9;
   border-color: var(--line);
   color: #2a211b;
 }
 
-html[data-erdai-theme="midnight"] {
+html[data-nisoo-theme="midnight"] {
   color-scheme: dark;
   color: #e8eef7;
   --shell: #0c1118;
@@ -111,37 +111,37 @@ html[data-erdai-theme="midnight"] {
   --accent-soft: rgba(79, 195, 247, 0.16);
 }
 
-html[data-erdai-theme="midnight"] body {
+html[data-nisoo-theme="midnight"] body {
   background: #0c1118;
   color: var(--text);
 }
 
-html[data-erdai-theme="midnight"] .assistant-session-sidebar,
-html[data-erdai-theme="midnight"] .dialog-content {
+html[data-nisoo-theme="midnight"] .assistant-session-sidebar,
+html[data-nisoo-theme="midnight"] .dialog-content {
   background: #151d29;
   border-color: var(--line);
   color: var(--text);
 }
 
-html[data-erdai-theme="midnight"] .assistant-msg-assistant .assistant-msg-bubble {
+html[data-nisoo-theme="midnight"] .assistant-msg-assistant .assistant-msg-bubble {
   background: #1a2332;
   border-color: var(--line);
   color: #e8eef7;
 }
 
-html[data-erdai-theme="midnight"] .assistant-msg-user .assistant-msg-bubble {
+html[data-nisoo-theme="midnight"] .assistant-msg-user .assistant-msg-bubble {
   background: #0284c7;
   border-color: #0284c7;
   color: #f8fafc;
 }
 
-html[data-erdai-theme="midnight"] .assistant-session-item {
+html[data-nisoo-theme="midnight"] .assistant-session-item {
   background: #17202d;
   border-color: var(--line);
   color: #e8eef7;
 }
 
-html[data-erdai-theme="midnight"] .ui-panel {
+html[data-nisoo-theme="midnight"] .ui-panel {
   background: #151d29;
   border-color: var(--line);
   color: #e8eef7;
@@ -170,17 +170,17 @@ html.ui-theme[data-ui-palette][data-ui-mode] {
   --surface: var(--ui-surface);
   --surface-strong: var(--ui-raised, var(--ui-surface));
   --surface-overlay: var(--ui-raised, var(--ui-surface));
-  --muse-bg: var(--ui-canvas);
-  --muse-surface: var(--ui-surface);
-  --muse-surface-muted: var(--ui-soft);
-  --muse-surface-hover: color-mix(in srgb, var(--ui-soft) 82%, var(--ui-border));
-  --muse-border: var(--ui-border);
-  --muse-border-strong: color-mix(in srgb, var(--ui-border) 82%, var(--ui-text));
-  --muse-text: var(--ui-text);
-  --muse-text-secondary: var(--ui-muted);
-  --muse-text-muted: color-mix(in srgb, var(--ui-muted) 78%, var(--ui-canvas));
-  --muse-bubble-ai: var(--ui-soft);
-  --muse-bubble-ai-text: var(--ui-text);
+  --nisoo-bg: var(--ui-canvas);
+  --nisoo-surface: var(--ui-surface);
+  --nisoo-surface-muted: var(--ui-soft);
+  --nisoo-surface-hover: color-mix(in srgb, var(--ui-soft) 82%, var(--ui-border));
+  --nisoo-border: var(--ui-border);
+  --nisoo-border-strong: color-mix(in srgb, var(--ui-border) 82%, var(--ui-text));
+  --nisoo-text: var(--ui-text);
+  --nisoo-text-secondary: var(--ui-muted);
+  --nisoo-text-muted: color-mix(in srgb, var(--ui-muted) 78%, var(--ui-canvas));
+  --nisoo-bubble-ai: var(--ui-soft);
+  --nisoo-bubble-ai-text: var(--ui-text);
   color: var(--ui-text);
 }
 

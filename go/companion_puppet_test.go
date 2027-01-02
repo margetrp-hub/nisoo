@@ -71,7 +71,7 @@ func TestCompanionPuppetAuthAndPrompts(t *testing.T) {
 	}
 	wantParts := []string{
 		"back_hair", "body", "face_base", "eye_whites", "irises", "lashes",
-		"eyes_closed", "eyes_happy", "brows", "mouth_X", "mouth_A", "mouth_O", "front_hair",
+		"eyes_closed", "eyes_happy", "brows", "mouth_X", "mouth_A", "mouth_O", "front_hair", "accessory",
 	}
 	if len(resp.Data.Parts) != len(wantParts) {
 		t.Fatalf("expected %d puppet parts, got %d", len(wantParts), len(resp.Data.Parts))

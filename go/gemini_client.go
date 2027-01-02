@@ -37,15 +37,6 @@ func geminiEndpointURL(apiBase, model string) (string, error) {
 	return base + "/models/" + escapedModel + ":generateContent", nil
 }
 
-// geminiModelsURL builds the GET /models probe URL without placing credentials in query parameters.
-func geminiModelsURL(apiBase string) string {
-	base := normalizeProviderAPIBase("google_gemini", apiBase)
-	if strings.HasSuffix(base, "/models") {
-		return base
-	}
-	return base + "/models"
-}
-
 type geminiPart struct {
 	Text             string                  `json:"text,omitempty"`
 	Thought          bool                    `json:"thought,omitempty"`
@@ -122,10 +113,6 @@ func (a *AgentRuntime) geminiGenerateContent(
 	mapped := mapGeminiResponse(response)
 	normalizeChatCompletion(&mapped)
 	return mapped, nil
-}
-
-func buildGeminiRequest(payload map[string]any) (map[string]any, error) {
-	return buildGeminiRequestForModel("", payload)
 }
 
 func buildGeminiRequestForModel(model string, payload map[string]any) (map[string]any, error) {

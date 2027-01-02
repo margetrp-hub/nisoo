@@ -2,11 +2,10 @@
 
 package main
 
-// erdaiRuntimeVersion is the canonical runtime version kept in sync with ../VERSION.
-// Release builds may also override it via -ldflags "-X main.erdaiRuntimeVersion=x.y.z".
+// nisooRuntimeVersion is the canonical runtime version kept in sync with ../VERSION.
+// Release builds may also override it via -ldflags "-X main.nisooRuntimeVersion=x.y.z".
 var (
-	erdaiRuntimeVersion   = "1.4.0"
-	erdaiRuntimeAuthor    = "ohlao"
-	erdaiMinClientVersion = "1.2.0"
-	erdaiAPICompatVersion = 2
+	nisooRuntimeVersion   = "2027.102.1"
+	nisooMinClientVersion = "1.2.0"
+	nisooAPICompatVersion = 2
 )

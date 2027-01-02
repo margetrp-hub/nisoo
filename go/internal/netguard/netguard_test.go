@@ -21,6 +21,18 @@ func TestIsBlockedAddrAndReservedHosts(t *testing.T) {
 	if IsBlockedAddr(netip.MustParseAddr("93.184.216.34"), false) {
 		t.Fatal("expected public IP 93.184.216.34 allowed")
 	}
+	if !IsBlockedAddr(netip.MustParseAddr("198.18.5.4"), false) {
+		t.Fatal("expected literal 198.18.5.4 blocked by IsBlockedAddr")
+	}
+	if !AllowDomainResolvedTunFakeIP("docs.mcp.cloudflare.com", netip.MustParseAddr("198.18.5.4")) {
+		t.Fatal("expected public domain resolved to TUN fake-IP 198.18.5.4 to be allowed")
+	}
+	if AllowDomainResolvedTunFakeIP("198.18.5.4", netip.MustParseAddr("198.18.5.4")) {
+		t.Fatal("expected literal IP 198.18.5.4 NOT allowed as TUN fake-IP")
+	}
+	if AllowDomainResolvedTunFakeIP("service.local", netip.MustParseAddr("198.18.5.4")) {
+		t.Fatal("expected reserved host NOT allowed as TUN fake-IP")
+	}
 	for _, host := range []string{"localhost", "api.localhost", "printer.local", "db.internal"} {
 		if !IsReservedHost(host) {
 			t.Fatalf("expected reserved host %s", host)

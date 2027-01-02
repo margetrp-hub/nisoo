@@ -877,8 +877,10 @@ uniform sampler2D u_tex;
 uniform float u_alpha;
 out vec4 outColor;
 void main() {
+  // Textures are uploaded with UNPACK_PREMULTIPLY_ALPHA_WEBGL=1 so mipmap
+  // filtering and Porter-Duff blending never introduce dark edge halos.
   vec4 c = texture(u_tex, v_uv);
-  outColor = vec4(c.rgb, c.a * u_alpha);
+  outColor = c * u_alpha;
 }
 `;
 
@@ -909,7 +911,7 @@ function createWebGL2Renderer(canvas: HTMLCanvasElement): PuppetRendererHandle |
     gl = canvas.getContext('webgl2', {
       alpha: true,
       antialias: true,
-      premultipliedAlpha: false,
+      premultipliedAlpha: true,
       preserveDrawingBuffer: true,
     });
   } catch {
@@ -968,6 +970,13 @@ function createWebGL2Renderer(canvas: HTMLCanvasElement): PuppetRendererHandle |
   const vao = gl.createVertexArray();
   const textures = new Map<HTMLImageElement, WebGLTexture>();
   let lastIndexMesh: GridMeshBuffers | null = null;
+  const anisoExt =
+    gl.getExtension('EXT_texture_filter_anisotropic') ||
+    gl.getExtension('MOZ_EXT_texture_filter_anisotropic') ||
+    gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
+  const maxAniso = anisoExt
+    ? Math.min(4, Number(gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1))
+    : 1;
 
   const getTexture = (img: HTMLImageElement): WebGLTexture | null => {
     if (!img.complete || img.naturalWidth === 0) return null;
@@ -977,11 +986,16 @@ function createWebGL2Renderer(canvas: HTMLCanvasElement): PuppetRendererHandle |
     if (!tex) return null;
     gl!.bindTexture(gl!.TEXTURE_2D, tex);
     gl!.pixelStorei(gl!.UNPACK_FLIP_Y_WEBGL, 0);
+    gl!.pixelStorei(gl!.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
+    gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA, gl!.RGBA, gl!.UNSIGNED_BYTE, img);
     gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_WRAP_S, gl!.CLAMP_TO_EDGE);
     gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_WRAP_T, gl!.CLAMP_TO_EDGE);
-    gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MIN_FILTER, gl!.LINEAR);
+    gl!.generateMipmap(gl!.TEXTURE_2D);
+    gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MIN_FILTER, gl!.LINEAR_MIPMAP_LINEAR);
     gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MAG_FILTER, gl!.LINEAR);
-    gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA, gl!.RGBA, gl!.UNSIGNED_BYTE, img);
+    if (anisoExt && maxAniso > 1) {
+      gl!.texParameterf(gl!.TEXTURE_2D, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, maxAniso);
+    }
     textures.set(img, tex);
     return tex;
   };
@@ -1037,7 +1051,7 @@ function createWebGL2Renderer(canvas: HTMLCanvasElement): PuppetRendererHandle |
       gl!.clearColor(0, 0, 0, 0);
       gl!.clear(gl!.COLOR_BUFFER_BIT);
       gl!.enable(gl!.BLEND);
-      gl!.blendFuncSeparate(gl!.SRC_ALPHA, gl!.ONE_MINUS_SRC_ALPHA, gl!.ONE, gl!.ONE_MINUS_SRC_ALPHA);
+      gl!.blendFunc(gl!.ONE, gl!.ONE_MINUS_SRC_ALPHA);
 
       const useLayered = manifest.rigMode === 'layered' && manifest.parts.length > 0 && assets.parts.size > 0;
       if (useLayered) {
@@ -1177,6 +1191,8 @@ function createCanvas2DRenderer(canvas: HTMLCanvasElement): PuppetRendererHandle
     backend: 'canvas2d',
     render(manifest, assets, frame, options) {
       if (!ctx) return;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
       const useLayered = manifest.rigMode === 'layered' && manifest.parts.length > 0 && assets.parts.size > 0;

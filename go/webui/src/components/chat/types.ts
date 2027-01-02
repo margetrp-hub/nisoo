@@ -1,3 +1,6 @@
+export type MuseWorkspaceTab = 'chat' | 'homestead' | 'presence' | 'space' | 'goals' | 'partners' | 'agents';
+export type NisooShellMode = 'chat' | 'work';
+
 export type ChatAttachment = {
   kind?: string;
   name?: string;
@@ -7,6 +10,7 @@ export type ChatAttachment = {
   avatarCandidateId?: string;
   avatarLabel?: string;
   avatarApplied?: boolean;
+  prompt?: string;
 };
 
 export type CompanionActivityItem = {
@@ -65,6 +69,16 @@ export type UsedMemoryRef = {
   updatedAt?: string;
 };
 
+export type ChatToolStep = {
+  id: string;
+  name: string;
+  label: string;
+  summary?: string;
+  status: 'running' | 'done' | 'error' | 'waiting_approval' | string;
+  output?: string;
+  durationMs?: number;
+};
+
 export type ChatMessage = {
   id: string;
   role: 'user' | 'assistant';
@@ -73,6 +87,8 @@ export type ChatMessage = {
   innerThought?: string;
   segments?: string[];
   statusText?: string;
+  interrupted?: boolean;
+  toolSteps?: ChatToolStep[];
   images?: string[];
   attachments?: ChatAttachment[];
   autoCaptured?: ChatAutoCapture;
@@ -85,6 +101,11 @@ export type ChatMessage = {
 export type CompanionSession = {
   id: string;
   personaId: string;
+  projectId?: string;
+  engineId?: string;
+  nativeThreadId?: string;
+  isEphemeral?: boolean;
+  mode?: 'work' | 'chitchat' | '';
   title: string;
   styleId: string;
   pinned: boolean;

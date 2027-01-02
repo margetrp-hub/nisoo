@@ -1,5 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoom } from './roomScene';
+import {
+  fetchOfficialPretunedRegistry,
+  resolveOfficialPretunedPuppet,
+  subscribeOfficialPretunedRegistry,
+} from '../stage/avatarPackApi';
 import { ArrowLeft, Check, ChevronDown, Gift, Heart, Home, LoaderCircle, Lock, Maximize2, Move3d, RotateCw, Scan, Sparkles, Store, Trash2, X } from 'lucide-react';
 import type { HomesteadMaterialItem, HomesteadPayload, HomesteadPlacement } from './HomesteadView';
 import '../../styles/homestead-game.css';
@@ -32,8 +37,31 @@ type Props = {
 
 const viewKey = 'nisoo.workshop.view';
 const categories = { furniture:'家具', decor:'摆件', style:'房间氛围' };
+const styleSlotLabels: Record<string, string> = {
+  backdrop: '房间基调',
+  window: '窗外风景',
+  lighting: '灯光氛围',
+  ambience: '动态粒子',
+};
 export function HomesteadGameView(props:Props) {
   return props.onPlace ? <HomeCollection {...props}/> : <Room {...props}/>;
+}
+
+function isStyleEquipped(room: HomesteadPayload['room'], item: HomesteadMaterialItem): boolean {
+  if (item.slot === 'backdrop') return room.backdropId === item.id;
+  if (item.slot === 'window') return room.windowId === item.id;
+  if (item.slot === 'lighting') return room.lightingId === item.id;
+  if (item.slot === 'ambience') return room.ambienceId === item.id;
+  return false;
+}
+
+function styleSwatchBackground(item: HomesteadMaterialItem): string {
+  const p = item.preview || {};
+  if (p.bg) return p.bg;
+  if (p.sky) return p.sky;
+  if (p.rim && p.color) return `radial-gradient(circle at 35% 35%, ${p.rim}, ${p.color} 68%, #18181b 100%)`;
+  if (p.color) return `radial-gradient(circle at 40% 35%, ${p.color}, #1e293b 95%)`;
+  return 'linear-gradient(135deg, #d6d3d1, #a8a29e)';
 }
 
 function HomeCollection(props: Props) {
@@ -55,7 +83,12 @@ function HomeCollection(props: Props) {
     if (!item.unlocked && !await props.onClaim(item)) return;
     props.onPlace?.(item.id);
   };
-  const items = data.catalog.filter(i=>category==='style' ? ['lighting','backdrop','window'].includes(i.slot) : i.slot===category);
+  const items = data.catalog.filter(i=>category==='style' ? ['backdrop','window','lighting','ambience'].includes(i.slot) : i.slot===category);
+  const categoryCounts = useMemo(() => ({
+    furniture: data.catalog.filter(i => i.slot === 'furniture').length,
+    decor: data.catalog.filter(i => i.slot === 'decor').length,
+    style: data.catalog.filter(i => ['backdrop', 'window', 'lighting', 'ambience'].includes(i.slot)).length,
+  }), [data.catalog]);
   const placementCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const p of data.placements) {
@@ -71,17 +104,28 @@ function HomeCollection(props: Props) {
             <button aria-pressed={showcase} onClick={()=>switchView(true)}>展柜</button>
           </div>}
           </div>
-        <div className="hg-workshop-tabs">{(Object.keys(categories) as Array<keyof typeof categories>).map(key=><button key={key} aria-pressed={category===key} onClick={()=>setCategory(key)}>{categories[key]}</button>)}</div>
+        <div className="hg-workshop-tabs">{(Object.keys(categories) as Array<keyof typeof categories>).map(key=><button key={key} aria-pressed={category===key} onClick={()=>setCategory(key)}><span>{categories[key]}</span><em className="hg-tab-count tabular-nums">{categoryCounts[key]}</em></button>)}</div>
         {data.slotMode && category!=='style' && <small>当前服务支持各选一件家具和摆件，升级后可自由布置。</small>}
         <div key={`${category}-${showcase}`} className={`hg-workshop-list${category==='style' ? '' : ' hg-catalog'}`}>{items.map(item=>{
-          if (category==='style') return <article className="hg-workshop-item" key={item.id}>
-            <div><strong>{item.name}</strong><small>{item.tagline}</small></div>
-            <button disabled={busy} onClick={()=>void choose(item)}>{item.unlocked?'应用':'领取应用'}</button>
-          </article>;
+          if (category==='style') {
+            const active = isStyleEquipped(data.room, item);
+            return <article className={`hg-workshop-item${active ? ' is-equipped' : ''}`} key={item.id}>
+              <span className="hg-style-swatch" style={{ background: styleSwatchBackground(item) }} aria-hidden="true" />
+              <div className="hg-workshop-item-copy">
+                <div className="hg-workshop-item-head">
+                  <strong>{item.name}</strong>
+                  <span className="hg-slot-pill">{styleSlotLabels[item.slot] || item.slot}</span>
+                  {active && <span className="hg-active-pill"><Check size={11}/>使用中</span>}
+                </div>
+                <small>{item.tagline}</small>
+              </div>
+              <button disabled={busy || active} onClick={()=>void choose(item)}>{active ? '已应用' : item.unlocked ? '应用' : '领取应用'}</button>
+            </article>;
+          }
           const count = placementCounts.get(item.id) || 0;
           const action = item.isCustom?'缺少模型':data.slotMode?(count?'使用中':item.unlocked?'换上':'领取换上'):count?'再放一件':item.unlocked?'摆放':'领取布置';
           return <article key={item.id}>
-            <button className="hg-miniature" disabled={busy || item.isCustom || (data.slotMode && count>0)} title={`${item.name} · ${action}`}
+            <button className="hg-miniature" disabled={busy || item.isCustom || (data.slotMode && count>0)} title={`${item.name} · ${item.tagline}`}
               aria-label={`${item.name}，${action}`} onClick={()=>void choose(item)}>
               {count>0 && <span className="hg-count" title={`房间内有 ${count} 件`}>×{count}</span>}
               {item.isCustom ? <Lock size={24}/> : <img src={`/models/homestead/thumbs/${encodeURIComponent(item.id)}.webp`} alt="" draggable={false}/>}
@@ -102,8 +146,23 @@ function Room(props: Props) {
   const live = props.live2d;
   const [liveFailed,setLiveFailed] = useState(false);
   const [useFigure,setUseFigure] = useState(false);
+  const [registryRev, setRegistryRev] = useState(0);
+  useEffect(() => {
+    const unsub = subscribeOfficialPretunedRegistry(() => setRegistryRev((r) => r + 1));
+    void fetchOfficialPretunedRegistry();
+    return unsub;
+  }, []);
   const showLive = !!live?.modelJsonUrl && !useFigure;
-  const appearance = !live?.modelJsonUrl ? '3D 人偶 · 暂无 Live2D' : useFigure ? '3D 人偶' : liveFailed ? 'Live2D 加载失败 · 已用 3D 人偶' : liveReady ? 'Live2D' : '正在加载 Live2D';
+  const isAcrylicStandee = Boolean(registryRev >= 0 && resolveOfficialPretunedPuppet(personaId)?.homesteadStandee?.idleUrl);
+  const appearance = !live?.modelJsonUrl
+    ? (isAcrylicStandee ? '2.5D 高清亚克力立牌' : '3D 人偶 · 暂无 Live2D')
+    : useFigure
+      ? (isAcrylicStandee ? '2.5D 高清亚克力立牌' : '3D 人偶')
+      : liveFailed
+        ? (isAcrylicStandee ? 'Live2D 加载失败 · 已用 2.5D 立牌' : 'Live2D 加载失败 · 已用 3D 人偶')
+        : liveReady
+          ? 'Live2D'
+          : '正在加载 Live2D';
   const interact = (action:'pet'|'gift') => {
     scene.current?.wave();
     props.onInteract(action);
@@ -122,6 +181,7 @@ function Room(props: Props) {
   const catalog = useMemo(()=>new Map(data.catalog.map(item=>[item.id,item])),[data.catalog]);
   const selected = data.placements.find(p=>p.id===selectedId);
   const name = currentPersona?.name || '伙伴';
+  const bondPct = Math.max(0, Math.min(100, Math.round(data.bond.progressPct)));
   const image = currentPersona?.avatarDataUri || props.fallbackImageUrl;
   const avatar = props.videoUrl ? <video className="hg-avatar" src={props.videoUrl} muted playsInline preload="metadata" aria-hidden="true"/>
     : image && (personaId==='aqi' || !image.endsWith('/avatars/default-poster.jpg')) ? <img src={image} alt=""/>
@@ -193,15 +253,15 @@ function Room(props: Props) {
   const toggleEdit = () => {setEdit(!edit);place('');select(null);};
   const actions = <div className="hg-room-actions">
     {!data.slotMode && <button disabled={saving} className={edit?'is-active':''} onClick={toggleEdit}><Move3d size={17}/>{edit?'完成布置':'布置房间'}</button>}
-    <button disabled={saving} onClick={()=>{place('');select(null);props.onOpenWorkshop?.();}}><Store size={17}/>创意工坊</button>
+    <button disabled={saving} onClick={()=>{place('');select(null);props.onOpenWorkshop?.();}}><Store size={17}/>2.5D 外观</button>
     <button disabled={busy || data.bond.checkedInToday} onClick={props.onCheckin}><Sparkles size={17}/>{data.bond.checkedInToday?'已签到':'每日签到'}</button>
   </div>;
-  return <section className="homestead-game-root" aria-label="角色家园">
+  return <section className="homestead-game-root" aria-label="伙伴家园">
     <header className="homestead-game-topbar">
       <button className="hg-icon-btn" aria-label="返回对话" onClick={props.onBackToChat}><ArrowLeft size={19}/></button>
       <div className="homestead-game-brand"><Home size={18}/>家园</div>
       <div className="homestead-role-switcher">
-        <button className="homestead-role-current" disabled={saving||busy} aria-expanded={menu} onClick={()=>setMenu(!menu)}>{avatar}<span>{name}</span><ChevronDown size={15}/></button>
+        <button className="homestead-role-current" disabled={saving||busy} aria-expanded={menu} onClick={()=>setMenu(!menu)}>{avatar}<span>{name}</span><small style={{opacity:0.7,fontSize:11,marginLeft:2}}>已入住 {personas.length}</small><ChevronDown size={15}/></button>
         {menu && <div className="homestead-role-menu">{personas.map(role=><button key={role.id} onClick={()=>{setMenu(false);props.onSelectPersona(role.id);}}><span>{role.name}</span>{role.id===personaId && <Check size={16}/>}</button>)}</div>}
       </div>
       <div className="homestead-game-top-actions">
@@ -233,7 +293,7 @@ function Room(props: Props) {
         : placing ? <div className="hg-placement-hint"><span>点地面放下「{catalog.get(placing)?.name}」</span><button onClick={()=>place('')}>取消</button></div>
         : <div className="hg-camera-hint">{edit?'拖动家具移动，点选后旋转或收回':'拖动旋转视角 · 双指或滚轮缩放'}</div>}
         <div className="hg-dock">
-          {!edit && <aside className="hg-companion-card">{avatar}<div><strong>{name}</strong><small>Lv.{data.bond.level} · {data.bond.stageTitle}</small><progress value={data.bond.progressPct} max={100} aria-label="亲密度"/></div>
+          {!edit && <aside className="hg-companion-card">{avatar}<div><strong>{name}</strong><small>Lv.{data.bond.level} · {data.bond.stageTitle}</small><span className="hg-bond-rail" role="progressbar" aria-label="亲密度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={bondPct}><span className="hg-bond-fill" style={{width:`${bondPct}%`}}/></span></div>
             <button disabled={busy} onClick={()=>interact('pet')}><Heart size={16}/>摸摸</button><button disabled={busy} onClick={()=>interact('gift')}><Gift size={16}/>投喂</button></aside>}
           {actions}
         </div>

@@ -106,14 +106,14 @@ func (p *preview) Write(data []byte) (int, error) {
 }
 
 // String finalizes the last line after the subprocess exits.
-func (preview *preview) String() string {
-	preview.flush()
-	p := &preview.output
+func (p *preview) String() string {
+	p.flush()
+	out := &p.output
 
-	if !p.omitted {
-		return strings.TrimSpace(strings.ToValidUTF8(string(p.head)+string(p.tail), "�"))
+	if !out.omitted {
+		return strings.TrimSpace(strings.ToValidUTF8(string(out.head)+string(out.tail), "�"))
 	}
-	h, t := p.head, append(append([]byte(nil), p.tail[p.next:]...), p.tail[:p.next]...)
+	h, t := out.head, append(append([]byte(nil), out.tail[out.next:]...), out.tail[:out.next]...)
 	for i := 0; i < 3 && len(h) > 0; i++ {
 		r, size := utf8.DecodeLastRune(h)
 		if r != utf8.RuneError || size != 1 {

@@ -1037,7 +1037,7 @@ var (
 	stageSighRe         = regexp.MustCompile(`(?i)(?:[（(]\s*(?:叹气|轻叹|无奈)\s*[)）]|\*\s*(?:叹气|轻叹)\s*\*)`)
 	stagePauseRe        = regexp.MustCompile(`(?i)(?:[（(]\s*(?:停顿|顿了顿|略停)\s*[)）]|\*\s*(?:停顿|顿了顿)\s*\*)`)
 	stageOtherActionRe  = regexp.MustCompile(`（[^）\r\n]{1,24}）`)
-	edgeAsciiEllipsisRe = regexp.MustCompile(`\.{3,}`)
+	edgeASCIIEllipsisRe = regexp.MustCompile(`\.{3,}`)
 	edgeMarkdownNoiseRe = regexp.MustCompile(`[*_~` + "`" + `#]+`)
 )
 
@@ -1054,7 +1054,7 @@ func FormatEdgeNaturalSpeechText(personaID, text string) string {
 	formatted = stagePauseRe.ReplaceAllString(formatted, "，")
 	formatted = stageOtherActionRe.ReplaceAllString(formatted, " ")
 	formatted = edgeMarkdownNoiseRe.ReplaceAllString(formatted, "")
-	formatted = edgeAsciiEllipsisRe.ReplaceAllString(formatted, "……")
+	formatted = edgeASCIIEllipsisRe.ReplaceAllString(formatted, "……")
 	formatted = strings.ReplaceAll(formatted, "——", "，")
 	formatted = strings.ReplaceAll(formatted, "……，", "……")
 

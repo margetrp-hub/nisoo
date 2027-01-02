@@ -97,7 +97,7 @@ func mediaExcuseLooksRobotic(reply string) bool {
 func mediaExcuseLocalTimeLabel(now time.Time) string {
 	local := now.In(beijingLocation)
 	hour := local.Hour()
-	period := "白天"
+	var period string
 	switch {
 	case hour < 5:
 		period = "凌晨"

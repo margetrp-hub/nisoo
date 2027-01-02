@@ -1,3 +1,5 @@
+// Package runner executes local coding assistants (Codex, Claude, Gemini, and
+// ACP-compatible stdio harnesses) under isolated worktrees and command limits.
 package runner
 
 import (
@@ -14,11 +16,13 @@ import (
 
 // ACPSpec describes a declarative Agent Client Protocol (ACP 1) stdio adapter.
 type ACPSpec struct {
-	ID              string   `json:"id"`
-	Binary          string   `json:"binary"`
-	Args            []string `json:"args"`
-	ExpectedVersion string   `json:"expectedVersion,omitempty"`
-	WorkDir         string   `json:"workDir,omitempty"`
+	ID                  string   `json:"id"`
+	Binary              string   `json:"binary"`
+	Args                []string `json:"args"`
+	ExpectedVersion     string   `json:"expectedVersion,omitempty"`
+	WorkDir             string   `json:"workDir,omitempty"`
+	AllowWorkspaceWrite bool     `json:"allowWorkspaceWrite,omitempty"`
+	LockGitPush         bool     `json:"lockGitPush,omitempty"`
 }
 
 func BuiltinACPSpec(id string) (ACPSpec, bool) {
@@ -119,6 +123,11 @@ func askACPWithExecutable(ctx context.Context, spec ACPSpec, x executable, home,
 
 	cmd := x.isolatedCommand(ctx, home, spec.Args...)
 	cmd.Dir = cwd
+	allowWrite := spec.AllowWorkspaceWrite && strings.TrimSpace(spec.WorkDir) != "" && cwd == strings.TrimSpace(spec.WorkDir)
+	cmd.Env = append(cmd.Env, "NISOO_WORKSPACE_WRITE="+map[bool]string{true: "1", false: "0"}[allowWrite])
+	if spec.LockGitPush || strings.TrimSpace(spec.WorkDir) != "" {
+		cmd.Env = LockGitPushEnv(cmd.Env)
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return

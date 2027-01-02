@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 )
 
 func TestCompanionPersonaArchetypesCatalogAndAuth(t *testing.T) {
@@ -46,18 +46,16 @@ func TestCompanionPersonaArchetypesCatalogAndAuth(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode archetypes: %v", err)
 	}
-	if resp.Data.Total != 20 || len(resp.Data.Items) != 20 {
-		t.Fatalf("expected 20 archetypes, got total=%d len=%d", resp.Data.Total, len(resp.Data.Items))
+	if resp.Data.Total != 13 || len(resp.Data.Items) != 13 {
+		t.Fatalf("expected 13 non-brand archetypes (7 model-brand test cards retired), got total=%d len=%d", resp.Data.Total, len(resp.Data.Items))
 	}
 	wantIDs := map[string]bool{
 		"su-wan": true, "xia-xingye": true, "lin-zhixia": true, "shen-qinghan": true, "chen-jianan": true,
 		"bai-luowei": true, "taotaonai": true, "zero-cyber": true, "gu-yan": true, "lu-yao": true,
-		"aqi": true, "kmei": true, "doubao": true, "qwen": true, "glm": true, "grok": true,
-		"cmei": true, "gmei": true, "hajimi": true, "dafeiyu": true,
+		"aqi": true, "hajimi": true, "dafeiyu": true,
 	}
 	ensembleIDs := map[string]bool{
-		"doubao": true, "qwen": true, "glm": true, "grok": true,
-		"cmei": true, "gmei": true, "hajimi": true, "kmei": true, "dafeiyu": true,
+		"hajimi": true, "dafeiyu": true,
 	}
 	wantMetaAll20 := map[string]struct {
 		avatarURL   string

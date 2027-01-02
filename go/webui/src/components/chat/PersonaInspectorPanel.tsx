@@ -1,12 +1,14 @@
 import { trackDualSpringIndicator } from '@ai-design-system/effects';
-import { UiBadge, UiMetadataList, UiRadioGroup, useToast } from '@ai-design-system/react';
+import { UiBadge, UiDirectionTabs, UiMetadataList, UiRadioGroup, useToast } from '@ai-design-system/react';
 import {
   AudioLines,
+  BookOpen,
   CalendarClock,
   ChevronDown,
   ChevronRight,
   Clock,
   Compass,
+  FileText,
   Fingerprint,
   Heart,
   Layers,
@@ -31,7 +33,8 @@ import {
   type AvatarPackInfo,
   type PresenceMeta,
 } from '../stage/avatarPackApi';
-import { MuseLivingAvatar } from './MuseLivingAvatar';
+import { NisooLivingAvatar } from './NisooLivingAvatar';
+import { SceneContinuityCard } from './SceneContinuityCard';
 import type { CompanionActivityItem } from './types';
 import type { PersonaVisualCardData } from './usePersonaVisualCard';
 
@@ -60,16 +63,10 @@ function formatTimeOnly(raw: string): string {
   return dt.toLocaleTimeString('zh-CN', { hour: 'numeric', minute: '2-digit', hour12: false });
 }
 
-function formatCardDate(): string {
-  const now = new Date();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  const y = String(now.getFullYear()).slice(-2);
-  return `${m}.${d}.${y}`;
-}
-
 export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
   variant = 'sidebar',
+  widthPx,
+  sessionId,
   personaId,
   currentPersona,
   visualCard,
@@ -98,6 +95,8 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
   onQuickFillPrompt,
 }: {
   variant?: 'sidebar' | 'sheet';
+  widthPx?: number;
+  sessionId?: string;
   personaId: string;
   currentPersona?: Persona;
   visualCard: PersonaVisualCardData;
@@ -263,7 +262,7 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
     };
   }, [activeTab]);
 
-  const personaName = currentPersona?.name || '阿栖';
+  const personaName = currentPersona?.name || '伙伴';
   const heroImageUrl = previewOverrideUrl || visualCard.primaryImageUrl;
   const activeVideoUrl = !previewOverrideUrl && visualCard.liveMediaIsVideo ? visualCard.liveMediaUrl : '';
   const activeMediaImage = !previewOverrideUrl && !visualCard.liveMediaIsVideo && visualCard.liveMediaUrl
@@ -372,52 +371,52 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
     [activeStyleName, voiceName],
   );
 
-  const todayDate = formatCardDate();
-
   const panelBody = (
-    <div className="muse-inspector-inner">
-      <div className="muse-inspector-top">
-        <div className="muse-inspector-top-ops">
-          {(activeMediaImage || activeVideoUrl) ? (
+    <div className="nisoo-inspector-inner">
+      {variant !== 'sheet' ? (
+        <div className="nisoo-inspector-top">
+          <div className="nisoo-inspector-top-ops">
+            {(activeMediaImage || activeVideoUrl) ? (
+              <button
+                type="button"
+                className="nisoo-icon-circle-sm"
+                onClick={() => setCardMode((m) => (m === 'avatar' ? 'portrait' : 'avatar'))}
+                title={cardMode === 'avatar' ? '展开竖版角色形象卡' : '收起为圆形头像'}
+                aria-label={cardMode === 'avatar' ? '展开角色形象卡' : '收起为头像'}
+              >
+                {cardMode === 'avatar' ? <Maximize2 size={13} /> : <Minimize2 size={13} />}
+              </button>
+            ) : null}
             <button
               type="button"
-              className="muse-icon-circle-sm"
-              onClick={() => setCardMode((m) => (m === 'avatar' ? 'portrait' : 'avatar'))}
-              title={cardMode === 'avatar' ? '展开竖版角色形象卡' : '收起为圆形头像'}
-              aria-label={cardMode === 'avatar' ? '展开角色形象卡' : '收起为头像'}
+              className="nisoo-icon-circle-sm"
+              onClick={(ev) => {
+                ev.stopPropagation();
+                onClose();
+              }}
+              title="收起右侧栏 (Ctrl+Shift+B)"
+              aria-label="收起右侧栏"
             >
-              {cardMode === 'avatar' ? <Maximize2 size={13} /> : <Minimize2 size={13} />}
+              <X size={15} />
             </button>
-          ) : null}
-          <button
-            type="button"
-            className="muse-icon-circle-sm"
-            onClick={(ev) => {
-              ev.stopPropagation();
-              onClose();
-            }}
-            title={variant === 'sheet' ? '关闭面板' : '收起右侧栏'}
-            aria-label={variant === 'sheet' ? '关闭面板' : '收起右侧栏'}
-          >
-            <X size={15} />
-          </button>
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {/* 灵动角色形象卡展示区 */}
-      <div className="muse-hero-block">
+      <div className="nisoo-hero-block">
         <div
           ref={avatarMenuWrapRef}
-          className={`muse-avatar-frame${cardMode === 'portrait' ? ' is-portrait' : ''}`}
+          className={`nisoo-avatar-frame${cardMode === 'portrait' ? ' is-portrait' : ''}`}
         >
           <button
             type="button"
-            className="muse-avatar-trigger"
+            className="nisoo-avatar-trigger"
             onClick={() => setCardMode((m) => (m === 'avatar' ? 'portrait' : 'avatar'))}
             title="点击切换圆形头像 / 竖版角色形象卡"
             aria-label="切换角色形象卡预览形态"
           >
-            <MuseLivingAvatar
+            <NisooLivingAvatar
               personaName={personaName}
               imageUrl={activeMediaImage}
               videoUrl={activeVideoUrl}
@@ -434,7 +433,7 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
 
           <button
             type="button"
-            className="muse-avatar-edit-btn"
+            className="nisoo-avatar-edit-btn"
             onClick={() => setAvatarMenuOpen((v) => !v)}
             title="编辑虚拟形象、名称、语音或打开工坊"
             aria-label="编辑角色形象菜单"
@@ -445,11 +444,11 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
           </button>
 
           {avatarMenuOpen ? (
-            <div className="muse-avatar-menu" role="menu" aria-label="快捷编辑角色">
+            <div className="nisoo-avatar-menu" role="menu" aria-label="快捷编辑角色">
               <button
                 type="button"
                 role="menuitem"
-                className="muse-avatar-menu-item"
+                className="nisoo-avatar-menu-item"
                 onClick={() => {
                   setAvatarMenuOpen(false);
                   if (onQuickFillPrompt) {
@@ -465,7 +464,7 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
               <button
                 type="button"
                 role="menuitem"
-                className="muse-avatar-menu-item"
+                className="nisoo-avatar-menu-item"
                 onClick={() => {
                   setAvatarMenuOpen(false);
                   if (onQuickFillPrompt) {
@@ -481,7 +480,7 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
               <button
                 type="button"
                 role="menuitem"
-                className="muse-avatar-menu-item"
+                className="nisoo-avatar-menu-item"
                 onClick={() => {
                   setAvatarMenuOpen(false);
                   if (onQuickFillPrompt) {
@@ -497,7 +496,7 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
               <button
                 type="button"
                 role="menuitem"
-                className="muse-avatar-menu-item"
+                className="nisoo-avatar-menu-item"
                 onClick={() => {
                   setAvatarMenuOpen(false);
                   if (onOpenShareModal) {
@@ -507,7 +506,7 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
                   const desc = currentPersona?.description ? `\n简介：${currentPersona.description}` : '';
                   const voice = voiceName ? `\n语音音色：${voiceName}` : '';
                   const styleLine = activeStyleName ? `\n说话风格：${activeStyleName}` : '';
-                  const cardText = `阿栖虚拟形象名片 · ${personaName}${desc}${voice}${styleLine}`;
+                  const cardText = `Nisoo 形象名片 · ${personaName}${desc}${voice}${styleLine}`;
                   if (navigator.clipboard?.writeText) {
                     void navigator.clipboard
                       .writeText(cardText)
@@ -537,47 +536,47 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
                 <Share size={15} />
                 <span>分享虚拟形象</span>
               </button>
-              <div className="muse-avatar-menu-sep" role="separator" />
+              <div className="nisoo-avatar-menu-sep" role="separator" />
               <button
                 type="button"
                 role="menuitem"
-                className="muse-avatar-menu-item"
+                className="nisoo-avatar-menu-item"
                 onClick={() => {
                   setAvatarMenuOpen(false);
                   onOpenWardrobe();
                 }}
               >
                 <Palette size={15} />
-                <span>皮肤与动态形象工坊</span>
+                <span>2.5D 外观</span>
               </button>
             </div>
           ) : null}
         </div>
 
-        <h2 className="muse-hero-name">{personaName}</h2>
+        <h2 className="nisoo-hero-name">{personaName}</h2>
 
-        <div className="muse-hero-status">
+        <div className="nisoo-hero-status">
           {!connected ? (
             <>
-              <span className="erdai-breath-dot is-alert" aria-hidden="true" />
+              <span className="nisoo-breath-dot is-alert" aria-hidden="true" />
               <span>连接已断开</span>
             </>
           ) : isWorking ? (
             <>
-              <span className="erdai-breath-dot is-working" aria-hidden="true" />
-              <Wrench size={12.5} className="muse-working-wrench" aria-hidden="true" />
+              <span className="nisoo-breath-dot is-working" aria-hidden="true" />
+              <Wrench size={12.5} className="nisoo-working-wrench" aria-hidden="true" />
               <span>努力工作中</span>
             </>
           ) : (
             <>
-              <span className="erdai-breath-dot is-live" aria-hidden="true" />
+              <span className="nisoo-breath-dot is-live" aria-hidden="true" />
               <span>已连接</span>
             </>
           )}
         </div>
 
         {visualCard.galleryImages.length > 1 ? (
-          <div className="muse-gallery-strip" role="list" aria-label="角色形象参考图集">
+          <div className="nisoo-gallery-strip" role="list" aria-label="角色形象参考图集">
             {visualCard.galleryImages.slice(0, 6).map((ref) => {
               const url = ref.contentUrl || '';
               const active = url === activeMediaImage;
@@ -586,7 +585,7 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
                   key={ref.id}
                   type="button"
                   role="listitem"
-                  className={`muse-gallery-thumb${active ? ' is-active' : ''}`}
+                  className={`nisoo-gallery-thumb ui-media-thumb${active ? ' is-active' : ''}`}
                   onClick={() => setPreviewOverrideUrl(url)}
                   title={ref.label || ref.originalName || '切换形象卡参考图'}
                 >
@@ -598,50 +597,33 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
         ) : null}
       </div>
 
-      {/* 三格分段胶囊 Tab（双弹簧物理指示器） */}
-      <div ref={segTabsRef} className="muse-segmented-tabs" role="tablist" aria-label="角色任务、权限与身份">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'tasks'}
-          className={`muse-seg-tab${activeTab === 'tasks' ? ' is-active' : ''}`}
-          onClick={() => onTabChange('tasks')}
-          title="预定任务与今天"
-          aria-label="预定任务与今天"
-        >
-          <ListTodo size={16} strokeWidth={1.9} />
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'shield'}
-          className={`muse-seg-tab${activeTab === 'shield' ? ' is-active' : ''}`}
-          onClick={() => onTabChange('shield')}
-          title="安全尺度与权限"
-          aria-label="安全尺度与权限"
-        >
-          <ShieldCheck size={16} strokeWidth={1.9} />
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'identity'}
-          className={`muse-seg-tab${activeTab === 'identity' ? ' is-active' : ''}`}
-          onClick={() => onTabChange('identity')}
-          title="身份 · 人设与记忆"
-          aria-label="身份"
-        >
-          <Fingerprint size={16} strokeWidth={1.9} />
-        </button>
-      </div>
+      {/* 方向感知弹簧页签（OHLao Craft UI v1.31 UiDirectionTabs） */}
+      {variant !== 'sheet' ? (
+        <UiDirectionTabs
+          variant="pill"
+          size="sm"
+          label="侧边面板视图切换"
+          value={activeTab}
+          onValueChange={(nextId) => {
+            if (nextId === 'tasks' || nextId === 'shield' || nextId === 'identity') {
+              onTabChange(nextId);
+            }
+          }}
+          items={[
+            { id: 'tasks', label: '审阅', icon: <ListTodo size={13} strokeWidth={1.9} /> },
+            { id: 'identity', label: '角色', icon: <Fingerprint size={13} strokeWidth={1.9} /> },
+            { id: 'shield', label: '边界', icon: <ShieldCheck size={13} strokeWidth={1.9} /> },
+          ]}
+        />
+      ) : null}
 
       {/* Tab 内容区 */}
-      <div className="muse-inspector-tab-body">
+      <div className="nisoo-inspector-tab-body">
         {activeTab === 'tasks' ? (
-          <div key="tab-tasks" className="muse-tasks-panel muse-tab-pane-enter" role="tabpanel" aria-label="预定任务与今天">
+          <div key="tab-tasks" className="nisoo-tasks-panel nisoo-tab-pane-enter" role="tabpanel" aria-label="预定任务与今天">
             <button
               type="button"
-              className="muse-section-collapse"
+              className="nisoo-section-collapse"
               onClick={() => setTasksExpanded((v) => !v)}
               aria-expanded={tasksExpanded}
             >
@@ -650,27 +632,27 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
             </button>
 
             {tasksExpanded ? (
-              <div className="muse-task-list">
+              <div className="nisoo-task-list">
                 {loadingTasks ? (
-                  <div className="muse-task-skeletons" aria-busy="true">
-                    <span className="muse-sk-row erdai-shimmer" />
-                    <span className="muse-sk-row erdai-shimmer" />
+                  <div className="nisoo-task-skeletons" aria-busy="true">
+                    <span className="nisoo-sk-row nisoo-shimmer" />
+                    <span className="nisoo-sk-row nisoo-shimmer" />
                   </div>
                 ) : (
                   displayReminders.map((item) => (
                     <button
                       key={item.id}
                       type="button"
-                      className="muse-task-row"
+                      className="nisoo-inspector-task-row"
                       onClick={onOpenReminders}
                     >
-                      <span className="muse-task-icon has-clock-badge">
+                      <span className="nisoo-task-icon has-clock-badge">
                         <CalendarClock size={16} strokeWidth={1.8} />
-                        <span className="muse-task-clock-dot" aria-hidden="true">
+                        <span className="nisoo-task-clock-dot" aria-hidden="true">
                           <Clock size={8} strokeWidth={2.4} />
                         </span>
                       </span>
-                      <span className="muse-task-copy">
+                      <span className="nisoo-task-copy">
                         <strong>{item.title || item.message}</strong>
                         <small>
                           {item.repeatRule === 'daily' ? '每天 · ' : ''}
@@ -683,13 +665,13 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
 
                 <button
                   type="button"
-                  className="muse-task-row"
+                  className="nisoo-inspector-task-row"
                   onClick={onOpenReminders}
                 >
-                  <span className="muse-task-icon is-heart">
+                  <span className="nisoo-task-icon is-heart">
                     <Heart size={15} strokeWidth={1.9} />
                   </span>
-                  <span className="muse-task-copy">
+                  <span className="nisoo-task-copy">
                     <strong>在场守护</strong>
                     <small>实时陪伴响应 · {presence.label}</small>
                   </span>
@@ -699,26 +681,26 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
 
             <button
               type="button"
-              className="muse-link-action"
+              className="nisoo-link-action"
               onClick={onOpenReminders}
             >
               查看所有预定任务
             </button>
 
             {/* 今天动态时间线 */}
-            <div className="muse-today-block">
-              <div className="muse-section-head-static">
+            <div className="nisoo-today-block">
+              <div className="nisoo-section-head-static">
                 <span>今天</span>
               </div>
-              <div className="muse-task-list">
+              <div className="nisoo-task-list">
                 {activities.map((act) => {
                   const when = formatTimeOnly(act.createdAt || '');
                   return (
-                    <div key={act.id} className="muse-today-row">
-                      <span className="muse-task-icon is-subtle">
+                    <div key={act.id} className="nisoo-today-row">
+                      <span className="nisoo-task-icon is-subtle">
                         <Compass size={14} strokeWidth={1.8} />
                       </span>
-                      <span className="muse-task-copy">
+                      <span className="nisoo-task-copy">
                         <strong>{act.title || '换上新形象'}</strong>
                         <small>
                           {act.detail}
@@ -734,11 +716,11 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
                     const status = String(run.status || run.state || 'delivered');
                     const when = formatTimeOnly(String(run.finishedAt || run.startedAt || run.createdAt || ''));
                     return (
-                      <div key={String(run.id || idx)} className="muse-today-row">
-                        <span className="muse-task-icon is-subtle">
+                      <div key={String(run.id || idx)} className="nisoo-today-row">
+                        <span className="nisoo-task-icon is-subtle">
                           <Compass size={14} strokeWidth={1.8} />
                         </span>
-                        <span className="muse-task-copy">
+                        <span className="nisoo-task-copy">
                           <strong>{summary}</strong>
                           <small>
                             {status === 'delivered' || status === 'done' || status === 'completed' ? '已完成' : status}
@@ -749,11 +731,11 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
                     );
                   })
                 ) : activities.length === 0 ? (
-                  <div className="muse-today-row">
-                    <span className="muse-task-icon is-subtle">
+                  <div className="nisoo-today-row">
+                    <span className="nisoo-task-icon is-subtle">
                       <Compass size={14} strokeWidth={1.8} />
                     </span>
-                    <span className="muse-task-copy">
+                    <span className="nisoo-task-copy">
                       <strong>{personaName} 已上线陪伴</strong>
                       <small>当前会话共 {messageCount} 条消息 · 随时待命</small>
                     </span>
@@ -765,8 +747,8 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
         ) : null}
 
         {activeTab === 'shield' ? (
-          <div key="tab-shield" className="muse-shield-panel muse-tab-pane-enter" role="tabpanel" aria-label="安全尺度与执行保护">
-            <div className="muse-section-head-static">
+          <div key="tab-shield" className="nisoo-shield-panel nisoo-tab-pane-enter" role="tabpanel" aria-label="安全尺度与执行保护">
+            <div className="nisoo-section-head-static">
               <span>互动尺度策略</span>
               <UiBadge tone="neutral">{savingBoundary ? '保存中…' : '私聊默认'}</UiBadge>
             </div>
@@ -777,60 +759,59 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
               value={nsfwLevel}
               onValueChange={(value) => void handleBoundaryLevelChange(value as 'strict' | 'fashion' | 'relaxed')}
               options={BOUNDARY_OPTIONS}
-              className="muse-boundary-segment"
+              className="nisoo-boundary-segment"
             />
 
             <UiMetadataList
               label="伴侣策略摘要"
-              className="muse-meta-list"
+              className="nisoo-meta-list"
               items={metadataItems}
             />
 
-            <div className="muse-action-group" role="group" aria-label="快捷配置入口">
-              <button type="button" className="muse-action-row" onClick={onOpenStyleStudio}>
-                <span className="muse-action-row-icon"><Palette size={14} /></span>
-                <span className="muse-action-row-label">调整说话风格与口吻</span>
-                <ChevronRight size={14} className="muse-action-row-arrow" />
+            <div className="nisoo-action-group" role="group" aria-label="快捷配置入口">
+              <button type="button" className="nisoo-action-row" onClick={onOpenStyleStudio}>
+                <span className="nisoo-action-row-icon"><Palette size={14} /></span>
+                <span className="nisoo-action-row-label">调整说话风格与口吻</span>
+                <ChevronRight size={14} className="nisoo-action-row-arrow" />
               </button>
-              <button type="button" className="muse-action-row" onClick={onOpenSpace}>
-                <span className="muse-action-row-icon"><Layers size={14} /></span>
-                <span className="muse-action-row-label">打开动态与空间</span>
-                <ChevronRight size={14} className="muse-action-row-arrow" />
+              <button type="button" className="nisoo-action-row" onClick={onOpenSpace}>
+                <span className="nisoo-action-row-icon"><Layers size={14} /></span>
+                <span className="nisoo-action-row-label">打开项目资料</span>
+                <ChevronRight size={14} className="nisoo-action-row-arrow" />
               </button>
-              <button type="button" className="muse-action-row" onClick={onOpenPreferences}>
-                <span className="muse-action-row-icon"><ShieldCheck size={14} /></span>
-                <span className="muse-action-row-label">打开连接器与全部设置</span>
-                <ChevronRight size={14} className="muse-action-row-arrow" />
+              <button type="button" className="nisoo-action-row" onClick={onOpenPreferences}>
+                <span className="nisoo-action-row-icon"><ShieldCheck size={14} /></span>
+                <span className="nisoo-action-row-label">打开全部设置</span>
+                <ChevronRight size={14} className="nisoo-action-row-arrow" />
               </button>
             </div>
           </div>
         ) : null}
 
         {activeTab === 'identity' ? (
-          <div key="tab-identity" className="muse-identity-panel muse-tab-pane-enter" role="tabpanel" aria-label="角色身份、人设与记忆">
-            <div className="muse-identity-header-card">
-              <div className="muse-identity-title-row">
-                <strong>{personaName}</strong>
-                {visualCard.library?.name ? (
-                  <span className="muse-chip-subtle">{visualCard.library.name}</span>
-                ) : null}
-              </div>
+          <div key="tab-identity" className="nisoo-identity-panel nisoo-tab-pane-enter" role="tabpanel" aria-label="角色身份、人设与记忆">
+            <div className="nisoo-identity-header-card">
+              {visualCard.library?.name ? (
+                <div className="nisoo-identity-title-row">
+                  <span className="nisoo-chip-subtle">{visualCard.library.name}</span>
+                </div>
+              ) : null}
               {currentPersona?.description ? (
-                <p className="muse-identity-desc">{currentPersona.description}</p>
+                <p className="nisoo-identity-desc">{currentPersona.description}</p>
               ) : null}
               <button
                 type="button"
-                className="muse-identity-edit-bar"
+                className="nisoo-identity-edit-bar"
                 onClick={() => void openIdentityEditor()}
               >
                 <Pencil size={13} />
-                <span>{editingIdentity ? '收起编辑' : '编辑'}</span>
+                <span>{editingIdentity ? '收起编辑' : '编辑简介与人设'}</span>
               </button>
             </div>
 
             {editingIdentity ? (
-              <div className="muse-identity-editor">
-                {identityMsg ? <p className="muse-identity-notice">{identityMsg}</p> : null}
+              <div className="nisoo-identity-editor">
+                {identityMsg ? <p className="nisoo-identity-notice">{identityMsg}</p> : null}
                 <label>
                   <span>角色名称</span>
                   <input
@@ -858,17 +839,17 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
                     placeholder="性格、说话方式与相处边界…"
                   />
                 </label>
-                <div className="muse-identity-editor-ops">
+                <div className="nisoo-identity-editor-ops">
                   <button
                     type="button"
-                    className="muse-soft-pill-sm"
+                    className="nisoo-soft-pill-sm"
                     onClick={() => setEditingIdentity(false)}
                   >
                     取消
                   </button>
                   <button
                     type="button"
-                    className="muse-primary-pill-sm"
+                    className="nisoo-primary-pill-sm"
                     disabled={savingIdentity}
                     onClick={() => void saveIdentity()}
                   >
@@ -878,40 +859,46 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
               </div>
             ) : null}
 
-            {/* 绯红人设卡 + 宝石蓝记忆卡 1:1 丝绒双卡 */}
-            <div className="muse-velvet-grid">
+            {/* 人设与长期记忆双摘要卡（克制语义色，去除冗余装饰与恐吓文案） */}
+            <div className="nisoo-velvet-grid">
               <button
                 type="button"
-                className="muse-velvet-card is-crimson"
+                className="nisoo-velvet-card is-crimson"
                 onClick={() => void openIdentityEditor()}
                 title="查看或修改角色人设与系统提示词"
               >
-                <div className="muse-velvet-top">
+                <div className="nisoo-velvet-top">
                   <strong>人设</strong>
-                  <small>请谨慎访问</small>
+                  <small>提示词与性格边界</small>
                 </div>
-                <div className="muse-velvet-bottom">
-                  <span>{todayDate}</span>
-                  <Heart size={13} fill="currentColor" opacity={0.8} />
+                <div className="nisoo-velvet-bottom">
+                  <span>{editingIdentity ? '编辑中' : '查看'}</span>
+                  <FileText size={13} strokeWidth={1.8} />
                 </div>
               </button>
 
               <button
                 type="button"
-                className="muse-velvet-card is-cobalt"
+                className="nisoo-velvet-card is-cobalt"
                 onClick={onOpenMemories}
                 title="查看与管理长期关系记忆"
               >
-                <div className="muse-velvet-top">
+                <div className="nisoo-velvet-top">
                   <strong>记忆</strong>
-                  <small>{memoryCount > 0 ? `已存 ${memoryCount} 条` : '请谨慎访问'}</small>
+                  <small>{memoryCount > 0 ? `已沉淀 ${memoryCount} 条` : '长期偏好与事实'}</small>
                 </div>
-                <div className="muse-velvet-bottom">
-                  <span>{todayDate}</span>
-                  <Heart size={13} fill="currentColor" opacity={0.8} />
+                <div className="nisoo-velvet-bottom">
+                  <span>管理</span>
+                  <BookOpen size={13} strokeWidth={1.8} />
                 </div>
               </button>
             </div>
+
+            <SceneContinuityCard
+              sessionId={sessionId}
+              personaId={personaId}
+              refreshKey={refreshKey}
+            />
           </div>
         ) : null}
       </div>
@@ -919,17 +906,21 @@ export const PersonaInspectorPanel = memo(function PersonaInspectorPanel({
   );
 
   const panelBreathClass = !connected
-    ? 'erdai-card-breath is-breath-alert'
+    ? 'nisoo-card-breath is-breath-alert'
     : isWorking
-      ? 'erdai-card-breath is-breath-working'
-      : 'erdai-card-breath is-breath-live';
+      ? 'nisoo-card-breath is-breath-working'
+      : 'nisoo-card-breath is-breath-live';
 
   if (variant === 'sheet') {
-    return <div className={`muse-inspector-sheet-wrap ${panelBreathClass}`}>{panelBody}</div>;
+    return <div className="nisoo-inspector-sheet-wrap">{panelBody}</div>;
   }
 
   return (
-    <aside className={`muse-inspector ${panelBreathClass}`} aria-label="角色形象卡与伴侣信息">
+    <aside
+      className={`nisoo-inspector ${panelBreathClass}`}
+      aria-label="角色形象卡与伴侣信息"
+      style={widthPx ? { width: `${widthPx}px`, flexBasis: `${widthPx}px` } : undefined}
+    >
       {panelBody}
     </aside>
   );

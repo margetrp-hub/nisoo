@@ -215,6 +215,16 @@ func TestProviderRouteTargetsUseBoundConnectionsAndCrossProviderFallback(t *test
 	if err != nil || used != 1 || attempts != 2 || len(completion.Choices) != 1 || completion.Choices[0].Message.Content != "接住了。" {
 		t.Fatalf("fallback completion = %+v, used=%d attempts=%d err=%v", completion, used, attempts, err)
 	}
+	var healthy, failures, sampleCount int
+	if err := runtime.configStore.db.QueryRow(`SELECT healthy, consecutive_failures FROM model_health WHERE endpoint_id = 'fallback-endpoint'`).Scan(&healthy, &failures); err != nil {
+		t.Fatalf("expected passive model_health record on success: %v", err)
+	}
+	if err := runtime.configStore.db.QueryRow(`SELECT count(*) FROM model_health_samples WHERE endpoint_id = 'fallback-endpoint' AND healthy = 1`).Scan(&sampleCount); err != nil {
+		t.Fatalf("query passive model_health_samples: %v", err)
+	}
+	if healthy != 1 || failures != 0 || sampleCount < 1 {
+		t.Fatalf("unexpected passive health state: healthy=%d failures=%d samples=%d", healthy, failures, sampleCount)
+	}
 }
 
 func TestProviderRouteTargetsFallBackAfterPerTargetTimeout(t *testing.T) {

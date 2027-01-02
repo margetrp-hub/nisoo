@@ -1,0 +1,1091 @@
+/* ==========================================================================
+   「伙伴」Full-Canvas Hub + Muse-style Right Partner Detail Pane
+   ========================================================================== */
+.nisoo-studio .nisoo-space-view:has(> .nisoo-partners-hub) {
+  padding: 0;
+  overflow: hidden;
+}
+
+.nisoo-partners-hub {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--nu-col-bg);
+}
+
+/* Self-contained layout & card styles so PartnersHub renders identically before lazy NisooSettingsModal CSS loads */
+.nisoo-partners-hub .nisoo-settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nisoo-partners-hub .nisoo-settings-group-label {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--nisoo-text, var(--ui-text));
+  padding-inline: 2px;
+}
+
+.nisoo-partners-hub .nisoo-settings-card {
+  padding: 14px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--nisoo-border, var(--nu-col-border));
+  background: var(--nisoo-surface, var(--nu-col-card));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nisoo-partners-hub .nisoo-settings-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 13.5px;
+}
+
+.nisoo-partners-hub .nisoo-settings-adv-link {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 130ms ease;
+}
+
+.nisoo-partners-hub .nisoo-settings-adv-link:hover {
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-partners-hub .nisoo-settings-adv-chevron {
+  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nisoo-partners-hub .nisoo-settings-adv-link.is-open .nisoo-settings-adv-chevron {
+  transform: rotate(90deg);
+}
+
+.nisoo-homestead-entry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 520;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.nisoo-homestead-entry-btn:hover {
+  color: var(--nisoo-text, var(--text));
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 4%, var(--nu-col-card));
+  border-color: color-mix(in srgb, var(--nisoo-text, var(--text)) 18%, var(--nu-col-border));
+}
+
+.nisoo-partners-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  padding: 26px clamp(20px, 4vw, 48px) 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.nisoo-partners-main > * {
+  width: min(760px, 100%);
+  margin-inline: auto;
+}
+
+.nisoo-partners-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.nisoo-partners-head h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-partners-head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-partners-head-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.nisoo-partners-autoinvite {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-partner-invite-form {
+  gap: 12px;
+}
+
+.nisoo-partner-invite-head strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.nisoo-partner-invite-head small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-partner-invite-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.nisoo-partners-hub .nisoo-partner-list-card {
+  gap: 0;
+  padding: 4px 14px;
+}
+
+.nisoo-partner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 6px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.nisoo-partner-row:hover {
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 3.5%, transparent);
+}
+
+.nisoo-partner-row.is-selected {
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 5.5%, transparent);
+}
+
+.nisoo-partner-row-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.nisoo-partner-av {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 10%, transparent);
+  color: var(--nisoo-text, var(--text));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 600;
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.nisoo-partner-av img {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  object-fit: cover;
+  object-position: center 15%;
+}
+
+.nisoo-partner-dot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 2px solid var(--nu-col-card);
+  background: var(--nisoo-text-muted, var(--nu-muted-slate));
+}
+
+.nisoo-partner-dot.is-ok {
+  background: var(--nu-green, var(--nu-ok-vivid));
+}
+
+.nisoo-partner-dot.is-working {
+  background: var(--nu-amber, var(--nu-warn-amber));
+}
+
+.nisoo-partner-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nisoo-partner-name-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.nisoo-partner-name-line strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.nisoo-partner-meta small {
+  font-size: 12px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-partner-stats-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  margin-top: 2px;
+}
+
+.nisoo-partner-recent-snip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 280px;
+}
+
+.nisoo-partner-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+/* Right Partner Detail Pane (Muse-inspired centered hero + 4-icon segmented pill) */
+.nisoo-partner-detail {
+  width: 344px;
+  flex: 0 0 344px;
+  height: 100%;
+  border-inline-start: 1px solid var(--nu-col-border);
+  background: var(--nu-col-card);
+  display: flex;
+  flex-direction: column;
+  padding: 14px 18px 18px;
+  gap: 16px;
+  overflow-y: auto;
+}
+
+.nisoo-partner-detail-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.nisoo-partner-detail-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-partner-detail-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+}
+
+.nisoo-partner-hero-av-wrap {
+  position: relative;
+  width: 84px;
+  height: 84px;
+}
+
+.nisoo-partner-hero-av {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--nisoo-text, var(--text)) 10%, transparent);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  font-weight: 600;
+}
+
+.nisoo-partner-hero-av img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 15%;
+}
+
+.nisoo-partner-hero-edit {
+  position: absolute;
+  right: -2px;
+  bottom: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--nisoo-text, var(--text)) 12%, transparent);
+  background: var(--nu-col-card);
+  color: var(--nisoo-text, var(--text));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 2px 6px var(--nu-slate-08);
+}
+
+.nisoo-partner-detail-hero h2 {
+  margin: 4px 0 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.nisoo-partner-hero-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-partner-zap {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 12%, transparent);
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nisoo-partner-zap.is-ok {
+  background: var(--nu-green, var(--nu-ok-vivid));
+  color: var(--nu-white);
+}
+
+.nisoo-partner-detail-seg {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 5%, transparent);
+  gap: 2px;
+}
+
+.nisoo-partner-detail-seg button {
+  height: 30px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nisoo-partner-detail-seg button.is-active {
+  background: var(--nu-col-card);
+  color: var(--nisoo-text, var(--text));
+  box-shadow: 0 1px 3px var(--nu-slate-09);
+}
+
+.nisoo-partner-detail-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nisoo-partner-feed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 550;
+  margin-bottom: 8px;
+}
+
+.nisoo-partner-work-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nisoo-partner-work-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.nisoo-partner-work-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 5%, transparent);
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.nisoo-partner-work-ico.is-done {
+  color: var(--nu-green, var(--nu-ok-vivid));
+}
+
+.nisoo-partner-work-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nisoo-partner-work-copy strong {
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.35;
+}
+
+.nisoo-partner-work-copy small {
+  font-size: 11.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-partner-feed-empty {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--nisoo-text-secondary, var(--muted));
+  padding: 8px 0;
+}
+
+.nisoo-partner-info-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nisoo-partner-info-row strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.nisoo-partner-info-row small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-partner-detail-btns,
+.nisoo-partner-action-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.nisoo-partner-detail-foot {
+  padding-top: 8px;
+  border-top: 1px solid var(--nu-col-border);
+}
+
+.nisoo-bringin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nisoo-bringin-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-bg);
+}
+
+.nisoo-bringin-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.nisoo-bringin-meta strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.nisoo-partner-gov-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.nisoo-partner-gov-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nisoo-partner-gov-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 4px;
+}
+
+.nisoo-partner-gov-label {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-rp-strategy-seg.is-full {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.nisoo-rp-strategy-seg.is-full button {
+  justify-content: center;
+  text-align: center;
+}
+
+@media (max-width: 980px) {
+  .nisoo-partners-hub {
+    flex-direction: column;
+  }
+  .nisoo-partner-detail {
+    width: 100%;
+    flex: 0 0 auto;
+    border-inline-start: 0;
+    border-top: 1px solid var(--nu-col-border);
+  }
+}
+
+/* ==========================================================================
+   Sidebar Participant Mini-Avatars, Engine Tags & Ephemeral Temp Tasks
+   ========================================================================== */
+.nisoo-u-sess-avatars {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-inline-end: 2px;
+}
+
+.nisoo-u-sess-av {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1.5px solid var(--nu-col-card);
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 10%, transparent);
+  color: var(--nisoo-text, var(--text));
+  font-size: 9.5px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex: 0 0 auto;
+  line-height: 1;
+}
+
+.nisoo-u-sess-av + .nisoo-u-sess-av {
+  margin-inline-start: -5px;
+}
+
+.nisoo-u-sess-av img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 15%;
+  display: block;
+}
+
+.nisoo-u-sess-av.is-engine {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  background: var(--nisoo-text, var(--nu-ink-slate));
+  color: var(--nisoo-surface, var(--nu-white));
+}
+
+.nisoo-u-sess-av.is-engine.is-tone-codex {
+  background: var(--nu-tone-codex);
+  color: var(--nu-white);
+}
+
+.nisoo-u-sess-av.is-engine.is-tone-claude {
+  background: var(--nu-tone-claude);
+  color: var(--nu-white);
+}
+
+.nisoo-u-sess-av.is-engine.is-tone-muse {
+  background: var(--nu-tone-muse);
+  color: var(--nu-white);
+}
+
+.nisoo-u-sess-av.is-engine.is-tone-grok {
+  background: var(--nu-ink-charcoal);
+  color: var(--nu-white);
+}
+
+.nisoo-u-sess-engine-tag {
+  font-size: 10px;
+  font-weight: 550;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 7%, transparent);
+  color: var(--nisoo-text-secondary, var(--muted));
+  flex: 0 0 auto;
+}
+
+.nisoo-u-ephemeral-group .nisoo-u-group-head {
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+/* Partner Detail Parallel Thread List */
+.nisoo-partner-thread-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nisoo-partner-thread-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-bg);
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.nisoo-partner-thread-btn:hover,
+.nisoo-partner-thread-btn.is-active {
+  border-color: color-mix(in srgb, var(--nisoo-text, var(--text)) 28%, transparent);
+  background: var(--nu-col-card);
+}
+
+.nisoo-partner-thread-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nisoo-partner-thread-copy strong {
+  font-size: 12.5px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-partner-thread-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-partner-detail-seg.is-two {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.nisoo-partner-av.is-tool {
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.nisoo-partner-hero-av.is-tool {
+  border-radius: 22px;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.nisoo-partner-av.is-tone-codex,
+.nisoo-partner-hero-av.is-tone-codex {
+  background: var(--nu-tone-codex);
+  color: var(--nu-white);
+  border-color: transparent;
+}
+
+.nisoo-partner-av.is-tone-claude,
+.nisoo-partner-hero-av.is-tone-claude {
+  background: var(--nu-tone-claude);
+  color: var(--nu-white);
+  border-color: transparent;
+}
+
+.nisoo-partner-av.is-tone-muse,
+.nisoo-partner-hero-av.is-tone-muse {
+  background: var(--nu-tone-muse);
+  color: var(--nu-white);
+  border-color: transparent;
+}
+
+.nisoo-partner-av.is-tone-grok,
+.nisoo-partner-hero-av.is-tone-grok {
+  background: var(--nu-ink-zinc);
+  color: var(--nu-white);
+  border-color: transparent;
+}
+
+.nisoo-mention-tag.is-agent {
+  background: color-mix(in srgb, var(--nu-tone-codex) 14%, transparent);
+  color: var(--nu-tone-agent-fg);
+}
+
+.nisoo-mention-tag.is-bot {
+  background: color-mix(in srgb, var(--nu-tone-muse) 14%, transparent);
+  color: var(--nu-tone-bot-fg);
+}
+
+.nisoo-handoff-bar {
+  flex-wrap: wrap;
+}
+
+/* Self-contained native select & BOT/Agent onboarding controls (never depend on lazy Settings CSS) */
+.nisoo-partners-hub .nisoo-native-select {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 30px 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--nisoo-border, var(--nu-col-border));
+  background: var(--nisoo-surface, var(--ui-surface, var(--nu-col-card)));
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.3;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.nisoo-partners-hub .nisoo-native-select:hover {
+  border-color: color-mix(in srgb, var(--nisoo-text, var(--text)) 26%, transparent);
+}
+
+.nisoo-partners-hub .nisoo-native-select:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--nisoo-text, var(--text)) 45%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nisoo-text, var(--text)) 10%, transparent);
+}
+
+.nisoo-onboard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.nisoo-onboard-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--nu-col-bg);
+  border: 1px solid var(--nu-col-border);
+}
+
+.nisoo-onboard-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nisoo-onboard-tab:hover {
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-onboard-tab.is-active {
+  background: var(--nu-col-card);
+  color: var(--nisoo-text, var(--text));
+  font-weight: 600;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--nisoo-text, var(--text)) 8%, transparent);
+}
+
+.nisoo-onboard-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nisoo-onboard-shortcut {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-bg);
+  font-size: 12px;
+}
+
+.nisoo-onboard-shortcut-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.nisoo-onboard-shortcut-copy strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.nisoo-onboard-shortcut-copy small {
+  font-size: 11px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-bringin-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.nisoo-bringin-sub {
+  font-size: 11px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  font-size: 12.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-empty-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nisoo-cli-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nisoo-cli-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-bg);
+}
+
+.nisoo-cli-meta {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.nisoo-cli-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nisoo-text, var(--text)) 22%, transparent);
+  flex: 0 0 auto;
+}
+
+.nisoo-cli-dot.is-ok {
+  background: var(--nu-ok, var(--ok));
+}
+
+.nisoo-cli-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.nisoo-cli-copy strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.nisoo-cli-copy small {
+  font-size: 11px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-cli-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--nu-col-border);
+  font-size: 11.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-b2a-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .nisoo-b2a-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.nisoo-b2a-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--nu-col-border);
+  background: var(--nu-col-bg);
+  min-width: 0;
+}
+
+.nisoo-b2a-item-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.nisoo-b2a-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nisoo-b2a-item-head strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.nisoo-b2a-item-copy small {
+  font-size: 11px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

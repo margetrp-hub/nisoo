@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -54,7 +53,7 @@ func currentMCPAllowedHostsRaw() string {
 	if configured && hosts == "" {
 		return ""
 	}
-	return strings.TrimSpace(os.Getenv("ERDAI_MCP_ALLOWED_HOSTS"))
+	return nisooEnv("MCP_ALLOWED_HOSTS")
 }
 
 func parseEnvPositiveSeconds(raw string, fallback int) int {
@@ -284,14 +283,14 @@ func decodeSystemEnvFromRaw(raw map[string]any) (policy systemEnvPolicy, present
 func (a *AgentRuntime) resolveEffectiveSystemEnv(raw map[string]any) (systemEnvPolicy, map[string]bool) {
 	policy, present := decodeSystemEnvFromRaw(raw)
 	if !present["mediaCheckUrl"] {
-		policy.MediaCheckURL = strings.TrimSpace(getenv("ERDAI_MEDIA_CHECK_URL"))
+		policy.MediaCheckURL = nisooEnv("MEDIA_CHECK_URL")
 	}
 	if !present["searchBaseUrl"] {
 		baseSearch := ""
 		if a != nil {
 			baseSearch = strings.TrimSpace(a.baseSearchBaseURL)
 		}
-		if envSearch := strings.TrimSpace(os.Getenv("ERDAI_SEARCH_BASE_URL")); envSearch != "" {
+		if envSearch := nisooEnv("SEARCH_BASE_URL"); envSearch != "" {
 			baseSearch = envSearch
 		}
 		if baseSearch == "" {
@@ -300,47 +299,47 @@ func (a *AgentRuntime) resolveEffectiveSystemEnv(raw map[string]any) (systemEnvP
 		policy.SearchBaseURL = strings.TrimRight(baseSearch, "/")
 	}
 	if !present["voiceApiBase"] {
-		policy.VoiceAPIBase = strings.TrimSpace(os.Getenv("ERDAI_VOICE_API_BASE"))
+		policy.VoiceAPIBase = nisooEnv("VOICE_API_BASE")
 	}
 	if !present["edgeTtsProxy"] {
-		policy.EdgeTTSProxy = strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_PROXY"))
+		policy.EdgeTTSProxy = nisooEnv("EDGE_TTS_PROXY")
 	}
 	if !present["edgeTtsDisable"] {
-		policy.EdgeTTSDisable = strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_DISABLE")) == "1"
+		policy.EdgeTTSDisable = nisooEnv("EDGE_TTS_DISABLE") == "1"
 	}
 	if !present["modelTimeoutSeconds"] || policy.ModelTimeoutSeconds <= 0 {
-		fallbackTimeout := 120
+		var fallbackTimeout int
 		if a != nil && a.baseModelTimeout > 0 {
 			fallbackTimeout = int(a.baseModelTimeout.Seconds())
 		} else {
-			fallbackTimeout = parseEnvPositiveSeconds(os.Getenv("ERDAI_MODEL_TIMEOUT_SECONDS"), 120)
+			fallbackTimeout = parseEnvPositiveSeconds(nisooEnv("MODEL_TIMEOUT_SECONDS"), 120)
 		}
 		policy.ModelTimeoutSeconds = fallbackTimeout
 	}
 	if !present["videoAsyncHandoffSeconds"] || policy.VideoAsyncHandoffSecond <= 0 {
-		fallbackHandoff := 90
+		var fallbackHandoff int
 		if a != nil && a.baseVideoAsyncHandoffAfter > 0 {
 			fallbackHandoff = int(a.baseVideoAsyncHandoffAfter.Seconds())
 		} else {
-			fallbackHandoff = parseEnvPositiveSeconds(os.Getenv("ERDAI_VIDEO_ASYNC_HANDOFF_SECONDS"), 90)
+			fallbackHandoff = parseEnvPositiveSeconds(nisooEnv("VIDEO_ASYNC_HANDOFF_SECONDS"), 90)
 		}
 		policy.VideoAsyncHandoffSecond = fallbackHandoff
 	}
 	if !present["centralPointsUrl"] {
-		cpURL := strings.TrimSpace(os.Getenv("ERDAI_CENTRAL_POINTS_URL"))
+		cpURL := nisooEnv("CENTRAL_POINTS_URL")
 		if cpURL == "" && a != nil {
 			cpURL = strings.TrimSpace(a.baseCentralPointsURL)
 		}
 		policy.CentralPointsURL = strings.TrimRight(cpURL, "/")
 	}
 	if !present["qqAdminOpenIds"] {
-		policy.QQAdminOpenIDs = strings.TrimSpace(os.Getenv("ERDAI_QQ_ADMIN_OPENIDS"))
+		policy.QQAdminOpenIDs = nisooEnv("QQ_ADMIN_OPENIDS")
 	}
 	if !present["mcpAllowedHosts"] {
-		policy.MCPAllowedHosts = strings.TrimSpace(os.Getenv("ERDAI_MCP_ALLOWED_HOSTS"))
+		policy.MCPAllowedHosts = nisooEnv("MCP_ALLOWED_HOSTS")
 	}
 	if !present["opsTgChatId"] {
-		policy.OpsTGChatID = strings.TrimSpace(os.Getenv("ERDAI_OPS_TG_CHAT_ID"))
+		policy.OpsTGChatID = nisooEnv("OPS_TG_CHAT_ID")
 	}
 	return policy, present
 }
@@ -376,7 +375,7 @@ func (a *AgentRuntime) refreshCentralPointsClient(baseURL string) {
 		return
 	}
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	token := strings.TrimSpace(os.Getenv("ERDAI_CENTRAL_POINTS_TOKEN"))
+	token := nisooEnv("CENTRAL_POINTS_TOKEN")
 
 	a.systemEnvMu.Lock()
 	defer a.systemEnvMu.Unlock()
@@ -432,7 +431,7 @@ func (a *AgentRuntime) effectiveMediaCheckURL() string {
 			return val
 		}
 	}
-	return strings.TrimSpace(getenv("ERDAI_MEDIA_CHECK_URL"))
+	return nisooEnv("MEDIA_CHECK_URL")
 }
 
 func (a *AgentRuntime) effectiveSearchBaseURL() string {
@@ -449,7 +448,7 @@ func (a *AgentRuntime) effectiveSearchBaseURL() string {
 			return base
 		}
 	}
-	if envVal := strings.TrimSpace(os.Getenv("ERDAI_SEARCH_BASE_URL")); envVal != "" {
+	if envVal := nisooEnv("SEARCH_BASE_URL"); envVal != "" {
 		return strings.TrimRight(envVal, "/")
 	}
 	return defaultSearchBaseURL
@@ -465,7 +464,7 @@ func (a *AgentRuntime) effectiveVoiceAPIBase() string {
 			return val
 		}
 	}
-	return strings.TrimSpace(os.Getenv("ERDAI_VOICE_API_BASE"))
+	return nisooEnv("VOICE_API_BASE")
 }
 
 func (a *AgentRuntime) effectiveEdgeTTSProxy() string {
@@ -478,7 +477,7 @@ func (a *AgentRuntime) effectiveEdgeTTSProxy() string {
 			return val
 		}
 	}
-	return strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_PROXY"))
+	return nisooEnv("EDGE_TTS_PROXY")
 }
 
 func (a *AgentRuntime) effectiveEdgeTTSDisabled() bool {
@@ -491,7 +490,7 @@ func (a *AgentRuntime) effectiveEdgeTTSDisabled() bool {
 			return val
 		}
 	}
-	return strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_DISABLE")) == "1"
+	return nisooEnv("EDGE_TTS_DISABLE") == "1"
 }
 
 func (a *AgentRuntime) effectiveModelTimeout() time.Duration {
@@ -557,7 +556,7 @@ func (a *AgentRuntime) effectiveQQAdminOpenIDs() string {
 			return val
 		}
 	}
-	return strings.TrimSpace(os.Getenv("ERDAI_QQ_ADMIN_OPENIDS"))
+	return nisooEnv("QQ_ADMIN_OPENIDS")
 }
 
 func (a *AgentRuntime) effectiveOpsTGChatID() string {
@@ -570,7 +569,7 @@ func (a *AgentRuntime) effectiveOpsTGChatID() string {
 			return val
 		}
 	}
-	return strings.TrimSpace(os.Getenv("ERDAI_OPS_TG_CHAT_ID"))
+	return nisooEnv("OPS_TG_CHAT_ID")
 }
 
 func (a *AgentRuntime) effectiveSystemEnvPolicyMap() map[string]any {

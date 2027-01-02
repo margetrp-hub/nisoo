@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -133,47 +132,6 @@ func nativeSearchAttemptTimeout(connection xaiSearchConnection, remaining time.D
 		return time.Second
 	}
 	return limit
-}
-
-func (a *AgentRuntime) xaiSearchConnection(ctx context.Context, searchConnectionID, policyAPIBase, policyCredentialRef, searchModel string) (xaiSearchConnection, error) {
-	if a == nil || a.configStore == nil {
-		return xaiSearchConnection{}, errors.New("search provider is unavailable")
-	}
-	var value xaiSearchConnection
-	var err error
-	if id := strings.TrimSpace(searchConnectionID); id != "" {
-		err = a.configStore.db.QueryRowContext(ctx, `SELECT id, provider, protocol, api_base, credential_ref, timeout_seconds
-			FROM provider_connections WHERE id = ? AND enabled = 1`, id).
-			Scan(&value.ID, &value.Provider, &value.Protocol, &value.APIBase, &value.CredentialRef, &value.TimeoutSeconds)
-	} else {
-		err = a.configStore.db.QueryRowContext(ctx, `SELECT id, provider, protocol, api_base, credential_ref, timeout_seconds
-			FROM provider_connections WHERE protocol = 'xai_responses' AND enabled = 1 ORDER BY id LIMIT 1`).
-			Scan(&value.ID, &value.Provider, &value.Protocol, &value.APIBase, &value.CredentialRef, &value.TimeoutSeconds)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return xaiSearchConnection{}, errors.New("no enabled xai_responses provider connection")
-	}
-	if err != nil {
-		return xaiSearchConnection{}, err
-	}
-	if value.Protocol != "xai_responses" {
-		return xaiSearchConnection{}, errors.New("search provider connection must use xai_responses")
-	}
-	if strings.TrimSpace(value.CredentialRef) == "" {
-		value.CredentialRef = policyCredentialRef
-	}
-	value.APIBase = strings.TrimRight(strings.TrimSpace(value.APIBase), "/")
-	if value.APIBase == "" {
-		value.APIBase = strings.TrimRight(strings.TrimSpace(policyAPIBase), "/")
-	}
-	if value.APIBase == "" || value.CredentialRef == "" {
-		return xaiSearchConnection{}, errors.New("search provider is not configured")
-	}
-	value.Model = strings.TrimSpace(searchModel)
-	if value.Model == "" {
-		value.Model = "grok-4.5"
-	}
-	return value, nil
 }
 
 func (a *AgentRuntime) xaiSearchConnections(ctx context.Context, preferred []string, policyAPIBase, policyCredentialRef, searchModel string) ([]xaiSearchConnection, error) {

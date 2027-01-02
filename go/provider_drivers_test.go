@@ -15,7 +15,7 @@ func TestProviderDriverCatalogCoversConfiguredProtocols(t *testing.T) {
 		}
 		seen[value.ID] = true
 	}
-	for _, id := range []string{"openai_chat_completion", "google_gemini", "openai_chat_rerank", "openai_compatible", "openai_embeddings", "cohere_rerank", "xai_responses"} {
+	for _, id := range []string{"openai_chat_completion", "google_gemini", "openai_chat_rerank", "openai_compatible", "openai_embeddings", "cohere_rerank", "xai_responses", providerProtocolMuseMedia} {
 		if !seen[id] {
 			t.Fatalf("missing provider driver: %s", id)
 		}

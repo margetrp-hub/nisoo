@@ -250,13 +250,3 @@ func (s *MemoryGroupStore) semanticMemoryScores(ctx context.Context, scope, quer
 	}
 	return scores, true
 }
-
-func (s *MemoryGroupStore) memoryStillCurrent(ctx context.Context, scope string, memory RecalledMemory) bool {
-	var exists int
-	scopeDigest := s.digest("scope", scope)
-	digest := s.digestBytes("memory", scopeDigest, []byte(memory.UntrustedContent))
-	err := s.runtime.db.QueryRowContext(ctx, `SELECT 1 FROM agent_memories
-		WHERE id=? AND scope_digest=? AND content_digest=? AND (expires_at IS NULL OR expires_at>?)`,
-		strings.TrimSpace(memory.ID), scopeDigest, digest, formatStoreTime(s.now().UTC())).Scan(&exists)
-	return err == nil && exists == 1
-}

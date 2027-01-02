@@ -97,6 +97,9 @@ func ensureProviderUsageTable(db *sql.DB) error {
 			channel TEXT NOT NULL DEFAULT '',
 			lane TEXT NOT NULL DEFAULT '',
 			first_token_ms INTEGER NOT NULL DEFAULT 0,
+			usage_source TEXT NOT NULL DEFAULT 'observed',
+			project_id TEXT NOT NULL DEFAULT '',
+			task_id TEXT NOT NULL DEFAULT '',
 			created_at TEXT NOT NULL
 		);
 		CREATE INDEX IF NOT EXISTS idx_model_usage_endpoint_created

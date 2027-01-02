@@ -72,7 +72,7 @@ func nativeMCPStdioCommandAllowed(command string) bool {
 	if command == "." || !filepath.IsAbs(command) {
 		return false
 	}
-	for _, allowed := range filepath.SplitList(os.Getenv("ERDAI_MCP_STDIO_ALLOWLIST")) {
+	for _, allowed := range filepath.SplitList(nisooEnv("MCP_STDIO_ALLOWLIST")) {
 		if strings.EqualFold(filepath.Clean(strings.TrimSpace(allowed)), command) {
 			return true
 		}
@@ -163,7 +163,7 @@ func (c *nativeMCPStdioClient) connect(ctx context.Context) error {
 	}
 	result, err := c.rpc(ctx, "initialize", map[string]any{
 		"protocolVersion": nativeMCPProtocolVersion, "capabilities": map[string]any{},
-		"clientInfo": map[string]string{"name": "erdai-agent-core", "version": erdaiRuntimeVersion},
+		"clientInfo": map[string]string{"name": "nisoo-core", "version": nisooRuntimeVersion},
 	})
 	if err != nil {
 		return err
@@ -336,7 +336,7 @@ func (c *nativeMCPLegacySSEClient) connect(ctx context.Context) error {
 	}
 	result, err := c.rpc(ctx, "initialize", map[string]any{
 		"protocolVersion": nativeMCPProtocolVersion, "capabilities": map[string]any{},
-		"clientInfo": map[string]string{"name": "erdai-agent-core", "version": erdaiRuntimeVersion},
+		"clientInfo": map[string]string{"name": "nisoo-core", "version": nisooRuntimeVersion},
 	})
 	if err != nil {
 		return err

@@ -14,7 +14,7 @@ var (
 )
 
 func getRuntimeLogger() *slog.Logger {
-	rawLevel := strings.ToLower(strings.TrimSpace(os.Getenv("ERDAI_LOG_LEVEL")))
+	rawLevel := strings.ToLower(nisooEnv("LOG_LEVEL"))
 	runtimeSlogMu.RLock()
 	if runtimeSlogLogger != nil && runtimeSlogLevel == rawLevel {
 		logger := runtimeSlogLogger

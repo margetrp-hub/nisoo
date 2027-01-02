@@ -1,4 +1,4 @@
-module erdai-dev-bridge
+module nisoo-dev-bridge
 
 go 1.25.0
 

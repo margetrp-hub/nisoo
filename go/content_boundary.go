@@ -663,12 +663,6 @@ func boundaryContainsAny(message string, values []string) bool {
 	return false
 }
 
-func contentBoundaryMatch(message string, triggers, exceptions []string) bool {
-	normalized := normalizeBoundaryText(message)
-	return normalized != "" && boundaryContainsAny(normalized, triggers) &&
-		!boundaryContainsAny(normalized, exceptions)
-}
-
 func evaluateContentBoundary(policy contentBoundaryPolicy, message string) (contentBoundaryDecision, bool) {
 	if !policy.Enabled {
 		return contentBoundaryDecision{}, false

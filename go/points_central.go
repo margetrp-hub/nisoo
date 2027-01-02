@@ -170,11 +170,11 @@ func (a *AgentRuntime) centralPointsCommand(ctx context.Context, run runRecord, 
 		return agentReply{Text: "统一积分服务尚未配置，请联系管理员。"}, nil
 	}
 	if !qqAffiliateTransport(run.Transport) || run.SenderRef == "" {
-		return agentReply{Text: "请使用本人 QQ 与阿栖私聊操作。"}, nil
+		return agentReply{Text: "请使用本人 QQ 与 Nisoo 私聊操作。"}, nil
 	}
 	if command.Kind == directCommandAccountBind {
 		if run.ConversationKind != "private" {
-			return agentReply{Text: "请在 OH LAO 个人中心重新生成绑定码，并私聊发送给阿栖。不要在群聊中发送绑定码。"}, nil
+			return agentReply{Text: "请在 OH LAO 个人中心重新生成绑定码，并私聊发送给 Nisoo。不要在群聊中发送绑定码。"}, nil
 		}
 		if err := cp.bind(ctx, pointIdentity(run), command.AffiliateCode); err != nil {
 			return agentReply{Text: centralPointsErrorText(err)}, nil
@@ -230,7 +230,7 @@ func (a *AgentRuntime) centralPointsManagement(w http.ResponseWriter, r *http.Re
 		writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"owner": "sub2api", "bindingUrl": cp.base + "/profile"}})
 		return nil
 	}
-	input := map[string]any{}
+	var input map[string]any
 	if r.Method == http.MethodGet {
 		limit, offset, err := pointsPage(r)
 		if err != nil {

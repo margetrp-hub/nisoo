@@ -46,9 +46,10 @@ func TestMockACPHelperProcess(t *testing.T) {
 		case "initialize":
 			caps := map[string]any{"list": map[string]any{}, "resume": map[string]any{}, "close": map[string]any{}}
 			proto := 1
-			if mode == "no-resume" {
+			switch mode {
+			case "no-resume":
 				caps = map[string]any{"list": map[string]any{}}
-			} else if mode == "bad-proto" {
+			case "bad-proto":
 				proto = 2
 			}
 			_ = enc.Encode(map[string]any{
@@ -263,15 +264,18 @@ func TestACPGenericLifecycleAndA34Degradation(t *testing.T) {
 		t.Fatalf("expected blocked without interactive permission hook, got %+v", rBlocked)
 	}
 
-	// 7. Inspect returns all 6 built-in candidate adapters.
+	// 7. Inspect returns all 9 built-in candidate adapters.
 	rows := Inspect(t.Context(), false, t.TempDir())
-	if len(rows) != 6 {
-		t.Fatalf("expected 6 candidate adapters, got %d: %+v", len(rows), rows)
+	if len(rows) != 9 {
+		t.Fatalf("expected 9 candidate adapters, got %d: %+v", len(rows), rows)
 	}
 	if _, ok := BuiltinACPSpec("antigravity"); !ok {
 		t.Fatal("expected builtin antigravity ACP spec")
 	}
-	if got := strings.Join([]string{rows[0].ID, rows[1].ID, rows[2].ID, rows[3].ID, rows[4].ID, rows[5].ID}, ","); got != "codex,dsh,antigravity,workbuddy,claude,gemini" {
+	if _, ok := BuiltinACPSpec("opencode"); !ok {
+		t.Fatal("expected builtin opencode ACP spec")
+	}
+	if got := strings.Join([]string{rows[0].ID, rows[1].ID, rows[2].ID, rows[3].ID, rows[4].ID, rows[5].ID, rows[6].ID, rows[7].ID, rows[8].ID}, ","); got != "codex,dsh,antigravity,workbuddy,claude,gemini,opencode,cursor,grok" {
 		t.Fatalf("unexpected adapter order: %s", got)
 	}
 }

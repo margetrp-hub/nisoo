@@ -199,31 +199,31 @@ var builtinHomesteadCatalogItems = []homesteadMaterialItem{
 		// 1. 房间基调 (backdrop)
 		{
 			ID: "bg_starry_loft", Slot: "backdrop", Name: "星夜阁楼", Tagline: "深蓝夜空与柔雾星光交织的静谧阁楼",
-			Author: "Nisoo · 阿栖工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
 			Preview: map[string]any{"bg": "linear-gradient(180deg, #0d1323 0%, #16203a 52%, #1d2740 100%)", "accent": "#7aa7ff", "wallPattern": "stars", "floor": "#121829"},
 			Tags:    []string{"夜景", "静谧", "默认"}, Downloads: 1280,
 		},
 		{
 			ID: "bg_warm_cottage", Slot: "backdrop", Name: "晨光木屋", Tagline: "温润原木墙面与奶油日光斜洒的治愈小屋",
-			Author: "Nisoo · 阿栖工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
 			Preview: map[string]any{"bg": "linear-gradient(180deg, #2d2119 0%, #443124 54%, #2e2018 100%)", "accent": "#f5b878", "wallPattern": "wood", "floor": "#241912"},
 			Tags:    []string{"温暖", "原木", "治愈"}, Downloads: 960,
 		},
 		{
 			ID: "bg_modern_loft", Slot: "backdrop", Name: "明亮现代公寓", Tagline: "通透全景落地窗与浅色水磨石地面的极简现代寓所",
-			Author: "Nisoo · 阿栖工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
 			Preview: map[string]any{"bg": "linear-gradient(180deg, #e7edf5 0%, #f4f6f9 54%, #dfe6ee 100%)", "accent": "#4b83c3", "wallPattern": "modern_loft", "floor": "#d7d4cd"},
 			Tags:    []string{"现代", "明亮", "落地窗"}, Downloads: 1050,
 		},
 		{
 			ID: "bg_rain_conservatory", Slot: "backdrop", Name: "雨后玻璃花房", Tagline: "墨绿植物与朦胧雨雾映照的秘密玻璃温室",
-			Author: "Nisoo · 阿栖工坊", Rarity: "亲密解锁", RequiredLevel: 2, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "亲密解锁", RequiredLevel: 2, WorkshopFree: true,
 			Preview: map[string]any{"bg": "linear-gradient(180deg, #0f201e 0%, #193532 52%, #122624 100%)", "accent": "#6ee7c8", "wallPattern": "botanical", "floor": "#0d1b1a"},
 			Tags:    []string{"花房", "雨天", "松弛"}, Downloads: 842,
 		},
 		{
 			ID: "bg_sakura_tatami", Slot: "backdrop", Name: "樱落和室", Tagline: "绯樱轻风与淡绯木格栅营造的温柔和风居所",
-			Author: "Nisoo · 阿栖工坊", Rarity: "亲密解锁", RequiredLevel: 3, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "亲密解锁", RequiredLevel: 3, WorkshopFree: true,
 			Preview: map[string]any{"bg": "linear-gradient(180deg, #241524 0%, #3a2034 52%, #241621 100%)", "accent": "#f9a8d4", "wallPattern": "shoji", "floor": "#1f131c"},
 			Tags:    []string{"樱花", "和室", "浪漫"}, Downloads: 1120,
 		},
@@ -237,19 +237,19 @@ var builtinHomesteadCatalogItems = []homesteadMaterialItem{
 		// 2. 窗外风景 (window)
 		{
 			ID: "win_city_stars", Slot: "window", Name: "繁星都市窗", Tagline: "远方万家灯火与半轮弯月静静陪夜",
-			Author: "Nisoo · 阿栖工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
 			Preview: map[string]any{"sky": "linear-gradient(180deg, #0b1429 0%, #1e315c 100%)", "motif": "city_moon", "glow": "#93c5fd"},
 			Tags:    []string{"夜景", "城市"}, Downloads: 1090,
 		},
 		{
 			ID: "win_rainy_courtyard", Slot: "window", Name: "细雨竹影窗", Tagline: "青竹摇曳与细雨斜打玻璃的清凉意境",
-			Author: "Nisoo · 阿栖工坊", Rarity: "亲密解锁", RequiredLevel: 2, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "亲密解锁", RequiredLevel: 2, WorkshopFree: true,
 			Preview: map[string]any{"sky": "linear-gradient(180deg, #132c2c 0%, #244a47 100%)", "motif": "rain_bamboo", "glow": "#5eead4"},
 			Tags:    []string{"细雨", "竹影"}, Downloads: 688,
 		},
 		{
 			ID: "win_ocean_sunset", Slot: "window", Name: "橘海落日窗", Tagline: "橘粉晚霞铺满整片海面与温柔海浪",
-			Author: "Nisoo · 阿栖工坊", Rarity: "亲密解锁", RequiredLevel: 3, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "亲密解锁", RequiredLevel: 3, WorkshopFree: true,
 			Preview: map[string]any{"sky": "linear-gradient(180deg, #4b243f 0%, #d97757 62%, #f7b267 100%)", "motif": "sunset_sea", "glow": "#fdba74"},
 			Tags:    []string{"海边", "日落", "治愈"}, Downloads: 1340,
 		},
@@ -263,19 +263,19 @@ var builtinHomesteadCatalogItems = []homesteadMaterialItem{
 		// 3. 灯光氛围 (lighting)
 		{
 			ID: "light_amber_lamp", Slot: "lighting", Name: "琥珀阅读灯", Tagline: "2700K 暖橘柔光，像深夜桌角亮着的小灯",
-			Author: "Nisoo · 阿栖工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
 			Preview: map[string]any{"color": "rgba(251, 191, 108, 0.26)", "rim": "#fbbf6c", "style": "warm_lamp"},
 			Tags:    []string{"暖光", "阅读"}, Downloads: 1180,
 		},
 		{
 			ID: "light_moon_wash", Slot: "lighting", Name: "月白柔光漫射", Tagline: "清透柔和的银白月光，显得皮肤与发丝通透",
-			Author: "Nisoo · 阿栖工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
 			Preview: map[string]any{"color": "rgba(186, 220, 255, 0.22)", "rim": "#bae6fd", "style": "moonlight"},
 			Tags:    []string{"清透", "月光"}, Downloads: 890,
 		},
 		{
 			ID: "light_sunset_halo", Slot: "lighting", Name: "落日氛围灯", Tagline: "珊瑚粉与蜜桃金晕染的浪漫日落光环",
-			Author: "Nisoo · 阿栖工坊", Rarity: "亲密解锁", RequiredLevel: 2, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "亲密解锁", RequiredLevel: 2, WorkshopFree: true,
 			Preview: map[string]any{"color": "rgba(251, 146, 168, 0.28)", "rim": "#fb92a8", "style": "sunset_halo"},
 			Tags:    []string{"氛围灯", "浪漫"}, Downloads: 1025,
 		},
@@ -289,29 +289,39 @@ var builtinHomesteadCatalogItems = []homesteadMaterialItem{
 		// 4. 室内家具 (furniture)
 		{
 			ID: "furn_wood_desk", Slot: "furniture", Name: "原木书桌与手冲壶", Tagline: "摆着笔记本、台灯与冒热气手冲咖啡的窗边木桌",
-			Author: "Nisoo · 阿栖工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
 			Preview: map[string]any{"kind": "wood_desk", "accent": "#d6a273"},
 			Tags:    []string{"书桌", "咖啡"}, Downloads: 1104,
 		},
 		{
 			ID: "furn_bed", Slot: "furniture", Name: "暖棉木床", Tagline: "柔软被褥与原木床架组成的安稳睡眠角",
-			Author: "Nisoo · 阿栖工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
-			Preview: map[string]any{"kind": "bed", "accent": "#91a98c"}, Tags: []string{"床", "卧室"}, Downloads: 1,
+			Author: "Nisoo 工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
+			Preview: map[string]any{"kind": "bed", "accent": "#91a98c"}, Tags: []string{"床", "卧室"}, Downloads: 1035,
 		},
 		{
 			ID: "furn_loom_rug", Slot: "furniture", Name: "苔色手织地毯", Tagline: "让木地板更柔软温暖的手织短绒毯",
-			Author: "Nisoo · 阿栖工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
-			Preview: map[string]any{"kind": "woven_rug", "accent": "#91a98c"}, Tags: []string{"地毯", "织物"}, Downloads: 1,
+			Author: "Nisoo 工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
+			Preview: map[string]any{"kind": "woven_rug", "accent": "#91a98c"}, Tags: []string{"地毯", "织物"}, Downloads: 925,
+		},
+		{
+			ID: "furn_floor_lamp", Slot: "furniture", Name: "暖雾黄铜落地灯", Tagline: "洞石底座与百褶暖光灯罩，为房间角落点亮温柔氛围",
+			Author: "Nisoo 工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
+			Preview: map[string]any{"kind": "floor_lamp", "accent": "#f5c478"}, Tags: []string{"落地灯", "暖光"}, Downloads: 865,
+		},
+		{
+			ID: "furn_tea_table", Slot: "furniture", Name: "原木双人圆茶桌", Tagline: "温润橡木圆桌配青瓷茶杯与精装画册，适合午后轻聊",
+			Author: "Nisoo 工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
+			Preview: map[string]any{"kind": "tea_table", "accent": "#c89664"}, Tags: []string{"圆茶桌", "下午茶"}, Downloads: 810,
 		},
 		{
 			ID: "furn_cozy_sofa", Slot: "furniture", Name: "云朵沙发与格纹毯", Tagline: "陷进去就不想起来的奶油云朵沙发与抱枕",
-			Author: "Nisoo · 阿栖工坊", Rarity: "亲密解锁", RequiredLevel: 2, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "亲密解锁", RequiredLevel: 2, WorkshopFree: true,
 			Preview: map[string]any{"kind": "cozy_sofa", "accent": "#f5d0a9"},
 			Tags:    []string{"沙发", "慵懒"}, Downloads: 940,
 		},
 		{
 			ID: "furn_tea_tatami", Slot: "furniture", Name: "窗边茶几与软垫", Tagline: "低矮原木茶台配粗陶花茶具与刺绣坐垫",
-			Author: "Nisoo · 阿栖工坊", Rarity: "亲密解锁", RequiredLevel: 3, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "亲密解锁", RequiredLevel: 3, WorkshopFree: true,
 			Preview: map[string]any{"kind": "tea_tatami", "accent": "#f3b6c6"},
 			Tags:    []string{"茶台", "静心"}, Downloads: 780,
 		},
@@ -331,24 +341,24 @@ var builtinHomesteadCatalogItems = []homesteadMaterialItem{
 		// 5. 墙饰摆件 (decor)
 		{
 			ID: "decor_fairy_lights", Slot: "decor", Name: "星光串灯", Tagline: "沿着天花板轻垂的暖金微光小串灯",
-			Author: "Nisoo · 阿栖工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
 			Preview: map[string]any{"kind": "fairy_lights", "accent": "#fde68a"},
 			Tags:    []string{"串灯", "氛围"}, Downloads: 1210,
 		},
 		{
 			ID: "decor_potted_olive", Slot: "decor", Name: "窗边橄榄树", Tagline: "给安静房间添一抹柔和的绿色",
-			Author: "Nisoo · 阿栖工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
-			Preview: map[string]any{"kind": "olive_plant", "accent": "#66835a"}, Tags: []string{"绿植", "窗边"}, Downloads: 1,
+			Author: "Nisoo 工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
+			Preview: map[string]any{"kind": "olive_plant", "accent": "#66835a"}, Tags: []string{"绿植", "窗边"}, Downloads: 980,
 		},
 		{
 			ID: "decor_polaroid_wall", Slot: "decor", Name: "记忆拍立得墙", Tagline: "挂满你们一起聊过、去过的瞬间照片夹",
-			Author: "Nisoo · 阿栖工坊", Rarity: "亲密解锁", RequiredLevel: 2, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "亲密解锁", RequiredLevel: 2, WorkshopFree: true,
 			Preview: map[string]any{"kind": "polaroid_wall", "accent": "#fca5a5"},
 			Tags:    []string{"纪念", "照片墙"}, Downloads: 1050,
 		},
 		{
 			ID: "decor_vinyl_shelf", Slot: "decor", Name: "黑胶唱片与绿植架", Tagline: "复古木质唱机架搭配垂叶常春藤",
-			Author: "Nisoo · 阿栖工坊", Rarity: "亲密解锁", RequiredLevel: 3, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "亲密解锁", RequiredLevel: 3, WorkshopFree: true,
 			Preview: map[string]any{"kind": "vinyl_shelf", "accent": "#86efac"},
 			Tags:    []string{"黑胶", "绿植"}, Downloads: 760,
 		},
@@ -362,19 +372,19 @@ var builtinHomesteadCatalogItems = []homesteadMaterialItem{
 		// 6. 动态氛围特效 (ambience)
 		{
 			ID: "amb_stardust", Slot: "ambience", Name: "浮光星尘", Tagline: "空气中缓缓漂浮的细腻星尘微粒",
-			Author: "Nisoo · 阿栖工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "初始", RequiredLevel: 1, WorkshopFree: true,
 			Preview: map[string]any{"effect": "stardust", "color": "#dbeafe"},
 			Tags:    []string{"微光", "轻柔"}, Downloads: 1120,
 		},
 		{
 			ID: "amb_soft_rain", Slot: "ambience", Name: "窗外细雨", Tagline: "斜落的柔和雨丝，配深夜聊天刚刚好",
-			Author: "Nisoo · 阿栖工坊", Rarity: "亲密解锁", RequiredLevel: 2, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "亲密解锁", RequiredLevel: 2, WorkshopFree: true,
 			Preview: map[string]any{"effect": "rain", "color": "#99f6e4"},
 			Tags:    []string{"雨丝", "白噪音感"}, Downloads: 890,
 		},
 		{
 			ID: "amb_sakura_petals", Slot: "ambience", Name: "轻风飘樱", Tagline: "慢悠悠飘过房间的淡粉樱花花瓣",
-			Author: "Nisoo · 阿栖工坊", Rarity: "亲密解锁", RequiredLevel: 3, WorkshopFree: true,
+			Author: "Nisoo 工坊", Rarity: "亲密解锁", RequiredLevel: 3, WorkshopFree: true,
 			Preview: map[string]any{"effect": "sakura", "color": "#fbcfe8"},
 			Tags:    []string{"花瓣", "浪漫"}, Downloads: 1295,
 		},
@@ -599,7 +609,7 @@ func (s *coreConfigStore) ensureHomesteadSchema() error {
 func (s *coreConfigStore) resolvePersonaDisplayName(personaID string) string {
 	pid := strings.TrimSpace(personaID)
 	if pid == "" {
-		return "阿栖"
+		return "主控"
 	}
 	if s != nil && s.db != nil {
 		var name string

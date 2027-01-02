@@ -38,11 +38,11 @@ func TestFreshInstallHasNoPlaceholderBotOrUnconfiguredAlerts(t *testing.T) {
 	}
 
 	var activePersona string
-	if err := store.db.QueryRow("SELECT active_persona_id FROM runtime_config WHERE id = 1").Scan(&activePersona); err != nil {
+	if err := store.db.QueryRow("SELECT COALESCE(active_persona_id, '') FROM runtime_config WHERE id = 1").Scan(&activePersona); err != nil {
 		t.Fatal(err)
 	}
-	if activePersona != "aqi" {
-		t.Fatalf("expected default active persona aqi, got %q", activePersona)
+	if activePersona != "" {
+		t.Fatalf("expected empty active persona on fresh install (aqi retired), got %q", activePersona)
 	}
 
 	// Verify overview & trends report 0 configured models and 0 alerts (even if

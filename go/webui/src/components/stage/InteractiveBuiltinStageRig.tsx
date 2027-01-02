@@ -264,7 +264,7 @@ export const InteractiveBuiltinStageRig = memo(function InteractiveBuiltinStageR
   const mouthOpen = isSpeaking ? Math.min(1, Math.max(0.28, resolvedSpeakingLevel * 1.4)) : petReact ? 0.45 : 0;
   const mouthRy = 1.6 + mouthOpen * 5.2;
   const eyeScaleY = blinking ? 0.14 : 1;
-  const displayName = (personaName || '阿栖').trim();
+  const displayName = (personaName || '伙伴').trim();
   const auraId = `nisoo-rig-aura-${uid}`;
   const leftEyeColor =
     key === 'hajimi'
@@ -542,7 +542,7 @@ export const InteractiveBuiltinStageRig = memo(function InteractiveBuiltinStageR
           </g>
         ) : (
           <g aria-hidden="true">
-            {/* 阿栖（默认）：胸口双圆窗 oo 暖灯徽章 */}
+            {/* 默认形象：胸口双圆窗 oo 暖灯徽章 */}
             <rect x="97" y="185" width="26" height="14" rx="7" fill="#231f1c" fillOpacity="0.88" />
             <circle cx="105" cy="192" r="3.4" fill={palette.pin} />
             <circle cx="115" cy="192" r="3.4" fill={palette.pin} />
@@ -625,7 +625,7 @@ export const InteractiveBuiltinStageRig = memo(function InteractiveBuiltinStageR
         {/* 腮红 */}
         <ellipse cx="81" cy="126" rx="9" ry="4.5" fill="#f29489" fillOpacity={petReact ? '0.68' : '0.42'} />
         <ellipse cx="139" cy="126" rx="9" ry="4.5" fill="#f29489" fillOpacity={petReact ? '0.68' : '0.42'} />
-        {/* 阿栖：右眼下泪痣 */}
+        {/* 默认形象：右眼下泪痣 */}
         {key === 'aqi' ? <circle cx="136" cy="122" r="1.4" fill="#4a312c" /> : null}
         {/* 林知夏：精致双侧小梨涡 */}
         {key === 'lin-zhixia' ? (

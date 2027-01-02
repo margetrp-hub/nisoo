@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"path"
 	"regexp"
@@ -149,7 +150,7 @@ func (a *AgentRuntime) extractWebPageDocumentNativeWithOptions(
 	rawText := string(body)
 	lowerCT := strings.ToLower(contentType)
 	title := ""
-	markdown := rawText
+	var markdown string
 	head := strings.ToLower(utf8Prefix(rawText, 256))
 	if strings.Contains(lowerCT, "html") ||
 		strings.Contains(head, "<html") ||
@@ -287,7 +288,14 @@ func (a *AgentRuntime) enrichMobileMessagesWithWebReader(
 	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	res, err := a.extractWebPageDocument(readCtx, detectedURL, chatAutoWebReadMaxChars, false, "")
-	if err != nil || strings.TrimSpace(res.Markdown) == "" {
+	if err != nil {
+		log.Printf("[nisoo:web-read] auto read %s failed: %v", detectedURL, err)
+		if sink != nil && sink.OnStatus != nil {
+			sink.OnStatus("网页净读失败，已按原链接文本继续")
+		}
+		return messages, nil
+	}
+	if strings.TrimSpace(res.Markdown) == "" {
 		return messages, nil
 	}
 	injectedBlock := "\n\n[网页净读摘要 | 标题：" + res.Title + " | 链接：" + res.URL + "]\n" + res.Markdown

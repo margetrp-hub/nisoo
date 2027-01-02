@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"erdai-agent-core/internal/sqliteutil"
+	"nisoo-core/internal/sqliteutil"
 )
 
 func TestPreMigrationOnlineSnapshotAndPrune(t *testing.T) {

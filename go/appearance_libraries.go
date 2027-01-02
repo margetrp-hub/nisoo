@@ -462,17 +462,6 @@ func (s *coreConfigStore) personaAppearanceAnchors(personaID string) (facial, da
 	return strings.TrimSpace(facial), strings.TrimSpace(dailyMotif), strings.TrimSpace(videoMotion)
 }
 
-func (s *coreConfigStore) appearanceLibraryPreviewURL(libraryID, namespace string) string {
-	var referenceID string
-	err := s.readOrPrimaryDB().QueryRow(`SELECT id FROM appearance_library_references
-		WHERE library_id = ? AND enabled = 1 AND media_type = 'image' AND category = 'identity'
-		ORDER BY is_primary DESC, sort_order, created_at LIMIT 1`, libraryID).Scan(&referenceID)
-	if err != nil || strings.TrimSpace(referenceID) == "" {
-		return ""
-	}
-	return appearanceReferenceContentURL(namespace, libraryID, referenceID)
-}
-
 func (s *coreConfigStore) createAppearanceLibrary(namespace string, payload appearanceLibraryPayload) (appearanceLibrary, error) {
 	name := ""
 	description := ""
@@ -956,18 +945,31 @@ func (s *coreConfigStore) serveAppearanceLibraryReference(w http.ResponseWriter,
 	if name == "." || name == "" || name != storageName {
 		return coreNotFound("appearance reference content unavailable")
 	}
-	root, err := os.OpenRoot(s.mediaDir)
-	if err != nil {
-		return coreNotFound("appearance reference content unavailable")
+	openLocalRef := func() (*os.Root, *os.File, error) {
+		root, rErr := os.OpenRoot(s.mediaDir)
+		if rErr != nil {
+			return nil, nil, rErr
+		}
+		f, fErr := root.Open(name)
+		if fErr != nil {
+			_ = root.Close()
+			return nil, nil, fErr
+		}
+		return root, f, nil
 	}
-	defer root.Close()
-	file, err := root.Open(name)
+	root, file, err := openLocalRef()
+	if errors.Is(err, os.ErrNotExist) && s.missingMediaFetcher != nil {
+		if s.missingMediaFetcher(r.Context(), r.URL.RequestURI(), filepath.Join(s.mediaDir, name), r.Header.Get(brainSyncPeerFetchHeader) == "1") {
+			root, file, err = openLocalRef()
+		}
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return coreNotFound("appearance reference content missing")
 	}
 	if err != nil {
-		return err
+		return coreNotFound("appearance reference content unavailable")
 	}
+	defer root.Close()
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {

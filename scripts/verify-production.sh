@@ -1,9 +1,21 @@
 #!/bin/sh
 set -eu
 
-root=/opt/erdai-agent
+if [ -n "${NISOO_INSTALL_ROOT:-}" ]; then
+  root=$NISOO_INSTALL_ROOT
+elif [ -n "${ERDAI_INSTALL_ROOT:-}" ]; then
+  root=$ERDAI_INSTALL_ROOT
+elif [ -d /opt/stacks/erdai ]; then
+  root=/opt/stacks/erdai
+else
+  root=/opt/erdai-agent
+fi
 env_file=$root/.env
-compose_file=$root/app/compose.production.yml
+if [ -f "$root/compose.yml" ]; then
+  compose_file=$root/compose.yml
+else
+  compose_file=$root/app/compose.production.yml
+fi
 expected_mode=${1:?usage: verify-production.sh MODE IMAGE SCHEMA MEMORY_TOTAL_BYTES}
 expected_image=${2:?usage: verify-production.sh MODE IMAGE SCHEMA MEMORY_TOTAL_BYTES}
 expected_schema=${3:?usage: verify-production.sh MODE IMAGE SCHEMA MEMORY_TOTAL_BYTES}
@@ -196,7 +208,7 @@ for retired in erdai-agent-core erdai-agent-runtime astrbot doubao-agent-core er
   test -z "$(docker ps -q --filter name=^/$retired$)"
 done
 
-python3 - "$root/data/erdai-agent-core.sqlite3" "$expected_schema" <<'PY'
+python3 - "$root/data/nisoo.sqlite3" "$expected_schema" <<'PY'
 import json
 import sqlite3
 import sys

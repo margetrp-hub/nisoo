@@ -1,0 +1,162 @@
+{
+  "personaId": "hajimi",
+  "version": 1,
+  "items": [
+    {
+      "id": "hajimi-got_it",
+      "file": "/stickers/hajimi/got_it.png",
+      "label": "收到啦",
+      "category": "日常",
+      "tags": [
+        "ack",
+        "ok",
+        "greeting"
+      ],
+      "presenceState": "idle",
+      "bytes": 146287
+    },
+    {
+      "id": "hajimi-coding",
+      "file": "/stickers/hajimi/coding.png",
+      "label": "敲代码",
+      "category": "进展",
+      "tags": [
+        "coding",
+        "work",
+        "engineering"
+      ],
+      "presenceState": "working",
+      "bytes": 135056
+    },
+    {
+      "id": "hajimi-inspect_logs",
+      "file": "/stickers/hajimi/inspect_logs.png",
+      "label": "查日志",
+      "category": "思考",
+      "tags": [
+        "thinking",
+        "debug",
+        "search"
+      ],
+      "presenceState": "thinking",
+      "bytes": 150015
+    },
+    {
+      "id": "hajimi-tests_passed",
+      "file": "/stickers/hajimi/tests_passed.png",
+      "label": "测试全过",
+      "category": "进展",
+      "tags": [
+        "verified",
+        "pass",
+        "success"
+      ],
+      "presenceState": "celebrating",
+      "bytes": 148280
+    },
+    {
+      "id": "hajimi-delivered",
+      "file": "/stickers/hajimi/delivered.png",
+      "label": "交付",
+      "category": "进展",
+      "tags": [
+        "deliver",
+        "done",
+        "ship"
+      ],
+      "presenceState": "celebrating",
+      "bytes": 133608
+    },
+    {
+      "id": "hajimi-celebrate",
+      "file": "/stickers/hajimi/celebrate.png",
+      "label": "庆祝",
+      "category": "进展",
+      "tags": [
+        "celebrate",
+        "happy",
+        "party"
+      ],
+      "presenceState": "celebrating",
+      "bytes": 152456
+    },
+    {
+      "id": "hajimi-bug_hunt",
+      "file": "/stickers/hajimi/bug_hunt.png",
+      "label": "抓虫",
+      "category": "吐槽",
+      "tags": [
+        "bug",
+        "fix",
+        "work"
+      ],
+      "presenceState": "working",
+      "bytes": 149267
+    },
+    {
+      "id": "hajimi-oom_panic",
+      "file": "/stickers/hajimi/oom_panic.png",
+      "label": "显存爆了",
+      "category": "吐槽",
+      "tags": [
+        "error",
+        "panic",
+        "oom"
+      ],
+      "presenceState": "error",
+      "bytes": 146325
+    },
+    {
+      "id": "hajimi-coffee_break",
+      "file": "/stickers/hajimi/coffee_break.png",
+      "label": "喝杯咖啡",
+      "category": "日常",
+      "tags": [
+        "rest",
+        "coffee",
+        "chill"
+      ],
+      "presenceState": "resting",
+      "bytes": 141979
+    },
+    {
+      "id": "hajimi-goodnight",
+      "file": "/stickers/hajimi/goodnight.png",
+      "label": "晚安",
+      "category": "日常",
+      "tags": [
+        "sleep",
+        "goodnight",
+        "night"
+      ],
+      "presenceState": "sleeping",
+      "bytes": 133704
+    },
+    {
+      "id": "hajimi-heart",
+      "file": "/stickers/hajimi/heart.png",
+      "label": "比心",
+      "category": "互动",
+      "tags": [
+        "love",
+        "heart",
+        "thanks"
+      ],
+      "presenceState": "speaking",
+      "bytes": 144327
+    },
+    {
+      "id": "hajimi-peek",
+      "file": "/stickers/hajimi/peek.png",
+      "label": "探头",
+      "category": "互动",
+      "tags": [
+        "peek",
+        "shy",
+        "idle"
+      ],
+      "presenceState": "idle",
+      "bytes": 121799
+    }
+  ]
+}

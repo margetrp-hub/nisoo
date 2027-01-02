@@ -1,4 +1,6 @@
 import { type ToastApi, type ToastOptions } from '@ai-design-system/react';
+import { UiCraftCard } from '@ai-design-system/react/core';
+import type { KineticFeel, KineticSurface } from '@ai-design-system/effects';
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -132,7 +134,10 @@ type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
 
 export function Button({ variant = 'secondary', icon, children, className = '', ...props }: ButtonProps) {
   return (
-    <button className={`ui-button ui-button-${variant}${variant === 'ghost' && children ? ' ui-button-text' : ''} ${className}`.trim()} {...props}>
+    // data-variant is the design-system contract: vendor glass/hover rules
+    // key off it, and without it primary buttons get hover-painted
+    // transparent (white label on white card).
+    <button data-variant={variant} className={`ui-button ui-button-${variant}${variant === 'ghost' && children ? ' ui-button-text' : ''} ${className}`.trim()} {...props}>
       {icon}
       {children}
     </button>
@@ -147,12 +152,25 @@ export function Panel({
   children,
   className = '',
   accent = 'cyan',
+  surface = 'porcelain',
+  feel = 'fluid',
 }: {
   children: ReactNode;
   className?: string;
   accent?: 'cyan' | 'rose' | 'amber' | 'violet' | 'green';
+  surface?: KineticSurface;
+  feel?: KineticFeel;
 }) {
-  return <section className={`ui-panel ui-panel-${accent} ${className}`.trim()}>{children}</section>;
+  return (
+    <UiCraftCard
+      surface={surface}
+      feel={feel}
+      className={className}
+      innerClassName={`ui-panel ui-panel-${accent}`}
+    >
+      {children}
+    </UiCraftCard>
+  );
 }
 
 export function PanelHeading({

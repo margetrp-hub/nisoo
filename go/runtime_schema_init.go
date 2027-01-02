@@ -278,41 +278,6 @@ func initRuntimeCoreSchema(db *sql.DB) error {
 		);
 		CREATE INDEX IF NOT EXISTS agent_ops_status_samples_checked_idx
 			ON agent_ops_status_samples(checked_at DESC);
-		CREATE TABLE IF NOT EXISTS agent_affiliate_bindings (
-			transport TEXT NOT NULL,
-			transport_instance TEXT NOT NULL,
-			sender_ref TEXT NOT NULL,
-			affiliate_code TEXT NOT NULL,
-			bound_at TEXT NOT NULL,
-			updated_at TEXT NOT NULL,
-			PRIMARY KEY (transport, transport_instance, sender_ref)
-		);
-		CREATE INDEX IF NOT EXISTS agent_affiliate_bindings_code_idx
-			ON agent_affiliate_bindings(affiliate_code);
-		CREATE TABLE IF NOT EXISTS agent_points_ledger (
-			id TEXT PRIMARY KEY,
-			transport TEXT NOT NULL,
-			transport_instance TEXT NOT NULL,
-			sender_ref TEXT NOT NULL,
-			entry_type TEXT NOT NULL CHECK (entry_type IN ('check_in', 'redemption', 'adjustment')),
-			points INTEGER NOT NULL CHECK (points <> 0),
-			reference_key TEXT NOT NULL,
-			note TEXT NOT NULL DEFAULT '',
-			created_at TEXT NOT NULL,
-			UNIQUE (transport, transport_instance, sender_ref, reference_key)
-		);
-		CREATE INDEX IF NOT EXISTS agent_points_ledger_scope_idx
-			ON agent_points_ledger(transport, transport_instance, sender_ref, created_at DESC);
-		CREATE TABLE IF NOT EXISTS agent_points_catalog (
-			id TEXT PRIMARY KEY,
-			name TEXT NOT NULL,
-			description TEXT NOT NULL DEFAULT '',
-			cost_points INTEGER NOT NULL CHECK (cost_points > 0),
-			stock INTEGER NOT NULL DEFAULT -1 CHECK (stock >= -1),
-			enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
-			created_at TEXT NOT NULL,
-			updated_at TEXT NOT NULL
-		);
 		CREATE TABLE IF NOT EXISTS agent_search_entities (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			agent_instance_id TEXT NOT NULL DEFAULT 'legacy-default',
@@ -328,19 +293,6 @@ func initRuntimeCoreSchema(db *sql.DB) error {
 		);
 		CREATE INDEX IF NOT EXISTS agent_search_entities_scope_idx
 			ON agent_search_entities(agent_instance_id, transport, transport_instance, conversation_ref, sender_ref, thread_key, created_at DESC);
-		CREATE TABLE IF NOT EXISTS agent_search_runs (
-			run_id TEXT PRIMARY KEY,
-			query_hash TEXT NOT NULL,
-			status TEXT NOT NULL,
-			result_cipher BLOB,
-			sources_cipher BLOB,
-			error_message TEXT NOT NULL DEFAULT '',
-			created_at TEXT NOT NULL,
-			updated_at TEXT NOT NULL,
-			FOREIGN KEY(run_id) REFERENCES agent_runs(id) ON DELETE CASCADE
-		);
-		CREATE INDEX IF NOT EXISTS agent_search_runs_status_idx
-			ON agent_search_runs(status, updated_at DESC);
 		CREATE TABLE IF NOT EXISTS agent_search_queries (
 			run_id TEXT NOT NULL REFERENCES agent_runs(id) ON DELETE CASCADE,
 			query_hash TEXT NOT NULL,
@@ -353,11 +305,6 @@ func initRuntimeCoreSchema(db *sql.DB) error {
 			PRIMARY KEY (run_id, query_hash)
 		);
 		CREATE INDEX IF NOT EXISTS agent_deliveries_run_status_idx ON agent_deliveries(run_id, status, created_at);
-		CREATE TABLE IF NOT EXISTS agent_affiliate_owners (
-			affiliate_code TEXT PRIMARY KEY COLLATE NOCASE,
-			transport TEXT NOT NULL, transport_instance TEXT NOT NULL, sender_ref TEXT NOT NULL,
-			verified_at TEXT NOT NULL, evidence TEXT NOT NULL
-		);
 		CREATE TABLE IF NOT EXISTS agent_transport_events (
 			event_id TEXT PRIMARY KEY,
 			idempotency_key TEXT NOT NULL,
@@ -608,14 +555,17 @@ func recoverInterruptedRuntime(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO agent_search_queries
-		(run_id, query_hash, status, result_cipher, sources_cipher, error_message, created_at, updated_at)
-		SELECT run_id, query_hash, status, result_cipher, sources_cipher, error_message, created_at, updated_at
-		FROM agent_search_runs`); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM agent_search_runs`); err != nil {
-		return err
+	var legacySearchTable string
+	if tx.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_search_runs'`).Scan(&legacySearchTable) == nil {
+		if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO agent_search_queries
+			(run_id, query_hash, status, result_cipher, sources_cipher, error_message, created_at, updated_at)
+			SELECT run_id, query_hash, status, result_cipher, sources_cipher, error_message, created_at, updated_at
+			FROM agent_search_runs`); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `DROP TABLE IF EXISTS agent_search_runs`); err != nil {
+			return err
+		}
 	}
 	// Completed caches and failures remain deduplicated within an attempt.
 	// Only an explicit task retry may clear a completed failure.

@@ -466,7 +466,7 @@ func (a *AgentRuntime) handleMediaQuotaAdmin(w http.ResponseWriter, r *http.Requ
 }
 
 func (a *AgentRuntime) authorizedAdmin(r *http.Request) bool {
-	raw := strings.TrimSpace(r.Header.Get(adminTokenHeader))
+	raw := strings.TrimSpace(requestAdminToken(r))
 	left := sha256.Sum256([]byte(raw))
 	right := sha256.Sum256([]byte(a.adminToken))
 	return a.adminToken != "" && hmac.Equal(left[:], right[:])

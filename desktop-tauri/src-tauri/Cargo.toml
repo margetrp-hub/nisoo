@@ -1,0 +1,77 @@
+[package]
+name = "nisoo-desktop"
+version = "2027.102.1"
+description = "nisoo 桌面壳（Tauri 2 + Rust），Go Core 以 sidecar 形式随包分发"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# Tauri 核心：tray-icon 供托盘，macos-private-api 供透明桌宠窗（直发可用）
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# 精简 tokio 特性（告别 features = ["full"] 的无用编译体积与耗时）
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync"] }
+
+# 官方插件
+tauri-plugin-autostart = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-shell = "2"
+tauri-plugin-single-instance = "2"
+# Windows/macOS 使用系统原生 TLS（Schannel / SecureTransport），免除 ring C/ASM 编译体积并原生继承系统根证书与代理
+tauri-plugin-updater = { version = "2", default-features = false, features = ["system-proxy", "zip"] }
+tauri-plugin-window-state = "2"
+
+# 密钥存储：Windows 走 DPAPI，macOS 走 Keychain
+keyring = "3"
+
+# 截屏：Tauri 无官方截屏插件，用 xcap 自接
+xcap = "0.3"
+
+# 远程探针 / sidecar 健康检查（复用全局连接池）
+reqwest = { version = "0.12", features = ["json"], default-features = false }
+
+# 剪贴板图片 / 截屏 PNG 编码与 base64 data URI
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+reqwest = { version = "0.12", features = ["native-tls"], default-features = false }
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+reqwest = { version = "0.12", features = ["rustls-tls"], default-features = false }
+tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls"] }
+x11rb = "0.13"
+
+[profile.release]
+# 壳体积与启动速度优先：strip 符号 + LTO + 单代码生成单元
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
+# Unix SIGTERM/SIGINT 优雅退出信号
+[target.'cfg(unix)'.dependencies]
+tokio = { version = "1", features = ["signal"] }
+
+# Windows 原生能力：前台感知 + Win11 Snap Layouts/系统菜单/DWM 外观 + Job Object 防孤儿进程 + RichInteractive 安全内存水位
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +12,15 @@ import (
 	"time"
 )
 
+var (
+	providerHealthPruneInitialDelay = 15 * time.Second
+	providerHealthPruneInterval     = time.Hour
+)
+
+// startProviderHealthWorker only maintains model_health_samples retention.
+// Active background provider probing is intentionally disabled so idle Nisoo
+// instances never send periodic billable requests to upstream gateways; health
+// is updated passively from real traffic and on explicit manual connection tests.
 func (a *AgentRuntime) startProviderHealthWorker(ctx context.Context) {
 	a.workers.Add(1)
 	go func() {
@@ -20,20 +28,29 @@ func (a *AgentRuntime) startProviderHealthWorker(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(2 * time.Second):
-			a.checkProviderHealth(ctx)
+		case <-time.After(providerHealthPruneInitialDelay):
+			a.pruneProviderHealthRetention(ctx)
 		}
-		ticker := time.NewTicker(5 * time.Minute)
+		ticker := time.NewTicker(providerHealthPruneInterval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				a.checkProviderHealth(ctx)
+				a.pruneProviderHealthRetention(ctx)
 			}
 		}
 	}()
+}
+
+func (a *AgentRuntime) pruneProviderHealthRetention(ctx context.Context) {
+	if a == nil || a.configStore == nil {
+		return
+	}
+	if err := a.configStore.pruneProviderHealthSamples(ctx, time.Now()); err != nil && ctx.Err() == nil {
+		log.Printf("provider health retention failed: %v", err)
+	}
 }
 
 func (a *AgentRuntime) checkProviderHealth(ctx context.Context) {
@@ -90,6 +107,14 @@ loop:
 }
 
 func (a *AgentRuntime) checkOneProvider(parent context.Context, endpointID, provider, model, executionKind, capabilities string) error {
+	return a.checkOneProviderWithOptions(parent, endpointID, provider, model, executionKind, capabilities, true)
+}
+
+func (a *AgentRuntime) checkOneProviderDirect(parent context.Context, endpointID, provider, model, executionKind, capabilities string) error {
+	return a.checkOneProviderWithOptions(parent, endpointID, provider, model, executionKind, capabilities, false)
+}
+
+func (a *AgentRuntime) checkOneProviderWithOptions(parent context.Context, endpointID, provider, model, executionKind, _ string, skipIfRecentTraffic bool) error {
 	connection, ok, err := a.providerConnectionForEndpoint(endpointID, provider)
 	if err != nil {
 		return a.recordProviderHealth(endpointID, false, 0, err.Error())
@@ -98,7 +123,12 @@ func (a *AgentRuntime) checkOneProvider(parent context.Context, endpointID, prov
 		return a.recordProviderHealth(endpointID, false, 0, "provider connection is not configured")
 	}
 	key := a.providerCredential(connection.CredentialRef)
-	if strings.TrimSpace(key) == "" {
+	var protocol string
+	_ = a.configStore.db.QueryRow(`SELECT c.protocol
+		FROM model_endpoints e JOIN model_endpoint_connections binding ON binding.endpoint_id = e.id
+		JOIN provider_connections c ON c.id = binding.connection_id WHERE e.id = ?`, endpointID).
+		Scan(&protocol)
+	if strings.TrimSpace(key) == "" && !isComfyUIProtocol(protocol) {
 		return a.recordProviderHealth(endpointID, false, 0, "provider credential is not configured")
 	}
 	timeout := time.Duration(connection.TimeoutSeconds) * time.Second
@@ -107,42 +137,15 @@ func (a *AgentRuntime) checkOneProvider(parent context.Context, endpointID, prov
 	}
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	var configuredCapabilities, protocol string
-	_ = a.configStore.db.QueryRow(`SELECT e.capabilities_json, c.protocol
-		FROM model_endpoints e JOIN model_endpoint_connections binding ON binding.endpoint_id = e.id
-		JOIN provider_connections c ON c.id = binding.connection_id WHERE e.id = ?`, endpointID).
-		Scan(&configuredCapabilities, &protocol)
-	if configuredCapabilities != "" {
-		capabilities = configuredCapabilities
+	// Never execute billable chat/embedding/rerank completions during a health
+	// check. Read-only /models (or /system_stats for ComfyUI) verifies reachability,
+	// credentials, and model exposure at zero token cost.
+	apiPath := "/models"
+	method := http.MethodGet
+	if isComfyUIProtocol(protocol) {
+		apiPath = "/system_stats"
 	}
-	capList := decodeJSONStringList(capabilities)
-	apiPath := "/chat/completions"
-	method := http.MethodPost
-	requestPayload := map[string]any{"model": model, "messages": []map[string]string{{"role": "user", "content": "ping"}}, "max_tokens": 1, "stream": false}
-	if protocol == "xai_responses" {
-		// Health must not execute a billable web search. /models verifies
-		// authentication and endpoint reachability without tool latency.
-		apiPath = "/models"
-		method = http.MethodGet
-		requestPayload = nil
-	} else if protocol == "google_gemini" {
-		apiPath = "/models"
-		method = http.MethodGet
-		requestPayload = nil
-	} else if executionKind == "media" || nativeMCPListContains(capList, "web_search") {
-		apiPath = "/models"
-		method = http.MethodGet
-		requestPayload = nil
-	} else if nativeMCPListContains(capList, "embedding") {
-		apiPath = "/embeddings"
-		requestPayload = map[string]any{"model": model, "input": []string{"ping"}, "encoding_format": "float"}
-	} else if nativeMCPListContains(capList, "rerank") && protocol == "cohere_rerank" {
-		apiPath = "/rerank"
-		requestPayload = map[string]any{"model": model, "query": "ping", "documents": []string{"ping"}, "top_n": 1}
-	} else if nativeMCPListContains(capList, "rerank") && protocol == "openai_chat_rerank" {
-		requestPayload = map[string]any{"model": model, "messages": []map[string]string{{"role": "user", "content": "Return {}"}}, "max_tokens": 8, "stream": false}
-	}
-	if apiPath == "/chat/completions" && a.configStore != nil && a.configStore.db != nil {
+	if skipIfRecentTraffic && apiPath == "/models" && executionKind == "llm" && a.configStore != nil && a.configStore.db != nil {
 		var recentTraffic int
 		recentCutoff := time.Now().UTC().Add(-3 * time.Minute).Format(time.RFC3339Nano)
 		if a.configStore.db.QueryRowContext(ctx, `SELECT 1 FROM model_usage_events WHERE endpoint_id = ? AND created_at > ? LIMIT 1`, endpointID, recentCutoff).Scan(&recentTraffic) == nil {
@@ -151,22 +154,14 @@ func (a *AgentRuntime) checkOneProvider(parent context.Context, endpointID, prov
 			return a.recordProviderHealth(endpointID, true, prevLatency, "")
 		}
 	}
-	var body io.Reader
-	if requestPayload != nil {
-		payload, _ := json.Marshal(requestPayload)
-		body = bytes.NewReader(payload)
-	}
-	request, err := http.NewRequestWithContext(ctx, method, providerEndpointURL(protocol, connection.APIBase, apiPath), body)
+	request, err := http.NewRequestWithContext(ctx, method, providerEndpointURL(protocol, connection.APIBase, apiPath), nil)
 	if err != nil {
 		return a.recordProviderHealth(endpointID, false, 0, "invalid provider URL")
 	}
 	if protocol == "google_gemini" {
 		request.Header.Set("x-goog-api-key", key)
-	} else {
+	} else if strings.TrimSpace(key) != "" {
 		request.Header.Set("Authorization", "Bearer "+key)
-	}
-	if requestPayload != nil {
-		request.Header.Set("Content-Type", "application/json")
 	}
 	started := time.Now()
 	response, err := a.client.Do(request)

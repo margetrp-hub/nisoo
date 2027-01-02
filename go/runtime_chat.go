@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -171,6 +170,16 @@ func (a *AgentRuntime) generate(ctx context.Context, run runRecord, message stri
 			groupExtraParts = append(groupExtraParts, peerHint)
 		}
 	}
+	turnMode := run.TurnMode
+	if turnMode == "" {
+		turnMode = turnModeFromContext(ctx)
+	}
+	if turnMode == "" {
+		turnMode = resolveTurnMode("", run.ConversationKind, run.Transport, run.IsAdmin)
+	}
+	run.TurnMode = turnMode
+	isOwnerWork := turnMode == TurnModeWork && run.IsAdmin
+
 	skipSemanticByRoute := false
 	semanticTaskOrQA := false
 	semanticPersonaMemory := false
@@ -203,7 +212,7 @@ func (a *AgentRuntime) generate(ctx context.Context, run runRecord, message stri
 			}
 		}
 		lowerMsg := strings.ToLower(stripMobileHistoryPrefix(trimmedMessage))
-		if (routeOK && isPatchRouteChitchat(routeRes)) || isSelfInfraProbeMessage(trimmedMessage) {
+		if !isOwnerWork && ((routeOK && isPatchRouteChitchat(routeRes)) || isSelfInfraProbeMessage(trimmedMessage)) {
 			skipSemanticByRoute = true
 		}
 		if routeOK && isPatchRouteTaskOrQA(routeRes) && !isSocialQuestion(lowerMsg) {
@@ -219,7 +228,7 @@ func (a *AgentRuntime) generate(ctx context.Context, run runRecord, message stri
 			semanticVoicePerformance = true
 		}
 	}
-	casualChitchatMode := skipSemanticByRoute &&
+	casualChitchatMode := !isOwnerWork && skipSemanticByRoute &&
 		!semanticTaskOrQA &&
 		!semanticPersonaMemory &&
 		!semanticVisualMedia &&
@@ -228,11 +237,21 @@ func (a *AgentRuntime) generate(ctx context.Context, run runRecord, message stri
 		!casualChatMessageNeedsTools(message) &&
 		!isVoicePerformanceRequest(message) &&
 		!ttsRequested(message, grokTTSPolicy{})
+	var sceneContinuityPrompt string
+	var activeIsolatedSkills []string
+	var suppressImage bool
+	if tc, ok := directorTurnFromContext(ctx); ok {
+		sceneContinuityPrompt = formatSceneContinuityPrompt(tc.State)
+		activeIsolatedSkills = tc.State.ActiveIsolatedSkills
+		suppressImage = tc.SuppressImage || tc.State.ImageMode == "paused"
+	}
 	prepared.Data, err = a.configStore.prepareRuntime(corePreparePayload{
 		Transport: run.Transport, TransportInstance: run.TransportInstance, ConversationRef: run.ConversationRef,
 		ConversationKind: run.ConversationKind, SenderRef: run.SenderRef, Message: message, HasImage: hasImage, HasAudio: hasAudio,
 		HasDocument: hasDocument, IsAdmin: run.IsAdmin,
 		personaID:                run.PersonaID,
+		projectID:                projectIDFromContext(ctx),
+		turnMode:                 turnMode,
 		skipKnowledgeInjection:   true,
 		casualChitchatMode:       casualChitchatMode,
 		semanticTaskOrQA:         semanticTaskOrQA,
@@ -241,6 +260,9 @@ func (a *AgentRuntime) generate(ctx context.Context, run runRecord, message stri
 		overrideReplyStyle:       styleOverrideFromContext(ctx),
 		relationshipMemoryPrompt: a.configStore.formatRelationshipMemoryPrompt(run.PersonaID, 8),
 		groupSocialExtraPrompt:   strings.Join(groupExtraParts, "\n"),
+		sceneContinuityPrompt:    sceneContinuityPrompt,
+		activeIsolatedSkills:     activeIsolatedSkills,
+		suppressImage:            suppressImage,
 		RecentMessages:           personaContext.RecentMessages,
 		RelationshipStage:        personaContext.RelationshipStage,
 		RelationshipPulse:        personaContext.RelationshipPulse,
@@ -253,7 +275,7 @@ func (a *AgentRuntime) generate(ctx context.Context, run runRecord, message stri
 	}
 	lightSwitched := false
 	lightToID := ""
-	companionDualBrainPreferred := strings.TrimSpace(os.Getenv("ERDAI_CHITCHAT_ENDPOINT_ID"))
+	companionDualBrainPreferred := nisooEnv("CHITCHAT_ENDPOINT_ID")
 	if casualChitchatMode || (companionDualBrainPreferred != "" && semanticPersonaMemory && !semanticTaskOrQA && !hasImage && !hasDocument) {
 		lightSwitched, _, lightToID = applyPatchChitchatLightModelRoute(
 			&prepared.Data.RouteDecision,
@@ -286,7 +308,7 @@ func (a *AgentRuntime) generate(ctx context.Context, run runRecord, message stri
 		run.PersonaID = personaProfileID
 	}
 	profilePrompt := ""
-	if pPrompt := a.configStore.personaRuntimePrompt(&personaProfileID, run.AgentInstanceID); pPrompt != "" {
+	if pPrompt := a.configStore.personaRuntimePromptForMode(&personaProfileID, run.AgentInstanceID, turnMode); pPrompt != "" {
 		profilePrompt = pPrompt
 		prepared.Data.CompiledSystemPrompt += pPrompt
 	}
@@ -308,9 +330,27 @@ func (a *AgentRuntime) generate(ctx context.Context, run runRecord, message stri
 		)
 		if config, configErr := a.configStore.runtimeConfig(); configErr == nil &&
 			config.KnowledgeInjectionEnabled && strings.TrimSpace(message) != "" {
-			if items, ragErr := a.searchRuntimeKnowledgeForRunNamespacesWithQueryVector(withPatchRouteSkippedCheck(ctx), run.ID,
-				prepared.Data.RAGContext.Namespaces, message, sharedQueryVec); ragErr == nil {
-				prepared.Data.RAGContext.Items = items
+			gov, _ := a.resolvePartnerGovernancePolicy(ctx, "", personaProfileID, "", projectIDFromContext(ctx))
+			effectiveNS := filterKnowledgeNamespacesForPolicy(prepared.Data.RAGContext.Namespaces, gov)
+			if len(effectiveNS) > 0 {
+				ragStarted := time.Now()
+				if items, ragErr := a.searchRuntimeKnowledgeForRunNamespacesWithQueryVector(withPatchRouteSkippedCheck(ctx), run.ID,
+					effectiveNS, message, sharedQueryVec); ragErr == nil {
+					prepared.Data.RAGContext.Items = items
+				} else {
+					log.Printf("[nisoo:rag] run=%s knowledge search failed: %v", run.ID, ragErr)
+					_ = a.recordRunStage(run.ID, "rag_recall", ragStarted, map[string]any{
+						"namespaces": len(effectiveNS),
+						"returned":   0,
+						"success":    false,
+						"error":      redactConnectorError(ragErr),
+					})
+					if sink := streamEventSinkFromContext(ctx); sink != nil && sink.OnStatus != nil {
+						sink.OnStatus("知识库检索暂不可用，已降级继续")
+					}
+				}
+			} else {
+				prepared.Data.RAGContext.Items = nil
 			}
 		}
 	}
@@ -633,7 +673,10 @@ func (a *AgentRuntime) generate(ctx context.Context, run runRecord, message stri
 		contextBuilder.WriteString("\n</untrusted_knowledge_context>")
 		systemPrompt += contextBuilder.String()
 	}
-	runCtx := withSlimLoRAMode(withPatchRunID(withPatchRouteClassification(withPatchRouteChitchat(ctx, skipSemanticByRoute), routeRes, routeOK), run.ID), slimLoRA || styleLoRA)
+	runCtx := withTurnMode(withSlimLoRAMode(withPatchRunID(withPatchRouteClassification(withPatchRouteChitchat(ctx, skipSemanticByRoute), routeRes, routeOK), run.ID), slimLoRA || styleLoRA), turnMode)
+	if turnMode == TurnModeWork && run.IsAdmin && !slimLoRA {
+		systemPrompt += a.buildProactiveLocalCapabilityPrompt(runCtx, personaProfileID)
+	}
 	systemPrompt += a.untrustedConversationContext(runCtx, run, message, personaContext.ConversationTurnEventIDs)
 	models := providerModelCandidates(model, provider, prepared.Data.RouteDecision)
 	apiKey := a.getModelAPIKey()
@@ -643,9 +686,20 @@ func (a *AgentRuntime) generate(ctx context.Context, run runRecord, message stri
 	if err := a.checkBudgetAllowance(ctx, ""); err != nil {
 		return agentReply{}, err
 	}
+	activePreferredEngine := ""
+	if prepared.Data.ActivePersona != nil {
+		activePreferredEngine = strings.TrimSpace(prepared.Data.ActivePersona.PreferredEngine)
+	}
 	targets, targetErr := a.providerRouteTargets(prepared.Data.RouteDecision, provider, models, apiBase, apiKey)
 	if targetErr != nil {
-		return agentReply{}, targetErr
+		// Fall back to partner's preferred engine or primary Magpie routing pool if lane simulation had no eligible target
+		if poolTargets := a.resolveRuntimeTargetsForPreferredEngine(ctx, activePreferredEngine, provider, nil); len(poolTargets) > 0 {
+			targets = poolTargets
+		} else {
+			return agentReply{}, targetErr
+		}
+	} else {
+		targets = a.resolveRuntimeTargetsForPreferredEngine(ctx, activePreferredEngine, provider, targets)
 	}
 	shouldAutoCaptureMemory := false
 	if routeOK && strings.TrimSpace(routeRes.MemoryWorth) != "" {
@@ -653,8 +707,19 @@ func (a *AgentRuntime) generate(ctx context.Context, run runRecord, message stri
 	} else {
 		shouldAutoCaptureMemory = (semanticPersonaMemory && routeRes.Confidence >= 0.65) || (routeOK && isPatchRouteCorrection(routeRes))
 	}
-	if shouldAutoCaptureMemory && !containsSensitiveMemory(message) {
-		a.asyncCaptureSemanticMemory(run, message, targets)
+	activeMemoryScope := "all"
+	if prepared.Data.ActivePersona != nil && strings.TrimSpace(prepared.Data.ActivePersona.MemoryScope) != "" {
+		activeMemoryScope = strings.TrimSpace(prepared.Data.ActivePersona.MemoryScope)
+	}
+	isEphemeralSession := false
+	if a.configStore != nil {
+		if sid := extractCompanionSessionID(run.ConversationRef); sid != "" {
+			isEphemeralSession = a.configStore.isCompanionSessionEphemeral(sid)
+		}
+	}
+	if shouldAutoCaptureMemory && !isEphemeralSession && activeMemoryScope == "all" && !containsSensitiveMemory(message) {
+		memTargets := a.reorderTargetsByRoutingPool(ctx, "lightweight", provider, targets)
+		a.asyncCaptureSemanticMemory(run, message, memTargets)
 	}
 	return a.runAgentLoopWithTargetsAndHistory(runCtx, run, message, systemPrompt, personaContext.ConversationTurns, targets, prepared.Data.ToolPolicy, messagePolicy)
 }
@@ -890,28 +955,51 @@ func (a *AgentRuntime) untrustedConversationContext(ctx context.Context, run run
 	scope := runtimeScopeFromRun(run)
 	memoryConversation := scope.memoryConversationRef()
 	limit := policy.RetrievalLimit
-	userMemories, _ := a.memory.SearchMemories(ctx, personaMemoryScope(run.PersonaID, "user", scope.userMemoryRef()), query, limit)
+	var recallErrors []string
+	recordRecallErr := func(stage string, err error) {
+		if err == nil {
+			return
+		}
+		detail := fmt.Sprintf("%s: %s", stage, redactConnectorError(err))
+		recallErrors = append(recallErrors, detail)
+		log.Printf("[nisoo:memory] run=%s %s", run.ID, detail)
+	}
+	userMemories, userErr := a.memory.SearchMemories(ctx, personaMemoryScope(run.PersonaID, "user", scope.userMemoryRef()), query, limit)
+	recordRecallErr("user_memories", userErr)
 	groupMemories := []RecalledMemory{}
 	if policy.AllowGroupSharedMemory {
-		groupMemories, _ = a.memory.SearchMemories(ctx, personaMemoryScope(run.PersonaID, "group", scope.groupMemoryRef()), query, limit)
+		var groupErr error
+		groupMemories, groupErr = a.memory.SearchMemories(ctx, personaMemoryScope(run.PersonaID, "group", scope.groupMemoryRef()), query, limit)
+		recordRecallErr("group_memories", groupErr)
 	}
 	contextPolicy := a.companionContextPolicy(ctx)
-	recent, _ := a.memory.RecentPersonaGroupEvents(ctx, memoryConversation, run.PersonaID, contextPolicy.ContextMessagesPerPrompt)
+	recent, recentErr := a.memory.RecentPersonaGroupEvents(ctx, memoryConversation, run.PersonaID, contextPolicy.ContextMessagesPerPrompt)
+	recordRecallErr("recent_events", recentErr)
 	recent = selectThreadContext(recent, run.EventID, contextPolicy.ContextMessagesPerPrompt)
-	episodes, _ := a.memory.RecentPersonaEpisodes(ctx, memoryConversation, run.PersonaID, 3)
+	episodes, episodesErr := a.memory.RecentPersonaEpisodes(ctx, memoryConversation, run.PersonaID, 3)
+	recordRecallErr("episodes", episodesErr)
 	cold := []RecalledGroupEvent{}
 	if contextPolicy.ColdRecallEnabled && (historyRecallIntent(query) || isPatchRoutePersonaMemoryContext(ctx)) {
-		cold, _ = a.memory.SearchPersonaGroupEvents(
+		var coldErr error
+		cold, coldErr = a.memory.SearchPersonaGroupEvents(
 			ctx, memoryConversation, run.PersonaID, query,
 			contextPolicy.ColdRecallScanMessages, contextPolicy.ColdRecallMaxMessages,
 		)
+		recordRecallErr("cold_events", coldErr)
 	}
-	_ = a.recordRunStage(run.ID, "memory_recall", started, map[string]any{
+	stagePayload := map[string]any{
 		"source": "context_injection", "userMatches": len(userMemories),
 		"groupMatches": len(groupMemories), "recentEvents": len(recent),
 		"episodes": len(episodes), "coldEvents": len(cold),
-		"returned": len(userMemories) + len(groupMemories), "success": true,
-	})
+		"returned": len(userMemories) + len(groupMemories), "success": len(recallErrors) == 0,
+	}
+	if len(recallErrors) > 0 {
+		stagePayload["errors"] = recallErrors
+		if sink := streamEventSinkFromContext(ctx); sink != nil && sink.OnStatus != nil {
+			sink.OnStatus("部分记忆检索异常，已降级继续")
+		}
+	}
+	_ = a.recordRunStage(run.ID, "memory_recall", started, stagePayload)
 	if len(userMemories) == 0 && len(groupMemories) == 0 && len(recent) == 0 && len(cold) == 0 {
 		return ""
 	}
@@ -1047,10 +1135,6 @@ func approximateContextTokens(value string) int {
 	return max(1, (runes+1)/2) + 4
 }
 
-func (a *AgentRuntime) activePersonaID(transport, conversation string) (string, error) {
-	return a.activePersonaIDForInstance("*", transport, conversation)
-}
-
 func (a *AgentRuntime) activePersonaIDForInstance(transportInstance, transport, conversation string) (string, error) {
 	if target, err := a.configStore.resolveAgentInstance(transportInstance, transport, conversation); err != nil {
 		return "", err
@@ -1078,6 +1162,23 @@ func personaMemoryScope(personaID, kind, reference string) string {
 
 func personaConversationRef(personaID, conversation string) string {
 	return personaMemoryScope(personaID, "conversation", conversation)
+}
+
+func extractCompanionSessionID(convRef string) string {
+	ref := strings.TrimSpace(convRef)
+	if ref == "" {
+		return ""
+	}
+	if idx := strings.LastIndex(ref, "mobile:"); idx >= 0 {
+		cand := strings.TrimSpace(ref[idx+len("mobile:"):])
+		if cand != "" && cand != "owner" {
+			return cand
+		}
+	}
+	if strings.HasPrefix(ref, "chat_") || strings.HasPrefix(ref, "chat-") {
+		return ref
+	}
+	return ""
 }
 
 func historyRecallIntent(message string) bool {

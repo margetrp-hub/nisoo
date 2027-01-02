@@ -14,12 +14,22 @@ if [ -f /etc/erdai-backup.env ]; then
   set +a
 fi
 
-SRC_DB="${ERDAI_BACKUP_DB:-/opt/stacks/erdai/data/erdai-agent-core.sqlite3}"
-BK_DIR="${ERDAI_BACKUP_DIR:-/opt/stacks/erdai/backups}"
-KEEP_LOCAL="${ERDAI_BACKUP_KEEP_LOCAL:-7}"
-MEDIA_DIR="${ERDAI_BACKUP_MEDIA_DIR:-/opt/stacks/erdai/data/media}"
-RSYNC_SSH="${ERDAI_BACKUP_RSYNC_SSH:-ssh -o BatchMode=yes -o ConnectTimeout=15}"
-NOTIFY_URL="${ERDAI_OPS_NOTIFY_URL:-http://127.0.0.1:6282/api/v1/ops/notify}"
+if [ -n "${NISOO_INSTALL_ROOT:-}" ]; then
+  INSTALL_ROOT=$NISOO_INSTALL_ROOT
+elif [ -n "${ERDAI_INSTALL_ROOT:-}" ]; then
+  INSTALL_ROOT=$ERDAI_INSTALL_ROOT
+elif [ -d /opt/stacks/erdai ]; then
+  INSTALL_ROOT=/opt/stacks/erdai
+else
+  INSTALL_ROOT=/opt/erdai-agent
+fi
+
+SRC_DB="${NISOO_BACKUP_DB:-${ERDAI_BACKUP_DB:-$INSTALL_ROOT/data/nisoo.sqlite3}}"
+BK_DIR="${NISOO_BACKUP_DIR:-${ERDAI_BACKUP_DIR:-$INSTALL_ROOT/backups}}"
+KEEP_LOCAL="${NISOO_BACKUP_KEEP_LOCAL:-${ERDAI_BACKUP_KEEP_LOCAL:-7}}"
+MEDIA_DIR="${NISOO_BACKUP_MEDIA_DIR:-${ERDAI_BACKUP_MEDIA_DIR:-$INSTALL_ROOT/data/media}}"
+RSYNC_SSH="${NISOO_BACKUP_RSYNC_SSH:-${ERDAI_BACKUP_RSYNC_SSH:-ssh -o BatchMode=yes -o ConnectTimeout=15}}"
+NOTIFY_URL="${NISOO_OPS_NOTIFY_URL:-${ERDAI_OPS_NOTIFY_URL:-http://127.0.0.1:6282/api/v1/ops/notify}}"
 
 send_failure_alert() {
   reason="$1"

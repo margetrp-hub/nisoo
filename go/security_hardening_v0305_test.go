@@ -59,7 +59,10 @@ func TestSecurityHardeningGlobalHeadersAndSandboxOrigin(t *testing.T) {
 	if !strings.Contains(html, "ev.origin !== window.location.origin") {
 		t.Fatalf("sandbox missing strict ev.origin check")
 	}
-	if !strings.Contains(html, `}, window.location.origin);`) || strings.Contains(html, `postMessage({ type: "erdai-sandbox-ready" }, "*")`) {
+	if !strings.Contains(html, "nisoo-artifact-render") || !strings.Contains(html, `postMessage({ type: "nisoo-sandbox-ready" }, window.location.origin);`) {
+		t.Fatalf("sandbox missing nisoo-artifact-render / nisoo-sandbox-ready handshake: %s", html)
+	}
+	if strings.Contains(html, `postMessage({ type: "nisoo-sandbox-ready" }, "*")`) || strings.Contains(html, `postMessage({ type: "erdai-sandbox-ready" }, "*")`) {
 		t.Fatalf("sandbox must not postMessage with wildcard origin: %s", html)
 	}
 }

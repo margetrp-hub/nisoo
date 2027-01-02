@@ -16,6 +16,7 @@ import (
 	"time"
 )
 
+// Assistant describes a probed local coding assistant binary and its protocol.
 // A successful initialize is diagnostic only. No session, tool, login or turn is started.
 type Assistant struct {
 	ID        string   `json:"id"`
@@ -33,12 +34,51 @@ type adapter struct {
 }
 
 var adapters = []adapter{
-	{id: "codex", binary: "codex", protocol: "App Server", version: "0.178.0-alpha.5", args: []string{"app-server", "--listen", "stdio://"}},
+	{id: "codex", binary: "codex", protocol: "App Server", version: ">=0.1.0", args: []string{"app-server", "--listen", "stdio://"}},
 	{id: "dsh", binary: "dsh", protocol: "ACP 1", version: "0.2.2-rc.5", args: []string{"--profile", "acp"}},
 	{id: "antigravity", binary: "agy", protocol: "ACP 1", version: ">=0.1.0", args: []string{"acp"}, acpGeneric: true},
 	{id: "workbuddy", binary: "buddy", protocol: "ACP 1", version: ">=5.0.0", args: []string{"--acp"}, acpGeneric: true},
 	{id: "claude", binary: "claude", protocol: "ACP 1", version: ">=1.0.0", args: []string{"--acp"}, acpGeneric: true},
 	{id: "gemini", binary: "gemini", protocol: "ACP 1", version: ">=0.1.0", args: []string{"--experimental-acp"}, acpGeneric: true},
+	{id: "opencode", binary: "opencode", protocol: "ACP 1", version: ">=0.1.0", args: []string{"acp"}, acpGeneric: true},
+	{id: "cursor", binary: "cursor-agent", protocol: "ACP 1", version: ">=0.1.0", args: []string{"acp"}, acpGeneric: true},
+	{id: "grok", binary: "grok", protocol: "ACP 1", version: ">=0.1.0", args: []string{"acp"}, acpGeneric: true},
+}
+
+var npmCmdJsTargetRe = regexp.MustCompile(`(?i)%dp0%\\([^"\r\n]+\.(?:m?js|cjs))`)
+
+// resolveNpmCmdShim extracts the underlying Node.js entrypoint from a Windows npm .cmd shim
+// so we can spawn node.exe directly without cmd.exe shell indirection or quoting hazards.
+func resolveNpmCmdShim(cmdPath string) (executable, bool) {
+	info, err := os.Stat(cmdPath)
+	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > 16*1024 {
+		return executable{}, false
+	}
+	raw, err := os.ReadFile(cmdPath)
+	if err != nil {
+		return executable{}, false
+	}
+	m := npmCmdJsTargetRe.FindSubmatch(raw)
+	if len(m) < 2 {
+		return executable{}, false
+	}
+	dir := filepath.Dir(cmdPath)
+	rel := strings.ReplaceAll(string(m[1]), `\`, string(filepath.Separator))
+	jsPath := filepath.Clean(filepath.Join(dir, rel))
+	if !strings.HasPrefix(strings.ToLower(jsPath), strings.ToLower(dir)) {
+		return executable{}, false
+	}
+	if st, sErr := os.Stat(jsPath); sErr != nil || st.IsDir() {
+		return executable{}, false
+	}
+	nodeExe := FindExecutable(filepath.Join(dir, "node.exe"))
+	if nodeExe == "" {
+		nodeExe = FindExecutable("", "node.exe")
+	}
+	if !filepath.IsAbs(nodeExe) {
+		return executable{}, false
+	}
+	return executable{path: nodeExe, prefix: []string{jsPath}}, true
 }
 
 type executable struct {
@@ -79,8 +119,13 @@ func locateBinary(id, binary string) executable {
 		if ext == ".exe" {
 			return executable{path: path}
 		}
-		if ext == ".cmd" && id != "codex" && id != "dsh" {
-			return executable{path: path}
+		if ext == ".cmd" {
+			if unwrapped, ok := resolveNpmCmdShim(path); ok {
+				return unwrapped
+			}
+			if id != "codex" && id != "dsh" {
+				return executable{path: path}
+			}
 		}
 		return executable{}
 	}

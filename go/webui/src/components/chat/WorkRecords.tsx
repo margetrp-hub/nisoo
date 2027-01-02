@@ -24,8 +24,8 @@ type WorkDraftStash = {
 
 export { workAPI, WorkPlan, type Work, type WorkProps, type WorkSubtask };
 const states: Record<string,string> = {proposed:'待批准',unknown:'待核实',verified:'写入已核实',occupied:'目标已存在，未覆盖',failed:'写入失败',expired:'批准已过期',rejected:'已拒绝',unverified:'已结束核对，结果未知'};
-const primary = 'muse-goal-btn-primary';
-const ghost = 'muse-goal-btn-ghost';
+const primary = 'nisoo-goal-btn-primary';
+const ghost = 'nisoo-goal-btn-ghost';
 const label = (v: Work) => v.dsh?.at(-1)?.state==='pending' ? 'DSH 等待回执' : v.codex?.at(-1)?.state==='pending' ? 'Codex 等待回执' : v.plan?.state==='unknown' ? '待核实写入' : v.plan?.state==='proposed' ? '待批准' : v.offer ? '待确认交接' : v.status === 'succeeded' ? '已完成' : '待续办';
 function saveFile(name:string,text:string,json:boolean) {
   const a = document.createElement('a');
@@ -154,24 +154,28 @@ export function WorkRecords({ workSeed, onConsumeSeed, onReference,openWorkId,on
             <UiSkeleton lines={2} />
           </div>
         ) : visible.length===0 ? (
-          <UiEmptyState
-            illustration={filter ? 'search' : 'empty'}
-            title={filter ? '未匹配到事务' : '暂无事务'}
-            description={filter ? '可清空筛选或查看相近条目' : '从对话转入或点击新建事务'}
-          >
-            {zeroSuggestions.length > 0 ? (
-              <div className="work-row" style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
-                {zeroSuggestions.map(s => (
-                  <UiButton key={s.id} size="sm" variant="outline" onClick={() => setSelected(s.id)}>
-                    {s.goal.slice(0, 18)}
-                  </UiButton>
-                ))}
-              </div>
-            ) : null}
-            {filter ? (
+          filter ? (
+            <UiEmptyState
+              illustration="search"
+              title="未匹配到事务"
+              description="可清空筛选或查看相近条目"
+            >
+              {zeroSuggestions.length > 0 ? (
+                <div className="work-row" style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
+                  {zeroSuggestions.map(s => (
+                    <UiButton key={s.id} size="sm" variant="outline" onClick={() => setSelected(s.id)}>
+                      {s.goal.slice(0, 18)}
+                    </UiButton>
+                  ))}
+                </div>
+              ) : null}
               <UiButton size="sm" variant="secondary" onClick={() => setFilter('')}>清空筛选</UiButton>
-            ) : null}
-          </UiEmptyState>
+            </UiEmptyState>
+          ) : (
+            <div className="work-records-compact-empty">
+              <span>暂无事务 · 从对话转入或点右上角「新建事务」</span>
+            </div>
+          )
         ) : null}
         {visible.map(v => <button type="button" className="work-item" key={v.id} onClick={()=>setSelected(v.id)}>
           <span><strong>{v.goal}</strong><small>{v.project} · {label(v)} · v{v.revision}{stashedDraftsRef.current.has(v.id) ? ' · 有草稿' : ''}</small></span><ChevronRight size={16}/>

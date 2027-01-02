@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"erdai-agent-core/internal/workbench"
+	"nisoo-core/internal/workbench"
 )
 
 // A plan is part of the encrypted checkpoint. Only the revision winner can

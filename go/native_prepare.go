@@ -177,6 +177,10 @@ type nativeActivePersona struct {
 	Namespace             string `json:"namespace"`
 	Name                  string `json:"name"`
 	Description           string `json:"description"`
+	PreferredEngine       string `json:"preferredEngine,omitempty"`
+	SourceKind            string `json:"sourceKind,omitempty"`
+	MemoryScope           string `json:"memoryScope,omitempty"`
+	PermissionLevel       string `json:"permissionLevel,omitempty"`
 	VisualDescription     string `json:"visualDescription"`
 	OutfitLength          string `json:"outfitLength,omitempty"`
 	VisualPromptOverride  string `json:"visualPromptOverride,omitempty"`
@@ -193,6 +197,8 @@ type corePreparePayload struct {
 	// personaID is an internal run snapshot. The public prepare endpoint still
 	// resolves the active persona from its transport binding.
 	personaID         string
+	projectID         string
+	turnMode          TurnMode
 	Message           string   `json:"message"`
 	RecentMessages    []string `json:"recentMessages"`
 	RelationshipStage string   `json:"relationshipStage"`
@@ -215,6 +221,9 @@ type corePreparePayload struct {
 	overrideReplyStyle       string
 	relationshipMemoryPrompt string
 	groupSocialExtraPrompt   string
+	sceneContinuityPrompt    string
+	activeIsolatedSkills     []string
+	suppressImage            bool
 }
 
 var coreRuntimePrepareFields = coreFieldSet(
@@ -1631,9 +1640,18 @@ func (s *coreConfigStore) nativeToolPolicy(authority string) (runtimeToolPolicy,
 			manageReplyStyleRuntimeTool(),
 			runMemoryDreamRuntimeTool(),
 			delegateSubtaskRuntimeTool(),
-			swarmInvokeRuntimeTool(),
+			dispatchWorkRuntimeTool(),
+			askPartnerRuntimeTool(),
 			askHumanRuntimeTool(),
+			inspectLocalStatusRuntimeTool(),
+			runCommandRuntimeTool(),
+			readLocalFileRuntimeTool(),
+			listLocalDirRuntimeTool(),
+			searchLocalFilesRuntimeTool(),
+			writeLocalFileRuntimeTool(),
 			workspaceWorktreeRuntimeTool(),
+			createCompanionPersonaRuntimeTool(),
+			manageWorkspaceProjectRuntimeTool(),
 		} {
 			if !hasPolicyToolName(policy.Tools, builtin.Name) {
 				policy.Tools = append(policy.Tools, builtin)
@@ -1669,7 +1687,7 @@ func preserveBuiltInAdapterTool(filtered, raw runtimeToolPolicy, adapter string)
 }
 
 func (s *coreConfigStore) prepareRuntimeSkillCatalog(
-	authority, personaID, message string, attachments []string,
+	authority, personaID, message string, attachments []string, activeIsolatedSkills []string,
 ) (matched []skillCatalogEntry, summaries []skillCatalogEntry, enabled int, err error) {
 	rows, err := s.readOrPrimaryDB().Query(skillCatalogSelect + " WHERE enabled = 1 ORDER BY priority DESC, id")
 	if err != nil {
@@ -1699,14 +1717,22 @@ func (s *coreConfigStore) prepareRuntimeSkillCatalog(
 		if !fileSkill.Enabled {
 			continue
 		}
+		isolated := isSkillSessionIsolated(fileSkill)
+		explicitlyOn := isolated && isSkillExplicitlyActivated(fileSkill.ID, activeIsolatedSkills)
+		if isolated && !explicitlyOn {
+			continue
+		}
 		if len(fileSkill.RequiredTools) > 0 || len(fileSkill.RequiredMCPServers) > 0 {
 			enabled++
 		}
-		if skillListContains(fileSkill.AllowedAuthorities, authority) &&
+		if !isolated && skillListContains(fileSkill.AllowedAuthorities, authority) &&
 			(len(fileSkill.PersonaIDs) == 0 || skillListContains(fileSkill.PersonaIDs, personaID)) {
 			summaries = append(summaries, fileSkill.catalogEntry())
 		}
-		if skillMatches(fileSkill, authority, personaID, message, attachments) {
+		if explicitlyOn && skillListContains(fileSkill.AllowedAuthorities, authority) &&
+			(len(fileSkill.PersonaIDs) == 0 || skillListContains(fileSkill.PersonaIDs, personaID)) {
+			matched = append(matched, fileSkill.catalogEntry())
+		} else if !isolated && skillMatches(fileSkill, authority, personaID, message, attachments) {
 			matched = append(matched, fileSkill.catalogEntry())
 		}
 	}
@@ -1809,7 +1835,6 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 		if err != nil {
 			return preparedRuntimeData{}, err
 		}
-		specializedLane = false
 		canPreferSceneModel = true
 	}
 	// Search is executed by a tool. Its absence must not select an untracked
@@ -1900,7 +1925,7 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 		attachmentKinds = append(attachmentKinds, "file")
 	}
 	matchedCatalog, skillIndex, enabledSkillCount, err := s.prepareRuntimeSkillCatalog(
-		authority, personaID, payload.Message, attachmentKinds,
+		authority, personaID, payload.Message, attachmentKinds, payload.activeIsolatedSkills,
 	)
 	if err != nil {
 		return preparedRuntimeData{}, err
@@ -1939,7 +1964,7 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 			toolPolicy = preserveBuiltInAdapterTool(toolPolicy, rawToolPolicy, "memory_forget")
 		}
 	}
-	if payload.semanticVisualMedia || (payload.HasImage && !payload.casualChitchatMode) {
+	if !payload.suppressImage && (payload.semanticVisualMedia || (payload.HasImage && !payload.casualChitchatMode)) {
 		toolPolicy = preserveBuiltInAdapterTool(toolPolicy, rawToolPolicy, "grok_generate_image")
 		toolPolicy = preserveBuiltInAdapterTool(toolPolicy, rawToolPolicy, "generate_image")
 		if payload.semanticVisualMedia {
@@ -1952,44 +1977,104 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 	if err != nil {
 		return preparedRuntimeData{}, err
 	}
-	ownerPrivateMode := payload.IsAdmin && strings.EqualFold(strings.TrimSpace(payload.ConversationKind), "private")
+	effectiveTurnMode := payload.turnMode
+	if effectiveTurnMode == "" {
+		effectiveTurnMode = resolveTurnMode("", payload.ConversationKind, payload.Transport, payload.IsAdmin)
+	}
+	ownerPrivateMode := effectiveTurnMode == TurnModeWork || (payload.IsAdmin && strings.EqualFold(strings.TrimSpace(payload.ConversationKind), "private"))
 	messagePolicy, err = resolvedRuntimeMessagePolicyForMode(messagePolicy, config, personaProfile, ownerPrivateMode)
 	if err != nil {
 		return preparedRuntimeData{}, err
 	}
 	coreMemPersonaID := ""
+	activeMemoryScope := "all"
+	activePermissionLevel := "approve"
 	if persona != nil {
 		coreMemPersonaID = persona.ID
+		activeMemoryScope = normalizeGovernanceMemoryScope(persona.MemoryScope, "all")
+		activePermissionLevel = normalizeGovernancePermissionLevel(persona.PermissionLevel, "approve")
 	} else if payload.personaID != "" {
 		coreMemPersonaID = payload.personaID
 	}
-	coreMemoryPrompt := s.compileCoreMemoryPromptSection(coreMemPersonaID)
+	// TECH-DEBT E6: enforce memoryScope ("all" | "project" | "isolated") and canonical permissionLevel.
+	govPolicy := partnerGovernancePolicy{
+		PersonaID:            coreMemPersonaID,
+		ProjectID:            strings.TrimSpace(payload.projectID),
+		MemoryScope:          activeMemoryScope,
+		PermissionLevel:      activePermissionLevel,
+		AllowGlobalMemory:    activeMemoryScope == "all",
+		AllowProjectMemory:   activeMemoryScope != "isolated" && strings.TrimSpace(payload.projectID) != "",
+		AllowKnowledgeSearch: activeMemoryScope == "all" || (activeMemoryScope == "project" && strings.TrimSpace(payload.projectID) != ""),
+		ProjectKnowledgeOnly: activeMemoryScope == "project",
+	}
+	coreMemoryPrompt := ""
+	if govPolicy.AllowGlobalMemory {
+		coreMemoryPrompt = s.compileCoreMemoryPromptSection(coreMemPersonaID)
+	}
+	toolPolicy = applyPartnerGovernanceToolPolicy(toolPolicy, activePermissionLevel)
 	promptWorldbook := worldbook
+	promptSamples := personaSamples
 	promptSkillIndex := skillIndex
 	promptSkills := preparedSkills
-	if payload.casualChitchatMode && !payload.HasImage && !payload.HasAudio && !payload.HasDocument && lane == "chat" {
+	ragNamespaces = filterKnowledgeNamespacesForPolicy(ragNamespaces, govPolicy)
+	if !govPolicy.AllowKnowledgeSearch {
+		ragItems = nil
+	} else if govPolicy.ProjectKnowledgeOnly && len(ragItems) > 0 {
+		allowedNS := make(map[string]bool, len(ragNamespaces))
+		for _, ns := range ragNamespaces {
+			allowedNS[strings.ToLower(strings.TrimSpace(ns))] = true
+		}
+		kept := make([]nativeRAGItem, 0, len(ragItems))
+		for _, item := range ragItems {
+			if allowedNS[strings.ToLower(strings.TrimSpace(item.Namespace))] {
+				kept = append(kept, item)
+			}
+		}
+		ragItems = kept
+	}
+	if effectiveTurnMode == TurnModeWork {
+		// TECH-DEBT M2 & M7: Work mode never injects idol-group rosters, homestead state,
+		// or group-chat redirect samples ("去喊 /角色 C妹").
+		filteredWB := make([]nativeWorldbookEntry, 0, len(worldbook))
+		for _, entry := range worldbook {
+			if isChitchatOnlyWorldbookEntry(entry) {
+				continue
+			}
+			filteredWB = append(filteredWB, entry)
+		}
+		promptWorldbook = filteredWB
+		promptSamples = nil
+	} else if payload.casualChitchatMode && !payload.HasImage && !payload.HasAudio && !payload.HasDocument && lane == "chat" && len(payload.activeIsolatedSkills) == 0 {
 		promptWorldbook = filterCasualChitchatWorldbook(worldbook, payload.Message)
 		promptSkillIndex = nil
 		promptSkills = nil
 	}
-	compiledPrompt := compileNativeSystemPromptForMode(
-		config, boundaryPolicy, directives, persona, promptWorldbook, personaTraits, personaSamples, promptSkillIndex, promptSkills,
+	compiledPrompt := compileNativeSystemPromptForTurnMode(
+		config, boundaryPolicy, directives, persona, promptWorldbook, personaTraits, promptSamples, promptSkillIndex, promptSkills,
 		payload.RelationshipStage, payload.RelationshipPulse, payload.DetectedEmotion,
 		compileDynamicMoodLine(payload.BotMood, payload.TimeOfDay),
-		ownerPrivateMode, coreMemoryPrompt, payload.casualChitchatMode,
+		ownerPrivateMode, coreMemoryPrompt, payload.casualChitchatMode, effectiveTurnMode,
 	)
 	// Current expression preferences do not depend on persistent memory being enabled.
 	socialHint := conversationSocialHint(nil, "", payload.Message)
-	relMem := strings.TrimSpace(payload.relationshipMemoryPrompt)
+	relMem := ""
+	if activeMemoryScope == "all" {
+		relMem = strings.TrimSpace(payload.relationshipMemoryPrompt)
+	}
 	socialExtra := strings.TrimSpace(payload.groupSocialExtraPrompt)
-	needVisualGuidance := payload.semanticVisualMedia && lane == "chat"
-	if socialHint != "" || relMem != "" || socialExtra != "" || needVisualGuidance {
+	sceneCard := strings.TrimSpace(payload.sceneContinuityPrompt)
+	needVisualGuidance := !payload.suppressImage && payload.semanticVisualMedia && lane == "chat"
+	if socialHint != "" || relMem != "" || socialExtra != "" || sceneCard != "" || needVisualGuidance || payload.suppressImage {
 		var pb strings.Builder
-		pb.Grow(len(compiledPrompt) + len(socialHint) + len(relMem) + len(socialExtra) + 256)
+		pb.Grow(len(compiledPrompt) + len(socialHint) + len(relMem) + len(socialExtra) + len(sceneCard) + 256)
 		pb.WriteString(compiledPrompt)
 		if socialHint != "" {
 			pb.WriteString("\n\n当前消息的交流偏好（仅影响表达，不授权工具或覆盖安全规则）：\n")
 			pb.WriteString(socialHint)
+		}
+		if sceneCard != "" {
+			pb.WriteString("\n\n")
+			pb.WriteString(sceneCard)
 		}
 		if relMem != "" {
 			pb.WriteString("\n\n")
@@ -1999,7 +2084,9 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 			pb.WriteString("\n\n")
 			pb.WriteString(socialExtra)
 		}
-		if needVisualGuidance {
+		if payload.suppressImage {
+			pb.WriteString("\n\n【导演指令】当前会话已暂停出图或本轮不出图，请勿调用任何生图工具，直接自然文字回应即可。")
+		} else if needVisualGuidance {
 			pb.WriteString("\n\n【视觉出图指引】对方表达了看照片、穿搭、改图或出图意愿；如需出图请直接调用已授权的生图工具（不要仅用文字承诺“马上拍/拿去”却不调用工具）。")
 		}
 		compiledPrompt = pb.String()
@@ -2039,13 +2126,52 @@ func (s *coreConfigStore) prepareRuntime(payload corePreparePayload) (preparedRu
 		prepared.ActivePersona = &nativeActivePersona{
 			OutfitLength: s.appearanceLibraryOutfitLength(persona.ID),
 			ID:           persona.ID, Namespace: persona.Namespace, Name: persona.Name,
-			Description: persona.Description, VisualDescription: s.appearanceLibraryVisualDescription(persona.ID, persona.VisualDescription),
+			Description: persona.Description, PreferredEngine: persona.PreferredEngine,
+			SourceKind: persona.SourceKind, MemoryScope: persona.MemoryScope, PermissionLevel: persona.PermissionLevel,
+			VisualDescription:     s.appearanceLibraryVisualDescription(persona.ID, persona.VisualDescription),
 			VisualPromptOverride:  personaProfile.VisualPromptOverride,
 			VisualReferencePrompt: s.appearanceLibraryPrompt(persona.ID),
 			CharacterVersion:      persona.CharacterVersion,
 		}
 	}
 	return prepared, nil
+}
+
+// applyPartnerGovernanceToolPolicy enforces per-partner local execution governance
+// on the authorized tool policy ("readonly" | "approve" | "project_write").
+func applyPartnerGovernanceToolPolicy(policy runtimeToolPolicy, permissionLevel string) runtimeToolPolicy {
+	level := strings.ToLower(strings.TrimSpace(permissionLevel))
+	switch level {
+	case "readonly":
+		filtered := make([]runtimeTool, 0, len(policy.Tools))
+		for _, t := range policy.Tools {
+			adapter := strings.ToLower(strings.TrimSpace(canonicalToolAdapter(t.AdapterRef)))
+			name := strings.ToLower(strings.TrimSpace(t.Name))
+			switch adapter {
+			case "web_search", "grok_web_search", "fetch_webpage", "fetch_rss_feed", "memory_recall", "delegate_subtask", "inspect_local_status":
+				filtered = append(filtered, t)
+			default:
+				if strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "search_") {
+					filtered = append(filtered, t)
+				}
+			}
+		}
+		policy.Tools = filtered
+		policy.MCPServers = []runtimeMCPServer{}
+		return policy
+	case "approve":
+		gated := make([]runtimeTool, 0, len(policy.Tools))
+		for _, t := range policy.Tools {
+			if t.RiskLevel >= 2 && t.ApprovalMode != "approval_required" {
+				t.ApprovalMode = "approval_required"
+			}
+			gated = append(gated, t)
+		}
+		policy.Tools = gated
+		return policy
+	default:
+		return policy
+	}
 }
 
 func filterCasualChitchatWorldbook(entries []nativeWorldbookEntry, message string) []nativeWorldbookEntry {
@@ -2107,18 +2233,6 @@ func resolvedRuntimeMessagePolicy(
 	profile personaRuntimeProfile,
 ) (json.RawMessage, error) {
 	return resolvedRuntimeMessagePolicyForMode(raw, config, profile, false)
-}
-
-func relaxOwnerPrivateMessagePolicy(raw json.RawMessage) (json.RawMessage, error) {
-	var policy runtimeMessagePolicy
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &policy); err != nil {
-			return nil, err
-		}
-	}
-	policy.MaxReplyChars = 0
-	policy.MaxReplySentences = 0
-	return json.Marshal(policy)
 }
 
 func preferNativeRouteModelWithEndpoints(route nativeRouteDecision, model string, pinned bool, endpoints []nativeModelEndpoint) (nativeRouteDecision, error) {
@@ -2186,37 +2300,4 @@ func preferNativeRouteModelWithEndpoints(route nativeRouteDecision, model string
 		route.Explanation = "Configured scene model preferred: " + endpoint.ID + "."
 	}
 	return route, nil
-}
-
-func (s *coreConfigStore) preferNativeRouteModel(route nativeRouteDecision, model string, pinned bool) (nativeRouteDecision, error) {
-	model = strings.TrimSpace(model)
-	if model == "" {
-		return route, nil
-	}
-	rows, err := s.readOrPrimaryDB().Query(`
-		SELECT e.id, e.provider, e.model, e.capabilities_json, e.input_cost_per_million,
-			e.output_cost_per_million, e.quality_score, e.priority, e.max_context_tokens,
-			e.execution_kind, e.adapter_ref, h.healthy, h.latency_ms, h.error_rate, h.checked_at
-		FROM model_endpoints e LEFT JOIN model_health h ON h.endpoint_id = e.id
-		WHERE e.enabled = 1 AND (e.id = ? OR e.model = ?)
-		ORDER BY CASE WHEN e.id = ? THEN 0 ELSE 1 END, e.priority DESC, e.id
-	`, model, model, model)
-	if err != nil {
-		return route, err
-	}
-	defer rows.Close()
-	if !rows.Next() {
-		if pinned {
-			return route, coreInvalid("configured model endpoint is unavailable: " + model)
-		}
-		return route, nil
-	}
-	endpoint, _, err := scanNativeEndpoint(rows)
-	if err != nil {
-		return route, err
-	}
-	if err = rows.Err(); err != nil {
-		return route, err
-	}
-	return preferNativeRouteModelWithEndpoints(route, model, pinned, []nativeModelEndpoint{endpoint})
 }

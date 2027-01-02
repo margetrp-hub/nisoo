@@ -26,7 +26,7 @@ func TestAcquireInstanceLockAdvisoryAndStaleReclaim(t *testing.T) {
 	release()
 
 	// Stale unlocked lockfile left by a dead PID is atomically reclaimed.
-	stalePath := filepath.Join(lockDir, "erdai-desktop.lock")
+	stalePath := filepath.Join(lockDir, "nisoo.lock")
 	if err := os.WriteFile(stalePath, []byte(strconv.Itoa(99999999)), 0o600); err != nil {
 		t.Fatal(err)
 	}

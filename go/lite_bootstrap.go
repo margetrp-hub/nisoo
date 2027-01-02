@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"erdai-agent-core/internal/desktop"
-	"erdai-agent-core/internal/netguard"
+	"nisoo-core/internal/desktop"
+	"nisoo-core/internal/netguard"
 )
 
 type liteBootstrapSummary struct {
@@ -39,6 +39,7 @@ func isTruthyEnvFlag(name string) bool {
 type startupOptions struct {
 	LiteMode    bool
 	DesktopMode bool
+	AndroidMode bool
 	SafeMode    bool
 	DataDir     string
 	PortSet     bool
@@ -48,10 +49,15 @@ type startupOptions struct {
 
 func parseStartupOptions(args []string) startupOptions {
 	opts := startupOptions{
-		LiteMode:    isTruthyEnvFlag("ERDAI_LITE_MODE"),
-		DesktopMode: isTruthyEnvFlag("ERDAI_DESKTOP_MODE"),
+		LiteMode:    isTruthyEnvFlag("NISOO_LITE_MODE"),
+		DesktopMode: isTruthyEnvFlag("NISOO_DESKTOP_MODE"),
+		AndroidMode: isTruthyEnvFlag("NISOO_ANDROID_MODE"),
 		SafeMode:    isTruthyEnvFlag("NISOO_SAFE_MODE"),
 		DataDir:     nisooEnv("DATA_DIR"),
+	}
+	if opts.AndroidMode {
+		opts.DesktopMode = true
+		opts.LiteMode = true
 	}
 	if opts.DesktopMode {
 		opts.LiteMode = true
@@ -62,6 +68,10 @@ func parseStartupOptions(args []string) startupOptions {
 		case arg == "--lite":
 			opts.LiteMode = true
 		case arg == "--desktop":
+			opts.DesktopMode = true
+			opts.LiteMode = true
+		case arg == "--android":
+			opts.AndroidMode = true
 			opts.DesktopMode = true
 			opts.LiteMode = true
 		case arg == "--safe-mode":
@@ -96,13 +106,6 @@ func parseStartupOptions(args []string) startupOptions {
 	return opts
 }
 
-// parseStartupFlags separates --lite and --data-dir from one-shot CLI flags so
-// existing --health-check, --mcp-stdio and --check-sqlite entrypoints stay intact.
-func parseStartupFlags(args []string) (liteMode bool, dataDir string, cliArgs []string) {
-	opts := parseStartupOptions(args)
-	return opts.LiteMode, opts.DataDir, opts.CLIArgs
-}
-
 func randomHexSecret(byteCount int) (string, error) {
 	buf := make([]byte, byteCount)
 	if _, err := rand.Read(buf); err != nil {
@@ -120,8 +123,14 @@ func randomBase64Key32() (string, error) {
 }
 
 func setEnvIfEmpty(key, val string) {
+	if strings.HasPrefix(key, "NISOO_") {
+		legacy := "ERDAI_" + strings.TrimPrefix(key, "NISOO_")
+		if lv, hasLegacy := os.LookupEnv(legacy); hasLegacy && strings.TrimSpace(lv) != "" {
+			return
+		}
+	}
 	if strings.HasPrefix(key, "ERDAI_") {
-		if _, hasPrimary := os.LookupEnv("NISOO_" + strings.TrimPrefix(key, "ERDAI_")); hasPrimary {
+		if pv, hasPrimary := os.LookupEnv("NISOO_" + strings.TrimPrefix(key, "ERDAI_")); hasPrimary && strings.TrimSpace(pv) != "" {
 			return
 		}
 	}
@@ -145,24 +154,32 @@ func bootstrapLiteEnvironment(dataDir string) (liteBootstrapSummary, error) {
 		}
 	}
 
-	dbPath := filepath.Join(cleanDir, "erdai-agent-core.sqlite3")
+	// Pre-rename installs keep their data in nisoo-core.sqlite3;
+	// migrate it into place before anything opens the canonical database.
+	// Failure must not brick startup: the legacy file stays untouched and
+	// the next boot retries (an empty canonical shell does not block it).
+	if err := migrateLegacyLiteDatabase(cleanDir); err != nil {
+		log.Printf("nisoo: legacy database migration failed, continuing without it: %v", err)
+	}
+
+	dbPath := filepath.Join(cleanDir, "nisoo.sqlite3")
 	credPath := filepath.Join(cleanDir, "managed-credentials.env")
 	secretsFile := filepath.Join(cleanDir, "lite-secrets.env")
 
-	setEnvIfEmpty("ERDAI_CONFIG_DATABASE", dbPath)
-	setEnvIfEmpty("ERDAI_RUNTIME_DATABASE", dbPath)
-	setEnvIfEmpty("ERDAI_MEDIA_DIR", mediaDir)
-	setEnvIfEmpty("ERDAI_MANAGED_CREDENTIALS_FILE", credPath)
+	setEnvIfEmpty("NISOO_CONFIG_DATABASE", dbPath)
+	setEnvIfEmpty("NISOO_RUNTIME_DATABASE", dbPath)
+	setEnvIfEmpty("NISOO_MEDIA_DIR", mediaDir)
+	setEnvIfEmpty("NISOO_MANAGED_CREDENTIALS_FILE", credPath)
 
 	required := []struct {
 		name      string
 		generator func() (string, error)
 	}{
-		{"ERDAI_ADMIN_TOKEN", func() (string, error) { return randomHexSecret(24) }},
-		{"ERDAI_RUN_ENCRYPTION_KEY", randomBase64Key32},
-		{"ERDAI_RUNTIME_IDENTITY_SECRET", func() (string, error) { return randomHexSecret(24) }},
-		{"ERDAI_RUNTIME_TOKEN", func() (string, error) { return randomHexSecret(24) }},
-		{"ERDAI_MOBILE_API_TOKEN", func() (string, error) { return randomHexSecret(16) }},
+		{"NISOO_ADMIN_TOKEN", func() (string, error) { return randomHexSecret(24) }},
+		{"NISOO_RUN_ENCRYPTION_KEY", randomBase64Key32},
+		{"NISOO_RUNTIME_IDENTITY_SECRET", func() (string, error) { return randomHexSecret(24) }},
+		{"NISOO_RUNTIME_TOKEN", func() (string, error) { return randomHexSecret(24) }},
+		{"NISOO_MOBILE_API_TOKEN", func() (string, error) { return randomHexSecret(16) }},
 	}
 
 	existing := map[string]string{}
@@ -186,13 +203,17 @@ func bootstrapLiteEnvironment(dataDir string) (liteBootstrapSummary, error) {
 
 	var generatedNames []string
 	for _, spec := range required {
-		nisooKey := "NISOO_" + strings.TrimPrefix(spec.name, "ERDAI_")
-		if primaryVal, hasPrimary := os.LookupEnv(nisooKey); hasPrimary && strings.TrimSpace(primaryVal) != "" {
+		suffix := strings.TrimPrefix(spec.name, "NISOO_")
+		legacyKey := "ERDAI_" + suffix
+		if legacyVal, hasLegacy := os.LookupEnv(legacyKey); hasLegacy && strings.TrimSpace(legacyVal) != "" && strings.TrimSpace(os.Getenv(spec.name)) == "" {
 			continue
 		}
 		val := strings.TrimSpace(os.Getenv(spec.name))
 		if val == "" {
 			val = strings.TrimSpace(existing[spec.name])
+		}
+		if val == "" {
+			val = strings.TrimSpace(existing[legacyKey])
 		}
 		if val == "" {
 			gen, err := spec.generator()
@@ -208,7 +229,7 @@ func bootstrapLiteEnvironment(dataDir string) (liteBootstrapSummary, error) {
 
 	if len(generatedNames) > 0 {
 		var out strings.Builder
-		out.WriteString("# Auto-generated by ErDai --lite mode (keep private, 0600 permissions)\n")
+		out.WriteString("# Auto-generated by Nisoo --lite mode (keep private, 0600 permissions)\n")
 		for _, spec := range required {
 			if v := strings.TrimSpace(existing[spec.name]); v != "" {
 				out.WriteString(spec.name + "=" + formatManagedEnvValue(v) + "\n")
@@ -250,6 +271,12 @@ type quickSetupPresetSpec struct {
 }
 
 var quickSetupPresets = map[string]quickSetupPresetSpec{
+	"anthropic": {
+		ID: "anthropic", Provider: "anthropic", Protocol: "openai_chat_completion",
+		DefaultBase:   "https://api.anthropic.com/v1",
+		DefaultModel:  "claude-sonnet-4-6",
+		CredentialRef: "ERDAI_ANTHROPIC_API_KEY",
+	},
 	"gemini": {
 		ID: "gemini", Provider: "google", Protocol: "google_gemini",
 		DefaultBase:   "https://generativelanguage.googleapis.com/v1beta",
@@ -261,6 +288,24 @@ var quickSetupPresets = map[string]quickSetupPresetSpec{
 		DefaultBase:   "https://api.deepseek.com/v1",
 		DefaultModel:  "deepseek-chat",
 		CredentialRef: "ERDAI_DEEPSEEK_API_KEY",
+	},
+	"zhipu": {
+		ID: "zhipu", Provider: "zhipu", Protocol: "openai_chat_completion",
+		DefaultBase:   "https://open.bigmodel.cn/api/paas/v4",
+		DefaultModel:  "glm-4.5-air",
+		CredentialRef: "ERDAI_ZHIPU_API_KEY",
+	},
+	"volcengine": {
+		ID: "volcengine", Provider: "volcengine", Protocol: "openai_chat_completion",
+		DefaultBase:   "https://ark.cn-beijing.volces.com/api/v3",
+		DefaultModel:  "doubao-seed-1-6-flash-250615",
+		CredentialRef: "ERDAI_VOLCENGINE_API_KEY",
+	},
+	"xai": {
+		ID: "xai", Provider: "xai", Protocol: "openai_chat_completion",
+		DefaultBase:   "https://api.x.ai/v1",
+		DefaultModel:  "grok-3-mini",
+		CredentialRef: "ERDAI_GROK_API_KEY",
 	},
 	"siliconflow": {
 		ID: "siliconflow", Provider: "siliconflow", Protocol: "openai_chat_completion",
@@ -292,10 +337,22 @@ var quickSetupPresets = map[string]quickSetupPresetSpec{
 		DefaultModel:  "openai/gpt-4o-mini",
 		CredentialRef: "ERDAI_MODEL_API_KEY",
 	},
+	"magpie": {
+		ID: "magpie", Provider: "magpie", Protocol: "openai_chat_completion",
+		DefaultBase:   "http://127.0.0.1:3425/v1",
+		DefaultModel:  "auto",
+		CredentialRef: "ERDAI_MAGPIE_API_KEY",
+	},
 	"ollama": {
 		ID: "ollama", Provider: "ollama", Protocol: "openai_chat_completion",
 		DefaultBase:   "http://127.0.0.1:11434/v1",
 		DefaultModel:  "qwen2.5:7b",
+		CredentialRef: "ERDAI_MODEL_API_KEY",
+	},
+	"nisoo-local": {
+		ID: "nisoo-local", Provider: "nisoo-ollama", Protocol: "openai_chat_completion",
+		DefaultBase:   "http://127.0.0.1:11434/v1",
+		DefaultModel:  "nisoo-chat-4b",
 		CredentialRef: "ERDAI_MODEL_API_KEY",
 	},
 	"custom": {
@@ -310,6 +367,7 @@ type quickSetupPayload struct {
 	ProviderPreset       string `json:"providerPreset"`
 	APIBase              string `json:"apiBase"`
 	APIKey               string `json:"apiKey"`
+	UseEnvKey            string `json:"useEnvKey"`
 	Model                string `json:"model"`
 	ReplyStylePresetID   string `json:"replyStylePresetId"`
 	VoiceID              string `json:"voiceId"`
@@ -328,7 +386,7 @@ func (a *AgentRuntime) applyQuickModelSetup(input quickSetupPayload, persistEnv 
 	}
 	spec, ok := quickSetupPresets[presetKey]
 	if !ok {
-		return nil, coreInvalid("providerPreset must be one of: gemini, deepseek, siliconflow, dashscope, moonshot, openai, openrouter, ollama, custom")
+		return nil, coreInvalid("providerPreset must be one of: anthropic, openai, gemini, xai, deepseek, openrouter, dashscope, zhipu, volcengine, moonshot, siliconflow, magpie, ollama, nisoo-local, custom")
 	}
 	apiBase := normalizeQuickSetupAPIBase(presetKey, spec.Protocol, input.APIBase)
 	if apiBase == "" {
@@ -359,8 +417,18 @@ func (a *AgentRuntime) applyQuickModelSetup(input quickSetupPayload, persistEnv 
 	}
 
 	apiKey := strings.TrimSpace(input.APIKey)
-	if apiKey == "" && spec.ID == "ollama" && strings.TrimSpace(os.Getenv(spec.CredentialRef)) == "" {
+	if apiKey == "" && strings.TrimSpace(input.UseEnvKey) != "" {
+		if resolved, ok := resolveAllowedOnboardingEnvKey(input.UseEnvKey); ok {
+			apiKey = resolved
+		} else {
+			return nil, coreInvalid("未在本机环境变量中找到指定的 API Key")
+		}
+	}
+	if apiKey == "" && (spec.ID == "ollama" || spec.ID == "nisoo-local") && strings.TrimSpace(os.Getenv(spec.CredentialRef)) == "" {
 		apiKey = "ollama"
+	}
+	if apiKey == "" && spec.ID == "magpie" && strings.TrimSpace(os.Getenv(spec.CredentialRef)) == "" {
+		apiKey = "magpie-nisoo"
 	}
 	if apiKey != "" {
 		if persistEnv {
@@ -430,6 +498,8 @@ func (a *AgentRuntime) applyQuickModelSetup(input quickSetupPayload, persistEnv 
 	}
 	policyMap["apiBase"] = apiBase
 	policyMap["defaultModel"] = modelName
+	policyMap["credentialRef"] = spec.CredentialRef
+	policyMap["providerType"] = spec.Protocol
 	policyBytes, _ := json.Marshal(policyMap)
 	if _, err = tx.Exec(`
 		INSERT INTO integration_settings (id, config_json, updated_at) VALUES ('provider_policy', ?, ?)
@@ -561,6 +631,7 @@ func (a *AgentRuntime) handleQuickSetupTestAPI(w http.ResponseWriter, r *http.Re
 		ProviderPreset string `json:"providerPreset"`
 		APIBase        string `json:"apiBase"`
 		APIKey         string `json:"apiKey"`
+		UseEnvKey      string `json:"useEnvKey"`
 		Model          string `json:"model"`
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(rawBody)))
@@ -585,10 +656,15 @@ func (a *AgentRuntime) handleQuickSetupTestAPI(w http.ResponseWriter, r *http.Re
 		return coreInvalid("apiBase must be a valid http(s) URL (metadata/link-local addresses are blocked)")
 	}
 	apiKey := strings.TrimSpace(payload.APIKey)
+	if apiKey == "" && strings.TrimSpace(payload.UseEnvKey) != "" {
+		if resolved, ok := resolveAllowedOnboardingEnvKey(payload.UseEnvKey); ok {
+			apiKey = resolved
+		}
+	}
 	if apiKey == "" {
 		apiKey = strings.TrimSpace(os.Getenv(spec.CredentialRef))
 	}
-	if apiKey == "" && spec.ID != "ollama" {
+	if apiKey == "" && spec.ID != "ollama" && spec.ID != "nisoo-local" && spec.ID != "magpie" {
 		return coreInvalid("请先填写 API Key 再测试连通性")
 	}
 
@@ -669,19 +745,19 @@ func applyQuickStartupModelIfPresent(runtime *AgentRuntime) {
 		}
 	}
 
-	quickKey := strings.TrimSpace(os.Getenv("ERDAI_QUICK_API_KEY"))
-	geminiKey := strings.TrimSpace(os.Getenv("ERDAI_GEMINI_API_KEY"))
+	quickKey := nisooEnv("QUICK_API_KEY")
+	geminiKey := nisooEnv("GEMINI_API_KEY")
 	switch {
 	case quickKey != "":
-		preset := strings.ToLower(strings.TrimSpace(os.Getenv("ERDAI_QUICK_PROVIDER")))
+		preset := strings.ToLower(nisooEnv("QUICK_PROVIDER"))
 		if preset == "" {
 			preset = "openai"
 		}
 		_, err := runtime.applyQuickModelSetup(quickSetupPayload{
 			ProviderPreset: preset,
-			APIBase:        strings.TrimSpace(os.Getenv("ERDAI_QUICK_API_BASE")),
+			APIBase:        nisooEnv("QUICK_API_BASE"),
 			APIKey:         quickKey,
-			Model:          strings.TrimSpace(os.Getenv("ERDAI_QUICK_MODEL")),
+			Model:          nisooEnv("QUICK_MODEL"),
 		}, false)
 		if err != nil {
 			log.Printf("quick startup model setup skipped: %v", err)

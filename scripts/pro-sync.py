@@ -206,7 +206,7 @@ def open_sqlite_ro(db_path: Path) -> sqlite3.Connection:
 
 
 def inspect_local_dir(data_dir: Path) -> dict[str, Any]:
-    db_path = data_dir / "erdai-agent-core.sqlite3"
+    db_path = data_dir / "nisoo.sqlite3"
     report: dict[str, Any] = {
         "dataDir": str(data_dir),
         "exists": data_dir.is_dir(),
@@ -296,7 +296,7 @@ def inspect_local_dir(data_dir: Path) -> dict[str, Any]:
 
 
 def export_from_local_sqlite(data_dir: Path) -> dict[str, Any]:
-    db_path = data_dir / "erdai-agent-core.sqlite3"
+    db_path = data_dir / "nisoo.sqlite3"
     if not db_path.is_file():
         raise FileNotFoundError(f"SQLite database not found: {db_path}")
 

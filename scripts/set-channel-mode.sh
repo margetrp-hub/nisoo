@@ -7,9 +7,20 @@ case "$mode" in
 	*) echo "invalid channel mode: $mode" >&2; exit 2 ;;
 esac
 
-root=${ERDAI_INSTALL_ROOT:-/opt/erdai-agent}
+if [ -n "${NISOO_INSTALL_ROOT:-}" ]; then
+  root=$NISOO_INSTALL_ROOT
+elif [ -n "${ERDAI_INSTALL_ROOT:-}" ]; then
+  root=$ERDAI_INSTALL_ROOT
+elif [ -d /opt/stacks/erdai ]; then
+  root=/opt/stacks/erdai
+else
+  root=/opt/erdai-agent
+fi
 env_file=$root/.env
-admin_token=$(sed -n 's/^ERDAI_ADMIN_TOKEN=//p' "$env_file" | tail -n 1 | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")
+admin_token=$(sed -n 's/^NISOO_ADMIN_TOKEN=//p' "$env_file" | tail -n 1 | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")
+if [ -z "$admin_token" ]; then
+  admin_token=$(sed -n 's/^ERDAI_ADMIN_TOKEN=//p' "$env_file" | tail -n 1 | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")
+fi
 test "${#admin_token}" -ge 32
 
 output=$(mktemp /tmp/erdai-channel-mode.XXXXXX)

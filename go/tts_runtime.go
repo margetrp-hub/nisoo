@@ -23,7 +23,7 @@ import (
 	"time"
 	"unicode"
 
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 )
 
 const (
@@ -97,8 +97,10 @@ var (
 	ttsEllipsisRe        = regexp.MustCompile(`\.{4,}|…{2,}`)
 	ttsWhitespaceRe      = regexp.MustCompile(`\s+`)
 	ttsMusicNoteRe       = regexp.MustCompile(`[♪♫♬♩🎙️🎵🎶]+`)
-	ttsFishLaughCueRe    = regexp.MustCompile(`(?i)[（(]\s*(?:轻?笑|偷笑|咯咯笑|噗嗤|笑|chuckle|giggle|laugh)\s*[)）]`)
-	ttsFishSighCueRe     = regexp.MustCompile(`(?i)[（(]\s*(?:叹气|轻叹|叹了口气|sigh)\s*[)）]`)
+	ttsFishLaughCueRe   = regexp.MustCompile(`(?i)[（(]\s*(?:轻?笑|偷笑|咯咯笑|噗嗤|笑|chuckle|giggle|laugh)\s*[)）]`)
+	ttsFishSighCueRe    = regexp.MustCompile(`(?i)[（(]\s*(?:叹气|轻叹|叹了口气|sigh)\s*[)）]`)
+	ttsFishWhisperCueRe = regexp.MustCompile(`(?i)[（(]\s*(?:轻声|小声|耳语|压低声音|悄悄|whisper)\s*[)）]\s*([^。！？!?；;\n]{2,60})`)
+	ttsFishSlowCueRe    = regexp.MustCompile(`(?i)[（(]\s*(?:慢条斯理|放慢|轻柔|柔声|soft|slow)\s*[)）]\s*([^。！？!?；;\n]{2,60})`)
 	ttsGeminiPauseCueRe  = regexp.MustCompile(`(?i)[（(]\s*(?:停顿|顿了顿|略停|pause|short pause)\s*[)）]`)
 )
 
@@ -231,7 +233,8 @@ func stripPhysicalStageActionsForTTS(raw string) string {
 }
 
 func stripAllVocalStageCuesForPlainTTS(raw string) string {
-	cleaned := ttsVocalCueParenRe.ReplaceAllString(raw, " ")
+	cleaned := voice.StripFishPerformanceTags(raw)
+	cleaned = ttsVocalCueParenRe.ReplaceAllString(cleaned, " ")
 	cleaned = ttsOtherActionCueRe.ReplaceAllString(cleaned, " ")
 	cleaned = ttsWhitespaceRe.ReplaceAllString(cleaned, " ")
 	return strings.TrimSpace(cleaned)
@@ -1178,7 +1181,7 @@ func (a *AgentRuntime) encodeSilkViaMediaCheck(ctx context.Context, mp3Name stri
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(os.Getenv("ERDAI_MEDIA_CHECK_TOKEN")))
+	req.Header.Set("Authorization", "Bearer "+nisooEnv("MEDIA_CHECK_TOKEN"))
 	client := http.DefaultClient
 	if a.client != nil {
 		c := *a.client
@@ -1237,9 +1240,9 @@ func (a *AgentRuntime) synthesizePersonaEdgeTTS(
 	fileName, mimeType, err := a.lookupOrSynthesizeCachedTTS("cvoice", hashHex, []string{".mp3", ".wav", ".ogg"}, func() ([]byte, string, error) {
 		reqSum := sha256.Sum256([]byte("edge:" + pid + ":" + chosenVoice + ":" + stableTTSRequestID(run)))
 		edgeCfg := voice.EdgeTTSConfig{
-			EndpointURL: strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_WSS_URL")),
+			EndpointURL: nisooEnv("EDGE_TTS_WSS_URL"),
 			HTTPProxy:   strings.TrimSpace(a.effectiveEdgeTTSProxy()),
-			GECVersion:  strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_GEC_VERSION")),
+			GECVersion:  nisooEnv("EDGE_TTS_GEC_VERSION"),
 			Voice:       chosenVoice,
 			Rate:        chosenRate,
 			Pitch:       chosenPitch,
@@ -1262,24 +1265,6 @@ func (a *AgentRuntime) synthesizePersonaEdgeTTS(
 		return agentAttachment{}, err
 	}
 	return a.finalizeCachedTTSAttachment(ctx, run, "cvoice", hashHex, fileName, mimeType)
-}
-
-func (a *AgentRuntime) saveTTSAudioAttachment(
-	ctx context.Context,
-	run runRecord,
-	audioData []byte,
-	ext, mimeType string,
-) (agentAttachment, error) {
-	id, err := randomID("voice")
-	if err != nil {
-		return agentAttachment{}, err
-	}
-	rawName := id + ext
-	rawDest, err := a.writeAtomicMediaFile(rawName, audioData)
-	if err != nil {
-		return agentAttachment{}, err
-	}
-	return a.finalizeTTSAttachment(ctx, run, id, rawName, rawDest, mimeType)
 }
 
 func (a *AgentRuntime) resolveFishTTSCredential(policy grokTTSPolicy) (string, string) {
@@ -1328,24 +1313,29 @@ func convertVocalCuesForFishModel(raw, model string) string {
 		laughToken = "__FISH_CHUCKLING_TAG__"
 		sighToken  = "__FISH_SIGHING_TAG__"
 	)
-	out := ttsFishLaughCueRe.ReplaceAllString(raw, " "+laughToken+" ")
+	out := raw
+	if voice.FishModelSupportsExpressiveTags(model) {
+		out = ttsFishWhisperCueRe.ReplaceAllString(out, "<whisper>$1</whisper>")
+		out = ttsFishSlowCueRe.ReplaceAllString(out, "<soft>$1</soft>")
+	}
+	out = ttsFishLaughCueRe.ReplaceAllString(out, " "+laughToken+" ")
 	out = ttsFishSighCueRe.ReplaceAllString(out, " "+sighToken+" ")
 	out = ttsVocalCueParenRe.ReplaceAllString(out, " ")
 	out = ttsOtherActionCueRe.ReplaceAllString(out, " ")
 	if strings.EqualFold(strings.TrimSpace(model), "s1") {
 		out = strings.ReplaceAll(out, laughToken, "(chuckling)")
 		out = strings.ReplaceAll(out, sighToken, "(sighing)")
-	} else {
-		// S3 Pro / S2.1 Pro / Drama-3 use square bracket cue syntax instead of legacy S1 parens.
+		out = voice.StripFishPerformanceTags(out)
+	} else if voice.FishModelSupportsExpressiveTags(model) {
 		out = strings.ReplaceAll(out, laughToken, "[laugh]")
 		out = strings.ReplaceAll(out, sighToken, "[sigh]")
+	} else {
+		out = strings.ReplaceAll(out, laughToken, " ")
+		out = strings.ReplaceAll(out, sighToken, " ")
+		out = voice.StripFishPerformanceTags(out)
 	}
 	out = ttsWhitespaceRe.ReplaceAllString(out, " ")
 	return strings.TrimSpace(out)
-}
-
-func convertVocalCuesForFishTTS(raw string) string {
-	return convertVocalCuesForFishModel(raw, voice.PreferredFishTTSProModel)
 }
 
 func isValidExplicitFishModel(raw string) bool {

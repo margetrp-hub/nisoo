@@ -7,10 +7,10 @@ export { hasStartupPlayedInSession, markStartupPlayedInSession } from './avatarP
 
 function resolveTimeGreeting(): string {
   const hour = new Date().getHours();
-  if (hour < 6) return '夜深了，阿栖一直都在';
+  if (hour < 6) return '夜深了，随时在线';
   if (hour < 11) return '早安，今天也元气满满地开始吧';
   if (hour < 14) return '午安，记得留一点休息时间';
-  if (hour < 18) return '下午好，随时可以跟我聊聊';
+  if (hour < 18) return '下午好，随时可以聊聊';
   return '晚上好，欢迎回到属于你的桌面角落';
 }
 
@@ -126,7 +126,7 @@ export function StartupSplashOverlay({
   return (
     <div
       ref={rootRef}
-      className={`erdai-startup-splash${closing ? ' is-closing' : ''}${startupUrl ? ' has-media' : ' is-builtin'}`}
+      className={`nisoo-startup-splash${closing ? ' is-closing' : ''}${startupUrl ? ' has-media' : ' is-builtin'}`}
       role="dialog"
       aria-modal="true"
       aria-label="启动唤醒动画"
@@ -137,7 +137,7 @@ export function StartupSplashOverlay({
           <video
             ref={videoRef}
             src={startupUrl}
-            className="erdai-startup-media"
+            className="nisoo-startup-media"
             autoPlay={!isPaused}
             playsInline
             muted={localMuted}
@@ -145,37 +145,37 @@ export function StartupSplashOverlay({
             onError={finish}
           />
         ) : (
-          <img src={startupUrl} alt={`${personaName} 开场动画`} className="erdai-startup-media" />
+          <img src={startupUrl} alt={`${personaName} 开场动画`} className="nisoo-startup-media" />
         )
       ) : (
         <>
-          <div className="erdai-startup-aurora" aria-hidden="true" />
-          <div className="erdai-startup-core">
-            <div className="erdai-startup-ring r1" />
-            <div className="erdai-startup-ring r2" />
-            <div className="erdai-startup-emblem">
+          <div className="nisoo-startup-aurora" aria-hidden="true" />
+          <div className="nisoo-startup-core">
+            <div className="nisoo-startup-ring r1" />
+            <div className="nisoo-startup-ring r2" />
+            <div className="nisoo-startup-emblem">
               <MessageCircle size={24} />
             </div>
-            <h2>{personaName || '阿栖'} · 正在唤醒</h2>
+            <h2>{personaName || 'Nisoo'} · 正在唤醒</h2>
             <p>{greeting}</p>
           </div>
         </>
       )}
 
-      <div className="erdai-startup-hud">
+      <div className="nisoo-startup-hud">
         {startupUrl ? (
-          <div className="erdai-startup-caption">
-            <strong>{personaName || '阿栖'}</strong>
+          <div className="nisoo-startup-caption">
+            <strong>{personaName || 'Nisoo'}</strong>
             <span>{greeting}</span>
           </div>
         ) : (
           <span />
         )}
-        <div className="erdai-startup-actions">
+        <div className="nisoo-startup-actions">
           {isVideo ? (
             <button
               type="button"
-              className="erdai-startup-pill"
+              className="nisoo-startup-pill"
               onClick={() => setLocalMuted((v) => !v)}
               title={localMuted ? '开启开场声音' : '静音'}
             >
@@ -183,7 +183,7 @@ export function StartupSplashOverlay({
               <span>{localMuted ? '已静音' : '有声'}</span>
             </button>
           ) : null}
-          <button type="button" className="erdai-startup-pill is-skip" onClick={finish}>
+          <button type="button" className="nisoo-startup-pill is-skip" onClick={finish}>
             <span>跳过开场</span>
             <X size={13} />
           </button>

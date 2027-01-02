@@ -235,12 +235,12 @@ func TestOpenAICompatGatewayAndMobileChatE2E(t *testing.T) {
 	reqModels.Header.Set("Authorization", "Bearer "+mobileToken)
 	recModels := httptest.NewRecorder()
 	gw.ServeHTTP(recModels, reqModels)
-	if recModels.Code != http.StatusOK || !strings.Contains(recModels.Body.String(), `"id":"erdai"`) {
+	if recModels.Code != http.StatusOK || !strings.Contains(recModels.Body.String(), `"id":"nisoo"`) {
 		t.Fatalf("GET /v1/models failed: %d %s", recModels.Code, recModels.Body.String())
 	}
 
-	// Non-streaming POST /v1/chat/completions
-	chatPayload := `{"model":"erdai","stream":false,"messages":[{"role":"user","content":"在吗"}]}`
+	// Non-streaming POST /v1/chat/completions (primary nisoo model ID)
+	chatPayload := `{"model":"nisoo","stream":false,"messages":[{"role":"user","content":"在吗"}]}`
 	reqJSON := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(chatPayload))
 	reqJSON.Header.Set("Authorization", "Bearer "+mobileToken)
 	reqJSON.Header.Set("Content-Type", "application/json")

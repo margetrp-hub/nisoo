@@ -28,6 +28,7 @@ export function useCompanionEvents({
   onSessionsChanged,
   onAvatarUpdated,
   onVoiceModeChanged,
+  onWorkUpdated,
 }: {
   personaId: string;
   personaName?: string;
@@ -36,6 +37,7 @@ export function useCompanionEvents({
   onSessionsChanged?: () => void;
   onAvatarUpdated?: (payload: { personaId?: string; pack?: AvatarPackInfo; activity?: CompanionActivityItem }) => void;
   onVoiceModeChanged?: (payload: { sessionId?: string; personaId?: string; enabled?: boolean }) => void;
+  onWorkUpdated?: (payload: { type: string; title?: string; text?: string; sessionId?: string }) => void;
 }) {
   const [upstreamNotice, setUpstreamNotice] = useState<UpstreamNotice | null>(null);
   const [pendingApproval, setPendingApproval] = useState<BridgeApprovalNotice | null>(null);
@@ -47,12 +49,14 @@ export function useCompanionEvents({
   const onSessionsChangedRef = useRef(onSessionsChanged);
   const onAvatarUpdatedRef = useRef(onAvatarUpdated);
   const onVoiceModeChangedRef = useRef(onVoiceModeChanged);
+  const onWorkUpdatedRef = useRef(onWorkUpdated);
   personaIdRef.current = personaId;
   personaNameRef.current = personaName;
   activeSessionIdRef.current = activeSessionId;
   onSessionsChangedRef.current = onSessionsChanged;
   onAvatarUpdatedRef.current = onAvatarUpdated;
   onVoiceModeChangedRef.current = onVoiceModeChanged;
+  onWorkUpdatedRef.current = onWorkUpdated;
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
@@ -63,6 +67,8 @@ export function useCompanionEvents({
       'reminder',
       'job_completed',
       'bridge_approval',
+      'approval_required',
+      'work_updated',
       'dev_bridge_failed',
       'upstream_alert',
       'avatar_updated',
@@ -122,6 +128,22 @@ export function useCompanionEvents({
           onSessionsChangedRef.current?.();
           return;
         }
+        if (evType === 'approval_required' || evType === 'work_updated') {
+          const evTitle = (evt.title || '').trim();
+          const evBody = (evt.text || '').trim();
+          onWorkUpdatedRef.current?.({
+            type: evType,
+            title: evTitle,
+            text: evBody,
+            sessionId: evt.sessionId,
+          });
+          onSessionsChangedRef.current?.();
+          if (evType === 'approval_required') {
+            setLatestBubble({ title: evTitle || '待确认操作', text: evBody.slice(0, 120) });
+            if (document.hidden) void notifyDesktop(evTitle || '待确认操作', evBody.slice(0, 90));
+          }
+          return;
+        }
         const title = (evt.title || '').trim();
         const body = (evt.text || '').trim();
         if (!body) return;
@@ -148,7 +170,7 @@ export function useCompanionEvents({
           setPendingApproval((cur) => (cur && (!completedJobId || cur.jobId === completedJobId) ? null : cur));
           setLatestBubble({ title: title || '任务状态更新', text: body.slice(0, 120) });
         } else {
-          setLatestBubble({ title: title || currentPersonaName || '阿栖提醒', text: body.slice(0, 120) });
+          setLatestBubble({ title: title || currentPersonaName || 'Nisoo 提醒', text: body.slice(0, 120) });
         }
 
         if (evt.personaId && evt.personaId !== personaIdRef.current) return;
@@ -156,7 +178,7 @@ export function useCompanionEvents({
         const currentSessionId = activeSessionIdRef.current;
         if (targetSid && currentSessionId && targetSid !== currentSessionId) {
           if (document.hidden) {
-            void notifyDesktop(title || currentPersonaName || '阿栖提醒', body.slice(0, 90));
+            void notifyDesktop(title || currentPersonaName || 'Nisoo 提醒', body.slice(0, 90));
           }
           onSessionsChangedRef.current?.();
           return;
@@ -182,7 +204,7 @@ export function useCompanionEvents({
           onSessionsChangedRef.current?.();
         }
         if (document.hidden) {
-          void notifyDesktop(title || currentPersonaName || '阿栖提醒', body.slice(0, 90));
+          void notifyDesktop(title || currentPersonaName || 'Nisoo 提醒', body.slice(0, 90));
         }
       } catch {
         // Ignore malformed event payload.

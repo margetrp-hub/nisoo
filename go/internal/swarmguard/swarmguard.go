@@ -1,6 +1,9 @@
+// Package swarmguard enforces bounded budget, concurrency, and anti-loop rules
+// across multi-agent orchestration scopes.
 package swarmguard
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -82,6 +85,116 @@ type Guard struct {
 	cfg            BudgetConfig
 	scopes         map[string]*scopeState
 	progressCounts map[string]int
+	onChange       func()
+}
+
+type persistedScopeState struct {
+	AutonomousTurns      int            `json:"autonomousTurns"`
+	ExtraAutonomousTurns int            `json:"extraAutonomousTurns"`
+	LastPairKey          string         `json:"lastPairKey,omitempty"`
+	LastPairFrom         string         `json:"lastPairFrom,omitempty"`
+	ConsecutivePairCount int            `json:"consecutivePairCount"`
+	Blocked              bool           `json:"blocked"`
+	BlockedReason        string         `json:"blockedReason,omitempty"`
+	ExtensionsGranted    int            `json:"extensionsGranted"`
+	DailyPairCounts      map[string]int `json:"dailyPairCounts,omitempty"`
+	ExtraDailyQuota      int            `json:"extraDailyQuota"`
+	UpdatedAt            string         `json:"updatedAt"`
+}
+
+type persistedGuardState struct {
+	Scopes         map[string]persistedScopeState `json:"scopes"`
+	ProgressCounts map[string]int                 `json:"progressCounts,omitempty"`
+}
+
+// SetOnChange registers a callback invoked outside the mutex whenever guard state mutates.
+func (g *Guard) SetOnChange(fn func()) {
+	g.mu.Lock()
+	g.onChange = fn
+	g.mu.Unlock()
+}
+
+func (g *Guard) notifyChanged(cb func()) {
+	if cb != nil {
+		cb()
+	}
+}
+
+// ExportState serializes all scope budgets, block flags, and daily quotas for durable storage (TECH-DEBT E8).
+func (g *Guard) ExportState() ([]byte, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := persistedGuardState{
+		Scopes:         make(map[string]persistedScopeState, len(g.scopes)),
+		ProgressCounts: make(map[string]int, len(g.progressCounts)),
+	}
+	cutoffDay := time.Now().UTC().AddDate(0, 0, -2).Format("2006-01-02")
+	for k, st := range g.scopes {
+		daily := make(map[string]int, len(st.dailyPairCounts))
+		for bucket, count := range st.dailyPairCounts {
+			if len(bucket) >= 10 && bucket[:10] < cutoffDay {
+				continue
+			}
+			daily[bucket] = count
+		}
+		out.Scopes[k] = persistedScopeState{
+			AutonomousTurns:      st.autonomousTurns,
+			ExtraAutonomousTurns: st.extraAutonomousTurns,
+			LastPairKey:          st.lastPairKey,
+			LastPairFrom:         st.lastPairFrom,
+			ConsecutivePairCount: st.consecutivePairCount,
+			Blocked:              st.blocked,
+			BlockedReason:        st.blockedReason,
+			ExtensionsGranted:    st.extensionsGranted,
+			DailyPairCounts:      daily,
+			ExtraDailyQuota:      st.extraDailyQuota,
+			UpdatedAt:            st.updatedAt.UTC().Format(time.RFC3339),
+		}
+	}
+	for k, v := range g.progressCounts {
+		out.ProgressCounts[k] = v
+	}
+	return json.Marshal(out)
+}
+
+// ImportState restores persisted guard state from JSON without overwriting newer keys unexpectedly.
+func (g *Guard) ImportState(raw []byte) error {
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return nil
+	}
+	var in persistedGuardState
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for k, ps := range in.Scopes {
+		ts, err := time.Parse(time.RFC3339, ps.UpdatedAt)
+		if err != nil {
+			ts = time.Now().UTC()
+		}
+		daily := make(map[string]int, len(ps.DailyPairCounts))
+		for b, c := range ps.DailyPairCounts {
+			daily[b] = c
+		}
+		g.scopes[canonicalScope(k)] = &scopeState{
+			autonomousTurns:      ps.AutonomousTurns,
+			extraAutonomousTurns: ps.ExtraAutonomousTurns,
+			lastPairKey:          ps.LastPairKey,
+			lastPairFrom:         ps.LastPairFrom,
+			consecutivePairCount: ps.ConsecutivePairCount,
+			blocked:              ps.Blocked,
+			blockedReason:        ps.BlockedReason,
+			extensionsGranted:    ps.ExtensionsGranted,
+			dailyPairCounts:      daily,
+			extraDailyQuota:      ps.ExtraDailyQuota,
+			updatedAt:            ts,
+		}
+	}
+	for k, v := range in.ProgressCounts {
+		g.progressCounts[k] = v
+	}
+	return nil
 }
 
 // New constructs a Guard with defaults filled for any non-positive config fields.
@@ -173,7 +286,18 @@ func (g *Guard) CheckAndRecord(req CheckRequest) GuardDecision {
 	}
 
 	g.mu.Lock()
-	defer g.mu.Unlock()
+	var onChange func()
+	mutated := false
+	defer func() {
+		if mutated {
+			g.notifyChanged(onChange)
+		}
+	}()
+	unlock := func() {
+		onChange = g.onChange
+		g.mu.Unlock()
+	}
+	defer unlock()
 
 	st := g.getOrCreateScopeLocked(scopeKey, now)
 	st.updatedAt = now
@@ -203,6 +327,7 @@ func (g *Guard) CheckAndRecord(req CheckRequest) GuardDecision {
 	if hop > g.cfg.MaxHopDepth {
 		st.blocked = true
 		st.blockedReason = "hop_depth_exceeded"
+		mutated = true
 		return GuardDecision{
 			Allowed:    false,
 			Blocked:    true,
@@ -236,6 +361,7 @@ func (g *Guard) CheckAndRecord(req CheckRequest) GuardDecision {
 		if nextPairCount > g.cfg.MaxPairPingPong {
 			st.blocked = true
 			st.blockedReason = "ping_pong_blocked"
+			mutated = true
 			return GuardDecision{
 				Allowed:    false,
 				Blocked:    true,
@@ -249,6 +375,7 @@ func (g *Guard) CheckAndRecord(req CheckRequest) GuardDecision {
 		if st.autonomousTurns+1 > turnsLimit {
 			st.blocked = true
 			st.blockedReason = "autonomous_turn_limit"
+			mutated = true
 			return GuardDecision{
 				Allowed:    false,
 				Blocked:    true,
@@ -262,6 +389,7 @@ func (g *Guard) CheckAndRecord(req CheckRequest) GuardDecision {
 		if st.dailyPairCounts[dayBucket]+1 > dailyLimit {
 			st.blocked = true
 			st.blockedReason = "daily_pair_quota_exceeded"
+			mutated = true
 			return GuardDecision{
 				Allowed:    false,
 				Blocked:    true,
@@ -276,6 +404,7 @@ func (g *Guard) CheckAndRecord(req CheckRequest) GuardDecision {
 		st.lastPairFrom = from
 		st.consecutivePairCount = nextPairCount
 		st.dailyPairCounts[dayBucket]++
+		mutated = true
 		return GuardDecision{
 			Allowed:  true,
 			Blocked:  false,
@@ -288,6 +417,7 @@ func (g *Guard) CheckAndRecord(req CheckRequest) GuardDecision {
 	if st.dailyPairCounts[dayBucket]+1 > dailyLimit {
 		st.blocked = true
 		st.blockedReason = "daily_pair_quota_exceeded"
+		mutated = true
 		return GuardDecision{
 			Allowed:    false,
 			Blocked:    true,
@@ -297,6 +427,7 @@ func (g *Guard) CheckAndRecord(req CheckRequest) GuardDecision {
 		}
 	}
 	st.dailyPairCounts[dayBucket]++
+	mutated = true
 	return GuardDecision{
 		Allowed:  true,
 		Blocked:  false,
@@ -310,7 +441,6 @@ func (g *Guard) RecordHumanTurn(scopeKey string, now time.Time) ScopeSnapshot {
 		now = time.Now().UTC()
 	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	st := g.getOrCreateScopeLocked(scopeKey, now)
 	st.autonomousTurns = 0
 	st.lastPairKey = ""
@@ -321,7 +451,11 @@ func (g *Guard) RecordHumanTurn(scopeKey string, now time.Time) ScopeSnapshot {
 		st.blockedReason = ""
 	}
 	st.updatedAt = now
-	return g.snapshotLocked(scopeKey, st)
+	snap := g.snapshotLocked(scopeKey, st)
+	cb := g.onChange
+	g.mu.Unlock()
+	g.notifyChanged(cb)
+	return snap
 }
 
 // ExtendBudget manually unblocks a frozen scope and grants additional bounded budget.
@@ -340,7 +474,6 @@ func (g *Guard) ExtendBudget(scopeKey string, extraTurns, extraDailyQuota int, n
 		extraDailyQuota = 10
 	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	st := g.getOrCreateScopeLocked(scopeKey, now)
 	st.extraAutonomousTurns += extraTurns
 	st.extraDailyQuota += extraDailyQuota
@@ -350,10 +483,14 @@ func (g *Guard) ExtendBudget(scopeKey string, extraTurns, extraDailyQuota int, n
 	st.blockedReason = ""
 	st.extensionsGranted++
 	st.updatedAt = now
-	return g.snapshotLocked(scopeKey, st)
+	snap := g.snapshotLocked(scopeKey, st)
+	cb := g.onChange
+	g.mu.Unlock()
+	g.notifyChanged(cb)
+	return snap
 }
 
-// Snapshot returns a read-only view of all tracked scopes.
+// Snapshots returns a read-only view of all tracked scopes.
 func (g *Guard) Snapshots() []ScopeSnapshot {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -376,10 +513,13 @@ func (g *Guard) AllowProgressUpdate(invocationID string, isDelegation bool) bool
 		limit = g.cfg.DelegationProgressCap
 	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	if g.progressCounts[key] >= limit {
+		g.mu.Unlock()
 		return false
 	}
 	g.progressCounts[key]++
+	cb := g.onChange
+	g.mu.Unlock()
+	g.notifyChanged(cb)
 	return true
 }

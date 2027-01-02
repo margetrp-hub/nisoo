@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../lib/api';
+import { NisooSelect } from './NisooSelect';
 
 type SlotView = {
   slot: string;
@@ -111,7 +112,7 @@ export function MemorySlotAndBudgetSettings({ personaId }: { personaId: string }
       {notice ? <p className="nisoo-notice-bar" role="status">{notice}</p> : null}
 
       <details
-        className="muse-settings-card nisoo-settings-details"
+        className="nisoo-settings-card nisoo-settings-details"
         onToggle={(e) => {
           if (e.currentTarget.open && !slotOpened) setSlotOpened(true);
         }}
@@ -127,29 +128,32 @@ export function MemorySlotAndBudgetSettings({ personaId }: { personaId: string }
           </small>
         </summary>
         <div className="nisoo-settings-details-body">
-          <label className="nisoo-field">
+          <div className="nisoo-field">
             <span>提炼连接（留空即继承主对话模型）</span>
-            <select value={conn} onChange={(e) => setConn(e.target.value)}>
-              <option value="">继承默认对话模型</option>
-              {connections.map((c) => (
-                <option key={c.id} value={c.id}>{c.provider} ({c.id})</option>
-              ))}
-            </select>
-          </label>
+            <NisooSelect
+              ariaLabel="提炼连接"
+              value={conn}
+              onChange={setConn}
+              options={[
+                { value: '', label: '继承默认对话模型' },
+                ...connections.map((c) => ({ value: c.id, label: `${c.provider} (${c.id})` })),
+              ]}
+            />
+          </div>
           {conn ? (
             <label className="nisoo-field">
               <span>提炼模型名称</span>
               <input value={model} placeholder="例如 gpt-4.1-mini" onChange={(e) => setModel(e.target.value)} />
             </label>
           ) : null}
-          <button type="button" className="muse-primary-pill-sm" onClick={() => void saveMemorySlot()}>
+          <button type="button" className="nisoo-primary-pill-sm" onClick={() => void saveMemorySlot()}>
             保存记忆模型槽位
           </button>
         </div>
       </details>
 
       <details
-        className="muse-settings-card nisoo-settings-details"
+        className="nisoo-settings-card nisoo-settings-details"
         onToggle={(e) => {
           if (e.currentTarget.open && !budgetOpened) setBudgetOpened(true);
         }}
@@ -163,7 +167,7 @@ export function MemorySlotAndBudgetSettings({ personaId }: { personaId: string }
           </small>
         </summary>
         <div className="nisoo-settings-details-body">
-          <label className="muse-settings-card-row is-clickable">
+          <label className="nisoo-settings-card-row is-clickable">
             <span>超限时阻断新付费外部调用</span>
             <input type="checkbox" checked={budgetEnabled} onChange={(e) => setBudgetEnabled(e.target.checked)} />
           </label>
@@ -171,7 +175,7 @@ export function MemorySlotAndBudgetSettings({ personaId }: { personaId: string }
             <span>月度硬上限（USD，0 表示不限）</span>
             <input type="number" min="0" step="0.5" value={limitUsd} onChange={(e) => setLimitUsd(e.target.value)} />
           </label>
-          <button type="button" className="muse-primary-pill-sm" onClick={() => void saveBudget()}>
+          <button type="button" className="nisoo-primary-pill-sm" onClick={() => void saveBudget()}>
             保存预算策略
           </button>
         </div>

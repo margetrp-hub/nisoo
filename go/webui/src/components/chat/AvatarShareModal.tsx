@@ -206,7 +206,7 @@ export const AvatarShareModal = memo(function AvatarShareModal({
     const voice = voiceName ? `\n语音音色：${voiceName}` : '';
     const styleLine = activeStyleName ? `\n说话风格：${activeStyleName}` : '';
     const lookLine = currentItem?.label ? `\n当前造型：${currentItem.label}` : '';
-    const cardText = `阿栖虚拟形象名片 · ${personaName}${lookLine}${desc}${voice}${styleLine}`;
+    const cardText = `Nisoo 形象名片 · ${personaName}${lookLine}${desc}${voice}${styleLine}`;
     if (navigator.clipboard?.writeText) {
       try {
         await navigator.clipboard.writeText(cardText);
@@ -289,7 +289,7 @@ export const AvatarShareModal = memo(function AvatarShareModal({
   return (
     <dialog
       ref={dialogRef}
-      className="muse-share-dialog"
+      className="nisoo-share-dialog"
       aria-label="分享我的虚拟形象"
       onKeyDown={(e) => {
         if (e.key === 'ArrowLeft') {
@@ -302,12 +302,12 @@ export const AvatarShareModal = memo(function AvatarShareModal({
       }}
     >
       {open ? (
-      <div className="muse-share-card">
-        <header className="muse-share-head">
+      <div className="nisoo-share-card">
+        <header className="nisoo-share-head">
           <h2>分享我的虚拟形象</h2>
           <button
             type="button"
-            className="muse-icon-circle-sm"
+            className="nisoo-icon-circle-sm"
             onClick={() => onOpenChange(false)}
             aria-label="关闭分享弹窗"
             autoFocus
@@ -316,15 +316,15 @@ export const AvatarShareModal = memo(function AvatarShareModal({
           </button>
         </header>
 
-        <div className="muse-share-stage-wrap">
-          <div ref={stageRef} className="muse-share-stage">
+        <div className="nisoo-share-stage-wrap">
+          <div ref={stageRef} className="nisoo-share-stage">
             {currentItem ? (
               currentItem.isVideo && !videoFailed ? (
                 <video
                   ref={videoRef}
                   key={currentItem.url}
                   src={currentItem.url}
-                  className="muse-share-media"
+                  className="nisoo-share-media"
                   autoPlay={!videoPaused}
                   loop
                   muted
@@ -336,27 +336,27 @@ export const AvatarShareModal = memo(function AvatarShareModal({
                   key={currentItem.url}
                   src={currentItem.url}
                   alt={`${personaName} - ${currentItem.label}`}
-                  className="muse-share-media"
+                  className="nisoo-share-media"
                   draggable={false}
                 />
               )
             ) : (
-              <div className="muse-share-empty">
+              <div className="nisoo-share-empty">
                 <User size={24} />
-                <span>{(personaName || '阿栖').slice(0, 1)}</span>
+                <span>{(personaName || '伙').slice(0, 1)}</span>
                 <small>暂无可展示的形象照片</small>
               </div>
             )}
 
             {currentItem?.label ? (
-              <span className="muse-share-badge">{currentItem.label}</span>
+              <span className="nisoo-share-badge">{currentItem.label}</span>
             ) : null}
 
             {mediaItems.length > 1 ? (
               <>
                 <button
                   type="button"
-                  className="muse-share-nav-btn is-prev"
+                  className="nisoo-share-nav-btn is-prev"
                   onClick={() => handleStep(-1)}
                   aria-label="上一个造型"
                   title="上一个造型"
@@ -365,7 +365,7 @@ export const AvatarShareModal = memo(function AvatarShareModal({
                 </button>
                 <button
                   type="button"
-                  className="muse-share-nav-btn is-next"
+                  className="nisoo-share-nav-btn is-next"
                   onClick={() => handleStep(1)}
                   aria-label="下一个造型"
                   title="下一个造型"
@@ -377,7 +377,7 @@ export const AvatarShareModal = memo(function AvatarShareModal({
           </div>
 
           {mediaItems.length > 1 ? (
-            <div className="muse-share-dots" role="tablist" aria-label="选择造型预览">
+            <div className="nisoo-share-dots" role="tablist" aria-label="选择造型预览">
               {mediaItems.map((item, idx) => (
                 <button
                   key={`${item.url}-${idx}`}
@@ -385,7 +385,7 @@ export const AvatarShareModal = memo(function AvatarShareModal({
                   role="tab"
                   aria-selected={idx === safeIndex}
                   aria-label={`切换到 ${item.label}`}
-                  className={`muse-share-dot${idx === safeIndex ? ' is-active' : ''}`}
+                  className={`nisoo-share-dot${idx === safeIndex ? ' is-active' : ''}`}
                   onClick={() => setActiveIndex(idx)}
                 />
               ))}
@@ -393,17 +393,17 @@ export const AvatarShareModal = memo(function AvatarShareModal({
           ) : null}
         </div>
 
-        <p className="muse-share-hint">
+        <p className="nisoo-share-hint">
           保存或分享当前造型，也可以随时设为日常陪伴形象
         </p>
 
-        <div className="muse-share-actions" role="group" aria-label="虚拟形象快捷操作">
+        <div className="nisoo-share-actions" role="group" aria-label="虚拟形象快捷操作">
           <button
             type="button"
-            className="muse-share-action-item"
+            className="nisoo-share-action-item"
             onClick={() => void handleCopyCard()}
           >
-            <span className="muse-share-action-circle">
+            <span className="nisoo-share-action-circle">
               <Copy size={17} strokeWidth={1.9} />
             </span>
             <span>复制名片</span>
@@ -411,11 +411,11 @@ export const AvatarShareModal = memo(function AvatarShareModal({
 
           <button
             type="button"
-            className="muse-share-action-item"
+            className="nisoo-share-action-item"
             disabled={!currentItem?.url}
             onClick={handleSaveMedia}
           >
-            <span className="muse-share-action-circle">
+            <span className="nisoo-share-action-circle">
               <Download size={17} strokeWidth={1.9} />
             </span>
             <span>保存图片</span>
@@ -423,11 +423,11 @@ export const AvatarShareModal = memo(function AvatarShareModal({
 
           <button
             type="button"
-            className={`muse-share-action-item${isAlreadyIdle ? ' is-active' : ''}`}
+            className={`nisoo-share-action-item${isAlreadyIdle ? ' is-active' : ''}`}
             disabled={!currentItem?.url || applying}
             onClick={() => void handleSetIdleAvatar()}
           >
-            <span className="muse-share-action-circle">
+            <span className="nisoo-share-action-circle">
               {isAlreadyIdle ? <Check size={17} strokeWidth={2.2} /> : <UserCheck size={17} strokeWidth={1.9} />}
             </span>
             <span>{applying ? '设置中…' : isAlreadyIdle ? '当前头像' : '设为当前头像'}</span>
@@ -435,13 +435,13 @@ export const AvatarShareModal = memo(function AvatarShareModal({
 
           <button
             type="button"
-            className="muse-share-action-item"
+            className="nisoo-share-action-item"
             onClick={() => {
               onOpenChange(false);
               onStartCall?.();
             }}
           >
-            <span className="muse-share-action-circle">
+            <span className="nisoo-share-action-circle">
               <Phone size={17} strokeWidth={1.9} />
             </span>
             <span>语音通话</span>
@@ -449,13 +449,13 @@ export const AvatarShareModal = memo(function AvatarShareModal({
 
           <button
             type="button"
-            className="muse-share-action-item"
+            className="nisoo-share-action-item"
             onClick={() => {
               onOpenChange(false);
               onOpenWardrobe?.();
             }}
           >
-            <span className="muse-share-action-circle">
+            <span className="nisoo-share-action-circle">
               <Palette size={17} strokeWidth={1.9} />
             </span>
             <span>形象工坊</span>

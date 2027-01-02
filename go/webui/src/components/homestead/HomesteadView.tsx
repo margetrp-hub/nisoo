@@ -340,10 +340,10 @@ export const HomesteadView = memo(function HomesteadView({
             description={notice || '请检查服务连接状态后重试。'}
           >
             <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
-              <button type="button" className="muse-primary-pill-sm" onClick={() => void loadHomestead(personaId)}>
+              <button type="button" className="nisoo-primary-pill-sm" onClick={() => void loadHomestead(personaId)}>
                 重新连接
               </button>
-              <button type="button" className="muse-soft-pill-sm" onClick={onBackToChat}>
+              <button type="button" className="nisoo-soft-pill-sm" onClick={onBackToChat}>
                 返回对话
               </button>
             </div>

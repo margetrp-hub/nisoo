@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 )
@@ -26,7 +25,7 @@ type opsNotifyRequest struct {
 }
 
 func (a *AgentRuntime) opsNotifyAuthorized(r *http.Request) (bool, bool) {
-	expected := strings.TrimSpace(os.Getenv("ERDAI_OPS_NOTIFY_TOKEN"))
+	expected := nisooEnv("OPS_NOTIFY_TOKEN")
 	if expected == "" {
 		return false, false
 	}
@@ -65,13 +64,13 @@ func (a *AgentRuntime) handleOpsNotify(w http.ResponseWriter, r *http.Request) b
 		return true
 	}
 
-	preferred := strings.TrimSpace(os.Getenv("ERDAI_OPS_TG_CONNECTOR_ID"))
+	preferred := nisooEnv("OPS_TG_CONNECTOR_ID")
 	if path == "/api/v1/ops/notify/status" {
 		if r.Method != http.MethodGet {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 			return true
 		}
-		ready, connID := a.platformManager.TelegramStatus(preferred)
+		ready, connID := a.platformMgr().TelegramStatus(preferred)
 		policy := a.loadNotifyPolicy(r.Context())
 		defaultChatSet := strings.TrimSpace(a.effectiveOpsTGChatID()) != ""
 		for _, item := range policy.DefaultTargets {
@@ -81,8 +80,8 @@ func (a *AgentRuntime) handleOpsNotify(w http.ResponseWriter, r *http.Request) b
 		}
 		configuredTargets := len(policy.DefaultTargets) + len(policy.OpsTargets) + len(policy.UpstreamTargets) + len(policy.ReminderTargets)
 		channels := map[string]string{}
-		if a.platformManager != nil {
-			channels = a.platformManager.ReadyNotificationChannels()
+		if a.platformMgr() != nil {
+			channels = a.platformMgr().ReadyNotificationChannels()
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":                  true,
@@ -217,7 +216,7 @@ func formatOpsNotifyText(req opsNotifyRequest) string {
 }
 
 func (a *AgentRuntime) rewriteOpsAlertInPersona(ctx context.Context, req opsNotifyRequest) string {
-	targets, err := a.subagentProviderTargets()
+	targets, err := a.subagentProviderTargetsForPool(ctx, "lightweight")
 	if err != nil || len(targets) == 0 {
 		return ""
 	}
@@ -230,7 +229,7 @@ func (a *AgentRuntime) rewriteOpsAlertInPersona(ctx context.Context, req opsNoti
 		"messages": []map[string]any{
 			{
 				"role":    "system",
-				"content": "你是主人贴心的运维助手“阿栖”。请用简短、自然、靠谱的中文口吻把下面的服务器告警/恢复事件转述给主人。必须保留所有主机名、数字指标、域名和结论，不准编造原因，控制在150字以内。",
+				"content": "你是主人贴心的运维助手 Nisoo。请用简短、自然、靠谱的中文口吻把下面的服务器告警/恢复事件转述给主人。必须保留所有主机名、数字指标、域名和结论，不准编造原因，控制在150字以内。",
 			},
 			{
 				"role":    "user",

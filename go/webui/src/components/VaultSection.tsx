@@ -3,6 +3,7 @@ import { UiEmptyState, UiPopconfirm, UiSkeleton } from '@ai-design-system/react'
 import { AlertTriangle, CalendarClock, KeyRound, Lock, Plus, Search, ShieldCheck, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest } from '../lib/api';
+import { NisooSelect } from './NisooSelect';
 
 export type VaultItem = {
   id: string;
@@ -154,9 +155,9 @@ export function VaultSection({
   }, [items, vaultNeedle, filteredItems.length]);
 
   return (
-    <div className="muse-settings-stack">
-      <div className="muse-settings-card">
-        <div className="muse-settings-card-row">
+    <div className="nisoo-settings-stack">
+      <div className="nisoo-settings-card">
+        <div className="nisoo-settings-card-row">
           <div>
             <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <ShieldCheck size={15} /> 私人保险柜 · 只进不出
@@ -167,20 +168,20 @@ export function VaultSection({
       </div>
 
       {expiringSoon.length > 0 ? (
-        <div className="muse-settings-alert is-err" role="status">
+        <div className="nisoo-settings-alert is-err" role="status">
           <AlertTriangle size={14} style={{ marginRight: 6, verticalAlign: -2 }} />
           有 {expiringSoon.length} 项重要到期日临近：
           {expiringSoon.map((x) => `${x.title}（${x.expiresAt}）`).join('、')}
         </div>
       ) : null}
 
-      <div className="muse-settings-group-label">快速填入常用项</div>
-      <div className="muse-vault-quick-chips">
+      <div className="nisoo-settings-group-label">快速填入常用项</div>
+      <div className="nisoo-vault-quick-chips">
         {QUICK_VAULT_PRESETS.map((preset) => (
           <button
             key={preset.title}
             type="button"
-            className="muse-soft-btn"
+            className="nisoo-soft-btn"
             onClick={() => {
               setKind(preset.kind);
               setCategory(preset.category);
@@ -194,24 +195,30 @@ export function VaultSection({
         ))}
       </div>
 
-      <div className="muse-settings-group-label">新增到保险柜</div>
-      <div className="muse-settings-card muse-vault-form">
-        <div className="muse-vault-form-row">
-          <label>
+      <div className="nisoo-settings-group-label">新增到保险柜</div>
+      <div className="nisoo-settings-card nisoo-vault-form">
+        <div className="nisoo-vault-form-row">
+          <div className="nisoo-vault-field">
             <span>类型</span>
-            <select value={kind} onChange={(e) => setKind(e.target.value as 'secret' | 'important')}>
-              <option value="secret">🔐 加密凭据 / 授权码 / Key</option>
-              <option value="important">📅 重要证件 / 账单 / 续费到期日</option>
-            </select>
-          </label>
-          <label>
+            <NisooSelect
+              ariaLabel="保险柜条目类型"
+              value={kind}
+              onChange={(next) => setKind(next as 'secret' | 'important')}
+              options={[
+                { value: 'secret', label: '加密凭据 / 授权码 / Key' },
+                { value: 'important', label: '重要证件 / 账单 / 续费到期日' },
+              ]}
+            />
+          </div>
+          <div className="nisoo-vault-field">
             <span>分类</span>
-            <select value={category} onChange={(e) => setCategory(e.target.value)}>
-              {VAULT_CATEGORIES.map((c) => (
-                <option key={c.id} value={c.id}>{c.label}</option>
-              ))}
-            </select>
-          </label>
+            <NisooSelect
+              ariaLabel="保险柜条目分类"
+              value={category}
+              onChange={setCategory}
+              options={VAULT_CATEGORIES.map((c) => ({ value: c.id, label: c.label }))}
+            />
+          </div>
         </div>
 
         <label>
@@ -226,7 +233,7 @@ export function VaultSection({
 
         {kind === 'secret' ? (
           <>
-            <div className="muse-vault-form-row">
+            <div className="nisoo-vault-form-row">
               <label>
                 <span>绑定连接器环境变量名（可选）</span>
                 <input
@@ -259,7 +266,7 @@ export function VaultSection({
           </>
         ) : null}
 
-        <div className="muse-vault-form-row">
+        <div className="nisoo-vault-form-row">
           <label>
             <span>到期 / 续费日期（可选）</span>
             <input type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />
@@ -289,7 +296,7 @@ export function VaultSection({
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
           <button
             type="button"
-            className="muse-primary-pill-sm"
+            className="nisoo-primary-pill-sm"
             disabled={saving || !title.trim()}
             onClick={() => void handleSave()}
           >
@@ -298,7 +305,7 @@ export function VaultSection({
         </div>
       </div>
 
-      <div className="muse-settings-group-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+      <div className="nisoo-settings-group-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <span>保险柜清单 ({items.length})</span>
         {items.length > 3 ? (
           <label className="module-filter-bar" style={{ maxWidth: 220, margin: 0 }}>
@@ -319,7 +326,7 @@ export function VaultSection({
           </label>
         ) : null}
       </div>
-      <div className="muse-settings-card">
+      <div className="nisoo-settings-card">
         {showSkeleton && !items.length ? (
           <UiSkeleton lines={3} />
         ) : filteredItems.length === 0 && !loading ? (
@@ -327,11 +334,11 @@ export function VaultSection({
             <UiEmptyState illustration="search" title={`未找到「${vaultQuery}」`} description="试试相近名称或清空筛选。">
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
                 {zeroVaultSuggestions.map((s) => (
-                  <button key={s.id} type="button" className="muse-soft-pill-sm" onClick={() => setVaultQuery(s.title)}>
+                  <button key={s.id} type="button" className="nisoo-soft-pill-sm" onClick={() => setVaultQuery(s.title)}>
                     {s.title}
                   </button>
                 ))}
-                <button type="button" className="muse-primary-pill-sm" onClick={() => setVaultQuery('')}>
+                <button type="button" className="nisoo-primary-pill-sm" onClick={() => setVaultQuery('')}>
                   清空筛选
                 </button>
               </div>
@@ -341,12 +348,12 @@ export function VaultSection({
           )
         ) : (
           filteredItems.map((item) => (
-            <div key={item.id} className="muse-settings-list-row">
+            <div key={item.id} className="nisoo-settings-list-row">
               <div style={{ minWidth: 0 }}>
                 <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   {item.kind === 'secret' ? <Lock size={13} /> : <CalendarClock size={13} />}
                   <span>{item.title}</span>
-                  {item.envKey ? <code className="muse-vault-env-tag">{item.envKey}</code> : null}
+                  {item.envKey ? <code className="nisoo-vault-env-tag">{item.envKey}</code> : null}
                 </strong>
                 <small>
                   {item.hasSecret ? `已加密锁存 (${item.maskedPreview || '••••'})` : '重要档案'}
@@ -367,7 +374,7 @@ export function VaultSection({
                 trigger={
                   <button
                     type="button"
-                    className="muse-icon-circle-sm"
+                    className="nisoo-icon-circle-sm"
                     title="移出保险柜"
                     aria-label={`删除 ${item.title}`}
                   >

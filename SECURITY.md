@@ -18,9 +18,9 @@ We aim to acknowledge reports within **48 hours** and provide a coordinated patc
 
 | Version | Supported |
 | --- | --- |
-| `1.4.x` | Yes (current) |
-| `1.3.x` | Security fixes only |
-| `< 1.3.0` | No — please upgrade |
+| `2026.x` (CalVer) | Yes (current) |
+| `1.4.x` | Security fixes only |
+| `< 1.4.0` | No — please upgrade |
 
 ## Security Architecture Highlights
 

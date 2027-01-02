@@ -1,0 +1,743 @@
+/* Codex / Antigravity full-page Settings view & Vault styles */
+
+.nisoo-settings-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  width: 100vw;
+  height: 100dvh;
+  max-width: 100vw;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--nisoo-surface, var(--ui-surface, var(--nu-white)));
+  color: var(--nisoo-text, var(--ui-text, var(--nu-ink-dark)));
+}
+
+.nisoo-settings-dialog::backdrop {
+  background: transparent;
+}
+
+.nisoo-settings-dialog[open] {
+  display: block;
+}
+
+.nisoo-settings-frame.is-fullpage {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+  background: var(--nisoo-surface, var(--ui-surface, var(--nu-white)));
+  color: var(--nisoo-text, var(--ui-text, var(--nu-ink-dark)));
+  display: grid;
+  grid-template-columns: 256px minmax(0, 1fr);
+  overflow: hidden;
+  contain: layout style;
+}
+
+.nisoo-settings-sidebar {
+  border-inline-end: 1px solid var(--nisoo-border, var(--line-soft, var(--nu-slate-08)));
+  background: color-mix(in srgb, var(--nisoo-text, var(--nu-ink)) 2.8%, var(--nisoo-surface, var(--ui-surface, var(--nu-white))));
+  padding: 10px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.nisoo-settings-sidebar-top {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  flex-shrink: 0;
+}
+
+.nisoo-settings-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--nisoo-text, var(--ui-text));
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.nisoo-settings-back-btn:hover {
+  background: color-mix(in srgb, var(--nisoo-text, var(--nu-ink)) 6%, transparent);
+}
+
+.nisoo-settings-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.nisoo-settings-search-ico {
+  position: absolute;
+  left: 11px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  pointer-events: none;
+}
+
+.nisoo-settings-search-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 28px 0 32px;
+  border-radius: 999px;
+  border: 1px solid var(--nisoo-border, var(--line-soft, var(--nu-slate-12)));
+  background: var(--nisoo-surface, var(--ui-surface, var(--nu-white)));
+  color: var(--nisoo-text, var(--ui-text));
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.nisoo-settings-search-input:focus {
+  border-color: color-mix(in srgb, var(--nisoo-text, var(--nu-ink)) 35%, transparent);
+}
+
+.nisoo-settings-search-clear {
+  position: absolute;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.nisoo-settings-nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 4px 0 6px;
+}
+
+.nisoo-settings-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.nisoo-settings-nav-group-label {
+  padding: 1px 10px 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--nisoo-text-secondary, var(--muted));
+  letter-spacing: 0.01em;
+}
+
+.nisoo-settings-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 12.8px;
+  font-weight: 450;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nisoo-settings-nav-btn:hover {
+  background: color-mix(in srgb, var(--nisoo-text, var(--nu-ink)) 5%, transparent);
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-settings-nav-btn.is-active {
+  border: 0;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--nisoo-text, var(--nu-ink)) 7%, transparent);
+  color: var(--nisoo-text, var(--text));
+  font-weight: 600;
+}
+
+.nisoo-settings-search-empty {
+  padding: 16px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-settings-sidebar-foot {
+  border-top: 1px solid var(--nisoo-border, var(--line-soft, var(--nu-slate-08)));
+  padding-top: 8px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nisoo-settings-account-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.nisoo-settings-account-row:hover {
+  background: color-mix(in srgb, var(--nisoo-text, var(--nu-ink)) 5%, transparent);
+}
+
+.nisoo-settings-account-av {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nisoo-text, var(--nu-ink)) 12%, transparent);
+  color: var(--nisoo-text, var(--text));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.nisoo-settings-account-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.nisoo-settings-account-meta strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-settings-account-meta small {
+  font-size: 11px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-settings-logout {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.nisoo-settings-logout:hover {
+  background: color-mix(in srgb, var(--danger, var(--nu-danger)) 10%, transparent);
+  color: var(--danger, var(--nu-danger));
+}
+
+/* Right full-page canvas */
+.nisoo-settings-main {
+  min-inline-size: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--nisoo-surface, var(--ui-surface, var(--nu-white)));
+}
+
+.nisoo-settings-topbar {
+  height: 40px;
+  padding: 6px 14px 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+}
+
+.nisoo-settings-topbar-spacer {
+  flex: 1;
+}
+
+.nisoo-settings-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 40px 64px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ui-text, var(--text)) 22%, transparent) transparent;
+}
+
+.nisoo-settings-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.nisoo-settings-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ui-text, var(--text)) 22%, transparent);
+  border-radius: 999px;
+}
+
+.nisoo-settings-canvas {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  animation: nisooFadeUpStagger 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nisoo-settings-nav-btn:focus-visible,
+.nisoo-settings-back-btn:focus-visible,
+.nisoo-settings-search-input:focus-visible,
+.nisoo-primary-pill-sm:focus-visible,
+.nisoo-soft-pill-sm:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--nisoo-text, var(--nu-ink)) 38%, transparent);
+  outline-offset: 2px;
+}
+
+.nisoo-primary-pill-sm,
+.nisoo-soft-pill-sm {
+  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease, transform 90ms ease;
+}
+
+.nisoo-primary-pill-sm:active:not(:disabled),
+.nisoo-soft-pill-sm:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.nisoo-appearance-plain {
+  display: block;
+}
+
+.nisoo-appearance-plain > * {
+  border-radius: 14px;
+}
+
+/* Sleek borderless "高级设置 >" progressive disclosure link */
+.nisoo-settings-adv-link {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 130ms ease;
+}
+
+.nisoo-settings-adv-link:hover {
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-settings-adv-chevron {
+  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nisoo-settings-adv-link.is-open .nisoo-settings-adv-chevron {
+  transform: rotate(90deg);
+}
+
+.nisoo-settings-adv-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: nisooFadeUpStagger 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Full-width 720px Appearance Theme Grid (replaces 320px popover) */
+.nisoo-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .nisoo-theme-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.nisoo-theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 7px;
+  border-radius: 11px;
+  border: 1px solid var(--nisoo-border, var(--line-soft, var(--nu-slate-10)));
+  background: transparent;
+  color: var(--nisoo-text, var(--ui-text));
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.nisoo-theme-card:hover {
+  border-color: color-mix(in srgb, var(--nisoo-text, var(--nu-ink)) 28%, transparent);
+  background: color-mix(in srgb, var(--nisoo-text, var(--nu-ink)) 2.5%, transparent);
+}
+
+.nisoo-theme-card.is-selected {
+  border-color: var(--nisoo-text, var(--ui-text));
+  box-shadow: 0 0 0 1px var(--nisoo-text, var(--ui-text));
+}
+
+.nisoo-theme-thumb {
+  position: relative;
+  height: 54px;
+  border-radius: 7px;
+  border: 1px solid var(--nu-slate-08);
+  padding: 6px;
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.nisoo-theme-thumb-side {
+  border-radius: 4px;
+}
+
+.nisoo-theme-thumb-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+}
+
+.nisoo-theme-thumb-bar {
+  display: block;
+  width: 44%;
+  height: 5px;
+  border-radius: 999px;
+}
+
+.nisoo-theme-thumb-line {
+  display: block;
+  width: 82%;
+  height: 4px;
+  border-radius: 999px;
+}
+
+.nisoo-theme-thumb-line.is-short {
+  width: 56%;
+}
+
+.nisoo-theme-check {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--nisoo-text, var(--nu-ink));
+  color: var(--nisoo-surface, var(--nu-white));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nisoo-theme-name {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 0 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-settings-page-head {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: 4px;
+}
+
+.nisoo-settings-page-head h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--nisoo-text, var(--ui-text));
+}
+
+.nisoo-settings-page-head p {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nisoo-settings-group-label {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--nisoo-text, var(--ui-text));
+}
+
+.nisoo-settings-card {
+  padding: 14px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--nisoo-border, var(--line-soft, var(--nu-slate-10)));
+  background: var(--nisoo-surface, var(--ui-surface, var(--nu-white)));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nisoo-settings-card-row,
+.nisoo-settings-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 13.5px;
+}
+
+.nisoo-settings-card-row.is-clickable,
+.nisoo-settings-list-row.is-clickable {
+  cursor: pointer;
+}
+
+.nisoo-settings-card-row strong,
+.nisoo-settings-list-row strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 550;
+}
+
+.nisoo-settings-card-row small,
+.nisoo-settings-list-row small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-settings-divider {
+  height: 1px;
+  background: var(--nisoo-border, var(--nu-slate-08));
+}
+
+.nisoo-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 0;
+  background: color-mix(in srgb, var(--nisoo-text, var(--nu-ink)) 6%, transparent);
+  color: var(--nisoo-text-secondary, var(--muted));
+  font-size: 11.5px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.nisoo-pill-badge.is-ok {
+  background: color-mix(in srgb, var(--nu-ok-green, var(--nu-ok-vivid)) 13%, transparent);
+  color: var(--nu-ok-green, var(--ui-success, var(--nu-ok-vivid)));
+}
+
+.nisoo-swatch-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.nisoo-swatch-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  box-shadow: inset 0 0 0 1px var(--nu-white-28), 0 0 0 1px var(--nu-slate-16);
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.nisoo-swatch-dot.is-active {
+  border-color: var(--nisoo-surface, var(--ui-surface));
+  box-shadow: 0 0 0 2px var(--nisoo-text, var(--ui-text));
+  transform: scale(1.08);
+}
+
+.nisoo-native-select {
+  max-width: 220px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--ui-surface));
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  font-size: 12.5px;
+}
+
+@media (max-width: 767px) {
+  .nisoo-settings-frame.is-fullpage {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+  .nisoo-settings-sidebar {
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--nisoo-border, var(--line-soft));
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .nisoo-settings-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 6px;
+    padding: 0;
+  }
+  .nisoo-settings-nav-group {
+    flex-direction: row;
+    gap: 4px;
+  }
+  .nisoo-settings-nav-group-label,
+  .nisoo-settings-sidebar-foot {
+    display: none;
+  }
+  .nisoo-settings-nav-btn {
+    width: auto;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+  .nisoo-settings-scroll {
+    padding: 12px 16px 36px;
+  }
+}
+
+.nisoo-vault-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nisoo-vault-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nisoo-vault-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-vault-form input,
+.nisoo-vault-form select {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid var(--nisoo-border, var(--nu-muted-28));
+  background: var(--nisoo-surface, var(--ui-surface));
+  color: inherit;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.nisoo-vault-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .nisoo-vault-form-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.nisoo-vault-env-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ui-accent, var(--text, var(--nu-ink-slate))) 10%, transparent);
+  color: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.nisoo-brain-sync-hero-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.nisoo-telemetry-matrix {
+  padding: 4px 8px;
+  border-radius: var(--ui-radius-inner, 10px);
+  border: 1px solid var(--nisoo-border, var(--line-soft));
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  gap: 3px;
+}
+
+.nisoo-telemetry-matrix .ui-dot-matrix-label {
+  font-size: 10.5px;
+  line-height: 1;
+}
+
+.nisoo-settings-seg-tabs {
+  flex-shrink: 0;
+}
+
+.nisoo-settings-seg-tabs .ui-tabs-list {
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ui-border, var(--line)) 82%, transparent);
+  background: color-mix(in srgb, var(--ui-text, var(--text)) 4%, transparent);
+}

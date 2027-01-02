@@ -123,14 +123,14 @@ type updateRequestPayload struct {
 }
 
 func updateRequestFilePath() string {
-	if value := strings.TrimSpace(os.Getenv("ERDAI_UPDATE_REQUEST_FILE")); value != "" {
+	if value := nisooEnv("UPDATE_REQUEST_FILE"); value != "" {
 		return filepath.Clean(value)
 	}
 	return "/app/data/update-request.json"
 }
 
 func updateStatusFilePath() string {
-	if value := strings.TrimSpace(os.Getenv("ERDAI_UPDATE_STATUS_FILE")); value != "" {
+	if value := nisooEnv("UPDATE_STATUS_FILE"); value != "" {
 		return filepath.Clean(value)
 	}
 	return "/app/update-status/update-status.json"
@@ -479,13 +479,10 @@ func (a *AgentRuntime) checkStableUpdate(ctx context.Context) (stableUpdate, err
 func (a *AgentRuntime) checkStableUpdateWithOptions(ctx context.Context, refresh bool) (stableUpdate, error) {
 	repository := strings.TrimSpace(a.updateRepository)
 	if repository == "" {
-		repository = strings.TrimSpace(os.Getenv("NISOO_UPDATE_REPOSITORY"))
+		repository = nisooEnv("UPDATE_REPOSITORY")
 	}
 	if repository == "" {
-		repository = strings.TrimSpace(os.Getenv("ERDAI_UPDATE_REPOSITORY"))
-	}
-	if repository == "" {
-		repository = "margetrp-hub/nisoo"
+		repository = "ohlao/nisoo"
 	}
 	if !validGitHubRepository(repository) {
 		return stableUpdate{}, errors.New("Stable 更新仓库配置无效")
@@ -512,7 +509,7 @@ func (a *AgentRuntime) checkStableUpdateWithOptions(ctx context.Context, refresh
 			return stableUpdate{}, err
 		}
 		request.Header.Set("Accept", "application/vnd.github+json")
-		request.Header.Set("User-Agent", "ErDai-Agent-Update/"+erdaiRuntimeVersion)
+		request.Header.Set("User-Agent", "Nisoo-Update/"+nisooRuntimeVersion)
 		client := a.client
 		if client == nil {
 			client = http.DefaultClient
@@ -527,7 +524,7 @@ func (a *AgentRuntime) checkStableUpdateWithOptions(ctx context.Context, refresh
 		defer response.Body.Close()
 		if response.StatusCode == http.StatusNotFound {
 			value := stableUpdate{
-				CurrentVersion: erdaiRuntimeVersion,
+				CurrentVersion: nisooRuntimeVersion,
 				Repository:     repository,
 				CheckedAt:      time.Now().UTC().Format(time.RFC3339Nano),
 				ReleaseNotes:   "尚未在公开更新源找到已发布版本，或当前仓库为私有。可通过 NISOO_UPDATE_REPOSITORY 配置自定义更新源。",
@@ -547,13 +544,13 @@ func (a *AgentRuntime) checkStableUpdateWithOptions(ctx context.Context, refresh
 			return stableUpdate{}, errors.New("GitHub Stable 更新响应格式无效")
 		}
 		value := stableUpdate{
-			CurrentVersion: erdaiRuntimeVersion, Repository: repository,
+			CurrentVersion: nisooRuntimeVersion, Repository: repository,
 			CheckedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		}
 		if release, tag, ok := latestStableRelease(releases); ok {
 			value.LatestVersion = strings.TrimPrefix(tag, "v")
 			value.ReleaseTag = tag
-			value.UpdateAvailable = stableVersionNewer(value.LatestVersion, erdaiRuntimeVersion)
+			value.UpdateAvailable = stableVersionNewer(value.LatestVersion, nisooRuntimeVersion)
 			value.ReleaseURL = release.HTMLURL
 			value.PublishedAt = release.PublishedAt
 			value.ReleaseNotes = truncateReleaseNotes(release.Body, 600)
@@ -608,10 +605,6 @@ func stableBundleAssetForRepo(release githubRelease, repository, tag, version st
 		return asset, true
 	}
 	return githubReleaseAsset{}, false
-}
-
-func validGitHubAssetURL(raw string) bool {
-	return validGitHubAssetURLForRepo(raw, "")
 }
 
 func validGitHubAssetURLForRepo(raw, repository string) bool {

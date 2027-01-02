@@ -1,3 +1,5 @@
+// Package voice implements zero-key Edge Neural TTS, Fish Audio, Gemini TTS,
+// and persona voice profile helpers.
 package voice
 
 import (

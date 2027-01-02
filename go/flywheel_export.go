@@ -235,7 +235,8 @@ func (a *AgentRuntime) handleFlywheelTrainingExport(w http.ResponseWriter, r *ht
 			if json.Unmarshal([]byte(details), &parsed) != nil {
 				continue
 			}
-			if stage == "patch_route" {
+			switch stage {
+			case "patch_route":
 				if lbl, ok := parsed["label"].(string); ok {
 					meta.routeLabel = lbl
 				}
@@ -254,7 +255,7 @@ func (a *AgentRuntime) handleFlywheelTrainingExport(w http.ResponseWriter, r *ht
 				if sc, ok := parsed["socialConfidence"].(float64); ok {
 					meta.routeSocialConfidence = sc
 				}
-			} else if stage == "patch_guard" {
+			case "patch_guard":
 				if lbl, ok := parsed["label"].(string); ok {
 					meta.guardLabel = lbl
 				}
@@ -298,14 +299,14 @@ func (a *AgentRuntime) handleFlywheelTrainingExport(w http.ResponseWriter, r *ht
 				ReplyText: scrubbed,
 			}
 			for _, att := range payload.Attachments {
-				k := strings.ToLower(strings.TrimSpace(att.Kind))
-				if k == "image" {
+				switch strings.ToLower(strings.TrimSpace(att.Kind)) {
+				case "image":
 					if att.IsSticker {
 						item.HasSticker = true
 					} else {
 						item.HasImage = true
 					}
-				} else if k == "audio" {
+				case "audio":
 					item.HasAudio = true
 				}
 			}

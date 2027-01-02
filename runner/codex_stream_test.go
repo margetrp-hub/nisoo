@@ -27,7 +27,7 @@ func TestMockCodexHelperProcess(t *testing.T) {
 	}
 	for _, arg := range os.Args {
 		if arg == "--version" {
-			fmt.Println("codex-cli " + adapters[0].version)
+			fmt.Println("codex-cli 0.178.0-alpha.5")
 			os.Exit(0)
 		}
 	}

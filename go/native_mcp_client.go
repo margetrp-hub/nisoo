@@ -5,7 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"erdai-agent-core/internal/netguard"
+	"nisoo-core/internal/netguard"
 	"errors"
 	"fmt"
 	"io"
@@ -399,7 +399,8 @@ func validateNativeMCPEndpoint(ctx context.Context, raw string, resolver nativeM
 		return nil, nativeMCPFailure("invalid_endpoint", nil)
 	}
 	host := strings.TrimSuffix(strings.ToLower(endpoint.Hostname()), ".")
-	if endpoint.Scheme != "https" && !(endpoint.Scheme == "http" && (host == "localhost" || allowedInternalMCPHost(host))) {
+	allowPlainHTTP := endpoint.Scheme == "http" && (host == "localhost" || allowedInternalMCPHost(host))
+	if endpoint.Scheme != "https" && !allowPlainHTTP {
 		return nil, nativeMCPFailure("insecure_endpoint", nil)
 	}
 	if _, err = resolveNativeMCPHost(ctx, resolver, host); err != nil {
@@ -445,6 +446,9 @@ func allowedNativeMCPAddress(host string, ip net.IP) bool {
 	}
 	if !address.IsGlobalUnicast() {
 		return false
+	}
+	if netguard.AllowDomainResolvedTunFakeIP(host, address) {
+		return true
 	}
 	for _, prefix := range nativeMCPBlockedPrefixes {
 		if prefix.Contains(address) {
@@ -598,7 +602,7 @@ func (c *nativeMCPClient) connect(ctx context.Context) error {
 		"protocolVersion": nativeMCPProtocolVersion,
 		"capabilities":    map[string]any{},
 		"clientInfo": map[string]string{
-			"name": "erdai-agent-core", "version": erdaiRuntimeVersion,
+			"name": "nisoo-core", "version": nisooRuntimeVersion,
 		},
 	})
 	if err != nil {

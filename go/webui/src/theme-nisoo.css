@@ -1,0 +1,299 @@
+/* Muse 极简纯白默认主题：高留白纯白底 + 精细浅灰描边 + 黑白克制点缀 */
+html[data-nisoo-theme="muse"] {
+  color-scheme: light;
+  color: var(--nisoo-text, var(--ui-text));
+  --shell: #ffffff;
+  --shell-soft: #fafafa;
+  --panel: #ffffff;
+  --panel-raised: #f4f4f5;
+  --panel-hover: #f0f0f2;
+  --line: #e5e7eb;
+  --line-soft: #f0f0f0;
+  --text: #111827;
+  --muted: #6b7280;
+  --dim: #9ca3af;
+  --cyan: #18181b;
+  --green: #16a34a;
+  --rose: #e11d48;
+  --amber: #d97706;
+  --violet: #6d28d9;
+  --danger: #dc2626;
+  --theme-button-text: #ffffff;
+  --theme-mark-text: #ffffff;
+  --theme-mark-background: #18181b;
+  --bg: #ffffff;
+  --bg-elevated: #ffffff;
+  --surface: #ffffff;
+  --surface-strong: #ffffff;
+  --accent: #18181b;
+  --accent-soft: rgba(24, 24, 27, 0.06);
+
+  /* Muse 三栏语义令牌 */
+  --nisoo-bg: #ffffff;
+  --nisoo-surface: #ffffff;
+  --nisoo-surface-muted: #f4f4f5;
+  --nisoo-surface-hover: #f0f0f2;
+  --nisoo-border: #ececef;
+  --nisoo-border-strong: #e4e4e7;
+  --nisoo-text: #111827;
+  --nisoo-text-secondary: #52525b;
+  --nisoo-text-muted: #9ca3af;
+  --nisoo-bubble-ai: #ebebed;
+  --nisoo-bubble-ai-text: #18181b;
+  --nisoo-bubble-user: #d4e6ff;
+  --nisoo-bubble-user-text: #111827;
+  --nisoo-shadow-pill: 0 2px 8px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --nisoo-shadow-composer: 0 4px 20px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --nisoo-status-online: #16a34a;
+}
+
+html[data-nisoo-theme="muse"] body {
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  background-image: none;
+  color: var(--text);
+}
+
+html[data-nisoo-theme="muse"] body::before {
+  display: none;
+}
+
+/* 登录页干净底面与清晰黑字 */
+html[data-nisoo-theme="muse"] .auth-grid {
+  display: none;
+}
+
+html[data-nisoo-theme="muse"] :is(
+  .auth-panel h1,
+  .workspace-context strong,
+  .metric-cell strong,
+  .panel-heading h2,
+  .fact-row strong,
+  .flow-node strong,
+  .inventory-copy strong,
+  .governance-stat strong,
+  .dialog-contract strong,
+  .module-record strong,
+  .module-metric strong
+) {
+  color: var(--text);
+}
+
+/* 管理后台与登录页纯白克制适配 */
+html[data-nisoo-theme="muse"] :is(
+  .topbar-inner,
+  .sidebar,
+  .ui-panel,
+  .dialog-content,
+  .auth-panel,
+  .module-editor,
+  .module-record,
+  .visual-reference-card,
+  .assistant-session-sidebar
+) {
+  background-color: var(--panel);
+  border-color: var(--line);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+}
+
+html[data-nisoo-theme="muse"] :is(.brand-mark, .auth-mark) {
+  background: var(--accent, var(--ui-accent));
+  color: var(--theme-button-text, var(--ui-on-accent));
+  border-color: transparent;
+}
+
+html[data-nisoo-theme="muse"] .ui-button-primary {
+  background: var(--accent, var(--ui-accent));
+  border-color: var(--nisoo-text, var(--ui-text));
+  color: var(--theme-button-text, var(--ui-on-accent));
+}
+
+html[data-nisoo-theme="muse"] .ui-button-primary:hover {
+  background: #27272a;
+  border-color: #27272a;
+}
+
+html[data-nisoo-theme="muse"] :is(.ui-button-secondary, .ui-button-ghost) {
+  color: var(--text);
+  border-color: var(--line);
+  background: var(--nisoo-surface, var(--ui-surface));
+  box-shadow: none;
+}
+
+html[data-nisoo-theme="muse"] :is(.ui-button-secondary, .ui-button-ghost):hover {
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  border-color: var(--nisoo-border, var(--ui-border));
+  color: var(--text);
+}
+
+/* 管理后台指标轨、卡片、标签页、表格、弹窗纯白覆写 */
+html[data-nisoo-theme="muse"] :is(
+  .metric-rail,
+  .module-metric-rail,
+  .flow-node,
+  .inventory-item,
+  .governance-stat,
+  .persona-modern-card,
+  .relationship-modern-card,
+  .policy-preview > div,
+  .nsfw-tier-card,
+  .sticker-card
+) {
+  background: var(--nisoo-surface, var(--ui-surface));
+  border-color: var(--line);
+  color: var(--text);
+  box-shadow: none;
+}
+
+html[data-nisoo-theme="muse"] .persona-modern-card.is-active {
+  border-color: var(--nisoo-text, var(--ui-text));
+  box-shadow: inset 0 2px 0 #18181b;
+}
+
+html[data-nisoo-theme="muse"] .nsfw-tier-card.is-selected {
+  border-color: var(--green, var(--ui-success));
+  background: rgba(22, 163, 74, 0.06);
+}
+
+html[data-nisoo-theme="muse"] :is(
+  .module-tabs,
+  .module-table th,
+  .module-table-pager,
+  .relationship-meter
+) {
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  border-color: var(--line-soft);
+  color: var(--muted);
+}
+
+html[data-nisoo-theme="muse"] :is(
+  .tabs-trigger:hover,
+  .module-tab:hover,
+  .metric-cell:hover,
+  .module-metric:hover,
+  .flow-node:hover,
+  .inventory-item:hover
+) {
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  color: var(--text);
+}
+
+html[data-nisoo-theme="muse"] .module-tab[data-state="active"] {
+  background: var(--nisoo-surface, var(--ui-surface));
+  color: var(--nisoo-text, var(--ui-text));
+  border-color: var(--line);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+html[data-nisoo-theme="muse"] :is(
+  .credential-input,
+  .sticker-upload-form input,
+  .sticker-upload-form select,
+  .sticker-filter-bar input,
+  .sticker-filter-bar select,
+  .credential-custom-form input
+) {
+  background: var(--nisoo-surface, var(--ui-surface));
+  border-color: var(--line);
+  color: var(--text);
+}
+
+html[data-nisoo-theme="muse"] .inspection-json {
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  color: #1e293b;
+  border-color: var(--line);
+}
+
+html[data-nisoo-theme="muse"] .visual-reference-media {
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+}
+
+html[data-nisoo-theme="muse"] .dialog-overlay {
+  background: rgba(15, 23, 42, 0.32);
+  backdrop-filter: blur(var(--ui-blur-xs));
+}
+
+html[data-nisoo-theme="muse"] .dialog-content {
+  background: var(--nisoo-surface, var(--ui-surface));
+  border-color: var(--line);
+  border-radius: 16px;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.14);
+}
+
+html[data-nisoo-theme="muse"] .dialog-header {
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  border-bottom: 1px solid var(--line-soft);
+}
+
+html[data-nisoo-theme="muse"] .personal-space-graph-canvas {
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+}
+
+/* 无图角色柔和兜底（不再把空态主视窗压成单色圆圈） */
+html[data-nisoo-theme="muse"] .nisoo-avatar-fallback {
+  background: #f3ece4;
+  color: #3f3a36;
+}
+
+html[data-nisoo-theme="muse"] :is(.instance-switch, .input-wrap, .nav-search, .theme-select) {
+  background: var(--nisoo-surface, var(--ui-surface));
+  border-color: var(--line);
+  color: var(--text);
+}
+
+html[data-nisoo-theme="muse"] .friendly-auth {
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+}
+
+html[data-nisoo-theme="muse"] .friendly-auth .auth-panel {
+  position: relative;
+  z-index: 3;
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
+}
+
+html[data-nisoo-theme="muse"] .login-modes button[aria-pressed="true"] {
+  background: var(--accent, var(--ui-accent));
+  color: var(--theme-button-text, var(--ui-on-accent));
+  border-color: var(--nisoo-text, var(--ui-text));
+}
+
+/* 浅色下窗口控制按钮保持清晰对比 */
+html[data-nisoo-theme="muse"] .desktop-win-btn {
+  color: var(--nisoo-text-secondary, var(--ui-muted));
+}
+
+html[data-nisoo-theme="muse"] .desktop-win-btn:hover {
+  background: rgba(24, 24, 27, 0.07);
+  color: var(--nisoo-text, var(--ui-text));
+}
+
+html[data-nisoo-theme="muse"] .desktop-win-btn.is-close:hover {
+  background: #fee2e2;
+  color: var(--danger, var(--ui-danger));
+}
+
+html[data-nisoo-theme="muse"] select option {
+  background: var(--nisoo-surface, var(--ui-surface));
+  color: var(--nisoo-text, var(--ui-text));
+}
+
+/* 暗色或其他主题下 Muse 三栏的回退令牌，保证切换主题时依然协调 */
+html:not([data-nisoo-theme="muse"]) {
+  --nisoo-bg: var(--ui-bg, var(--shell));
+  --nisoo-surface: var(--ui-surface, var(--panel));
+  --nisoo-surface-muted: var(--ui-soft, var(--panel-raised));
+  --nisoo-surface-hover: var(--panel-hover, rgba(255, 255, 255, 0.08));
+  --nisoo-border: var(--ui-border, var(--line-soft));
+  --nisoo-border-strong: var(--line, var(--ui-border));
+  --nisoo-text: var(--ui-text, var(--text));
+  --nisoo-text-secondary: var(--ui-muted, var(--muted));
+  --nisoo-text-muted: var(--dim, var(--muted));
+  --nisoo-bubble-ai: var(--panel-raised, rgba(255, 255, 255, 0.08));
+  --nisoo-bubble-ai-text: var(--ui-text, var(--text));
+  --nisoo-bubble-user: var(--ui-accent, var(--cyan));
+  --nisoo-bubble-user-text: var(--theme-button-text, #ffffff);
+  --nisoo-shadow-pill: 0 2px 10px rgba(0, 0, 0, 0.14);
+  --nisoo-shadow-composer: 0 6px 24px rgba(0, 0, 0, 0.16);
+  --nisoo-status-online: var(--green, #22c55e);
+}

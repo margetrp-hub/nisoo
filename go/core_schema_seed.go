@@ -215,8 +215,10 @@ func seedCoreConfig(tx coreSchemaTx, previousVersion int) error {
 			return err
 		}
 	}
-	if err := seedNativePersonaTraits(tx, now); err != nil {
-		return err
+	if shouldSeedLegacyIdols() {
+		if err := seedNativePersonaTraits(tx, now); err != nil {
+			return err
+		}
 	}
 	if previousVersion < 12 {
 		if err := mergeCoreIntegrationDefaults(tx, "message_policy", nativeMessagePolicyDefaults, []string{
@@ -270,7 +272,7 @@ func seedCoreConfig(tx coreSchemaTx, previousVersion int) error {
 		if _, err := tx.Exec(`UPDATE integration_settings
 			SET config_json = (
 				SELECT replace(replace(config_json,
-					'http://doubao-agent-core:6280', 'http://erdai-agent-core:6280'),
+					'http://doubao-agent-core:6280', 'http://nisoo-core:6280'),
 					'"fallbackOnCoreError":true', '"fallbackOnCoreError":false')
 				FROM integration_settings WHERE id = 'astrbot_transport'
 			), updated_at = ` + now + `
@@ -298,10 +300,13 @@ func seedCoreConfig(tx coreSchemaTx, previousVersion int) error {
 			WHERE target_id = 'astrbot_transport'`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE shadow_interactions
-			SET route_json = replace(route_json, 'astrbot_plugin_image_generation', 'generate_image')
-			WHERE instr(route_json, 'astrbot_plugin_image_generation') > 0`); err != nil {
-			return err
+		var shadowTable string
+		if tx.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shadow_interactions'`).Scan(&shadowTable) == nil {
+			if _, err := tx.Exec(`UPDATE shadow_interactions
+				SET route_json = replace(route_json, 'astrbot_plugin_image_generation', 'generate_image')
+				WHERE instr(route_json, 'astrbot_plugin_image_generation') > 0`); err != nil {
+				return err
+			}
 		}
 	}
 	if previousVersion < 16 {
@@ -377,7 +382,7 @@ func seedCoreConfig(tx coreSchemaTx, previousVersion int) error {
 		if _, err := tx.Exec(`UPDATE integration_settings
 			SET config_json = replace(replace(config_json,
 				'http://doubao-agent-core:6280', 'http://127.0.0.1:6280'),
-				'http://erdai-agent-core:6280', 'http://127.0.0.1:6280'),
+				'http://nisoo-core:6280', 'http://127.0.0.1:6280'),
 				updated_at = ` + now + `
 			WHERE id = 'channel_runtime'`); err != nil {
 			return err
@@ -1087,12 +1092,13 @@ func seedCoreConfig(tx coreSchemaTx, previousVersion int) error {
 			`INSERT OR IGNORE INTO worldbook_entries (
 				id, persona_id, keys_json, secondary_keys_json, comment, content, enabled,
 				constant, selective, priority, position, insertion_order, token_budget, created_at, updated_at
-			) VALUES (
+			) SELECT
 				'doubao-task-honesty', 'doubao',
 				'["画","图","照片","自拍","视频","生成","拍","做个"]', '[]',
 				'任务承诺纪律',
 				'承诺纪律：只有系统真的开始了生成任务，才可以说正在做；任务没开始就不说“马上给你看”“一会儿发你”这类交付承诺，最多表达接单意愿。任务失败就直说没成，不用“重新来一遍”糊过去，也不许假装还在做。',
-				1, 0, 0, 82, 'after_char', 0, 180, ` + now + `, ` + now + `)`,
+				1, 0, 0, 82, 'after_char', 0, 180, ` + now + `, ` + now + `
+			  WHERE EXISTS (SELECT 1 FROM personas WHERE id = 'doubao')`,
 		} {
 			if _, err := tx.Exec(statement); err != nil {
 				return err
@@ -1244,13 +1250,15 @@ func seedCoreConfig(tx coreSchemaTx, previousVersion int) error {
 			return err
 		}
 	}
-	if err := seedIdolPersonaTuningAll(tx, nowValue); err != nil {
-		return err
+	if shouldSeedLegacyIdols() {
+		if err := seedIdolPersonaTuningAll(tx, nowValue); err != nil {
+			return err
+		}
+		if err := seedDefaultSharedWorldbooks(tx, nowValue); err != nil {
+			return err
+		}
 	}
 	if err := seedDefaultVisualScenes(tx, nowValue); err != nil {
-		return err
-	}
-	if err := seedDefaultSharedWorldbooks(tx, nowValue); err != nil {
 		return err
 	}
 	if err := mergeCoreIntegrationDefaults(tx, "content_boundary_policy", nativeContentBoundaryPolicyDefaults, nil); err != nil {
@@ -1260,6 +1268,9 @@ func seedCoreConfig(tx coreSchemaTx, previousVersion int) error {
 }
 
 func seedIdolPersonaTuningAll(tx coreSchemaTx, nowValue string) error {
+	if !shouldSeedLegacyIdols() {
+		return nil
+	}
 	if err := seedIdolPersonaTuningV1(tx, nowValue); err != nil {
 		return err
 	}

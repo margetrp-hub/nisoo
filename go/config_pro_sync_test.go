@@ -30,7 +30,7 @@ func TestHealthzIncludesPROCapabilitiesAndDeploymentMode(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if !payload.OK || payload.Version != erdaiRuntimeVersion || payload.SchemaVersion != nativeCoreSchemaVersion {
+	if !payload.OK || payload.Version != nisooRuntimeVersion || payload.SchemaVersion != nativeCoreSchemaVersion {
 		t.Fatalf("unexpected healthz core metadata: %+v", payload)
 	}
 	if payload.Edition != "pro" || payload.DeploymentMode != "server_standalone" || payload.ProSyncContract != proSyncContractVersion {
@@ -50,6 +50,9 @@ func TestProSyncStatusExportValidateAndImportRoundTrip(t *testing.T) {
 
 	// Seed custom style, relationship memory, learning topics, MCP metadata, shared worldbook, visual scene, appearance library, sample, trait & dynamic voice profile.
 	if _, err := src.configStore.db.Exec(`UPDATE runtime_config SET learning_enabled = 1, learning_topics_json = '["AI动态","二次元热梗"]', learning_interval_hours = 12 WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.configStore.db.Exec(`INSERT OR REPLACE INTO provider_connections (id, provider, protocol, api_base, credential_ref, pricing_url, timeout_seconds, enabled, created_at, updated_at) VALUES ('conn-docker-internal', 'local-rerank', 'cohere_rerank', 'http://erdai-patch-sidecar:8092/v1', '', '', 30, 1, '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := src.configStore.db.Exec(`INSERT OR REPLACE INTO mcp_servers (id, name, transport, endpoint, command, args_json, tool_prefix, enabled, config_json, created_at, updated_at) VALUES ('mcp-sync-1', 'sync-test-mcp', 'http', 'https://mcp.example.com', '', '[]', 'sync_', 1, '{"secretRef":"ERDAI_MCP_TEST_SECRET","allowedTools":["tool_a"],"allowedAuthorities":["admin"],"approvalMode":"auto","timeoutSeconds":33}', '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z')`); err != nil {
@@ -103,13 +106,33 @@ func TestProSyncStatusExportValidateAndImportRoundTrip(t *testing.T) {
 		t.Fatal("pro-sync status leaked secret value")
 	}
 
-	expRes := managementRequest(t, src, http.MethodGet, "/api/v1/pro-sync/export", nil, "admin")
+	// Default export excludes node-local topology (providers, endpoints, routing, MCP) per BOUNDARIES §4.
+	defaultExpRes := managementRequest(t, src, http.MethodGet, "/api/v1/pro-sync/export", nil, "admin")
+	if defaultExpRes.Code != http.StatusOK {
+		t.Fatalf("default export = %d %s", defaultExpRes.Code, defaultExpRes.Body.String())
+	}
+	var defaultEnv struct {
+		Data proSyncBundle `json:"data"`
+	}
+	if err := json.Unmarshal(defaultExpRes.Body.Bytes(), &defaultEnv); err != nil {
+		t.Fatal(err)
+	}
+	if len(defaultEnv.Data.Providers) != 0 || len(defaultEnv.Data.ModelEndpoints) != 0 || len(defaultEnv.Data.MCPServers) != 0 || defaultEnv.Data.Routing != nil {
+		t.Fatalf("default pro-sync export must exclude node topology, got providers=%d endpoints=%d mcp=%d routing=%v",
+			len(defaultEnv.Data.Providers), len(defaultEnv.Data.ModelEndpoints), len(defaultEnv.Data.MCPServers), defaultEnv.Data.Routing != nil)
+	}
+
+	// Explicit includeNodeTopology=1 exports valid external topology while still stripping Docker-internal URLs.
+	expRes := managementRequest(t, src, http.MethodGet, "/api/v1/pro-sync/export?includeNodeTopology=1", nil, "admin")
 	if expRes.Code != http.StatusOK {
 		t.Fatalf("export = %d %s", expRes.Code, expRes.Body.String())
 	}
 	rawExport := expRes.Body.String()
 	if strings.Contains(rawExport, "sk-real-secret-must-never-appear-in-export") {
 		t.Fatal("pro-sync export leaked secret value")
+	}
+	if strings.Contains(rawExport, "erdai-patch-sidecar") {
+		t.Fatal("pro-sync topology export must strip Docker-internal single-label URLs")
 	}
 	var env struct {
 		Data proSyncBundle `json:"data"`
@@ -144,7 +167,7 @@ func TestProSyncStatusExportValidateAndImportRoundTrip(t *testing.T) {
 	if before.Code != 200 {
 		t.Fatal(before.Body.String())
 	}
-	impRes := managementRequest(t, dst, http.MethodPost, "/api/v1/pro-sync/import", map[string]any{"bundle": env.Data}, "admin")
+	impRes := managementRequest(t, dst, http.MethodPost, "/api/v1/pro-sync/import", map[string]any{"bundle": env.Data, "includeNodeTopology": true}, "admin")
 	if impRes.Code != http.StatusOK || !strings.Contains(impRes.Body.String(), `"ok":true`) {
 		t.Fatalf("import failed: %d %s", impRes.Code, impRes.Body.String())
 	}

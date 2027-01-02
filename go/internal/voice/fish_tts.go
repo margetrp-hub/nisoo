@@ -264,6 +264,49 @@ func resolveFishTTSEndpoint(rawBase string) (string, error) {
 	return resolveEndpoint(base, "/tts"), nil
 }
 
+var (
+	fishExpressiveXMLTagRe = regexp.MustCompile(`(?i)</?(?:whisper|soft|slow|fast|emphasis|stress|forceful)\b[^>]*>`)
+	fishBracketCueRe       = regexp.MustCompile(`\[[^\[\]\r\n]{1,40}\]`)
+	fishMultiSpaceRe       = regexp.MustCompile(`\s{2,}`)
+)
+
+// FishModelSupportsExpressiveTags reports whether a Fish Audio model header
+// natively understands S3 expressive tags (<whisper>, <soft>, etc.) and [...] cues.
+func FishModelSupportsExpressiveTags(model string) bool {
+	switch strings.ToLower(strings.TrimSpace(model)) {
+	case "s3-pro", "s3-pro-free", "drama-3":
+		return true
+	default:
+		return false
+	}
+}
+
+// StripFishPerformanceTags removes Fish S3 inline <whisper>/<soft>/... XML tags
+// and [...] sound cues while preserving all spoken dialogue text.
+func StripFishPerformanceTags(raw string) string {
+	cleaned := fishExpressiveXMLTagRe.ReplaceAllString(raw, "")
+	cleaned = fishBracketCueRe.ReplaceAllString(cleaned, " ")
+	cleaned = fishMultiSpaceRe.ReplaceAllString(cleaned, " ")
+	return strings.TrimSpace(cleaned)
+}
+
+// SanitizeTextForFishModel adapts expressive performance tags to the exact target
+// Fish model so fallback to legacy models never speaks markup tags aloud.
+func SanitizeTextForFishModel(raw, model string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if FishModelSupportsExpressiveTags(model) {
+		return trimmed
+	}
+	stripped := StripFishPerformanceTags(trimmed)
+	if stripped == "" {
+		return trimmed
+	}
+	return stripped
+}
+
 func normalizeFishModel(rawModel string) string {
 	m := strings.ToLower(strings.TrimSpace(rawModel))
 	switch m {
@@ -318,44 +361,43 @@ func SynthesizeFish(ctx context.Context, client *http.Client, cfg FishTTSConfig,
 	if maxNewTokens <= 0 || maxNewTokens > 4096 {
 		maxNewTokens = 1024
 	}
-	payload := map[string]any{
-		"text":               cleanText,
-		"format":             format,
-		"latency":            latency,
-		"normalize":          true,
-		"chunk_length":       chunkLength,
-		"temperature":        temperature,
-		"top_p":              topP,
-		"repetition_penalty": repPenalty,
-		"max_new_tokens":     maxNewTokens,
-	}
-	if cfg.ProsodySpeed > 0 || cfg.ProsodyVolume != 0 {
-		speed := cfg.ProsodySpeed
-		if speed <= 0 {
-			speed = 1.0
+	buildRequestBody := func(modelHeader string) ([]byte, error) {
+		payload := map[string]any{
+			"text":               SanitizeTextForFishModel(cleanText, modelHeader),
+			"format":             format,
+			"latency":            latency,
+			"normalize":          true,
+			"chunk_length":       chunkLength,
+			"temperature":        temperature,
+			"top_p":              topP,
+			"repetition_penalty": repPenalty,
+			"max_new_tokens":     maxNewTokens,
 		}
-		payload["prosody"] = map[string]any{
-			"speed":  speed,
-			"volume": cfg.ProsodyVolume,
+		if cfg.ProsodySpeed > 0 || cfg.ProsodyVolume != 0 {
+			speed := cfg.ProsodySpeed
+			if speed <= 0 {
+				speed = 1.0
+			}
+			payload["prosody"] = map[string]any{
+				"speed":  speed,
+				"volume": cfg.ProsodyVolume,
+			}
 		}
-	}
-	if format == "mp3" {
-		payload["mp3_bitrate"] = 192
-		if cfg.SampleRate > 0 {
-			payload["sample_rate"] = cfg.SampleRate
-		} else {
-			payload["sample_rate"] = 44100
+		if format == "mp3" {
+			payload["mp3_bitrate"] = 192
+			if cfg.SampleRate > 0 {
+				payload["sample_rate"] = cfg.SampleRate
+			} else {
+				payload["sample_rate"] = 44100
+			}
 		}
-	}
-	if ref := strings.TrimSpace(cfg.ReferenceID); ref != "" {
-		payload["reference_id"] = ref
-	}
-	if lang := strings.TrimSpace(cfg.Language); lang != "" {
-		payload["language"] = lang
-	}
-	rawBody, err := json.Marshal(payload)
-	if err != nil {
-		return nil, "", err
+		if ref := strings.TrimSpace(cfg.ReferenceID); ref != "" {
+			payload["reference_id"] = ref
+		}
+		if lang := strings.TrimSpace(cfg.Language); lang != "" {
+			payload["language"] = lang
+		}
+		return json.Marshal(payload)
 	}
 
 	timeout := defaultFishTimeout
@@ -370,6 +412,10 @@ func SynthesizeFish(ctx context.Context, client *http.Client, cfg FishTTSConfig,
 	}
 	chosenModel := normalizeFishModel(cfg.Model)
 	doRequest := func(modelHeader string) ([]byte, string, int, error) {
+		rawBody, err := buildRequestBody(modelHeader)
+		if err != nil {
+			return nil, "", 0, err
+		}
 		req, err := http.NewRequestWithContext(runCtx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
 		if err != nil {
 			return nil, "", 0, err

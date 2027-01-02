@@ -4,7 +4,7 @@ package main
 
 import (
 	"encoding/json"
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 	"fmt"
 	"io"
 	"log"
@@ -126,7 +126,7 @@ var (
 )
 
 func effectivePersonaPacksDir(mediaDir string) string {
-	if explicit := strings.TrimSpace(os.Getenv("ERDAI_PERSONA_PACKS_DIR")); explicit != "" {
+	if explicit := nisooEnv("PERSONA_PACKS_DIR"); explicit != "" {
 		return explicit
 	}
 	trimmed := strings.TrimSpace(mediaDir)

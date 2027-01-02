@@ -216,7 +216,7 @@ func resolveRemoteSkillURL(rawInput, clawhubBase string) (string, string, error)
 func deriveSlugFromSkillURLPath(urlPath string) string {
 	cleanPath := path.Clean("/" + strings.TrimSpace(urlPath))
 	base := path.Base(cleanPath)
-	candidate := base
+	var candidate string
 	if strings.EqualFold(base, "SKILL.md") || strings.EqualFold(base, "skill.md") {
 		candidate = path.Base(path.Dir(cleanPath))
 	} else {

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 )
 
 type personaVoiceRecord struct {
@@ -340,8 +340,12 @@ type companionSessionExport struct {
 }
 
 type companionBackupBundle struct {
-	Version              string                        `json:"version"`
-	ExportedAt           string                        `json:"exportedAt"`
+	Version    string `json:"version"`
+	ExportedAt string `json:"exportedAt"`
+	// Truncated lists bundle sections that hit an export cap, so a
+	// partial backup is never mistaken for a complete one. Empty (and
+	// omitted) when everything fit.
+	Truncated            []string                      `json:"truncated,omitempty"`
 	CustomReplyStyles    []customReplyStyleRecord      `json:"customReplyStyles"`
 	RelationshipMemories []relationshipMemoryRecord    `json:"relationshipMemories"`
 	CoreBlocks           []companionCoreBlock          `json:"coreBlocks,omitempty"`
@@ -391,7 +395,7 @@ func (s *coreConfigStore) exportCompanionBackup() (companionBackupBundle, error)
 			SELECT id, session_id, role, content, mood, COALESCE(inner_thought, ''), segments_json, images_json, attachments_json, audio_url, created_at
 			FROM companion_messages
 			WHERE session_id IN (`+strings.Join(placeholders, ",")+`)
-			ORDER BY created_at ASC, rowid ASC
+			ORDER BY created_at DESC, rowid DESC
 			LIMIT ?
 		`, args...)
 		if mErr != nil {
@@ -445,6 +449,11 @@ func (s *coreConfigStore) exportCompanionBackup() (companionBackupBundle, error)
 	if err = partyRows.Err(); err != nil {
 		return companionBackupBundle{}, err
 	}
+	for _, msgs := range messagesBySession {
+		for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
+			msgs[i], msgs[j] = msgs[j], msgs[i]
+		}
+	}
 	sessionExports := make([]companionSessionExport, 0, len(sessions))
 	for _, sess := range sessions {
 		msgs := messagesBySession[sess.ID]
@@ -457,9 +466,31 @@ func (s *coreConfigStore) exportCompanionBackup() (companionBackupBundle, error)
 			Messages:    msgs,
 		})
 	}
+	truncated := []string{}
+	countOf := func(query string) int {
+		var n int
+		if err := s.readOrPrimaryDB().QueryRow(query).Scan(&n); err != nil {
+			return -1
+		}
+		return n
+	}
+	if total := countOf(`SELECT count(*) FROM companion_sessions`); total > len(sessions) {
+		truncated = append(truncated, "sessions")
+	}
+	exportedMessages := 0
+	for _, msgs := range messagesBySession {
+		exportedMessages += len(msgs)
+	}
+	if total := countOf(`SELECT count(*) FROM companion_messages`); total > exportedMessages {
+		truncated = append(truncated, "messages")
+	}
+	if total := countOf(`SELECT count(*) FROM relationship_memories`); total > len(memories) {
+		truncated = append(truncated, "relationshipMemories")
+	}
 	return companionBackupBundle{
 		Version:              companionBackupVersion,
 		ExportedAt:           companionNowISO(),
+		Truncated:            truncated,
 		CustomReplyStyles:    styles,
 		RelationshipMemories: memories,
 		CoreBlocks:           coreBlocks,

@@ -1,4 +1,4 @@
-param(
+﻿param(
   [string]$OutDir = "dist/nisoo-android",
   [switch]$Release
 )
@@ -9,7 +9,7 @@ $MobileDir = Join-Path $RepoRoot "mobile"
 $TargetDir = Join-Path $RepoRoot $OutDir
 New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
 
-Write-Host "1/4 Building shared React UI bundle (go/webui/dist)..."
+Write-Host "1/5 Building shared React UI bundle (go/webui/dist)..."
 Push-Location (Join-Path $RepoRoot "go/webui")
 try {
   npm run build
@@ -18,7 +18,7 @@ try {
   Pop-Location
 }
 
-Write-Host "2/4 Preparing Capacitor Android shell..."
+Write-Host "2/5 Preparing Capacitor Android shell & syncing shared UI..."
 Push-Location $MobileDir
 try {
   if ($Release -or -not (Test-Path (Join-Path $MobileDir "node_modules"))) {
@@ -29,7 +29,6 @@ try {
     npx cap add android
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   }
-  Write-Host "3/4 Syncing shared go/webui/dist into Android project..."
   npx cap sync android
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   if ($Release) {
@@ -39,6 +38,25 @@ try {
 } finally {
   Pop-Location
 }
+
+Write-Host "3/5 Cross-compiling embedded pure-Go Android ARM64 Brain Core (libnisoo_core.so)..."
+$JniArm64Dir = Join-Path $MobileDir "android/app/src/main/jniLibs/arm64-v8a"
+New-Item -ItemType Directory -Force -Path $JniArm64Dir | Out-Null
+$CoreOut = Join-Path $JniArm64Dir "libnisoo_core.so"
+Push-Location (Join-Path $RepoRoot "go")
+try {
+  $prevGOOS = $env:GOOS; $prevGOARCH = $env:GOARCH; $prevCGO = $env:CGO_ENABLED
+  $env:CGO_ENABLED = "0"
+  $env:GOOS = "linux"
+  $env:GOARCH = "arm64"
+  go build -trimpath -ldflags="-s -w" -o $CoreOut .
+  $buildCode = $LASTEXITCODE
+  $env:GOOS = $prevGOOS; $env:GOARCH = $prevGOARCH; $env:CGO_ENABLED = $prevCGO
+  if ($buildCode -ne 0) { throw "Failed to cross-compile Android ARM64 Go Brain Core" }
+} finally {
+  Pop-Location
+}
+Write-Host "Embedded Android ARM64 Core ready: $CoreOut ($([Math]::Round((Get-Item $CoreOut).Length / 1MB, 1)) MB)"
 
 $AndroidDir = Join-Path $MobileDir "android"
 if (-not $env:ANDROID_HOME -and -not $env:ANDROID_SDK_ROOT) {

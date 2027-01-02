@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"erdai-agent-core/internal/sqliteutil"
+	"nisoo-core/internal/sqliteutil"
 )
 
 const maxRetainedPreMigrationSnapshots = 5
@@ -112,7 +112,7 @@ func maybeSnapshotBeforeSchemaUpgrade(db *sql.DB, dbPath string, targetSchema in
 		SnapshotFile:   snapName,
 		FromSchema:     current,
 		ToSchema:       targetSchema,
-		RuntimeVersion: erdaiRuntimeVersion,
+		RuntimeVersion: nisooRuntimeVersion,
 		SHA256:         digest,
 		SizeBytes:      sizeBytes,
 		QuickCheck:     "ok",

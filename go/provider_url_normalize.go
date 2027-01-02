@@ -11,6 +11,7 @@ var providerActionSuffixes = []string{
 	"/images/generations",
 	"/images/edits",
 	"/videos/generations",
+	"/videos",
 	"/audio/speech",
 	"/audio/transcriptions",
 	"/embeddings",
@@ -85,8 +86,8 @@ func normalizeProviderAPIBase(protocol, rawBase string) string {
 		switch strings.ToLower(strings.TrimSpace(protocol)) {
 		case "google_gemini":
 			u.Path = "/v1beta"
-		case "cohere_rerank":
-			// Cohere 等接口常自带版本路径或直挂 /rerank，不做强行 /v1 假定
+		case "cohere_rerank", providerProtocolComfyUI:
+			// Cohere / ComfyUI 接口直挂根路径，不做强行 /v1 假定
 		default:
 			u.Path = "/v1"
 		}
@@ -96,7 +97,8 @@ func normalizeProviderAPIBase(protocol, rawBase string) string {
 
 func normalizeQuickSetupAPIBase(presetKey, protocol, rawBase string) string {
 	normalized := normalizeProviderAPIBase(protocol, rawBase)
-	if strings.EqualFold(strings.TrimSpace(presetKey), "ollama") && normalized != "" {
+	key := strings.ToLower(strings.TrimSpace(presetKey))
+	if (key == "ollama" || key == "nisoo-local") && normalized != "" {
 		if u, err := url.Parse(normalized); err == nil && u.Scheme != "" && u.Host != "" && strings.TrimRight(u.Path, "/") == "" {
 			u.Path = "/v1"
 			u.RawPath = ""

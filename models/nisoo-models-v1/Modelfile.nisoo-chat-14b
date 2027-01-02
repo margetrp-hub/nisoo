@@ -1,0 +1,16 @@
+FROM ./nisoo-chat-14b-v1-q4_k_m.gguf
+
+PARAMETER temperature 0.72
+PARAMETER top_p 0.90
+PARAMETER repeat_penalty 1.08
+PARAMETER stop "<|im_end|>"
+PARAMETER stop "<|endoftext|>"
+
+TEMPLATE """{{- range .Messages }}<|im_start|>{{ .Role }}
+{{ .Content }}<|im_end|>
+{{ end }}<|im_start|>assistant
+<think>
+
+</think>
+
+"""

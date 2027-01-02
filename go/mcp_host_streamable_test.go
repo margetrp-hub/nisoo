@@ -71,14 +71,18 @@ func TestMCPHostStreamableHTTPAuthToolsAndResources(t *testing.T) {
 		t.Fatalf("reminder_create failed: %d %s", remRec.Code, remRec.Body.String())
 	}
 
-	// 5. Resources list & read including ui://erdai/companion-card (MCP App UI).
+	// 5. Resources list & read including ui://nisoo/companion-card (MCP App UI) + legacy alias.
 	resListRec := callMCP(`{"jsonrpc":"2.0","id":5,"method":"resources/list","params":{}}`)
-	if resListRec.Code != http.StatusOK || !strings.Contains(resListRec.Body.String(), "ui://erdai/companion-card") {
+	if resListRec.Code != http.StatusOK || !strings.Contains(resListRec.Body.String(), "ui://nisoo/companion-card") {
 		t.Fatalf("resources/list failed: %d %s", resListRec.Code, resListRec.Body.String())
 	}
-	resReadRec := callMCP(`{"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"ui://erdai/companion-card"}}`)
+	resReadRec := callMCP(`{"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"ui://nisoo/companion-card"}}`)
 	if resReadRec.Code != http.StatusOK || !strings.Contains(resReadRec.Body.String(), "text/html;profile=mcp-app") {
 		t.Fatalf("resources/read ui card failed: %d %s", resReadRec.Code, resReadRec.Body.String())
+	}
+	resLegacyRec := callMCP(`{"jsonrpc":"2.0","id":7,"method":"resources/read","params":{"uri":"ui://erdai/companion-card"}}`)
+	if resLegacyRec.Code != http.StatusOK || !strings.Contains(resLegacyRec.Body.String(), "text/html;profile=mcp-app") {
+		t.Fatalf("resources/read legacy alias ui card failed: %d %s", resLegacyRec.Code, resLegacyRec.Body.String())
 	}
 }
 

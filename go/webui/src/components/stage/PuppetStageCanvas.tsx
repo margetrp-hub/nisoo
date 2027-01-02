@@ -299,7 +299,8 @@ export const PuppetStageCanvas = memo(
       const syncSize = () => {
         const w = Math.max(120, Math.round(host.clientWidth));
         const h = Math.max(120, Math.round(host.clientHeight));
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        // Supersample at >=2x on 1x displays so thin anime lineart stays razor-crisp with trilinear mipmaps.
+        const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
         const pw = Math.round(w * dpr);
         const ph = Math.round(h * dpr);
         if (canvas.width !== pw || canvas.height !== ph) {
@@ -470,8 +471,15 @@ export const PuppetStageCanvas = memo(
       <div
         ref={hostRef}
         className={`puppet-stage-canvas-host${compact ? ' is-compact' : ''}${className ? ` ${className}` : ''}`}
+        style={{ position: 'relative', width: '100%', height: '100%' }}
       >
-        <canvas ref={canvasRef} className="puppet-stage-canvas" role="img" aria-label={ariaLabel} />
+        <canvas
+          ref={canvasRef}
+          className="puppet-stage-canvas"
+          style={{ display: 'block', width: '100%', height: '100%' }}
+          role="img"
+          aria-label={ariaLabel}
+        />
         {showPins && activeManifest && onUpdateManifest ? (
           <div className="puppet-pins-layer" aria-label="动效校准锚点">
             {PIN_ITEMS.map(({ key, label }) => {

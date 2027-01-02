@@ -1,8 +1,10 @@
-import { UiSkeleton } from '@ai-design-system/react';
+import { UiPopconfirm, UiSkeleton, UiTabs } from '@ai-design-system/react';
+import { NisooSelect } from './NisooSelect';
 import { BookOpen, Check, FolderKanban, ShieldOff, Sparkles, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { apiRequest } from '../lib/api';
 import { MemoryDetailDialog, type MemoryDetailTarget } from './MemoryDetailDialog';
+import { PersonalWikiAssetsPanel } from './PersonalWikiAssetsPanel';
 
 const PersonalSpaceDrawer = lazy(() =>
   import('./PersonalSpaceDrawer').then((m) => ({ default: m.PersonalSpaceDrawer })),
@@ -57,11 +59,37 @@ type MemoryItem = {
   updatedAt: string;
 };
 
-type HubTab = 'projects' | 'rules' | 'knowledge' | 'artifacts' | 'memories';
+export type MaterialsHubTab = 'continuity' | 'projects' | 'knowledge';
+
+const ACCESS_MODE_LABELS: Record<ProjectGrant['accessMode'], string> = {
+  readonly: '只读',
+  candidate_write: '候选写入',
+  revoked: '已撤销',
+};
+
+const CANDIDATE_STATUS_LABELS: Record<ProjectCandidate['status'], string> = {
+  pending: '待处理',
+  confirmed: '已采纳',
+  rejected: '已拒绝',
+};
+
+const CANDIDATE_KIND_LABELS: Record<ProjectCandidate['kind'], string> = {
+  artifact: '成果',
+  rule: '规则',
+  experience: '经验',
+};
+
+const MEMORY_KIND_LABELS: Record<string, string> = {
+  fact: '事实',
+  preference: '偏好',
+  rule: '长期约定',
+  episode: '经历',
+};
 
 export function MaterialsHubView({
   activeProjectId,
   personaId,
+  initialTab = 'continuity',
   onSelectProject,
   onCloseToChat,
   onDiscussInChat,
@@ -70,13 +98,19 @@ export function MaterialsHubView({
 }: {
   activeProjectId: string;
   personaId: string;
+  initialTab?: MaterialsHubTab;
   onSelectProject: (projectId: string) => void;
   onCloseToChat: () => void;
   onDiscussInChat: (prompt: string) => void;
   onOpenQuickSetup: () => void;
   onOverviewSynced?: (totalNotes: number, pendingApprovals: number) => void;
 }) {
-  const [tab, setTab] = useState<HubTab>('projects');
+  const [tab, setTab] = useState<MaterialsHubTab>(initialTab);
+  const [knowledgeSubtab, setKnowledgeSubtab] = useState<'space' | 'memories'>('space');
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
   const [projects, setProjects] = useState<WorkspaceProject[]>([]);
   const [grants, setGrants] = useState<ProjectGrant[]>([]);
   const [candidates, setCandidates] = useState<ProjectCandidate[]>([]);
@@ -147,11 +181,11 @@ export function MaterialsHubView({
   }, [currentProjectId, loadProjectDetail]);
 
   useEffect(() => {
-    if (tab !== 'memories') return;
+    if (tab !== 'knowledge' || knowledgeSubtab !== 'memories') return;
     const controller = new AbortController();
     void loadMemories(controller.signal);
     return () => controller.abort();
-  }, [tab, loadMemories]);
+  }, [tab, knowledgeSubtab, loadMemories]);
 
   const currentProject = projects.find((p) => p.id === currentProjectId);
 
@@ -195,7 +229,11 @@ export function MaterialsHubView({
         body: JSON.stringify({ clientId, clientName, accessMode }),
       });
       await loadProjectDetail(currentProjectId);
-      setNotice(accessMode === 'revoked' ? `已立即撤销 ${clientName} 的项目访问权限` : `已更新 ${clientName} 授权为 ${accessMode}`);
+      setNotice(
+        accessMode === 'revoked'
+          ? `已立即撤销 ${clientName} 的项目访问权限`
+          : `已更新 ${clientName} 授权为「${ACCESS_MODE_LABELS[accessMode] || accessMode}」`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : '更新授权失败');
     }
@@ -216,40 +254,43 @@ export function MaterialsHubView({
   }
 
   return (
-    <div className="nisoo-materials-hub" aria-label="资料中心">
-      <div className="muse-feed-pane nisoo-materials-header">
+    <div className="nisoo-materials-hub" aria-label="项目空间">
+      <div className="nisoo-materials-header">
         <div>
-          <h2>资料与共享工作空间</h2>
+          <h2>项目</h2>
           <p className="nisoo-muted-note">
             当前项目：{currentProject?.name || '默认工作空间'} · 规则版本 v{currentProject?.rulesRevision || 1}
           </p>
         </div>
-        <div className="nisoo-materials-tabs" role="tablist" aria-label="资料分类">
-          {(
-            [
-              ['projects', '项目与外部会话'],
-              ['rules', '规则与流程'],
-              ['knowledge', '知识与文件'],
-              ['artifacts', '成果'],
-              ['memories', '经验与记忆'],
-            ] as Array<[HubTab, string]>
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              className={`nisoo-hub-tab${tab === id ? ' is-active' : ''}`}
-              onClick={() => setTab(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <UiTabs
+          className="nisoo-materials-tabs-bar"
+          variant="segment"
+          size="sm"
+          hidePanels
+          label="项目分类"
+          value={tab}
+          onValueChange={(next) => setTab(next as MaterialsHubTab)}
+          items={[
+            { value: 'continuity', label: '资产' },
+            { value: 'projects', label: '规则' },
+            { value: 'knowledge', label: '记忆' },
+          ]}
+        />
       </div>
 
       {notice ? <p className="nisoo-notice-bar" role="status">{notice}</p> : null}
       {error ? <p className="nisoo-receipt-err" role="alert">{error}</p> : null}
+
+      {tab === 'continuity' ? (
+        <PersonalWikiAssetsPanel
+          onProjectCreated={(pid, name) => {
+            void loadProjects();
+            onSelectProject(pid);
+            setNotice(`已启动项目「${name}」并切换为当前上下文`);
+          }}
+          onDiscussInChat={onDiscussInChat}
+        />
+      ) : null}
 
       {tab === 'projects' ? (
         <div className="nisoo-hub-grid">
@@ -274,7 +315,7 @@ export function MaterialsHubView({
                 value={newProjName}
                 onChange={(e) => setNewProjName(e.target.value)}
               />
-              <button type="button" className="muse-goal-btn-primary" onClick={() => void handleCreateProject()}>
+              <button type="button" className="nisoo-goal-btn-ghost" onClick={() => void handleCreateProject()}>
                 新建项目
               </button>
             </div>
@@ -292,17 +333,19 @@ export function MaterialsHubView({
                 value={newClientId}
                 onChange={(e) => setNewClientId(e.target.value)}
               />
-              <select
-                aria-label="访问范围"
+              <NisooSelect
+                size="sm"
+                ariaLabel="访问范围"
                 value={newClientMode}
-                onChange={(e) => setNewClientMode(e.target.value as 'readonly' | 'candidate_write')}
-              >
-                <option value="readonly">只读项目资料</option>
-                <option value="candidate_write">允许提交待确认候选</option>
-              </select>
+                onChange={(next) => setNewClientMode(next as 'readonly' | 'candidate_write')}
+                options={[
+                  { value: 'readonly', label: '只读项目资料' },
+                  { value: 'candidate_write', label: '允许提交待确认候选' },
+                ]}
+              />
               <button
                 type="button"
-                className="muse-goal-btn-primary"
+                className="nisoo-goal-btn-ghost"
                 onClick={() => void handleUpsertGrant(newClientId.trim(), newClientId.trim(), newClientMode)}
               >
                 授权连接
@@ -315,7 +358,7 @@ export function MaterialsHubView({
                 {grants.map((g) => (
                   <div key={g.id} className="nisoo-grant-row">
                     <div>
-                      <strong>{g.clientName}</strong> <small>({g.accessMode})</small>
+                      <strong>{g.clientName}</strong> <small>({ACCESS_MODE_LABELS[g.accessMode] || g.accessMode})</small>
                       <div className="nisoo-receipt-meta">
                         <span>连接：{g.connectedAt ? new Date(g.connectedAt).toLocaleString('zh-CN') : '未连接'}</span>
                         <span>最近读取：{g.lastReadAt ? `${new Date(g.lastReadAt).toLocaleString('zh-CN')} (v${g.lastReadRulesRev})` : '尚未读取'}</span>
@@ -323,13 +366,22 @@ export function MaterialsHubView({
                       </div>
                     </div>
                     {g.accessMode !== 'revoked' ? (
-                      <button
-                        type="button"
-                        className="muse-goal-btn-ghost is-danger"
-                        onClick={() => void handleUpsertGrant(g.clientId, g.clientName, 'revoked')}
-                      >
-                        <ShieldOff size={13} /> 撤销授权
-                      </button>
+                      <UiPopconfirm
+                        tone="danger"
+                        title={`撤销「${g.clientName}」的项目访问授权？`}
+                        description="撤销后该外部客户端将立即失去本项目规则与成果的读取权限。"
+                        confirmLabel="确认撤销"
+                        cancelLabel="取消"
+                        onConfirm={() => void handleUpsertGrant(g.clientId, g.clientName, 'revoked')}
+                        trigger={
+                          <button
+                            type="button"
+                            className="nisoo-goal-btn-ghost is-danger"
+                          >
+                            <ShieldOff size={13} /> 撤销授权
+                          </button>
+                        }
+                      />
                     ) : (
                       <span className="nisoo-receipt-badge is-err">已撤销</span>
                     )}
@@ -338,113 +390,163 @@ export function MaterialsHubView({
               </div>
             )}
           </section>
+          <section className="nisoo-hub-card" aria-label="项目规则与流程">
+            <h3><BookOpen size={15} /> 项目规则与流程（v{currentProject?.rulesRevision || 1}）</h3>
+            <textarea
+              rows={7}
+              className="nisoo-rules-textarea"
+              aria-label="项目共享规则正文"
+              placeholder="写下项目编码规范、提交流程与防再犯约束（每次保存自动递增规则版本号）"
+              value={rulesDraft}
+              onChange={(e) => setRulesDraft(e.target.value)}
+            />
+            <div className="nisoo-modal-actions-right">
+              <button type="button" className="nisoo-goal-btn-primary" onClick={() => void handleSaveRules()}>
+                保存并升级规则版本
+              </button>
+            </div>
+          </section>
+
+          <section className="nisoo-hub-card" aria-label="项目成果与候选审阅">
+            <h3>项目成果与待确认候选（{candidates.length}）</h3>
+            {candidates.length === 0 ? (
+              <p className="nisoo-muted-note">暂无项目成果或外部提交候选。</p>
+            ) : (
+              <div className="nisoo-grant-list">
+                {candidates.map((c) => (
+                  <div key={c.id} className="nisoo-grant-row">
+                    <div>
+                      <strong>{c.title}</strong>{' '}
+                      <span className={`nisoo-receipt-badge ${c.status === 'confirmed' ? 'is-ok' : c.status === 'pending' ? 'is-warn' : 'is-err'}`}>
+                        {CANDIDATE_STATUS_LABELS[c.status] || c.status}
+                      </span>
+                      <p className="nisoo-muted-note">{c.content}</p>
+                      <small>来源：{c.sourceClient} · 类型：{CANDIDATE_KIND_LABELS[c.kind] || c.kind}</small>
+                    </div>
+                    {c.status === 'pending' ? (
+                      <div className="nisoo-receipt-actions">
+                        <button type="button" className="nisoo-goal-btn-ghost" onClick={() => void handleCandidateAction(c.id, 'confirm')}>
+                          <Check size={13} /> 确认采纳
+                        </button>
+                        <button type="button" className="nisoo-goal-btn-ghost" onClick={() => void handleCandidateAction(c.id, 'reject')}>
+                          <X size={13} /> 拒绝
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       ) : null}
 
-      {tab === 'rules' ? (
-        <section className="nisoo-hub-card" aria-label="项目规则与流程">
-          <h3><BookOpen size={15} /> 项目规则与协作流程（当前 v{currentProject?.rulesRevision || 1}）</h3>
-          <textarea
-            rows={8}
-            className="nisoo-rules-textarea"
-            aria-label="项目共享规则正文"
-            placeholder="写下项目编码规范、提交流程与约束（每次保存自动递增规则版本号）"
-            value={rulesDraft}
-            onChange={(e) => setRulesDraft(e.target.value)}
-          />
-          <div className="nisoo-modal-actions-right">
-            <button type="button" className="muse-goal-btn-primary" onClick={() => void handleSaveRules()}>
-              保存并升级规则版本
-            </button>
-          </div>
-        </section>
-      ) : null}
-
       {tab === 'knowledge' ? (
-        <Suspense fallback={<UiSkeleton lines={3} delayMs={160} minDurationMs={280} />}>
-          <PersonalSpaceDrawer
-            open
-            inline
-            onClose={onCloseToChat}
-            onDiscussInChat={onDiscussInChat}
-            onOpenQuickSetup={onOpenQuickSetup}
-            onOverviewSynced={onOverviewSynced}
+        <div className="nisoo-toolbox-root">
+          <UiTabs
+            className="nisoo-knowledge-subtabs"
+            variant="segment"
+            size="sm"
+            hidePanels
+            label="知识与记忆切换"
+            value={knowledgeSubtab}
+            onValueChange={(next) => setKnowledgeSubtab(next as 'space' | 'memories')}
+            items={[
+              { value: 'space', label: '知识与文件' },
+              {
+                value: 'memories',
+                label: '经验与记忆',
+                badge: memories.length > 0 ? memories.length : undefined,
+              },
+            ]}
           />
-        </Suspense>
-      ) : null}
-
-      {tab === 'artifacts' ? (
-        <section className="nisoo-hub-card" aria-label="项目成果与候选审阅">
-          <h3>成果清单与待确认候选</h3>
-          {candidates.length === 0 ? (
-            <p className="nisoo-muted-note">暂无项目成果或外部提交候选。</p>
+          {knowledgeSubtab === 'space' ? (
+            <Suspense fallback={<UiSkeleton lines={3} delayMs={160} minDurationMs={280} />}>
+              <PersonalSpaceDrawer
+                open
+                inline
+                onClose={onCloseToChat}
+                onDiscussInChat={onDiscussInChat}
+                onOpenQuickSetup={onOpenQuickSetup}
+                onOverviewSynced={onOverviewSynced}
+              />
+            </Suspense>
           ) : (
-            <div className="nisoo-grant-list">
-              {candidates.map((c) => (
-                <div key={c.id} className="nisoo-grant-row">
-                  <div>
-                    <strong>{c.title}</strong>{' '}
-                    <span className={`nisoo-receipt-badge ${c.status === 'confirmed' ? 'is-ok' : c.status === 'pending' ? 'is-warn' : 'is-err'}`}>
-                      {c.status}
-                    </span>
-                    <p className="nisoo-muted-note">{c.content}</p>
-                    <small>来源：{c.sourceClient} · 类型：{c.kind}</small>
-                  </div>
-                  {c.status === 'pending' ? (
-                    <div className="nisoo-receipt-actions">
-                      <button type="button" className="muse-goal-btn-primary" onClick={() => void handleCandidateAction(c.id, 'confirm')}>
-                        <Check size={13} /> 确认采纳
-                      </button>
-                      <button type="button" className="muse-goal-btn-ghost" onClick={() => void handleCandidateAction(c.id, 'reject')}>
-                        <X size={13} /> 拒绝
-                      </button>
-                    </div>
-                  ) : null}
+            <section className="nisoo-hub-card" aria-label="经验与记忆列表">
+              <h3><Sparkles size={15} /> 已确认记忆（点击打开单条记忆详情）</h3>
+              {memories.length === 0 ? (
+                <p className="nisoo-muted-note">当前角色暂无长期记忆记录（无角色模式默认不写入私人角色记忆）。</p>
+              ) : (
+                <div className="nisoo-grant-list">
+                  {memories.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      className="nisoo-memory-row-btn"
+                      onClick={() =>
+                        setSelectedMemory({
+                          id: m.id,
+                          personaId: m.personaId || personaId,
+                          scopeKind: m.scopeKind || 'user',
+                          scopeReference: m.scopeReference || 'companion-owner',
+                          summary: m.untrustedContent || m.content || '',
+                          kind: m.kind,
+                          updatedAt: m.updatedAt,
+                        })
+                      }
+                    >
+                      <strong>{m.untrustedContent || m.content}</strong>
+                      <small>{MEMORY_KIND_LABELS[m.kind] || m.kind} · 更新于 {new Date(m.updatedAt).toLocaleString('zh-CN')}</small>
+                    </button>
+                  ))}
                 </div>
-              ))}
-            </div>
+              )}
+            </section>
           )}
-        </section>
+        </div>
       ) : null}
 
-      {tab === 'memories' ? (
-        <section className="nisoo-hub-card" aria-label="经验与记忆列表">
-          <h3><Sparkles size={15} /> 已确认记忆（点击打开与对话同源的单条记忆详情）</h3>
-          {memories.length === 0 ? (
-            <p className="nisoo-muted-note">当前角色暂无长期记忆记录（无角色模式默认不写入私人角色记忆）。</p>
-          ) : (
-            <div className="nisoo-grant-list">
-              {memories.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  className="nisoo-memory-row-btn"
-                  onClick={() =>
-                    setSelectedMemory({
-                      id: m.id,
-                      personaId: m.personaId || personaId,
-                      scopeKind: m.scopeKind || 'user',
-                      scopeReference: m.scopeReference || 'companion-owner',
-                      summary: m.untrustedContent || m.content || '',
-                      kind: m.kind,
-                      updatedAt: m.updatedAt,
-                    })
+      {(() => {
+        const selectedIndex = selectedMemory
+          ? memories.findIndex((m) => m.id === selectedMemory.id)
+          : -1;
+        const toTarget = (m: MemoryItem): MemoryDetailTarget => ({
+          id: m.id,
+          personaId: m.personaId || personaId,
+          scopeKind: m.scopeKind || 'user',
+          scopeReference: m.scopeReference || 'companion-owner',
+          summary: m.untrustedContent || m.content || '',
+          kind: m.kind,
+          updatedAt: m.updatedAt,
+        });
+        return (
+          <MemoryDetailDialog
+            target={selectedMemory}
+            onClose={() => setSelectedMemory(null)}
+            onMutated={() => void loadMemories()}
+            pager={
+              selectedIndex >= 0 && memories.length > 1
+                ? {
+                    current: selectedIndex + 1,
+                    total: memories.length,
+                    prevLabel: '上一条',
+                    nextLabel: '下一条',
                   }
-                >
-                  <strong>{m.untrustedContent || m.content}</strong>
-                  <small>{m.kind} · 更新于 {new Date(m.updatedAt).toLocaleString('zh-CN')}</small>
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
-      ) : null}
-
-      <MemoryDetailDialog
-        target={selectedMemory}
-        onClose={() => setSelectedMemory(null)}
-        onMutated={() => void loadMemories()}
-      />
+                : undefined
+            }
+            onPrev={
+              selectedIndex > 0
+                ? () => setSelectedMemory(toTarget(memories[selectedIndex - 1]))
+                : undefined
+            }
+            onNext={
+              selectedIndex >= 0 && selectedIndex < memories.length - 1
+                ? () => setSelectedMemory(toTarget(memories[selectedIndex + 1]))
+                : undefined
+            }
+          />
+        );
+      })()}
     </div>
   );
 }

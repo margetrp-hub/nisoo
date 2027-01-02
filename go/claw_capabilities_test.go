@@ -76,7 +76,7 @@ func TestStaticFirstSystemPromptPrefixStability(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare owner private: %v", err)
 	}
-	if !strings.Contains(ownerPrivate.CompiledSystemPrompt, "主人私聊·个人助手") {
+	if !strings.Contains(ownerPrivate.CompiledSystemPrompt, "干活模式与表达规范") {
 		t.Fatalf("expected owner private mode prompt guidance: %s", ownerPrivate.CompiledSystemPrompt)
 	}
 	var ownerMsgPolicy runtimeMessagePolicy

@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"erdai-agent-core/internal/netguard"
+	"nisoo-core/internal/netguard"
 	"errors"
 	"fmt"
 	"io"
@@ -203,7 +203,7 @@ func (a *AgentRuntime) acceptTransportEventWithTrust(ctx context.Context, event 
 		if err = a.memory.MaybeRefreshEpisodeSummary(
 			ctx, memoryConversation, personaID, event.Conversation.ThreadKey,
 			contextPolicy.SummaryIntervalMessages, contextPolicy.SummaryWindowMessages,
-			time.Duration(contextPolicy.TopicTtlHours)*time.Hour,
+			time.Duration(contextPolicy.TopicTTLHours)*time.Hour,
 		); err != nil {
 			return nil, newTransportRuntimeError(http.StatusInternalServerError, "episode_summary_failed", err)
 		}

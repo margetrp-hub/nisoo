@@ -7,7 +7,7 @@ export function readGlobalPageHidden(): boolean {
   const root = document.documentElement;
   return (
     root.getAttribute('data-page-hidden') === 'true' ||
-    root.classList.contains('erdai-tray-hidden')
+    root.classList.contains('nisoo-tray-hidden')
   );
 }
 
@@ -66,8 +66,8 @@ function installGlobalVis() {
   document.addEventListener('visibilitychange', syncGlobal);
   window.addEventListener('pagehide', onPageHide);
   window.addEventListener('pageshow', onPageShow);
-  window.addEventListener('erdai:desktop-visibility', onDesktopVisibility);
-  window.addEventListener('erdai:window-visibility', onDesktopVisibility);
+  window.addEventListener('nisoo:desktop-visibility', onDesktopVisibility);
+  window.addEventListener('nisoo:window-visibility', onDesktopVisibility);
 
   const observer =
     typeof MutationObserver !== 'undefined' ? new MutationObserver(syncGlobal) : null;
@@ -80,8 +80,8 @@ function installGlobalVis() {
     document.removeEventListener('visibilitychange', syncGlobal);
     window.removeEventListener('pagehide', onPageHide);
     window.removeEventListener('pageshow', onPageShow);
-    window.removeEventListener('erdai:desktop-visibility', onDesktopVisibility);
-    window.removeEventListener('erdai:window-visibility', onDesktopVisibility);
+    window.removeEventListener('nisoo:desktop-visibility', onDesktopVisibility);
+    window.removeEventListener('nisoo:window-visibility', onDesktopVisibility);
     observer?.disconnect();
     globalVisInstalled = false;
     globalVisCleanup = null;
@@ -266,7 +266,7 @@ export const ChibiStateStageMedia = memo(function ChibiStateStageMedia({
   url,
   forceVideo = false,
   paused,
-  mediaClassName = 'erdai-state-media',
+  mediaClassName = 'nisoo-state-media',
   alt = '伴侣动态形象',
   onMediaError,
 }: {
@@ -341,7 +341,7 @@ export const ChibiStateStageMedia = memo(function ChibiStateStageMedia({
   }, [exitingMedia, incomingReady, transitionMs]);
 
   return (
-    <div className="erdai-state-media-stack">
+    <div className="nisoo-state-media-stack">
       {exitingMedia?.url && exitingMedia.url !== activeMedia.url ? (
         <MediaElementSlot
           key={`exit:${exitingMedia.url}`}

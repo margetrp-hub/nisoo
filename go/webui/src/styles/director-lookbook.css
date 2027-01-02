@@ -1,0 +1,372 @@
+/* =========================================================================
+   Scene Continuity Card, Image Bubble Redraw Popover & Outfit Lookbook
+   100% Semantic OHLao Craft UI v1.28.2 tokens · Zero AI purple · Zero hover jump
+   ========================================================================= */
+
+.ui-craft-card.nisoo-scene-card,
+.nisoo-scene-card {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--nisoo-border, var(--ui-border));
+  background: var(--nisoo-surface, var(--ui-surface));
+  box-shadow: var(--nisoo-shadow-pill, var(--ui-shadow-sm));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.nisoo-scene-card-head {
+  width: 100%;
+  min-height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-text, var(--nisoo-text));
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.nisoo-scene-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.nisoo-scene-card-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+}
+
+.nisoo-scene-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  font-size: 11.5px;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+  line-height: 1.45;
+}
+
+.nisoo-scene-summary span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nisoo-scene-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-border, var(--nisoo-border));
+}
+
+.nisoo-scene-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+
+.nisoo-scene-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.nisoo-scene-grid label.is-full {
+  grid-column: 1 / -1;
+}
+
+.nisoo-scene-grid label span {
+  font-size: 11px;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+}
+
+.nisoo-scene-grid input {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
+  color: var(--ui-text, var(--nisoo-text));
+  font: inherit;
+  font-size: 12px;
+}
+
+.nisoo-scene-grid input:focus {
+  outline: none;
+  border-color: var(--ui-accent);
+}
+
+.nisoo-scene-ops {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.nisoo-scene-control-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.nisoo-scene-sub-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+}
+
+.nisoo-scene-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.nisoo-scene-pill {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface, var(--nisoo-surface));
+  color: var(--ui-text, var(--nisoo-text));
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 140ms var(--ui-ease-out), background-color 140ms var(--ui-ease-out), color 140ms var(--ui-ease-out);
+}
+
+.nisoo-scene-pill:hover:not(:disabled) {
+  border-color: var(--ui-accent);
+}
+
+.nisoo-scene-pill.is-active {
+  border-color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 13%, var(--ui-surface, var(--nisoo-surface)));
+  color: var(--ui-accent);
+  font-weight: 600;
+}
+
+.nisoo-scene-ooc-tip {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+}
+
+.nisoo-scene-ooc-tip code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
+  font-size: 10.5px;
+}
+
+/* Collapsible image bubble prompt + tweak redraw drawer */
+.nisoo-img-redraw-drawer {
+  margin-top: 6px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface, var(--nisoo-surface));
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.nisoo-img-redraw-prompt {
+  margin: 0;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 110px;
+  overflow-y: auto;
+}
+
+.nisoo-img-redraw-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nisoo-img-redraw-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
+  color: var(--ui-text, var(--nisoo-text));
+  font: inherit;
+  font-size: 12px;
+}
+
+.nisoo-img-redraw-row input:focus {
+  outline: none;
+  border-color: var(--ui-accent);
+}
+
+/* Character Outfit Lookbook Gallery */
+.nisoo-lookbook-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 2px;
+}
+
+.nisoo-lookbook-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nisoo-lookbook-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nisoo-lookbook-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nisoo-lookbook-count {
+  font-size: 12px;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+}
+
+.nisoo-lookbook-empty {
+  padding: 32px 20px;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+}
+
+.nisoo-lookbook-empty strong {
+  color: var(--ui-text, var(--nisoo-text));
+  font-size: 14px;
+}
+
+.nisoo-lookbook-empty p {
+  margin: 0;
+  max-width: 420px;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.nisoo-lookbook-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+.nisoo-lookbook-card {
+  border-radius: var(--ui-panel-radius, 14px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.nisoo-lookbook-media,
+.nisoo-lookbook-media.ui-media-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  display: block;
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
+  overflow: hidden;
+}
+
+.nisoo-lookbook-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 18%;
+  display: block;
+}
+
+.nisoo-lookbook-media-badges {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.nisoo-lookbook-info {
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nisoo-lookbook-info strong {
+  font-size: 13px;
+  color: var(--ui-text, var(--nisoo-text));
+}
+
+.nisoo-lookbook-info p {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+  line-height: 1.4;
+}
+
+.nisoo-lookbook-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.nisoo-lookbook-wearing-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ui-accent);
+}
+
+.nisoo-lookbook-prompt {
+  margin: 4px 0 0;
+  padding: 7px;
+  border-radius: 7px;
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 96px;
+  overflow-y: auto;
+}

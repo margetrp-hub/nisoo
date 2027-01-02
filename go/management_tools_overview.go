@@ -89,10 +89,6 @@ func (s *coreConfigStore) mgmtToolContext(ctx context.Context, id string) (mgmtT
 	return value, err == nil, err
 }
 
-func (s *coreConfigStore) mgmtTools() ([]mgmtTool, error) {
-	return s.mgmtToolsContext(context.Background())
-}
-
 func (s *coreConfigStore) mgmtToolsContext(ctx context.Context) ([]mgmtTool, error) {
 	rows, err := s.readOrPrimaryDB().QueryContext(ctx, `
 		SELECT id, name, description, capabilities_json, risk_level, enabled,

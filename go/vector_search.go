@@ -100,9 +100,10 @@ func foldLocalHashSegment32(vector []float32, segment []rune, dimensions uint64)
 	var enc [utf8.UTFMax * 3]byte
 	for size := 1; size <= 3 && size <= n; size++ {
 		var weight float32 = 1.0
-		if size == 2 {
+		switch size {
+		case 2:
 			weight = 1.4
-		} else if size == 3 {
+		case 3:
 			weight = 1.8
 		}
 		for index := 0; index+size <= n; index++ {
@@ -465,10 +466,6 @@ func (s *coreConfigStore) loadDocVectorPartition(namespace string, policy retrie
 	docVectorCache[key] = partition
 	docVectorCacheMu.Unlock()
 	return partition, nil
-}
-
-func (s *coreConfigStore) vectorKnowledge(namespace, query string, limit int, policy retrievalPolicy) ([]nativeRAGItem, error) {
-	return s.vectorKnowledgeWithQueryVec(namespace, query, limit, policy, nil)
 }
 
 func (s *coreConfigStore) vectorKnowledgeWithQueryVec(namespace, query string, limit int, policy retrievalPolicy, precomputedQuery []float32) ([]nativeRAGItem, error) {

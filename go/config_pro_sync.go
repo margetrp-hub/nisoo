@@ -5,8 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
-	"os"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -104,9 +105,9 @@ func resolveDeploymentMode() string {
 func buildHealthzPayload() map[string]any {
 	return map[string]any{
 		"ok":               true,
-		"version":          erdaiRuntimeVersion,
-		"minClientVersion": erdaiMinClientVersion,
-		"apiCompatVersion": erdaiAPICompatVersion,
+		"version":          nisooRuntimeVersion,
+		"minClientVersion": nisooMinClientVersion,
+		"apiCompatVersion": nisooAPICompatVersion,
 		"schemaVersion":    nativeCoreSchemaVersion,
 		"edition":          resolveRuntimeEdition(),
 		"deploymentMode":   resolveDeploymentMode(),
@@ -250,6 +251,7 @@ type proSyncValidationResult struct {
 type proSyncImportRequest struct {
 	Bundle                *proSyncBundle `json:"bundle,omitempty"`
 	DryRun                bool           `json:"dryRun"`
+	IncludeNodeTopology   *bool          `json:"includeNodeTopology,omitempty"`
 	IncludeCompanion      *bool          `json:"includeCompanion,omitempty"`
 	IncludeRuntimeConfig  *bool          `json:"includeRuntimeConfig,omitempty"`
 	IncludeIntegrations   *bool          `json:"includeIntegrations,omitempty"`
@@ -258,6 +260,28 @@ type proSyncImportRequest struct {
 	IncludeRouting        *bool          `json:"includeRouting,omitempty"`
 	IncludePersonas       *bool          `json:"includePersonas,omitempty"`
 	IncludeMCPServers     *bool          `json:"includeMcpServers,omitempty"`
+}
+
+// isNodeLocalDockerURL identifies container-internal single-label HTTP hostnames
+// (e.g. http://erdai-embedding:8080/v1, http://erdai-patch-sidecar:8092/v1)
+// that are only resolvable inside one Docker network and must never poison other nodes.
+func isNodeLocalDockerURL(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	if !strings.EqualFold(parsed.Scheme, "http") {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
+	if host == "" || host == "localhost" || net.ParseIP(host) != nil {
+		return false
+	}
+	return !strings.Contains(host, ".")
 }
 
 func looksLikeProSyncSecretValue(value string) bool {
@@ -396,7 +420,9 @@ func (a *AgentRuntime) handleProSync(w http.ResponseWriter, r *http.Request, pat
 		}
 		includeCompanion := r.URL.Query().Get("includeCompanion") != "0"
 		includeConfig := r.URL.Query().Get("includeConfig") != "0"
-		bundle, err := a.exportProSyncBundle(includeCompanion, includeConfig)
+		rawTopology := strings.TrimSpace(r.URL.Query().Get("includeNodeTopology"))
+		includeNodeTopology := rawTopology == "1" || strings.EqualFold(rawTopology, "true")
+		bundle, err := a.exportProSyncBundle(includeCompanion, includeConfig, includeNodeTopology)
 		if err != nil {
 			return err
 		}
@@ -543,13 +569,13 @@ func (a *AgentRuntime) proSyncStatus() (map[string]any, error) {
 	mediaCheckURL = strings.TrimSpace(a.systemEnv.MediaCheckURL)
 	a.systemEnvMu.RUnlock()
 	if mediaCheckURL == "" {
-		mediaCheckURL = strings.TrimSpace(os.Getenv("ERDAI_MEDIA_CHECK_URL"))
+		mediaCheckURL = nisooEnv("MEDIA_CHECK_URL")
 	}
 	return map[string]any{
 		"contractVersion": proSyncContractVersion,
 		"edition":         resolveRuntimeEdition(),
 		"deploymentMode":  resolveDeploymentMode(),
-		"runtimeVersion":  erdaiRuntimeVersion,
+		"runtimeVersion":  nisooRuntimeVersion,
 		"schemaVersion":   nativeCoreSchemaVersion,
 		"capabilities":    proSyncCapabilities,
 		"supportedDeploymentModes": []map[string]string{
@@ -561,13 +587,13 @@ func (a *AgentRuntime) proSyncStatus() (map[string]any, error) {
 		"credentialReadiness": creds,
 		"sidecars": map[string]bool{
 			"mediaCheckConfigured":   mediaCheckURL != "",
-			"embeddingConfigured":    strings.TrimSpace(os.Getenv("ERDAI_LOCAL_SEMANTIC_KEY")) != "",
-			"patchSidecarConfigured": patchSidecarBaseURL() != "" && strings.TrimSpace(os.Getenv("ERDAI_LOCAL_SEMANTIC_KEY")) != "",
+			"embeddingConfigured":    nisooEnv("LOCAL_SEMANTIC_KEY") != "",
+			"patchSidecarConfigured": patchSidecarBaseURL() != "" && patchSidecarKey() != "",
 		},
 	}, nil
 }
 
-func (a *AgentRuntime) exportProSyncBundle(includeCompanion, includeConfig bool) (proSyncBundle, error) {
+func (a *AgentRuntime) exportProSyncBundle(includeCompanion, includeConfig, includeNodeTopology bool) (proSyncBundle, error) {
 	if a == nil || a.configStore == nil {
 		return proSyncBundle{}, errors.New("configuration store is unavailable")
 	}
@@ -579,7 +605,7 @@ func (a *AgentRuntime) exportProSyncBundle(includeCompanion, includeConfig bool)
 		Source: proSyncSourceMeta{
 			Edition:        resolveRuntimeEdition(),
 			DeploymentMode: resolveDeploymentMode(),
-			RuntimeVersion: erdaiRuntimeVersion,
+			RuntimeVersion: nisooRuntimeVersion,
 			SchemaVersion:  nativeCoreSchemaVersion,
 		},
 	}
@@ -614,7 +640,8 @@ func (a *AgentRuntime) exportProSyncBundle(includeCompanion, includeConfig bool)
 			LearningIntervalHours:     cfg.LearningIntervalHours,
 		}
 
-		// Integrations (allowlisted and recursively scrubbed).
+		// Integrations: brain-policy allowlist by default; node-local integration policies
+		// only exported when includeNodeTopology is explicitly requested (TECH-DEBT D3).
 		bundle.Integrations = map[string]map[string]any{}
 		integRows, err := rdb.Query("SELECT id, config_json FROM integration_settings ORDER BY id")
 		if err != nil {
@@ -625,7 +652,11 @@ func (a *AgentRuntime) exportProSyncBundle(includeCompanion, includeConfig bool)
 			if integRows.Scan(&id, &raw) != nil {
 				continue
 			}
-			if _, ok := proSyncSafeIntegrationSet[id]; !ok {
+			if includeNodeTopology {
+				if _, ok := proSyncSafeIntegrationSet[id]; !ok && !brainSyncAllowedIntegrationIDs[id] {
+					continue
+				}
+			} else if !brainSyncAllowedIntegrationIDs[id] {
 				continue
 			}
 			var parsed map[string]any
@@ -644,76 +675,83 @@ func (a *AgentRuntime) exportProSyncBundle(includeCompanion, includeConfig bool)
 		}
 		_ = integRows.Close()
 
-		// Providers (metadata + credentialRef only).
-		provRows, err := rdb.Query("SELECT id, provider, protocol, api_base, credential_ref, pricing_url, timeout_seconds, enabled FROM provider_connections ORDER BY id")
-		if err != nil {
-			return proSyncBundle{}, err
-		}
-		for provRows.Next() {
-			var item proSyncProviderConnection
-			var enabled int
-			if provRows.Scan(&item.ID, &item.Provider, &item.Protocol, &item.APIBase, &item.CredentialRef, &item.PricingURL, &item.TimeoutSeconds, &enabled) != nil {
-				continue
+		// Node-local execution topology (providers, endpoints, routing) excluded by default
+		// per docs/BOUNDARIES.md §4; exported only when includeNodeTopology=true, with
+		// Docker-internal single-label URLs stripped.
+		if includeNodeTopology {
+			provRows, err := rdb.Query("SELECT id, provider, protocol, api_base, credential_ref, pricing_url, timeout_seconds, enabled FROM provider_connections ORDER BY id")
+			if err != nil {
+				return proSyncBundle{}, err
 			}
-			item.Enabled = enabled == 1
-			item.CredentialRef = strings.TrimSpace(item.CredentialRef)
-			if validRuntimeCredentialReference(item.CredentialRef) {
-				requiredRefs[item.CredentialRef] = struct{}{}
-			} else {
-				item.CredentialRef = ""
-			}
-			bundle.Providers = append(bundle.Providers, item)
-		}
-		_ = provRows.Close()
-
-		// Model endpoints + connection mapping.
-		connByEndpoint := map[string]string{}
-		mapRows, mapErr := rdb.Query("SELECT endpoint_id, connection_id FROM model_endpoint_connections")
-		if mapErr == nil {
-			for mapRows.Next() {
-				var epID, connID string
-				if mapRows.Scan(&epID, &connID) == nil {
-					connByEndpoint[epID] = connID
+			for provRows.Next() {
+				var item proSyncProviderConnection
+				var enabled int
+				if provRows.Scan(&item.ID, &item.Provider, &item.Protocol, &item.APIBase, &item.CredentialRef, &item.PricingURL, &item.TimeoutSeconds, &enabled) != nil {
+					continue
 				}
+				if isNodeLocalDockerURL(item.APIBase) {
+					continue
+				}
+				item.Enabled = enabled == 1
+				item.CredentialRef = strings.TrimSpace(item.CredentialRef)
+				if validRuntimeCredentialReference(item.CredentialRef) {
+					requiredRefs[item.CredentialRef] = struct{}{}
+				} else {
+					item.CredentialRef = ""
+				}
+				bundle.Providers = append(bundle.Providers, item)
 			}
-			_ = mapRows.Close()
-		}
-		epRows, err := rdb.Query(`SELECT id, provider, model, enabled, capabilities_json, input_cost_per_million,
-			output_cost_per_million, quality_score, priority, max_context_tokens, execution_kind, adapter_ref
-			FROM model_endpoints ORDER BY id`)
-		if err != nil {
-			return proSyncBundle{}, err
-		}
-		for epRows.Next() {
-			var ep proSyncModelEndpoint
-			var enabled int
-			var capsRaw string
-			if epRows.Scan(&ep.ID, &ep.Provider, &ep.Model, &enabled, &capsRaw, &ep.InputCostPerMillion,
-				&ep.OutputCostPerMillion, &ep.QualityScore, &ep.Priority, &ep.MaxContextTokens, &ep.ExecutionKind, &ep.AdapterRef) != nil {
-				continue
-			}
-			ep.Enabled = enabled == 1
-			ep.ConnectionID = connByEndpoint[ep.ID]
-			ep.Capabilities = decodeJSONStringList(capsRaw)
-			bundle.ModelEndpoints = append(bundle.ModelEndpoints, ep)
-		}
-		_ = epRows.Close()
+			_ = provRows.Close()
 
-		// Routing control + lane locks.
-		var mode string
-		if rdb.QueryRow("SELECT mode FROM routing_control WHERE id = 1").Scan(&mode) == nil {
-			routing := &proSyncRouting{Mode: mode, Locks: map[string]string{}}
-			lockRows, lockErr := rdb.Query("SELECT lane, endpoint_id FROM routing_lane_locks ORDER BY lane")
-			if lockErr == nil {
-				for lockRows.Next() {
-					var lane, epID string
-					if lockRows.Scan(&lane, &epID) == nil {
-						routing.Locks[lane] = epID
+			// Model endpoints + connection mapping.
+			connByEndpoint := map[string]string{}
+			mapRows, mapErr := rdb.Query("SELECT endpoint_id, connection_id FROM model_endpoint_connections")
+			if mapErr == nil {
+				for mapRows.Next() {
+					var epID, connID string
+					if mapRows.Scan(&epID, &connID) == nil {
+						connByEndpoint[epID] = connID
 					}
 				}
-				_ = lockRows.Close()
+				_ = mapRows.Close()
 			}
-			bundle.Routing = routing
+			epRows, err := rdb.Query(`SELECT id, provider, model, enabled, capabilities_json, input_cost_per_million,
+				output_cost_per_million, quality_score, priority, max_context_tokens, execution_kind, adapter_ref
+				FROM model_endpoints ORDER BY id`)
+			if err != nil {
+				return proSyncBundle{}, err
+			}
+			for epRows.Next() {
+				var ep proSyncModelEndpoint
+				var enabled int
+				var capsRaw string
+				if epRows.Scan(&ep.ID, &ep.Provider, &ep.Model, &enabled, &capsRaw, &ep.InputCostPerMillion,
+					&ep.OutputCostPerMillion, &ep.QualityScore, &ep.Priority, &ep.MaxContextTokens, &ep.ExecutionKind, &ep.AdapterRef) != nil {
+					continue
+				}
+				ep.Enabled = enabled == 1
+				ep.ConnectionID = connByEndpoint[ep.ID]
+				ep.Capabilities = decodeJSONStringList(capsRaw)
+				bundle.ModelEndpoints = append(bundle.ModelEndpoints, ep)
+			}
+			_ = epRows.Close()
+
+			// Routing control + lane locks.
+			var mode string
+			if rdb.QueryRow("SELECT mode FROM routing_control WHERE id = 1").Scan(&mode) == nil {
+				routing := &proSyncRouting{Mode: mode, Locks: map[string]string{}}
+				lockRows, lockErr := rdb.Query("SELECT lane, endpoint_id FROM routing_lane_locks ORDER BY lane")
+				if lockErr == nil {
+					for lockRows.Next() {
+						var lane, epID string
+						if lockRows.Scan(&lane, &epID) == nil {
+							routing.Locks[lane] = epID
+						}
+					}
+					_ = lockRows.Close()
+				}
+				bundle.Routing = routing
+			}
 		}
 
 		// Personas, worldbook entries, runtime profiles, shared worldbooks, visual scenes, appearance libraries, samples, traits & media metadata (full tables, all namespaces).
@@ -909,56 +947,62 @@ func (a *AgentRuntime) exportProSyncBundle(includeCompanion, includeConfig bool)
 			_ = profRows.Close()
 		}
 
-		// MCP servers (metadata + *Ref only; never plaintext headers/env).
-		mcpRows, err := rdb.Query("SELECT id, name, transport, endpoint, command, args_json, tool_prefix, enabled, config_json FROM mcp_servers ORDER BY id")
-		if err != nil {
-			return proSyncBundle{}, err
-		}
-		for mcpRows.Next() {
-			var srv proSyncMCPServer
-			var argsRaw, cfgRaw string
-			var enabled int
-			if mcpRows.Scan(&srv.ID, &srv.Name, &srv.Transport, &srv.Endpoint, &srv.Command, &argsRaw, &srv.ToolPrefix, &enabled, &cfgRaw) != nil {
-				continue
+		// MCP servers (node-local execution layer; exported only when includeNodeTopology=true,
+		// stripping Docker-internal single-label URLs; never plaintext headers/env).
+		if includeNodeTopology {
+			mcpRows, err := rdb.Query("SELECT id, name, transport, endpoint, command, args_json, tool_prefix, enabled, config_json FROM mcp_servers ORDER BY id")
+			if err != nil {
+				return proSyncBundle{}, err
 			}
-			srv.Enabled = enabled == 1
-			srv.Args = decodeJSONStringList(argsRaw)
-			var cfg struct {
-				SecretRef          string            `json:"secretRef"`
-				EnvHeaderRefs      map[string]string `json:"envHeaderRefs"`
-				AllowedTools       []string          `json:"allowedTools"`
-				AllowedAuthorities []string          `json:"allowedAuthorities"`
-				ApprovalMode       string            `json:"approvalMode"`
-				TimeoutSeconds     int               `json:"timeoutSeconds"`
-			}
-			if json.Unmarshal([]byte(cfgRaw), &cfg) == nil {
-				if ref := strings.TrimSpace(cfg.SecretRef); validRuntimeCredentialReference(ref) {
-					srv.SecretRef = ref
-					requiredRefs[ref] = struct{}{}
+			for mcpRows.Next() {
+				var srv proSyncMCPServer
+				var argsRaw, cfgRaw string
+				var enabled int
+				if mcpRows.Scan(&srv.ID, &srv.Name, &srv.Transport, &srv.Endpoint, &srv.Command, &argsRaw, &srv.ToolPrefix, &enabled, &cfgRaw) != nil {
+					continue
 				}
-				if len(cfg.EnvHeaderRefs) > 0 {
-					srv.EnvHeaderRefs = map[string]string{}
-					for hk, hv := range cfg.EnvHeaderRefs {
-						if ref := strings.TrimSpace(hv); validRuntimeCredentialReference(ref) {
-							srv.EnvHeaderRefs[hk] = ref
-							requiredRefs[ref] = struct{}{}
+				if isNodeLocalDockerURL(srv.Endpoint) {
+					continue
+				}
+				srv.Enabled = enabled == 1
+				srv.Args = decodeJSONStringList(argsRaw)
+				var cfg struct {
+					SecretRef          string            `json:"secretRef"`
+					EnvHeaderRefs      map[string]string `json:"envHeaderRefs"`
+					AllowedTools       []string          `json:"allowedTools"`
+					AllowedAuthorities []string          `json:"allowedAuthorities"`
+					ApprovalMode       string            `json:"approvalMode"`
+					TimeoutSeconds     int               `json:"timeoutSeconds"`
+				}
+				if json.Unmarshal([]byte(cfgRaw), &cfg) == nil {
+					if ref := strings.TrimSpace(cfg.SecretRef); validRuntimeCredentialReference(ref) {
+						srv.SecretRef = ref
+						requiredRefs[ref] = struct{}{}
+					}
+					if len(cfg.EnvHeaderRefs) > 0 {
+						srv.EnvHeaderRefs = map[string]string{}
+						for hk, hv := range cfg.EnvHeaderRefs {
+							if ref := strings.TrimSpace(hv); validRuntimeCredentialReference(ref) {
+								srv.EnvHeaderRefs[hk] = ref
+								requiredRefs[ref] = struct{}{}
+							}
 						}
 					}
+					if len(cfg.AllowedTools) > 0 {
+						srv.AllowedTools = cfg.AllowedTools
+					}
+					if len(cfg.AllowedAuthorities) > 0 {
+						srv.AllowedAuthorities = cfg.AllowedAuthorities
+					}
+					srv.ApprovalMode = strings.TrimSpace(cfg.ApprovalMode)
+					if cfg.TimeoutSeconds > 0 {
+						srv.TimeoutSeconds = cfg.TimeoutSeconds
+					}
 				}
-				if len(cfg.AllowedTools) > 0 {
-					srv.AllowedTools = cfg.AllowedTools
-				}
-				if len(cfg.AllowedAuthorities) > 0 {
-					srv.AllowedAuthorities = cfg.AllowedAuthorities
-				}
-				srv.ApprovalMode = strings.TrimSpace(cfg.ApprovalMode)
-				if cfg.TimeoutSeconds > 0 {
-					srv.TimeoutSeconds = cfg.TimeoutSeconds
-				}
+				bundle.MCPServers = append(bundle.MCPServers, srv)
 			}
-			bundle.MCPServers = append(bundle.MCPServers, srv)
+			_ = mcpRows.Close()
 		}
-		_ = mcpRows.Close()
 	}
 
 	refs := make([]string, 0, len(requiredRefs))
@@ -1107,12 +1151,14 @@ func (a *AgentRuntime) importProSyncBundle(r *http.Request, req proSyncImportReq
 	}
 	defer tx.Rollback()
 
-	if boolFlagOrDefault(req.IncludeProviders, true) {
+	includeTopologyDefault := boolFlagOrDefault(req.IncludeNodeTopology, false)
+
+	if boolFlagOrDefault(req.IncludeProviders, includeTopologyDefault) {
 		for _, p := range bundle.Providers {
 			id := strings.TrimSpace(p.ID)
 			provider := strings.TrimSpace(p.Provider)
 			apiBase := strings.TrimSpace(p.APIBase)
-			if id == "" || provider == "" || apiBase == "" {
+			if id == "" || provider == "" || apiBase == "" || isNodeLocalDockerURL(apiBase) {
 				continue
 			}
 			protocol := firstNonEmpty(strings.TrimSpace(p.Protocol), "openai_chat_completion")
@@ -1143,7 +1189,7 @@ func (a *AgentRuntime) importProSyncBundle(r *http.Request, req proSyncImportReq
 		}
 	}
 
-	if boolFlagOrDefault(req.IncludeModelEndpoints, true) {
+	if boolFlagOrDefault(req.IncludeModelEndpoints, includeTopologyDefault) {
 		for _, ep := range bundle.ModelEndpoints {
 			id := strings.TrimSpace(ep.ID)
 			provider := strings.TrimSpace(ep.Provider)
@@ -1199,7 +1245,7 @@ func (a *AgentRuntime) importProSyncBundle(r *http.Request, req proSyncImportReq
 		}
 	}
 
-	if boolFlagOrDefault(req.IncludeRouting, true) && bundle.Routing != nil {
+	if boolFlagOrDefault(req.IncludeRouting, includeTopologyDefault) && bundle.Routing != nil {
 		mode := strings.ToLower(strings.TrimSpace(bundle.Routing.Mode))
 		if mode == "auto" || mode == "manual" {
 			if _, err := tx.Exec("UPDATE routing_control SET mode = ?, updated_at = ? WHERE id = 1", mode, now); err != nil {
@@ -1679,7 +1725,14 @@ func (a *AgentRuntime) importProSyncBundle(r *http.Request, req proSyncImportReq
 	systemEnvUpdated := false
 	if boolFlagOrDefault(req.IncludeIntegrations, true) {
 		for id, cfg := range bundle.Integrations {
-			if _, ok := proSyncSafeIntegrationSet[id]; !ok || cfg == nil {
+			if cfg == nil {
+				continue
+			}
+			if includeTopologyDefault {
+				if _, ok := proSyncSafeIntegrationSet[id]; !ok && !brainSyncAllowedIntegrationIDs[id] {
+					continue
+				}
+			} else if !brainSyncAllowedIntegrationIDs[id] {
 				continue
 			}
 			cleaned, _ := sanitizeProSyncValue(cfg).(map[string]any)
@@ -1756,12 +1809,12 @@ func (a *AgentRuntime) importProSyncBundle(r *http.Request, req proSyncImportReq
 		imported["runtimeConfig"] = 1
 	}
 
-	if boolFlagOrDefault(req.IncludeMCPServers, true) {
+	if boolFlagOrDefault(req.IncludeMCPServers, includeTopologyDefault) {
 		for _, srv := range bundle.MCPServers {
 			id := strings.TrimSpace(srv.ID)
 			name := strings.TrimSpace(srv.Name)
 			transport := strings.ToLower(strings.TrimSpace(srv.Transport))
-			if id == "" || name == "" || transport == "" {
+			if id == "" || name == "" || transport == "" || isNodeLocalDockerURL(srv.Endpoint) {
 				continue
 			}
 			var existingMCPID string

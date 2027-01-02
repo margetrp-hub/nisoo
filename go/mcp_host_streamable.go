@@ -8,7 +8,6 @@ import (
 	"html"
 	"io"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -31,12 +30,12 @@ func (g *Gateway) authorizeMCPRequest(r *http.Request, path string) bool {
 	if g.runtime.authorized(r) {
 		return true
 	}
-	mcpEnvToken := strings.TrimSpace(os.Getenv("ERDAI_MCP_SERVER_TOKEN"))
+	mcpEnvToken := nisooEnv("MCP_SERVER_TOKEN")
 	bearer := ""
 	if authHeader := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
 		bearer = strings.TrimSpace(authHeader[7:])
 	}
-	adminHdr := strings.TrimSpace(r.Header.Get(adminTokenHeader))
+	adminHdr := strings.TrimSpace(requestAdminToken(r))
 	if mcpEnvToken != "" && (tokenMatches(bearer, mcpEnvToken) || tokenMatches(adminHdr, mcpEnvToken)) {
 		return true
 	}
@@ -61,7 +60,7 @@ func (h *localMCPHub) hostTools() []nativeMCPTool {
 	extended := []nativeMCPTool{
 		{
 			Name:        "memory_recall",
-			Description: "读取阿栖与用户的长期关系陪伴档案（支持按角色、分类或保留双时序历史演进过滤）。",
+			Description: "读取 Nisoo 与用户的长期关系陪伴档案（支持按角色、分类或保留双时序历史演进过滤）。",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -74,7 +73,7 @@ func (h *localMCPHub) hostTools() []nativeMCPTool {
 		},
 		{
 			Name:        "memory_save",
-			Description: "写入或演进一条阿栖长期关系记忆（同标题新内容会自动将旧记录归档为双时序历史）。",
+			Description: "写入或演进一条 Nisoo 长期关系记忆（同标题新内容会自动将旧记录归档为双时序历史）。",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"title", "content"},
@@ -90,7 +89,7 @@ func (h *localMCPHub) hostTools() []nativeMCPTool {
 		},
 		{
 			Name:        "reminder_list",
-			Description: "查询阿栖当前的定时提醒与主动关怀任务列表。",
+			Description: "查询 Nisoo 当前的定时提醒与主动关怀任务列表。",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -101,7 +100,7 @@ func (h *localMCPHub) hostTools() []nativeMCPTool {
 		},
 		{
 			Name:        "reminder_create",
-			Description: "让阿栖创建一条定时提醒（支持相对分钟 delayMinutes 或 ISO triggerAt，以及 daily/weekdays/weekly 重复规则）。",
+			Description: "让 Nisoo 创建一条定时提醒（支持相对分钟 delayMinutes 或 ISO triggerAt，以及 daily/weekdays/weekly 重复规则）。",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"message"},
@@ -117,7 +116,7 @@ func (h *localMCPHub) hostTools() []nativeMCPTool {
 		},
 		{
 			Name:        "companion_state",
-			Description: "获取阿栖当前的情绪状态、时段氛围与活跃记忆数量。",
+			Description: "获取 Nisoo 当前的情绪状态、时段氛围与活跃记忆数量。",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -141,7 +140,7 @@ func (h *localMCPHub) hostTools() []nativeMCPTool {
 		},
 		{
 			Name:        "web_read",
-			Description: "安全抓取公开网页（支持 x.com/twitter.com 直链与普通文章/PDF）并提取去噪后的标题与干净 Markdown 正文，可选一键存入阿栖知识库。",
+			Description: "安全抓取公开网页（支持 x.com/twitter.com 直链与普通文章/PDF）并提取去噪后的标题与干净 Markdown 正文，可选一键存入 Nisoo 知识库。",
 			InputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"url"},
@@ -211,26 +210,26 @@ func (h *localMCPHub) hostResources() []map[string]any {
 	return []map[string]any{
 		{
 			"uri":         "erdai://companion/state",
-			"name":        "阿栖实时伴侣状态",
+			"name":        "Nisoo 实时伴侣状态",
 			"description": "当前活跃角色的时段氛围、心情标签与长期记忆数量。",
 			"mimeType":    "application/json",
 		},
 		{
 			"uri":         "erdai://companion/memories",
-			"name":        "阿栖长期陪伴档案",
+			"name":        "Nisoo 长期陪伴档案",
 			"description": "最近活跃的双时序长期关系记忆（JSON）。",
 			"mimeType":    "application/json",
 		},
 		{
 			"uri":         "erdai://companion/reminders",
-			"name":        "阿栖定时提醒清单",
+			"name":        "Nisoo 定时提醒清单",
 			"description": "待触发与近期已触发的伴侣定时提醒（JSON）。",
 			"mimeType":    "application/json",
 		},
 		{
-			"uri":         "ui://erdai/companion-card",
-			"name":        "阿栖伴侣状态交互卡片 (MCP App UI)",
-			"description": "可在支持 MCP Apps 的宿主或阿栖 /chat 沙箱画布中渲染的 HTML 交互状态卡。",
+			"uri":         "ui://nisoo/companion-card",
+			"name":        "Nisoo 伴侣状态交互卡片 (MCP App UI)",
+			"description": "可在支持 MCP Apps 的宿主或 Nisoo /chat 沙箱画布中渲染的 HTML 交互状态卡。",
 			"mimeType":    "text/html;profile=mcp-app",
 		},
 	}
@@ -284,7 +283,7 @@ func (h *localMCPHub) readHostResource(ctx context.Context, uri string) (map[str
 			"moodLabel":   moodLabel,
 			"timeOfDay":   timeOfDayLabel(time.Now()),
 			"memoryCount": memCount,
-			"version":     erdaiRuntimeVersion,
+			"version":     nisooRuntimeVersion,
 		})
 		return map[string]any{
 			"contents": []map[string]any{{"uri": uri, "mimeType": "application/json", "text": string(encoded)}},
@@ -310,7 +309,7 @@ func (h *localMCPHub) readHostResource(ctx context.Context, uri string) (map[str
 			"contents": []map[string]any{{"uri": uri, "mimeType": "application/json", "text": string(encoded)}},
 		}, nil
 
-	case "ui://erdai/companion-card":
+	case "ui://nisoo/companion-card", "ui://erdai/companion-card":
 		mood, moodLabel := rt.currentCompanionMood(ctx, "", "")
 		memCount := countActiveRelationshipMemories(rt.configStore, "")
 		remCount := countPendingCompanionReminders(rt.configStore, "")
@@ -343,7 +342,7 @@ func buildCompanionMCPAppHTML(moodLabel, timeLabel string, memCount, reminderCou
 <body>
   <div class="card">
     <div class="head">
-      <div><strong>Nisoo · 阿栖 · MCP App 状态卡</strong><div style="font-size:12px;color:#94a3b8;margin-top:3px;">v%s · %s</div></div>
+      <div><strong>Nisoo · MCP App 状态卡</strong><div style="font-size:12px;color:#94a3b8;margin-top:3px;">v%s · %s</div></div>
       <span class="badge">%s</span>
     </div>
     <div class="grid">
@@ -354,7 +353,7 @@ func buildCompanionMCPAppHTML(moodLabel, timeLabel string, memCount, reminderCou
   </div>
 </body>
 </html>`,
-		html.EscapeString(erdaiRuntimeVersion),
+		html.EscapeString(nisooRuntimeVersion),
 		html.EscapeString(timeLabel),
 		html.EscapeString(moodLabel),
 		memCount,
@@ -456,7 +455,7 @@ func (h *localMCPHub) executeHostTool(ctx context.Context, name string, args map
 			"moodLabel":   moodLabel,
 			"timeOfDay":   timeOfDayLabel(time.Now()),
 			"memoryCount": memCount,
-			"version":     erdaiRuntimeVersion,
+			"version":     nisooRuntimeVersion,
 		}, nil
 
 	case "companion_notify":
@@ -602,7 +601,7 @@ func (h *localMCPHub) dispatchStreamableRequest(ctx context.Context, req localMC
 		return localMCPResponse(req.ID, map[string]any{
 			"protocolVersion": nativeMCPProtocolVersion,
 			"capabilities":    caps,
-			"serverInfo":      map[string]string{"name": mcpHostServerName, "version": erdaiRuntimeVersion},
+			"serverInfo":      map[string]string{"name": mcpHostServerName, "version": nisooRuntimeVersion},
 		})
 
 	case "ping":
@@ -661,7 +660,7 @@ func (h *localMCPHub) handleStreamableHTTP(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":              true,
 			"name":            mcpHostServerName,
-			"version":         erdaiRuntimeVersion,
+			"version":         nisooRuntimeVersion,
 			"protocolVersion": nativeMCPProtocolVersion,
 			"transport":       "streamable-http",
 			"endpoint":        path,

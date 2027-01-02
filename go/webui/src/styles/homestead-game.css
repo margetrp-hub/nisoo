@@ -44,7 +44,8 @@
 .hg-room-actions,.hg-companion-card,.hg-object-tools,.hg-placement-hint {border-radius:20px;background:var(--glass);padding:6px;box-shadow:0 6px 20px #283e3020}
 .hg-companion-card {padding-left:12px;gap:9px}
 .hg-companion-card div {display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:4px 8px;font-size:14px}
-.hg-companion-card progress {width:100%;height:5px;grid-column:1/-1;accent-color:#699677}
+.hg-bond-rail {position:relative;display:block;width:100%;height:3px;grid-column:1/-1;border-radius:999px;background:color-mix(in srgb,var(--green) 16%,transparent);overflow:hidden}
+.hg-bond-fill {display:block;height:100%;border-radius:inherit;background:var(--green);transition:width .24s var(--ui-ease-out)}
 .hg-room-actions {flex:none;margin-inline:auto;gap:4px}
 .hg-companion-card + .hg-room-actions {margin:0}
 .hg-room-actions button:first-child,.hg-workshop-tabs button[aria-pressed=true] {background:var(--green);color:white}
@@ -57,9 +58,65 @@
 .hg-workshop-tabs {margin:6px 12px;gap:2px}
 .hg-workshop-tabs button {flex:1}
 .hg-workshop-list {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:4px 12px 12px}
-.hg-workshop-item {padding:12px 4px;justify-content:space-between;border-top:1px solid var(--line);font-size:14px}
-.hg-workshop-item small {display:block;line-height:1.5;margin-top:3px}
-.hg-workshop-item button {flex:none;background:#e7ede3;color:#35583e}
+.hg-tab-count {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.72;
+}
+.hg-workshop-item {padding:12px 6px;justify-content:space-between;border-top:1px solid var(--line);font-size:13.5px;gap:10px}
+.hg-workshop-item.is-equipped {background:color-mix(in srgb, var(--ui-accent, var(--green)) 7%, transparent);border-radius:12px;padding-inline:10px;border-top-color:transparent;margin-block:2px}
+.hg-style-swatch {width:40px;height:40px;border-radius:11px;flex:none;border:1px solid color-mix(in srgb, var(--ui-border, var(--line)) 85%, transparent);box-shadow:inset 0 1px 0 color-mix(in srgb, #ffffff 28%, transparent)}
+.hg-workshop-item-copy {flex:1;min-width:0}
+.hg-workshop-item-head {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.hg-slot-pill {font-size:10.5px;font-weight:500;padding:1px 6px;border-radius:999px;background:color-mix(in srgb, var(--ui-border, var(--line)) 60%, transparent);color:var(--ui-muted, #5b7064)}
+.hg-active-pill {display:inline-flex;align-items:center;gap:3px;font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:999px;background:color-mix(in srgb, var(--ui-success, var(--green)) 16%, transparent);color:var(--ui-success, var(--green))}
+.hg-workshop-item small {display:block;line-height:1.45;margin-top:3px}
+.hg-workshop-item button {flex:none;background:color-mix(in srgb, var(--ui-accent, var(--green)) 12%, var(--ui-soft, #e7ede3));color:var(--ui-text, #35583e)}
+
+/* 创意工坊内嵌家居面板：全令牌化自适应亮/暗与 12 套主题（非强制浅白块） */
+.homestead-game-root.studio-home {
+  background: transparent;
+  color: var(--ui-text, var(--nisoo-text, #273b33));
+  --glass: var(--ui-surface, #fffef7ee);
+  --line: var(--ui-border, #304f391a);
+  --green: var(--ui-accent, #365949);
+}
+.studio-home .hg-workshop-drawer {
+  width: 100%;
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+}
+.studio-home .hg-save-state,
+.studio-home .hg-workshop-item small {
+  color: var(--ui-muted, var(--nisoo-text-secondary, #5b7064));
+}
+.studio-home .hg-view-switch button[aria-pressed=true] {
+  background: color-mix(in srgb, var(--ui-accent, var(--green)) 15%, var(--ui-soft, #e1e9dd));
+  color: var(--ui-text, var(--green));
+}
+.studio-home .hg-catalog .hg-miniature {
+  background: var(--ui-surface, #ffffff);
+  border: 1px solid var(--ui-border, #90775329);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 14%, transparent), 0 4px 14px -10px color-mix(in srgb, var(--ui-text, #18181b) 16%, transparent);
+}
+.studio-home .hg-catalog .hg-miniature:enabled:hover {
+  background: color-mix(in srgb, var(--ui-accent, var(--green)) 5%, var(--ui-surface, #ffffff));
+  border-color: color-mix(in srgb, var(--ui-accent, var(--green)) 45%, var(--ui-border, #8da995));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 18%, transparent), 0 10px 24px -14px color-mix(in srgb, var(--ui-text, #18181b) 22%, transparent);
+}
+.studio-home .hg-miniature small {
+  color: var(--ui-muted, var(--nisoo-text-secondary, #4d705a));
+}
+.studio-home .hg-count {
+  background: color-mix(in srgb, var(--ui-surface, #fffdf0) 92%, transparent);
+  border: 1px solid var(--ui-border, #304f391a);
+  color: var(--ui-text, #4d6557);
+}
+.studio-home .hg-workshop-drawer.is-showcase {
+  border-radius: 16px;
+}
 .hg-view-switch {display:flex;margin-left:auto;gap:2px;align-items:center}
 .hg-view-switch button {padding:0 9px;font-size:12px;border-radius:12px}
 .hg-view-switch button[aria-pressed=true] {background:#e1e9dd;color:#365949}
@@ -69,26 +126,26 @@
   background:linear-gradient(#efe9d9,#fffdf6 80%);border:1px solid #90775329;
   box-shadow:inset 0 1px 0 #fff9,0 2px 3px #64532e0a;border-radius:16px;
 }
-.hg-miniature img {display:block;width:100%;aspect-ratio:4/3;object-fit:contain;filter:drop-shadow(0 5px 3px #66422428);transition:transform .2s ease}
+.hg-miniature img {display:block;width:100%;aspect-ratio:4/3;object-fit:contain;filter:drop-shadow(0 5px 3px #66422428);transition:filter .18s ease}
 .hg-miniature strong {font-size:12px;line-height:1.5;font-weight:600;white-space:normal;overflow-wrap:anywhere}
 .hg-miniature small {display:flex;align-items:center;gap:3px;color:#4d705a;font-size:11px;line-height:1.55}
 .hg-count {position:absolute;right:5px;top:5px;padding:2px 5px;background:#fffdf0e6;color:#4d6557;font-size:11px;border-radius:8px;z-index:1}
 .hg-catalog .hg-miniature:focus-visible {outline:2px solid #82aa90;outline-offset:1px}
-.hg-catalog .hg-miniature:enabled:hover {background:linear-gradient(#e5efdc,#fffef7);border-color:#8da995}
+.hg-catalog .hg-miniature:enabled:hover {background:linear-gradient(#e5efdc,#fffef7);border-color:#8da995;box-shadow:inset 0 1px 0 #fffc,0 6px 14px -8px #283e302c}
 .hg-workshop-drawer.is-showcase {background:#292523;color:#fff5e1;--green:#876039}
 .is-showcase .hg-view-switch button[aria-pressed=true] {background:#594531;color:#ffdfac}
 .is-showcase .hg-workshop-tabs button:enabled:hover,.is-showcase .hg-drawer-head button:enabled:hover {background:#725337}
 .is-showcase .hg-catalog {grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 8px}
 .is-showcase .hg-miniature,.is-showcase .hg-miniature:enabled:hover {
   background:radial-gradient(ellipse at 50% 10%,#916944 0%,#503d30 57%,#382e29 85%);
-  border:1px solid #c9955b55;border-bottom:4px solid #a7794f;box-shadow:0 5px 7px #130c0788;
+  border:1px solid #c9955b55;box-shadow:0 3px 0 #a7794f,0 6px 8px #130c0788;
   border-radius:32px 32px 7px 7px;padding:10px 4px 7px;
 }
 .is-showcase .hg-miniature small {color:#ffd699}
 .is-showcase .hg-miniature img {filter:drop-shadow(0 6px 4px #1f130b99)}
-.is-showcase .hg-miniature:enabled:hover {border-color:#f2bd79}
+.is-showcase .hg-miniature:enabled:hover {border-color:#f2bd79;box-shadow:0 6px 14px #130c07aa,0 0 0 1px #f2bd7944}
 @media (hover:hover) and (prefers-reduced-motion:no-preference) {
-  .hg-miniature:enabled:hover img {transform:translateY(-3px) scale(1.05)}
+  .hg-miniature:enabled:hover img {filter:drop-shadow(0 6px 8px #66422436)}
 }
 .hg-toast,.hg-loading,.hg-error {position:absolute;z-index:4;left:50%;transform:translateX(-50%);background:#304a3f;color:white;border-radius:15px;display:flex;align-items:center;gap:8px;padding:10px 14px;font-size:13px;width:max-content;max-width:90%;top:8px}
 .hg-toast {pointer-events:none}
@@ -150,7 +207,7 @@
   .hg-save-state::before {display:none}
 }
 @media (prefers-reduced-motion:reduce) {
-  .homestead-game-root button,.hg-workshop-drawer,.homestead-game-root .hg-miniature img {transition:none;animation:none}
+  .homestead-game-root button,.hg-workshop-drawer,.homestead-game-root .hg-miniature img,.hg-bond-fill {transition:none;animation:none}
 }
 
 .hg-viewport button.hg-resident {
@@ -160,8 +217,8 @@
 .hg-viewport .hg-resident[hidden],.hg-resident canvas[hidden] {display:none}
 .hg-viewport .hg-resident:enabled:is(:hover,:active) {transform:none;background:transparent}
 .hg-viewport .hg-resident:focus-visible {outline:2px solid var(--green);outline-offset:4px}
-.hg-resident .erdai-l2d-stage,.hg-resident .erdai-l2d-canvas {width:100%;height:100%;pointer-events:none}
-.hg-resident .erdai-l2d-canvas {filter:drop-shadow(0 4px 3px #45302233)}
+.hg-resident .nisoo-l2d-stage,.hg-resident .nisoo-l2d-canvas {width:100%;height:100%;pointer-events:none}
+.hg-resident .nisoo-l2d-canvas {filter:drop-shadow(0 4px 3px #45302233)}
 .hg-dock > :is(.hg-companion-card,.hg-room-actions),.hg-object-tools,.hg-placement-hint {
   border:1px solid var(--line);box-shadow:0 2px 4px #283e3008,0 8px 26px #283e3010;
 }

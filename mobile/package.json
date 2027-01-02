@@ -1,8 +1,8 @@
 {
   "name": "nisoo-android-shell",
-  "version": "1.4.0",
+  "version": "2027.102.1",
   "private": true,
-  "description": "Nisoo Android native shell (Capacitor) sharing the exact same React UI bundle as Wails Desktop",
+  "description": "Nisoo Android native shell (Capacitor) sharing the exact same React UI bundle as Tauri 2 Desktop",
   "scripts": {
     "capacitor:copy:after": "node network-policy.mjs",
     "build:ui": "npm --prefix ../go/webui run build",

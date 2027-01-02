@@ -225,6 +225,17 @@ export type Persona = {
   systemPrompt?: string;
   visualDescription?: string;
   avatarDataUri?: string;
+  foregroundActive?: boolean;
+  lifecycleTier?: 'primary' | 'promoted' | 'session' | 'archived' | string;
+  invitedBy?: string;
+  invitedSessionId?: string;
+  preferredEngine?: string;
+  sourceKind?: 'local' | 'subscription' | 'native_bot' | string;
+  sourceFormat?: string;
+  entityKind?: 'role' | 'agent' | 'bot' | string;
+  memoryScope?: 'all' | 'project' | 'isolated' | string;
+  permissionLevel?: 'readonly' | 'approve' | 'project_write' | string;
+  homesteadResident?: boolean;
 };
 
 export type AgentInstance = {
@@ -309,7 +320,7 @@ export type CloudConnectionConfig = {
   mediaToken?: string;
 };
 
-const CLOUD_CONN_STORAGE_KEY = 'erdai:cloud-connection:v1';
+const CLOUD_CONN_STORAGE_KEY = 'nisoo:cloud-connection:v1';
 
 export function isNativeCapacitorApp(): boolean {
   if (typeof window === 'undefined') return false;
@@ -320,13 +331,63 @@ export function isNativeCapacitorApp(): boolean {
   return window.location.protocol === 'capacitor:' || window.location.protocol === 'ionic:';
 }
 
+export function isLoopbackServerUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost') && Boolean(u.port);
+  } catch {
+    return false;
+  }
+}
+
 function validateCloudServer(server: string) {
   if (!isNativeCapacitorApp()) return;
+  if (isLoopbackServerUrl(server)) return;
   let url: URL | undefined;
   try { url = new URL(server); } catch { /* Show a single actionable validation message below. */ }
   if (!/^https:\/\//i.test(server) || /[\s\\?#]/.test(server) || !url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.origin === window.location.origin) {
     throw new ApiError('请填写 Nisoo 服务的 HTTPS 地址，例如 https://nisoo.example.com');
   }
+}
+
+type CapacitorLocalCorePlugin = {
+  startLocalCore?: () => Promise<{ ready?: boolean; serverUrl?: string; token?: string; version?: string; error?: string }>;
+  getLocalCoreStatus?: () => Promise<{ ready?: boolean; serverUrl?: string; token?: string; version?: string }>;
+};
+
+let androidLocalCoreBootPromise: Promise<boolean> | null = null;
+
+/**
+ * 在 Android 原生壳中自动拉起内置的纯 Go 本地独立大脑核心（127.0.0.1:<随机端口>），
+ * 让手机即使断网/无云端/电脑关机也能 100% 本地独立运行，有网时通过 /api/v1/brain-sync 无感合流。
+ */
+export async function ensureAndroidStandaloneCore(): Promise<boolean> {
+  if (!isNativeCapacitorApp() || typeof window === 'undefined') return false;
+  const existing = getCloudConnectionConfig();
+  // Respect an explicitly configured remote HTTPS server unless it's already pointing to loopback
+  if (existing.serverUrl && !isLoopbackServerUrl(existing.serverUrl) && existing.token) {
+    return false;
+  }
+  const w = window as unknown as { Capacitor?: { Plugins?: { NisooLocalCore?: CapacitorLocalCorePlugin } } };
+  const plugin = w.Capacitor?.Plugins?.NisooLocalCore;
+  if (!plugin?.startLocalCore) return false;
+  if (!androidLocalCoreBootPromise) {
+    androidLocalCoreBootPromise = plugin
+      .startLocalCore()
+      .then((res) => {
+        if (res?.ready && res.serverUrl && res.token) {
+          saveCloudConnectionConfig({ serverUrl: res.serverUrl, token: res.token });
+          return true;
+        }
+        androidLocalCoreBootPromise = null;
+        return false;
+      })
+      .catch(() => {
+        androidLocalCoreBootPromise = null;
+        return false;
+      });
+  }
+  return androidLocalCoreBootPromise;
 }
 
 export function getCloudConnectionConfig(): CloudConnectionConfig {
@@ -417,15 +478,15 @@ export function buildClientAuthHeaders(extra?: HeadersInit): Record<string, stri
     }
   }
   const cfg = getCloudConnectionConfig();
-  if (cfg.token && !merged['X-Erdai-Admin-Token'] && !merged['x-erdai-admin-token']) {
-    merged['X-Erdai-Admin-Token'] = cfg.token;
+  if (cfg.token && !merged['X-Nisoo-Admin-Token'] && !merged['x-nisoo-admin-token']) {
+    merged['X-Nisoo-Admin-Token'] = cfg.token;
   }
   return merged;
 }
 
 /**
  * 为 Android 原生客户端 / 远端云端模式拉取带鉴权头的音频 Blob URL，
- * 避免 <audio> 标签跨源无法附带 X-Erdai-Admin-Token 导致 401/404 无法出声。
+ * 避免 <audio> 标签跨源无法附带 X-Nisoo-Admin-Token 导致 401/404 无法出声。
  * 同源桌面端与本地模式下直接返回原路径，零额外开销。
  */
 export async function fetchAuthenticatedAudioUrl(audioUrl: string): Promise<{ url: string; revoke: () => void }> {
@@ -545,7 +606,7 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
     return execute();
   }
 
-  const tokenKey = headers['X-Erdai-Admin-Token'] || headers['x-erdai-admin-token'] || '';
+  const tokenKey = headers['X-Nisoo-Admin-Token'] || headers['x-nisoo-admin-token'] || '';
   const dedupKey = `${resolvedUrl}|${tokenKey}|${headers.accept || ''}`;
   const existing = inflightGets.get(dedupKey) as Promise<T> | undefined;
   if (existing) {
@@ -635,7 +696,7 @@ export async function verifyCloudConnection(cfg: CloudConnectionConfig): Promise
   validateCloudServer(serverUrl);
   if (!serverUrl || !token) throw new ApiError('请填写服务地址与管理员密钥。');
   const response = await fetch(`${serverUrl}/auth/session`, {
-    headers: { accept: 'application/json', 'X-Erdai-Admin-Token': token },
+    headers: { accept: 'application/json', 'X-Nisoo-Admin-Token': token },
     credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(15000),
   }).catch(() => { throw new ApiError('无法连接 Nisoo，请检查服务地址、证书或网络。'); });
   const payload = await response.json().catch(() => null);

@@ -171,44 +171,44 @@ export function ReplyStyleDraftPanel({
   };
 
   return (
-    <div className="muse-vault-form" aria-label="口吻草稿编辑器">
-      <div className="muse-settings-card-row">
-        <div className="muse-inline-btn-pair">
-          <button type="button" className={tab === 'gallery' ? 'muse-primary-pill-sm' : 'muse-soft-pill-sm'} onClick={() => setTab('gallery')}>
+    <div className="nisoo-vault-form" aria-label="口吻草稿编辑器">
+      <div className="nisoo-settings-card-row">
+        <div className="nisoo-inline-btn-pair">
+          <button type="button" className={tab === 'gallery' ? 'nisoo-primary-pill-sm' : 'nisoo-soft-pill-sm'} onClick={() => setTab('gallery')}>
             <Palette size={13} /> 风格库 ({presets.length})
           </button>
-          <button type="button" className={tab === 'extract' ? 'muse-primary-pill-sm' : 'muse-soft-pill-sm'} onClick={() => setTab('extract')}>
+          <button type="button" className={tab === 'extract' ? 'nisoo-primary-pill-sm' : 'nisoo-soft-pill-sm'} onClick={() => setTab('extract')}>
             <Wand2 size={13} /> 范例萃取
           </button>
-          <button type="button" className={tab === 'create' ? 'muse-primary-pill-sm' : 'muse-soft-pill-sm'} onClick={() => setTab('create')}>
+          <button type="button" className={tab === 'create' ? 'nisoo-primary-pill-sm' : 'nisoo-soft-pill-sm'} onClick={() => setTab('create')}>
             <Plus size={13} /> 手动定制
           </button>
         </div>
-        <button type="button" className="muse-soft-pill-sm" onClick={onClose}>
+        <button type="button" className="nisoo-soft-pill-sm" onClick={onClose}>
           收起（保留原风格）
         </button>
       </div>
 
-      {error ? <p className="muse-settings-alert is-error" role="alert">{error}</p> : null}
-      {notice ? <p className="muse-settings-alert is-ok">{notice}</p> : null}
+      {error ? <p className="nisoo-settings-alert is-error" role="alert">{error}</p> : null}
+      {notice ? <p className="nisoo-settings-alert is-ok">{notice}</p> : null}
 
       {tab === 'gallery' ? (
-        <div className="muse-settings-stack">
+        <div className="nisoo-settings-stack">
           {loading && !presets.length ? (
-            <p className="muse-muted-hint"><LoaderCircle size={13} className="spin" /> 正在加载风格库…</p>
+            <p className="nisoo-muted-hint"><LoaderCircle size={13} className="spin" /> 正在加载风格库…</p>
           ) : (
             presets.map((preset) => {
               const isCurrent = preset.active || preset.id === activeStyleId;
               return (
-                <div key={preset.id} className="muse-settings-list-row">
+                <div key={preset.id} className="nisoo-settings-list-row">
                   <div>
                     <strong>{preset.name}{preset.custom ? ' · 自定义' : ''}</strong>
                     <small>{preset.tagline || preset.exampleReply || ''}</small>
                   </div>
-                  <div className="muse-inline-btn-pair">
+                  <div className="nisoo-inline-btn-pair">
                     <button
                       type="button"
-                      className={isCurrent ? 'muse-primary-pill-sm' : 'muse-soft-pill-sm'}
+                      className={isCurrent ? 'nisoo-primary-pill-sm' : 'nisoo-soft-pill-sm'}
                       disabled={submitting}
                       onClick={() => void handleApply(preset.id)}
                     >
@@ -217,7 +217,7 @@ export function ReplyStyleDraftPanel({
                     {preset.custom ? (
                       <button
                         type="button"
-                        className="muse-soft-pill-sm"
+                        className="nisoo-soft-pill-sm"
                         disabled={submitting}
                         aria-label="删除自定义风格"
                         onClick={() => void handleDeleteCustom(preset.id)}
@@ -234,7 +234,7 @@ export function ReplyStyleDraftPanel({
       ) : null}
 
       {tab === 'extract' ? (
-        <form className="muse-vault-form" onSubmit={(e) => void handleExtract(e)}>
+        <form className="nisoo-vault-form" onSubmit={(e) => void handleExtract(e)}>
           <label>
             <span>风格名称</span>
             <input type="text" value={extractName} onChange={(e) => setExtractName(e.target.value)} placeholder="如：深夜温柔学姐 / 干练搭子" />
@@ -243,17 +243,17 @@ export function ReplyStyleDraftPanel({
             <span>贴入 2~6 句喜欢的示范（每行一句）</span>
             <textarea rows={4} value={samplesText} onChange={(e) => setSamplesText(e.target.value)} placeholder="每行粘贴一句示例对话" />
           </label>
-          <div className="muse-inline-btn-pair">
-            <button type="submit" className="muse-primary-pill-sm" disabled={submitting}>
+          <div className="nisoo-inline-btn-pair">
+            <button type="submit" className="nisoo-primary-pill-sm" disabled={submitting}>
               {submitting ? '提炼中…' : '提炼并启用'}
             </button>
-            <button type="button" className="muse-soft-pill-sm" onClick={onClose}>取消</button>
+            <button type="button" className="nisoo-soft-pill-sm" onClick={onClose}>取消</button>
           </div>
         </form>
       ) : null}
 
       {tab === 'create' ? (
-        <form className="muse-vault-form" onSubmit={(e) => void handleCreateCustom(e)}>
+        <form className="nisoo-vault-form" onSubmit={(e) => void handleCreateCustom(e)}>
           <label>
             <span>风格名称</span>
             <input type="text" value={customName} onChange={(e) => setCustomName(e.target.value)} placeholder="如：干练产品搭档" required />
@@ -278,9 +278,9 @@ export function ReplyStyleDraftPanel({
             <span>核心说话规则提示词</span>
             <textarea rows={3} value={customPrompt} onChange={(e) => setCustomPrompt(e.target.value)} required placeholder="描述说话节奏、称呼与边界" />
           </label>
-          <div className="muse-inline-btn-pair">
-            <button type="submit" className="muse-primary-pill-sm" disabled={submitting}>保存并启用</button>
-            <button type="button" className="muse-soft-pill-sm" onClick={onClose}>取消</button>
+          <div className="nisoo-inline-btn-pair">
+            <button type="submit" className="nisoo-primary-pill-sm" disabled={submitting}>保存并启用</button>
+            <button type="button" className="nisoo-soft-pill-sm" onClick={onClose}>取消</button>
           </div>
         </form>
       ) : null}

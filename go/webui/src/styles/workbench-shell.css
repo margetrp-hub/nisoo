@@ -1,0 +1,298 @@
+/* =========================================================================
+   Nisoo Dual-Shell Switch (聊天 / 工作), Multi-Session Status Indicators,
+   Minimal Work Composer Card & Day/Evening/Night Stage Atmosphere
+   100% semantic tokens · Zero hardcoded colors · Zero !important · Zero backdrop-filter
+   ========================================================================= */
+
+/* 1. Top-left 聊天 / 工作 segmented switch */
+.nisoo-shell-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 11px;
+  border: 1px solid var(--nisoo-border, var(--line-soft));
+  background: var(--nisoo-bg, var(--shell));
+}
+
+.nisoo-shell-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 560;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms var(--ui-ease-out, ease), color 140ms ease, box-shadow 140ms ease;
+}
+
+.nisoo-shell-switch-btn:hover:not(.is-active) {
+  color: var(--nisoo-text, var(--text));
+  background: var(--nisoo-surface-hover, var(--panel-hover));
+}
+
+.nisoo-shell-switch-btn.is-active {
+  background: var(--nisoo-surface, var(--panel));
+  color: var(--nisoo-text, var(--text));
+  font-weight: 650;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--nisoo-text, var(--text)) 10%, transparent);
+}
+
+.nisoo-shell-switch.is-rail {
+  margin-bottom: 6px;
+}
+
+.nisoo-shell-switch.is-mobile {
+  width: auto;
+  min-width: 116px;
+  flex-shrink: 0;
+}
+
+.nisoo-shell-switch.is-mobile .nisoo-shell-switch-btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+/* Work shell Desktop Islands Workbench Master (synced from OHLao Craft UI v1.30.0) */
+.nisoo-studio.is-work-shell {
+  background: var(--ui-desk-shell, var(--nisoo-bg, var(--shell)));
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.nisoo-studio.is-work-shell :where(input, textarea, pre, code, [contenteditable="true"]) {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.nisoo-studio.is-work-shell .nisoo-shell {
+  gap: var(--ui-desk-gutter, 6px);
+  padding: var(--ui-desk-gutter, 6px);
+  background: var(--ui-desk-shell, var(--nisoo-bg, var(--shell)));
+}
+
+.nisoo-studio.is-work-shell :is(.nisoo-unified-sidebar, .nisoo-icon-rail, .nisoo-center-pane, .nisoo-inspector) {
+  background: var(--ui-desk-island, var(--nisoo-surface, var(--panel)));
+  border: 1px solid var(--ui-desk-hairline, var(--nisoo-border, var(--line-soft)));
+  border-radius: var(--ui-desk-radius, 10px);
+  box-shadow: none;
+}
+
+:root[data-ui-desktop-layout="classic"] .nisoo-studio.is-work-shell .nisoo-shell {
+  gap: 0;
+  padding: 0;
+}
+
+:root[data-ui-desktop-layout="classic"] .nisoo-studio.is-work-shell :is(.nisoo-unified-sidebar, .nisoo-icon-rail, .nisoo-center-pane, .nisoo-inspector) {
+  border-radius: 0;
+  border-top: 0;
+  border-bottom: 0;
+  border-left: 0;
+}
+
+:root[data-ui-desktop-layout="classic"] .nisoo-studio.is-work-shell .nisoo-center-pane {
+  border-right: 0;
+}
+
+:root[data-ui-desktop-layout="inverted"] .nisoo-studio.is-work-shell,
+:root[data-ui-desktop-layout="inverted"] .nisoo-studio.is-work-shell .nisoo-shell {
+  background: var(--ui-desk-island, var(--nisoo-surface, var(--panel)));
+}
+
+:root[data-ui-desktop-layout="inverted"] .nisoo-studio.is-work-shell :is(.nisoo-unified-sidebar, .nisoo-icon-rail) {
+  border-color: transparent;
+}
+
+:root[data-ui-desktop-layout="inverted"] .nisoo-studio.is-work-shell .nisoo-center-pane {
+  background: var(--ui-desk-shell, var(--nisoo-bg, var(--shell)));
+}
+
+/* Fix dark-mode composer dock solid black box artifact & command palette native button chrome */
+.nisoo-studio.is-work-shell .nisoo-composer-dock.is-meta-floating {
+  background: transparent;
+}
+
+.ui-desktop-command-list .ui-menu-item {
+  width: 100%;
+  border: 0;
+  border-left: 2.5px solid transparent;
+  border-radius: 9px;
+  padding: 8px 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  transform: none;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.ui-desktop-command-list .ui-menu-item::before {
+  display: none;
+}
+
+.ui-desktop-command-list .ui-menu-item:hover {
+  background: color-mix(in srgb, var(--ui-text, var(--text)) 6%, transparent);
+}
+
+.ui-desktop-command-list .ui-menu-item[data-highlighted="true"],
+.ui-desktop-command-list .ui-menu-item[aria-selected="true"] {
+  background: color-mix(in srgb, var(--ui-accent, var(--nu-rail-brand-bg)) 16%, transparent);
+  border-left-color: var(--ui-accent, var(--nu-rail-brand-bg));
+  color: var(--ui-text, var(--text));
+  transform: none;
+}
+
+.nisoo-inspector-sheet-wrap .nisoo-inspector-inner {
+  padding: 2px 2px 10px;
+  gap: 12px;
+}
+
+/* Fix settings appearance inline swatch bottom padding */
+.nisoo-appearance-inline {
+  padding-bottom: 6px;
+  overflow: visible;
+}
+
+/* 13px Work Mode dense rows + 2px vertical left focus bar */
+
+@media (max-width: 768px) {
+  .nisoo-studio.is-work-shell .nisoo-shell {
+    gap: 0;
+    padding: 0;
+  }
+
+  .nisoo-studio.is-work-shell .nisoo-center-pane {
+    border-radius: 0;
+    border: 0;
+  }
+}
+
+/* 2. Left sidebar multi-session concurrent status pills */
+
+@keyframes nisooSessionPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+/* 3. Minimal Work Composer Card (matches user reference screenshot) */
+
+/* 4. Companion Stage: 10-Expression Zero-Flicker Crossfade Stack + Day/Evening/Night Window Tint */
+.nisoo-expression-stack {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.nisoo-expression-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+
+.nisoo-expression-layer.is-shown {
+  opacity: 1;
+}
+
+.nisoo-stage-voice-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--panel));
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-stage-voice-source.is-spare {
+  border-color: var(--ui-warning, var(--amber));
+  color: var(--ui-warning, var(--amber));
+}
+
+/* Day / Evening / Night gentle stage window ambience (full-bleed presence stage only; zero boxed halo on chat empty hero) */
+.nisoo-presence-stage.is-time-day {
+  background-image: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--ui-accent, var(--cyan)) 10%, transparent), transparent 62%);
+}
+
+.nisoo-presence-stage.is-time-evening {
+  background-image: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--ui-warning, var(--amber)) 14%, transparent), transparent 64%);
+}
+
+.nisoo-presence-stage.is-time-night {
+  background-image: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--nisoo-text, var(--text)) 12%, transparent), transparent 66%);
+}
+
+.nisoo-chat-stage-shell.is-time-day,
+.nisoo-chat-stage-shell.is-time-evening,
+.nisoo-chat-stage-shell.is-time-night {
+  background-image: none;
+}
+
+/* 5. Expression Pack Studio (1-image -> 10-expression sheet) */
+.nisoo-expr-sheet-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .nisoo-expr-sheet-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.nisoo-expr-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--panel));
+}
+
+.nisoo-expr-cell.is-active {
+  border-color: var(--ui-accent, var(--cyan));
+}
+
+.nisoo-expr-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--nisoo-bg, var(--shell));
+}
+
+.nisoo-expr-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.nisoo-expr-cell-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}

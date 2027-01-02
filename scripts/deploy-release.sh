@@ -5,7 +5,17 @@ package_dir=${1:?usage: deploy-release.sh RELEASE_BUNDLE [--dry-run]}
 mode=${2:-apply}
 case "$mode" in apply|--dry-run) ;; *) echo "invalid mode" >&2; exit 2;; esac
 
-root=/opt/erdai-agent
+# S6: parameterize cloud install root (NISOO_INSTALL_ROOT > ERDAI_INSTALL_ROOT > live /opt/stacks/erdai > /opt/erdai-agent)
+if [ -n "${NISOO_INSTALL_ROOT:-}" ]; then
+  root=$NISOO_INSTALL_ROOT
+elif [ -n "${ERDAI_INSTALL_ROOT:-}" ]; then
+  root=$ERDAI_INSTALL_ROOT
+elif [ -d /opt/stacks/erdai ]; then
+  root=/opt/stacks/erdai
+else
+  root=/opt/erdai-agent
+fi
+case "$root" in *[!A-Za-z0-9._/-]*|'') echo "invalid installation root: $root" >&2; exit 2 ;; esac
 env_file=$root/.env
 stamp=$(date -u +%Y%m%d-%H%M%S)
 stage=
@@ -164,7 +174,7 @@ PY
 )
 export ERDAI_MEDIA_CHECK_TOKEN
 test -d "$root/data" || fail "missing $root/data"
-python3 - "$root/data/erdai-agent-core.sqlite3" "$schema" <<'PY'
+python3 - "$root/data/nisoo.sqlite3" "$schema" <<'PY'
 import sqlite3
 import sys
 with sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True) as db:
@@ -230,7 +240,7 @@ if docker container inspect erdai-media-check >/dev/null 2>&1; then
   old_media_check_image_ref=$(docker container inspect -f '{{.Config.Image}}' erdai-media-check)
   old_media_check_image_id=$(docker container inspect -f '{{.Image}}' erdai-media-check)
 fi
-old_channel_mode=$(python3 - "$root/data/erdai-agent-core.sqlite3" <<'PY'
+old_channel_mode=$(python3 - "$root/data/nisoo.sqlite3" <<'PY'
 import json
 import sqlite3
 import sys
@@ -264,7 +274,7 @@ if docker container inspect erdai-agent >/dev/null 2>&1; then
   old_container=erdai-agent-rollback-$release-$stamp
 fi
 
-python3 - "$root/data/erdai-agent-core.sqlite3" "$rollback_dir/erdai-agent-core.sqlite3" "$root/data/erdai-runtime.sqlite3" "$rollback_dir/erdai-runtime.sqlite3" <<'PY'
+python3 - "$root/data/nisoo.sqlite3" "$rollback_dir/nisoo.sqlite3" "$root/data/erdai-runtime.sqlite3" "$rollback_dir/erdai-runtime.sqlite3" <<'PY'
 import os
 import sqlite3
 import sys

@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 	"image/color"
 	"os"
 	"path/filepath"

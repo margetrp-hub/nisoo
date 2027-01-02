@@ -2,7 +2,7 @@ name: erdai-agent-lite
 
 services:
   erdai-agent:
-    image: ${ERDAI_RELEASE_IMAGE:-ghcr.io/margetrp-hub/nisoo:v1.4.0}
+    image: ${ERDAI_RELEASE_IMAGE:-ghcr.io/ohlao/nisoo:v2027.102.1}
     container_name: erdai-agent
     restart: unless-stopped
     ports:

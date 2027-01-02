@@ -20,6 +20,8 @@ import (
 	"unicode/utf8"
 )
 
+const mobileOwnerSenderRef = "mobile-owner"
+
 type streamEventSinkKey struct{}
 
 // streamEventSink carries real-time streaming token deltas and tool status
@@ -27,6 +29,7 @@ type streamEventSinkKey struct{}
 type streamEventSink struct {
 	OnDelta  func(delta string)
 	OnStatus func(status string)
+	OnTool   func(evt streamToolEvent)
 }
 
 func withStreamEventSink(ctx context.Context, sink *streamEventSink) context.Context {
@@ -231,7 +234,7 @@ func mobileAPIToken() string {
 }
 
 func setOpenAICORSHeaders(w http.ResponseWriter, r *http.Request) {
-	allowedRaw := strings.TrimSpace(os.Getenv("ERDAI_OPENAI_CORS_ORIGINS"))
+	allowedRaw := nisooEnv("OPENAI_CORS_ORIGINS")
 	origin := ""
 	if r != nil {
 		origin = strings.TrimSpace(r.Header.Get("Origin"))
@@ -247,7 +250,7 @@ func setOpenAICORSHeaders(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Erdai-Admin-Token")
+	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Nisoo-Admin-Token, X-Erdai-Admin-Token")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 }
 
@@ -255,7 +258,7 @@ func (a *AgentRuntime) openAIRequestHasAdminToken(r *http.Request) bool {
 	if a == nil || r == nil || strings.TrimSpace(a.adminToken) == "" {
 		return false
 	}
-	return tokenMatches(r.Header.Get(adminTokenHeader), a.adminToken)
+	return tokenMatches(requestAdminToken(r), a.adminToken)
 }
 
 func (a *AgentRuntime) handleOpenAIGateway(w http.ResponseWriter, r *http.Request) bool {
@@ -314,24 +317,24 @@ func (a *AgentRuntime) handleOpenAIModels(w http.ResponseWriter) {
 	now := time.Now().Unix()
 	models := []map[string]any{
 		{
-			"id":         "erdai",
+			"id":         "nisoo",
 			"object":     "model",
 			"created":    now,
-			"owned_by":   "erdai-agent",
+			"owned_by":   "nisoo-core",
 			"permission": []any{},
 		},
 	}
 	if a != nil && a.configStore != nil {
-		if page, err := a.configStore.listPersonas("default", 50, 0); err == nil {
-			for _, persona := range page.Items {
+		if personas, err := a.configStore.listPersonaIDsAndNames("default", 50); err == nil {
+			for _, persona := range personas {
 				if strings.TrimSpace(persona.ID) == "" {
 					continue
 				}
 				models = append(models, map[string]any{
-					"id":       "erdai/" + persona.ID,
+					"id":       "nisoo/" + persona.ID,
 					"object":   "model",
 					"created":  now,
-					"owned_by": "erdai-agent",
+					"owned_by": "nisoo-core",
 					"name":     persona.Name,
 				})
 			}
@@ -416,9 +419,9 @@ func (a *AgentRuntime) handleOpenAIChatCompletions(w http.ResponseWriter, r *htt
 
 	completionID := "chatcmpl-" + randomHexID(12)
 	created := time.Now().Unix()
-	resolvedModel := "erdai"
+	resolvedModel := "nisoo"
 	if pid := parseMobileModelPersonaID(req.Model); pid != "" {
-		resolvedModel = "erdai/" + pid
+		resolvedModel = "nisoo/" + pid
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -607,9 +610,9 @@ func (a *AgentRuntime) handleMobileChatAPI(w http.ResponseWriter, r *http.Reques
 			break
 		}
 	}
-	modelName := "erdai"
+	modelName := "nisoo"
 	if strings.TrimSpace(payload.PersonaID) != "" {
-		modelName = "erdai/" + strings.TrimSpace(payload.PersonaID)
+		modelName = "nisoo/" + strings.TrimSpace(payload.PersonaID)
 	}
 	var autoCaptured *companionAutoCapture
 	if strings.TrimSpace(latestMobileUserText) != "" {
@@ -631,7 +634,7 @@ func (a *AgentRuntime) handleMobileChatAPI(w http.ResponseWriter, r *http.Reques
 		"reply":         reply.Text,
 		"attachments":   reply.Attachments,
 		"model":         resolvedModel,
-		"personaId":     strings.TrimPrefix(resolvedModel, "erdai/"),
+		"personaId":     parseMobileModelPersonaID(resolvedModel),
 		"activeStyleId": activeStyleID,
 	}
 	if autoCaptured != nil {
@@ -666,6 +669,9 @@ func (a *AgentRuntime) handleMobileChatStreamAPI(w http.ResponseWriter, r *http.
 	var payload struct {
 		PersonaID        string               `json:"personaId"`
 		SessionID        string               `json:"sessionId"`
+		ProjectID        string               `json:"projectId"`
+		Mode             string               `json:"mode"`
+		AutonomyMode     string               `json:"autonomyMode"`
 		StyleID          string               `json:"styleId"`
 		StylePresetID    string               `json:"stylePresetId"`
 		Persist          *bool                `json:"persist"`
@@ -705,14 +711,33 @@ func (a *AgentRuntime) handleMobileChatStreamAPI(w http.ResponseWriter, r *http.
 		return coreInvalid("message or messages is required")
 	}
 
-	execCtx := r.Context()
+	sessionID := strings.TrimSpace(payload.SessionID)
+	explicitMode := strings.TrimSpace(payload.Mode)
+	if explicitMode == "" && sessionID != "" && a.configStore != nil {
+		if sessMeta, sErr := a.configStore.getCompanionSessionMeta(sessionID); sErr == nil && strings.TrimSpace(sessMeta.Mode) != "" {
+			explicitMode = sessMeta.Mode
+		}
+	}
+	var turnMode TurnMode
+	if len(payload.PartyPersonaIds) >= 2 && normalizeTurnMode(explicitMode) == "" {
+		turnMode = TurnModeChitchat
+	} else {
+		turnMode = resolveTurnMode(explicitMode, "private", webchatTransport, true)
+	}
+
+	execCtx := withTurnMode(r.Context(), turnMode)
+	execCtx = withAutonomyMode(execCtx, normalizeAutonomyMode(payload.AutonomyMode))
+	if strings.TrimSpace(payload.ProjectID) != "" {
+		execCtx = withProjectIDContext(execCtx, payload.ProjectID)
+	}
 	stylePromptParts := []string{}
 	if styleID := strings.TrimSpace(payload.StyleID); styleID != "" {
 		if preset, ok := a.findAnyReplyStylePreset(styleID); ok && strings.TrimSpace(preset.Prompt) != "" {
 			stylePromptParts = append(stylePromptParts, strings.TrimSpace(preset.Prompt))
 		}
 	}
-	if len(payload.PartyPersonaIds) < 2 {
+	// TECH-DEBT M7: Inner-thought tag hint is chitchat-only; never pollute work mode replies.
+	if turnMode == TurnModeChitchat && len(payload.PartyPersonaIds) < 2 {
 		stylePromptParts = append(stylePromptParts, companionInnerThoughtPromptHint)
 	}
 	if len(stylePromptParts) > 0 {
@@ -734,7 +759,6 @@ func (a *AgentRuntime) handleMobileChatStreamAPI(w http.ResponseWriter, r *http.
 		stylePromptParts = append(stylePromptParts, "当前处于无角色直聊模式：请使用清晰、客观、直接的中立助手语气回答，不要扮演虚拟角色或添加角色口癖。")
 		execCtx = withStyleOverrideContext(execCtx, strings.Join(stylePromptParts, "\n"))
 	}
-	sessionID := strings.TrimSpace(payload.SessionID)
 	canPersistSession := shouldPersist && sessionID != "" && a.configStore != nil && a.configStore.companionSessionExists(sessionID)
 	partyRoom := ""
 	if payload.PartyPersonaIds != nil {
@@ -755,6 +779,7 @@ func (a *AgentRuntime) handleMobileChatStreamAPI(w http.ResponseWriter, r *http.
 
 	var writeMu sync.Mutex
 	var streamedCount atomic.Int64
+	var collectedToolSteps []streamToolEvent
 	sink := &streamEventSink{
 		OnStatus: func(status string) {
 			if strings.TrimSpace(status) == "" {
@@ -773,17 +798,174 @@ func (a *AgentRuntime) handleMobileChatStreamAPI(w http.ResponseWriter, r *http.
 			writeNamedSSEEvent(w, flusher, "delta", map[string]string{"delta": delta})
 			writeMu.Unlock()
 		},
+		OnTool: func(evt streamToolEvent) {
+			writeMu.Lock()
+			found := false
+			for i := range collectedToolSteps {
+				if collectedToolSteps[i].ID == evt.ID {
+					collectedToolSteps[i] = evt
+					found = true
+					break
+				}
+			}
+			if !found {
+				collectedToolSteps = append(collectedToolSteps, evt)
+			}
+			writeNamedSSEEvent(w, flusher, "tool", evt)
+			writeMu.Unlock()
+		},
 	}
 
-	modelName := "erdai"
+	modelName := "nisoo"
 	if strings.TrimSpace(payload.PersonaID) != "" {
-		modelName = "erdai/" + strings.TrimSpace(payload.PersonaID)
+		modelName = "nisoo/" + strings.TrimSpace(payload.PersonaID)
 	}
+	// Evaluate out-of-character [...] director commands before persisting or running LLM.
+	directorState, _ := a.configStore.loadCompanionDirectorState(sessionID, strings.TrimSpace(payload.PersonaID))
+	oocParsed := parseOOCDirectorDirectives(latestUserText)
+	var oocNotice string
+	var turnSuppressImage, turnSuppressVoice bool
+	if oocParsed.HasDirectives && partyRoom == "" {
+		oocApplied, oocErr := a.applyOOCDirectorDirectives(sessionID, strings.TrimSpace(payload.PersonaID), oocParsed.Directives)
+		if oocErr == nil {
+			directorState = oocApplied.State
+			turnSuppressImage = oocApplied.TurnSuppressImage
+			turnSuppressVoice = oocApplied.TurnSuppressVoice
+			if len(oocApplied.Confirmations) > 0 {
+				oocNotice = strings.Join(oocApplied.Confirmations, "；")
+			}
+			// Handle pure-OOC messages or [暂停剧情] or [重出这张图] cleanly without polluting dialogue/memory!
+			if oocParsed.RemainingText == "" && len(latestUserImages) == 0 || oocApplied.PauseStory {
+				replyText := oocNotice
+				if oocApplied.ReadOnlyReport != "" {
+					if replyText != "" {
+						replyText = replyText + "\n\n" + oocApplied.ReadOnlyReport
+					} else {
+						replyText = oocApplied.ReadOnlyReport
+					}
+				}
+				var oocImages []string
+				var oocAttachments []agentAttachment
+				if oocApplied.RedrawRequested {
+					redrawPrompt := strings.TrimSpace(directorState.LastImagePrompt)
+					if oocApplied.RedrawTweak != "" {
+						if redrawPrompt != "" {
+							redrawPrompt = redrawPrompt + "\n【本次重绘微调要求】" + oocApplied.RedrawTweak
+						} else {
+							redrawPrompt = oocApplied.RedrawTweak
+						}
+					}
+					if redrawPrompt == "" {
+						replyText = "当前会话还没有可重绘的上一张图片，先生成一张图片或在 `[重出这张图：描述]` 中写明画面要求吧。"
+					} else {
+						redrawCtx := withDirectorTurnContext(execCtx, directorTurnContext{State: directorState})
+						ref := ""
+						if pid := strings.TrimSpace(payload.PersonaID); pid != "" {
+							if snap, sErr := a.resolveVisualAppearance(redrawCtx, runRecord{PersonaID: pid}, redrawPrompt, "image"); sErr == nil && snap.Reference != "" {
+								ref = snap.Reference
+							}
+						}
+						res, rErr := a.generateImageOnce(redrawCtx, redrawPrompt, true, ref)
+						if rErr != nil {
+							replyText = "重绘未完成：" + rErr.Error()
+						} else if len(res.Attachments) > 0 {
+							att := res.Attachments[0]
+							if att.URL == "" {
+								base := filepath.Base(firstNonEmpty(strings.TrimSpace(att.LocalPath), strings.TrimSpace(att.Name)))
+								if base != "" && base != "." && base != ".." {
+									att.URL = "/api/v1/companion/media/" + base
+								}
+							}
+							if att.Prompt == "" {
+								att.Prompt = redrawPrompt
+							}
+							a.recordLastSessionImage(sessionID, strings.TrimSpace(payload.PersonaID), att.Prompt, att.URL)
+							directorState.LastImagePrompt = att.Prompt
+							directorState.LastImageURL = att.URL
+							oocAttachments = append(oocAttachments, att)
+							if att.URL != "" {
+								oocImages = append(oocImages, att.URL)
+							}
+							if oocApplied.RedrawTweak != "" {
+								replyText = "已按「" + truncateRunes(oocApplied.RedrawTweak, 36) + "」微调重绘好啦～"
+							} else {
+								replyText = "已为你重新绘制好这张图啦～"
+							}
+						}
+					}
+				}
+				if replyText == "" {
+					replyText = "已收到系统指令并更新会话设定。"
+				}
+				writeMu.Lock()
+				writeNamedSSEEvent(w, flusher, "delta", map[string]string{"delta": replyText})
+				writeNamedSSEEvent(w, flusher, "done", map[string]any{
+					"reply":         replyText,
+					"segments":      []string{replyText},
+					"mood":          "neutral",
+					"moodLabel":     "系统指令",
+					"ooc":           true,
+					"oocNotice":     oocNotice,
+					"suppressVoice": true,
+					"directorState": directorState,
+					"images":        oocImages,
+					"attachments":   oocAttachments,
+					"model":         modelName,
+					"personaId":     strings.TrimSpace(payload.PersonaID),
+					"sessionId":     sessionID,
+					"activeStyleId": strings.TrimSpace(payload.StyleID),
+				})
+				writeMu.Unlock()
+				return nil
+			}
+			// Hybrid message: strip [...] directive from user text so memories and story stay pure.
+			latestUserText = oocParsed.RemainingText
+			for i := len(messages) - 1; i >= 0; i-- {
+				if strings.EqualFold(strings.TrimSpace(messages[i].Role), "user") {
+					if len(latestUserImages) == 0 {
+						rawText, _ := json.Marshal(latestUserText)
+						messages[i].Content = rawText
+					} else {
+						parts := make([]any, 0, len(latestUserImages)+1)
+						if latestUserText != "" {
+							parts = append(parts, map[string]any{"type": "text", "text": latestUserText})
+						}
+						for _, img := range latestUserImages {
+							parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": img}})
+						}
+						rawParts, _ := json.Marshal(parts)
+						messages[i].Content = rawParts
+					}
+					break
+				}
+			}
+		}
+	}
+
+	// Determine whether any active session-isolated skill mandates memory sandboxing.
+	isolateMemory := false
+	if len(directorState.ActiveIsolatedSkills) > 0 && a.configStore != nil {
+		for _, fSkill := range a.configStore.fileSkillCatalog() {
+			if fSkill.Enabled && fSkill.IsolateMemory && isSkillExplicitlyActivated(fSkill.ID, directorState.ActiveIsolatedSkills) {
+				isolateMemory = true
+				break
+			}
+		}
+	}
+	execCtx = withDirectorTurnContext(execCtx, directorTurnContext{
+		State:         directorState,
+		SuppressImage: turnSuppressImage || directorState.ImageMode == "paused",
+		SuppressVoice: turnSuppressVoice || directorState.VoiceMode == "text",
+		IsolateMemory: isolateMemory,
+	})
+
 	if partyRoom == "" && canPersistSession && (strings.TrimSpace(latestUserText) != "" || len(latestUserImages) > 0) {
-		_, _ = a.configStore.appendCompanionMessage(sessionID, "user", strings.TrimSpace(latestUserText), "", nil, latestUserImages, nil, "")
+		if userMsg, mErr := a.configStore.appendCompanionMessage(sessionID, "user", strings.TrimSpace(latestUserText), "", nil, latestUserImages, nil, ""); mErr == nil {
+			a.captureTurnCheckpoint(execCtx, sessionID, userMsg.ID)
+		}
 	}
 	var autoCaptured *companionAutoCapture
-	if partyRoom == "" && shouldPersist && strings.TrimSpace(latestUserText) != "" {
+	if partyRoom == "" && shouldPersist && !isolateMemory && strings.TrimSpace(latestUserText) != "" {
 		autoCaptured = a.captureCompanionChatIntents(strings.TrimSpace(payload.PersonaID), sessionID, latestUserText, time.Now().UTC())
 	}
 
@@ -875,10 +1057,7 @@ func (a *AgentRuntime) handleMobileChatStreamAPI(w http.ResponseWriter, r *http.
 		}
 	}
 
-	resolvedPersonaID = strings.TrimPrefix(resolvedModel, "erdai/")
-	if resolvedPersonaID == "erdai" {
-		resolvedPersonaID = ""
-	}
+	resolvedPersonaID = parseMobileModelPersonaID(resolvedModel)
 	mood, moodLabel := a.currentCompanionMood(r.Context(), resolvedPersonaID, sessionID)
 	innerThought := ""
 	if cleanedThought, extractedThought := extractCompanionInnerThought(reply.Text); extractedThought != "" {
@@ -917,6 +1096,11 @@ func (a *AgentRuntime) handleMobileChatStreamAPI(w http.ResponseWriter, r *http.
 		}
 		if strings.EqualFold(strings.TrimSpace(att.Kind), "image") && att.URL != "" {
 			assistantImages = append(assistantImages, att.URL)
+			a.recordLastSessionImage(sessionID, resolvedPersonaID, att.Prompt, att.URL)
+			directorState.LastImageURL = att.URL
+			if strings.TrimSpace(att.Prompt) != "" {
+				directorState.LastImagePrompt = strings.TrimSpace(att.Prompt)
+			}
 		}
 	}
 
@@ -932,13 +1116,17 @@ func (a *AgentRuntime) handleMobileChatStreamAPI(w http.ResponseWriter, r *http.
 				AvatarCandidateID: att.AvatarCandidateID,
 				AvatarLabel:       att.AvatarLabel,
 				AvatarApplied:     att.AvatarApplied,
+				Prompt:            att.Prompt,
 			})
 		}
-		_, _ = a.configStore.appendCompanionMessageWithThought(sessionID, "assistant", reply.Text, moodLabel, innerThought, segments, assistantImages, atts, "")
+		writeMu.Lock()
+		savedSteps := append([]streamToolEvent(nil), collectedToolSteps...)
+		writeMu.Unlock()
+		_, _ = a.configStore.appendCompanionMessageFull(sessionID, "assistant", reply.Text, moodLabel, innerThought, segments, assistantImages, atts, savedSteps, "")
 		a.configStore.recordHomesteadChatAffinity(resolvedPersonaID, time.Now())
 	}
 
-	usedMemories := a.collectUsedMemorySummaries(r.Context(), resolvedPersonaID, latestUserText, 5)
+	usedMemories := a.collectUsedMemorySummaries(r.Context(), resolvedPersonaID, mobileOwnerSenderRef, latestUserText, 5)
 	donePayload := map[string]any{
 		"reply":         reply.Text,
 		"innerThought":  innerThought,
@@ -952,7 +1140,20 @@ func (a *AgentRuntime) handleMobileChatStreamAPI(w http.ResponseWriter, r *http.
 		"model":         resolvedModel,
 		"personaId":     resolvedPersonaID,
 		"sessionId":     sessionID,
+		"turnMode":      string(turnMode),
 		"activeStyleId": activeStyleID,
+		"directorState": directorState,
+	}
+	if len(reply.DegradedTools) > 0 {
+		donePayload["degradedTools"] = reply.DegradedTools
+	}
+	if oocNotice != "" {
+		donePayload["oocNotice"] = oocNotice
+	}
+	if turnSuppressVoice || directorState.VoiceMode == "text" {
+		donePayload["suppressVoice"] = true
+	} else if directorState.VoiceMode == "voice" {
+		donePayload["preferVoice"] = true
 	}
 	if autoCaptured != nil {
 		donePayload["autoCaptured"] = autoCaptured
@@ -992,9 +1193,9 @@ func (a *AgentRuntime) executeMobileAssistantMessagesWithAuthority(
 			personaID = strings.TrimSpace(*cfg.ActivePersonaID)
 		}
 	}
-	resolvedModel := "erdai"
+	resolvedModel := "nisoo"
 	if personaID != "" {
-		resolvedModel = "erdai/" + personaID
+		resolvedModel = "nisoo/" + personaID
 	}
 
 	// Extract latest user turn + any images, plus recent prior turns as lightweight context if provided.
@@ -1058,6 +1259,10 @@ func (a *AgentRuntime) executeMobileAssistantMessagesWithAuthority(
 		sessionKey = "owner"
 	}
 	runID := "mob_" + randomHexID(12)
+	runTurnMode := turnModeFromContext(ctx)
+	if runTurnMode == "" {
+		runTurnMode = resolveTurnMode("", "private", webchatTransport, isAdmin)
+	}
 	run := runRecord{
 		ID:                runID,
 		EventID:           runID,
@@ -1066,8 +1271,9 @@ func (a *AgentRuntime) executeMobileAssistantMessagesWithAuthority(
 		TransportInstance: "mobile-gateway",
 		ConversationRef:   "mobile:" + sessionKey,
 		ConversationKind:  "private",
-		SenderRef:         "mobile-owner",
+		SenderRef:         mobileOwnerSenderRef,
 		PersonaID:         personaID,
+		TurnMode:          runTurnMode,
 		IsAdmin:           isAdmin,
 		IsWake:            true,
 		Attachments:       attachments,
@@ -1108,10 +1314,14 @@ func (a *AgentRuntime) executeMobileAssistantMessagesWithAuthority(
 
 func parseMobileModelPersonaID(model string) string {
 	trimmed := strings.TrimSpace(model)
-	if trimmed == "" || strings.EqualFold(trimmed, "erdai") || strings.EqualFold(trimmed, "default") {
+	low := strings.ToLower(trimmed)
+	if trimmed == "" || low == "nisoo" || low == "erdai" || low == "default" {
 		return ""
 	}
-	if strings.HasPrefix(strings.ToLower(trimmed), "erdai/") {
+	if strings.HasPrefix(low, "nisoo/") {
+		return strings.TrimSpace(trimmed[len("nisoo/"):])
+	}
+	if strings.HasPrefix(low, "erdai/") {
 		return strings.TrimSpace(trimmed[len("erdai/"):])
 	}
 	return trimmed

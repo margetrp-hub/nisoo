@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 )
 
 type styleOverrideCtxKey struct{}
@@ -100,6 +100,18 @@ func (a *AgentRuntime) handleCompanionManagement(w http.ResponseWriter, r *http.
 	case path == "/api/v1/companion/vault" || strings.HasPrefix(path, "/api/v1/companion/vault/"):
 		return a.handleCompanionVaultAPI(w, r, path)
 
+	case path == "/api/v1/companion/director-state":
+		return a.handleCompanionDirectorState(w, r)
+
+	case path == "/api/v1/companion/visual/redraw":
+		return a.handleCompanionVisualRedraw(w, r)
+
+	case path == "/api/v1/companion/comfyui-workflows":
+		return a.handleComfyUIWorkflowsAPI(w, r)
+
+	case path == "/api/v1/companion/lookbook" || strings.HasPrefix(path, "/api/v1/companion/lookbook/"):
+		return a.handleCompanionLookbookAPI(w, r, path)
+
 	case path == "/api/v1/companion/weather":
 		return a.handleCompanionWeatherAPI(w, r)
 
@@ -117,6 +129,9 @@ func (a *AgentRuntime) handleCompanionManagement(w http.ResponseWriter, r *http.
 			return mgmtMethodNotAllowed()
 		}
 		return a.handleCompanionActivityGet(w, r)
+
+	case path == "/api/v1/companion/partners" || strings.HasPrefix(path, "/api/v1/companion/partners/"):
+		return a.handleCompanionPartners(w, r, path)
 
 	case path == "/api/v1/companion/persona-archetypes":
 		return a.handleCompanionPersonaArchetypes(w, r)
@@ -390,12 +405,12 @@ func (a *AgentRuntime) handleCompanionState(w http.ResponseWriter, r *http.Reque
 		"memoryCount":     memoryCount,
 		"liveState":       card.LiveState,
 		"voiceMode":       a.isConversationVoiceModeActive("mobile:" + firstNonEmpty(sessionID, "owner")),
-		"desktopMode":     isTruthyEnvFlag("ERDAI_DESKTOP_MODE") || strings.TrimSpace(os.Getenv("ERDAI_LITE_MODE")) == "1",
+		"desktopMode":     isTruthyEnvFlag("NISOO_DESKTOP_MODE") || isTruthyEnvFlag("NISOO_LITE_MODE"),
 		"deploymentMode":  resolveDeploymentMode(),
 		"edition":         resolveRuntimeEdition(),
 		"proSyncContract": proSyncContractVersion,
 		"schemaVersion":   nativeCoreSchemaVersion,
-		"version":         erdaiRuntimeVersion,
+		"version":         nisooRuntimeVersion,
 	})
 	return nil
 }
@@ -463,22 +478,41 @@ func (a *AgentRuntime) handleChatSessionsCollection(w http.ResponseWriter, r *ht
 	case http.MethodGet:
 		pid := strings.TrimSpace(r.URL.Query().Get("personaId"))
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
+		excludeEmpty := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("excludeEmpty")), "1") ||
+			strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("excludeEmpty")), "true")
+		if excludeEmpty {
+			_, _ = a.configStore.pruneEmptyCompanionSessions(3 * time.Minute)
+		}
 		items, err := a.configStore.listCompanionSessions(pid, q, 100)
 		if err != nil {
 			return err
+		}
+		if excludeEmpty {
+			filtered := make([]companionSessionRecord, 0, len(items))
+			for _, it := range items {
+				if it.MessageCount == 0 && !it.Pinned && !it.IsEphemeral && strings.TrimSpace(it.EngineID) == "" && (it.Title == "" || it.Title == "新对话") {
+					continue
+				}
+				filtered = append(filtered, it)
+			}
+			items = filtered
 		}
 		mgmtWriteData(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 		return nil
 
 	case http.MethodPost:
 		var payload struct {
-			PersonaID  string `json:"personaId"`
-			Title      string `json:"title"`
-			StyleID    string `json:"styleId"`
-			BubbleMode *bool  `json:"bubbleMode"`
-			AutoTTS    *bool  `json:"autoTts"`
+			PersonaID      string `json:"personaId"`
+			ProjectID      string `json:"projectId"`
+			EngineID       string `json:"engineId"`
+			NativeThreadID string `json:"nativeThreadId"`
+			IsEphemeral    *bool  `json:"isEphemeral"`
+			Title          string `json:"title"`
+			StyleID        string `json:"styleId"`
+			BubbleMode     *bool  `json:"bubbleMode"`
+			AutoTTS        *bool  `json:"autoTts"`
 		}
-		if _, err := decodeCoreObject(r, coreFieldSet("personaId", "title", "styleId", "bubbleMode", "autoTts"), "chat session", &payload); err != nil {
+		if _, err := decodeCoreObject(r, coreFieldSet("personaId", "projectId", "engineId", "nativeThreadId", "isEphemeral", "title", "styleId", "bubbleMode", "autoTts"), "chat session", &payload); err != nil {
 			return err
 		}
 		bubble := true
@@ -489,7 +523,21 @@ func (a *AgentRuntime) handleChatSessionsCollection(w http.ResponseWriter, r *ht
 		if payload.AutoTTS != nil {
 			autoTTS = *payload.AutoTTS
 		}
-		rec, err := a.configStore.createCompanionSession(payload.PersonaID, payload.Title, payload.StyleID, bubble, autoTTS)
+		isEphemeral := false
+		if payload.IsEphemeral != nil {
+			isEphemeral = *payload.IsEphemeral
+		}
+		rec, err := a.configStore.createCompanionSessionWithOptions(companionSessionCreateOptions{
+			PersonaID:      payload.PersonaID,
+			ProjectID:      payload.ProjectID,
+			EngineID:       payload.EngineID,
+			NativeThreadID: payload.NativeThreadID,
+			IsEphemeral:    isEphemeral,
+			Title:          payload.Title,
+			StyleID:        payload.StyleID,
+			BubbleMode:     bubble,
+			AutoTTS:        autoTTS,
+		})
 		if err != nil {
 			return err
 		}
@@ -502,10 +550,40 @@ func (a *AgentRuntime) handleChatSessionsCollection(w http.ResponseWriter, r *ht
 }
 
 func (a *AgentRuntime) handleChatSessionItem(w http.ResponseWriter, r *http.Request, path string) error {
+	rest := strings.TrimPrefix(path, "/api/v1/chat/sessions/")
+	if strings.HasSuffix(rest, "/checkpoints") {
+		sid := strings.TrimPrefix(strings.TrimSuffix(rest, "/checkpoints"), "mobile:")
+		if sid == "" || strings.Contains(sid, "/") {
+			return mgmtNotFound("chat session")
+		}
+		return a.handleChatSessionCheckpoints(w, r, sid)
+	}
+	if strings.HasSuffix(rest, "/rewind") {
+		sid := strings.TrimPrefix(strings.TrimSuffix(rest, "/rewind"), "mobile:")
+		if sid == "" || strings.Contains(sid, "/") {
+			return mgmtNotFound("chat session")
+		}
+		return a.handleChatSessionRewind(w, r, sid)
+	}
+	if strings.HasSuffix(rest, "/handoff") {
+		sid := strings.TrimPrefix(strings.TrimSuffix(rest, "/handoff"), "mobile:")
+		if sid == "" || strings.Contains(sid, "/") {
+			return mgmtNotFound("chat session")
+		}
+		return a.handleChatSessionHandoff(w, r, sid)
+	}
+	if strings.HasSuffix(rest, "/promote-project") {
+		sid := strings.TrimPrefix(strings.TrimSuffix(rest, "/promote-project"), "mobile:")
+		if sid == "" || strings.Contains(sid, "/") {
+			return mgmtNotFound("chat session")
+		}
+		return a.handleChatSessionPromoteProject(w, r, sid)
+	}
 	id, err := mgmtPathID(path, "/api/v1/chat/sessions/")
 	if err != nil {
 		return err
 	}
+	id = strings.TrimPrefix(id, "mobile:")
 	switch r.Method {
 	case http.MethodGet:
 		if members, ok := r.URL.Query()["party"]; ok {
@@ -535,7 +613,7 @@ func (a *AgentRuntime) handleChatSessionItem(w http.ResponseWriter, r *http.Requ
 
 	case http.MethodPut:
 		var patch companionSessionPatch
-		fields, err := decodeCoreObject(r, coreFieldSet("title", "personaId", "styleId", "pinned", "bubbleMode", "autoTts"), "chat session patch", &patch)
+		fields, err := decodeCoreObject(r, coreFieldSet("title", "personaId", "projectId", "engineId", "nativeThreadId", "isEphemeral", "mode", "styleId", "pinned", "bubbleMode", "autoTts"), "chat session patch", &patch)
 		if err != nil {
 			return err
 		}
@@ -559,6 +637,164 @@ func (a *AgentRuntime) handleChatSessionItem(w http.ResponseWriter, r *http.Requ
 	default:
 		return mgmtMethodNotAllowed()
 	}
+}
+
+func (a *AgentRuntime) handleChatSessionHandoff(w http.ResponseWriter, r *http.Request, sourceSessionID string) error {
+	if r.Method != http.MethodPost {
+		return mgmtMethodNotAllowed()
+	}
+	var req struct {
+		TargetSessionID string `json:"targetSessionId"`
+		TargetPersonaID string `json:"targetPersonaId"`
+		TargetEngineID  string `json:"targetEngineId"`
+		TargetProjectID string `json:"targetProjectId"`
+		Summary         string `json:"summary"`
+		MessageText     string `json:"messageText"`
+		OpenNewSession  bool   `json:"openNewSession"`
+		Title           string `json:"title"`
+	}
+	if _, err := decodeCoreObject(r, coreFieldSet(
+		"targetSessionId", "targetPersonaId", "targetEngineId", "targetProjectId",
+		"summary", "messageText", "openNewSession", "title",
+	), "session handoff", &req); err != nil {
+		return err
+	}
+
+	sourceSession, sourceMessages, err := a.configStore.getCompanionSession(sourceSessionID)
+	if err != nil {
+		return err
+	}
+	deliverable := strings.TrimSpace(req.Summary)
+	if deliverable == "" {
+		deliverable = strings.TrimSpace(req.MessageText)
+	}
+	if deliverable == "" {
+		for i := len(sourceMessages) - 1; i >= 0; i-- {
+			if strings.EqualFold(sourceMessages[i].Role, "assistant") && strings.TrimSpace(sourceMessages[i].Content) != "" {
+				deliverable = strings.TrimSpace(sourceMessages[i].Content)
+				break
+			}
+		}
+	}
+	if deliverable == "" && len(sourceMessages) > 0 {
+		deliverable = strings.TrimSpace(sourceMessages[len(sourceMessages)-1].Content)
+	}
+	for strings.HasPrefix(deliverable, "【成果交接") {
+		idx := strings.Index(deliverable, "】")
+		if idx < 0 {
+			break
+		}
+		deliverable = strings.TrimSpace(deliverable[idx+len("】"):])
+	}
+	deliverable = truncateRunes(deliverable, 1800)
+	if deliverable == "" {
+		return coreInvalid("源会话暂无可交接的内容")
+	}
+
+	var targetSession companionSessionRecord
+	if targetID := strings.TrimSpace(req.TargetSessionID); targetID != "" {
+		if targetID == sourceSession.ID {
+			return coreInvalid("目标会话不能与当前会话相同")
+		}
+		targetSession, err = a.configStore.getCompanionSessionMeta(targetID)
+		if err != nil {
+			return err
+		}
+	} else if req.OpenNewSession || strings.TrimSpace(req.TargetPersonaID) != "" || strings.TrimSpace(req.TargetEngineID) != "" {
+		projID := strings.TrimSpace(req.TargetProjectID)
+		if projID == "" && !sourceSession.IsEphemeral {
+			projID = sourceSession.ProjectID
+		}
+		personaID := firstNonEmpty(strings.TrimSpace(req.TargetPersonaID), sourceSession.PersonaID)
+		title := truncateRunes(strings.TrimSpace(req.Title), 60)
+		if title == "" {
+			title = truncateRunes("交接 · "+firstNonEmpty(sourceSession.Title, "会话"), 60)
+		}
+		targetSession, err = a.configStore.createCompanionSessionWithOptions(companionSessionCreateOptions{
+			PersonaID:  personaID,
+			ProjectID:  projID,
+			EngineID:   strings.TrimSpace(req.TargetEngineID),
+			Title:      title,
+			BubbleMode: true,
+		})
+		if err != nil {
+			return err
+		}
+	} else {
+		return coreInvalid("请选择交接目标会话或开启新会话")
+	}
+
+	sourceLabel := firstNonEmpty(strings.TrimSpace(sourceSession.Title), sourceSession.ID)
+	if sourceSession.EngineID != "" {
+		sourceLabel = fmt.Sprintf("%s · %s", sourceLabel, strings.ToUpper(sourceSession.EngineID))
+	}
+	handoffContent := fmt.Sprintf("【成果交接 · 来自「%s」】\n\n%s", sourceLabel, deliverable)
+	msg, err := a.configStore.appendCompanionMessage(targetSession.ID, "assistant", handoffContent, "handoff", nil, nil, nil, "")
+	if err != nil {
+		return err
+	}
+	evID, _ := randomID("hndf")
+	receipt, _ := a.upsertExecutionReceipt(r.Context(), executionReceiptRecord{
+		SessionID: targetSession.ID,
+		Source:    firstNonEmpty(sourceSession.EngineID, sourceSession.PersonaID, "partner"),
+		EventID:   evID,
+		Seq:       1,
+		Kind:      "handoff_receipt",
+		State:     "completed",
+		Payload: map[string]any{
+			"sourceSessionId": sourceSession.ID,
+			"sourceTitle":     sourceSession.Title,
+			"sourceEngineId":  sourceSession.EngineID,
+			"targetSessionId": targetSession.ID,
+			"targetTitle":     targetSession.Title,
+			"targetEngineId":  targetSession.EngineID,
+			"preview":         truncateRunes(deliverable, 160),
+		},
+	})
+	refreshedTarget, _ := a.configStore.getCompanionSessionMeta(targetSession.ID)
+	if refreshedTarget.ID != "" {
+		targetSession = refreshedTarget
+	}
+	mgmtWriteData(w, http.StatusOK, map[string]any{
+		"sourceSessionId": sourceSession.ID,
+		"targetSession":   targetSession,
+		"message":         msg,
+		"receipt":         receipt,
+	})
+	return nil
+}
+
+func (a *AgentRuntime) handleChatSessionPromoteProject(w http.ResponseWriter, r *http.Request, sessionID string) error {
+	if r.Method != http.MethodPost {
+		return mgmtMethodNotAllowed()
+	}
+	var req struct {
+		ProjectID string `json:"projectId"`
+		Title     string `json:"title"`
+	}
+	if _, err := decodeCoreObject(r, coreFieldSet("projectId", "title"), "promote ephemeral session", &req); err != nil {
+		return err
+	}
+	projectID := strings.TrimSpace(req.ProjectID)
+	if projectID == "" {
+		projectID = "default"
+	}
+	ephemeralFalse := false
+	patch := companionSessionPatch{
+		ProjectID:   &projectID,
+		IsEphemeral: &ephemeralFalse,
+	}
+	if t := strings.TrimSpace(req.Title); t != "" {
+		patch.Title = &t
+	}
+	updated, err := a.configStore.updateCompanionSession(sessionID, patch)
+	if err != nil {
+		return err
+	}
+	mgmtWriteData(w, http.StatusOK, map[string]any{
+		"session": updated,
+	})
+	return nil
 }
 
 func (a *AgentRuntime) handleCustomReplyStylesCollection(w http.ResponseWriter, r *http.Request) error {
@@ -764,7 +1000,7 @@ func (a *AgentRuntime) resolveCompanionVoiceTarget(ctx context.Context, requeste
 	}
 
 	if envBase := strings.TrimSpace(a.effectiveVoiceAPIBase()); envBase != "" {
-		if envKey := strings.TrimSpace(os.Getenv("ERDAI_VOICE_API_KEY")); envKey != "" {
+		if envKey := nisooEnv("VOICE_API_KEY"); envKey != "" {
 			return "openai", envBase, envKey, defaultVoice, defaultLang, timeoutSec
 		}
 	}
@@ -1231,9 +1467,9 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 			defer cancel()
 			sum := sha256.Sum256([]byte("edge:" + edgeVoice + ":" + text))
 			edgeCfg := voice.EdgeTTSConfig{
-				EndpointURL: strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_WSS_URL")),
+				EndpointURL: nisooEnv("EDGE_TTS_WSS_URL"),
 				HTTPProxy:   strings.TrimSpace(a.effectiveEdgeTTSProxy()),
-				GECVersion:  strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_GEC_VERSION")),
+				GECVersion:  nisooEnv("EDGE_TTS_GEC_VERSION"),
 				Voice:       edgeVoice,
 				Rate:        rate,
 				Pitch:       pitch,
@@ -1474,10 +1710,10 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	sidecarURL := strings.TrimSpace(os.Getenv("ERDAI_EMOTION_TTS_URL"))
+	sidecarURL := nisooEnv("EMOTION_TTS_URL")
 	trySidecarTTS := func() (bool, error) {
 		if sidecarURL == "" {
-			return false, errors.New("未配置 ERDAI_EMOTION_TTS_URL")
+			return false, errors.New("未配置 NISOO_EMOTION_TTS_URL")
 		}
 		hashHex := ttsContentHashHex("sidecar", sidecarURL, pid, chosenVoice, rawText)
 		fileName, mimeType, sidecarErr := a.lookupOrSynthesizeCachedTTS("cvoice", hashHex, []string{".wav", ".mp3", ".ogg"}, func() ([]byte, string, error) {
@@ -1487,7 +1723,7 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 				subCtx,
 				a.client,
 				sidecarURL,
-				strings.TrimSpace(os.Getenv("ERDAI_EMOTION_TTS_TOKEN")),
+				nisooEnv("EMOTION_TTS_TOKEN"),
 				chosenVoice,
 				pid,
 				rawText,
@@ -1542,7 +1778,7 @@ func (a *AgentRuntime) handleCompanionTTS(w http.ResponseWriter, r *http.Request
 		}
 		// In live desktop/server runs without paid cloud voice keys, use free Edge-TTS
 		// automatically unless explicitly disabled or running inside offline unit tests without mock WSS URL.
-		edgeMockURL := strings.TrimSpace(os.Getenv("ERDAI_EDGE_TTS_WSS_URL"))
+		edgeMockURL := nisooEnv("EDGE_TTS_WSS_URL")
 		edgeAllowed := edgeMockURL != "" || (!isTestRun && !a.effectiveEdgeTTSDisabled())
 		if edgeAllowed {
 			if ok, err := tryEdgeTTS(); ok {
@@ -1739,15 +1975,28 @@ func (a *AgentRuntime) handleCompanionAudioMedia(w http.ResponseWriter, r *http.
 	default:
 		return mgmtNotFound("media")
 	}
-	root, err := os.OpenRoot(a.mediaDir)
+	openLocalMedia := func() (*os.Root, *os.File, error) {
+		root, rErr := os.OpenRoot(a.mediaDir)
+		if rErr != nil {
+			return nil, nil, rErr
+		}
+		f, fErr := root.Open(name)
+		if fErr != nil {
+			_ = root.Close()
+			return nil, nil, fErr
+		}
+		return root, f, nil
+	}
+	root, file, err := openLocalMedia()
+	if err != nil && errors.Is(err, os.ErrNotExist) {
+		if a.fetchMissingMediaFromPeers(r.Context(), r.URL.RequestURI(), filepath.Join(a.mediaDir, name), r.Header.Get(brainSyncPeerFetchHeader) == "1") {
+			root, file, err = openLocalMedia()
+		}
+	}
 	if err != nil {
 		return mgmtNotFound("media")
 	}
 	defer root.Close()
-	file, err := root.Open(name)
-	if err != nil {
-		return mgmtNotFound("media")
-	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {

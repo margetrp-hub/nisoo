@@ -96,9 +96,9 @@ func TestCentralPointsUnknownNeverFallsBack(t *testing.T) {
 				t.Fatalf("unknown hidden: %v %s", err, reply.Text)
 			}
 			for _, table := range []string{"agent_points_ledger", "agent_affiliate_bindings", "agent_affiliate_owners"} {
-				var count int
-				if err := a.db.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
-					t.Fatalf("old ledger mutated %s %d %v", table, count, err)
+				var name string
+				if err := a.db.QueryRow("SELECT name FROM sqlite_master WHERE type='table' AND name=?", table).Scan(&name); err == nil {
+					t.Fatalf("retired local points table %s should not exist", table)
 				}
 			}
 		})

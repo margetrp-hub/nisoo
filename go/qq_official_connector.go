@@ -687,9 +687,10 @@ func normalizeQQOfficialDTOMessage(message dto.Message) qqOfficialInboundMessage
 
 func normalizeQQOfficialRawMessage(message qqOfficialRawMessage, kind string) qqOfficialInboundMessage {
 	authorID := firstNonEmpty(message.Author.ID, message.Author.MemberOpenID, message.Author.UserOpenID)
-	if kind == "group" || kind == "group_plain" {
+	switch kind {
+	case "group", "group_plain":
 		authorID = firstNonEmpty(message.Author.MemberOpenID, message.Author.ID, message.Author.UserOpenID)
-	} else if kind == "c2c" {
+	case "c2c":
 		authorID = firstNonEmpty(message.Author.UserOpenID, message.Author.ID, message.Author.MemberOpenID)
 	}
 	inbound := qqOfficialInboundMessage{
@@ -986,7 +987,7 @@ func qqTransportAttachments(values []*dto.MessageAttachment) []transportAttachme
 			continue
 		}
 		contentType := strings.ToLower(strings.TrimSpace(value.ContentType))
-		kind := "file"
+		var kind string
 		switch {
 		case strings.HasPrefix(contentType, "image"):
 			kind = "image"
@@ -1270,7 +1271,6 @@ func (c *qqOfficialConnector) sendAttachment(ctx context.Context, route platform
 		return &platformDeliveryError{Retryable: false, Reason: "qq_attachment_size_invalid"}
 	}
 	encodedMedia := base64.StdEncoding.EncodeToString(data)
-	data = nil // Release raw media bytes before RPC serialization to curb peak RSS.
 	upload := qqRichMediaUpload{FileType: fileType, FileData: encodedMedia, FileName: fileName}
 	var uploaded *dto.Message
 	if route.Kind == "group" {

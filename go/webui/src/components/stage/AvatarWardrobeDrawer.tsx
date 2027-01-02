@@ -32,6 +32,7 @@ const Live2DStageCanvas = lazy(() =>
 const ThreeDStageCanvas = lazy(() =>
   import('./ThreeDStageCanvas').then((m) => ({ default: m.ThreeDStageCanvas })),
 );
+import { CLOUD_WORKSHOP_ORIGIN } from '../../config/nisooConfig';
 import {
   SKIN_PRESETS,
   buildExportSkinJSON,
@@ -42,7 +43,6 @@ import {
 import { useUiTheme } from '../../theme';
 import { pushUndoableToast } from '../ui';
 
-const CLOUD_WORKSHOP_ORIGIN = 'https://craft.ohlao.cfd';
 const CLOUD_WORKSHOP_INDEX_URL = `${CLOUD_WORKSHOP_ORIGIN}/nisoo-index.json`;
 const CLOUD_WORKSHOP_SUBMIT_URL = `${CLOUD_WORKSHOP_ORIGIN}/api/v1/submit`;
 
@@ -75,6 +75,7 @@ import {
   type AvatarSlotCode,
   type SkinBackdropKind,
 } from './avatarPackApi';
+import { NISOO_FEATURES } from '../../config/nisooConfig';
 import { useStageVisibilityPaused } from './ChibiStateStageMedia';
 
 function WardrobePreviewVideo({
@@ -214,7 +215,7 @@ export function AvatarWardrobeDrawer({
       const data = (await res.json()) as { items?: CloudWorkshopSkinItem[] };
       if (!mountedRef.current || controller.signal.aborted) return;
       const skins = (Array.isArray(data.items) ? data.items : []).filter(
-        (it) => it && (it.kind === 'nisoo-skin' || it.kind === 'erdai-skin') && it.nisooSkin,
+        (it) => it && (it.kind === 'nisoo-skin' || it.kind === 'nisoo-skin') && it.nisooSkin,
       );
       const unique = new Map<string, CloudWorkshopSkinItem>();
       for (const item of skins) {
@@ -679,7 +680,7 @@ export function AvatarWardrobeDrawer({
         summary: submitSummary.trim() || '来自 Nisoo 客户端投稿的自定义皮肤方案',
         tags: ['Nisoo', isDarkMode ? '暗色' : '浅色'],
         nisooSkin: {
-          schema: 'erdai-skin-v1',
+          schema: 'nisoo-skin-v1',
           presetId: currentSkin.presetId || undefined,
           themeId: activeThemeId,
           accentColor: currentSkin.accentColor || '#38bdf8',
@@ -756,11 +757,11 @@ export function AvatarWardrobeDrawer({
   const displayStartupSec = draftStartupSec ?? (currentSkin.startupMaxSec || 5);
 
   return (
-      <div className="erdai-wardrobe-body" aria-label={`${personaName}的装扮`}>
-        <div className="erdai-wardrobe-status">
+      <div className="nisoo-wardrobe-body" aria-label={`${personaName}的装扮`}>
+        <div className="nisoo-wardrobe-status">
           <span>{personaName} · 当前形象</span>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <UiBadge tone="info">
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <UiBadge variant="compound" tone="info" prefix="引擎">
               {pack?.mode === '3d'
                 ? pack.model3d?.modelUrl
                   ? '3D 自定义模型'
@@ -773,8 +774,8 @@ export function AvatarWardrobeDrawer({
                       ? '动态形象'
                       : '默认形象'}
             </UiBadge>
-            {wallpaperUrl ? <UiBadge tone="accent">已设壁纸</UiBadge> : null}
-            {startupUrl ? <UiBadge tone="success">自定义开机动画</UiBadge> : null}
+            {wallpaperUrl ? <UiBadge variant="dot" tone="accent">已设壁纸</UiBadge> : null}
+            {startupUrl ? <UiBadge variant="dot" tone="success">自定义开机动画</UiBadge> : null}
           </div>
         </div>
 
@@ -789,14 +790,14 @@ export function AvatarWardrobeDrawer({
             { value: 'skin', label: '皮肤' },
             { value: 'states', label: '动作' },
             { value: 'startup', label: '开场' },
-            { value: 'engines', label: '3D / Live2D' },
+            { value: 'engines', label: NISOO_FEATURES.experimental3DStage ? '3D / 2.5D / Live2D' : '2.5D 动效' },
           ]}
         />
 
         {activeTab === 'skin' ? (
           <>
             <UiSettingsSection title="主题画廊">
-              <div className="erdai-skin-preset-grid">
+              <div className="nisoo-skin-preset-grid">
                 {SKIN_PRESETS.map((preset) => {
                   const selected =
                     currentSkin.presetId === preset.id ||
@@ -806,12 +807,12 @@ export function AvatarWardrobeDrawer({
                     <button
                       key={preset.id}
                       type="button"
-                      className={`erdai-skin-preset-card${selected ? ' is-selected' : ''}`}
+                      className={`nisoo-skin-preset-card${selected ? ' is-selected' : ''}`}
                       disabled={Boolean(busyMsg)}
                       onClick={() => void (cloud ? handleApplyCloudSkin(cloud) : handleApplyPreset(preset))}
                     >
                       <span
-                        className="erdai-skin-swatch"
+                        className="nisoo-skin-swatch"
                         style={{
                           background: preset.swatchTop,
                           borderColor: preset.accentColor,
@@ -819,7 +820,7 @@ export function AvatarWardrobeDrawer({
                       >
                         <i style={{ background: preset.accentColor }} />
                       </span>
-                      <span className="erdai-skin-copy">
+                      <span className="nisoo-skin-copy">
                         <strong>
                           {preset.name}
                           {selected ? <Check size={13} /> : null}
@@ -831,7 +832,7 @@ export function AvatarWardrobeDrawer({
                 })}
               </div>
 
-              <div className="erdai-accent-swatches">
+              <div className="nisoo-accent-swatches">
                 <UiColorSwatchPicker
                   label="点缀主色色板"
                   swatches={ACCENT_SWATCHES}
@@ -840,9 +841,9 @@ export function AvatarWardrobeDrawer({
                 />
               </div>
 
-              <div className="erdai-backdrop-panel">
-                <span className="erdai-backdrop-title">动态氛围着色器</span>
-                <div className="erdai-backdrop-grid">
+              <div className="nisoo-backdrop-panel">
+                <span className="nisoo-backdrop-title">动态氛围着色器</span>
+                <div className="nisoo-backdrop-grid">
                   {BACKDROP_CHOICES.map((opt) => {
                     const selected = (currentSkin.backdropKind || 'auto') === opt.id;
                     return (
@@ -850,7 +851,7 @@ export function AvatarWardrobeDrawer({
                         key={opt.id || 'auto'}
                         type="button"
                         disabled={Boolean(busyMsg)}
-                        className={`erdai-backdrop-chip${selected ? ' is-active' : ''}`}
+                        className={`nisoo-backdrop-chip${selected ? ' is-active' : ''}`}
                         onClick={() => void commitSkin({ backdropKind: opt.id }, `已切换氛围着色器为「${opt.label}」`)}
                       >
                         {opt.label}
@@ -860,8 +861,8 @@ export function AvatarWardrobeDrawer({
                 </div>
               </div>
 
-              <div className="erdai-skin-toolbar">
-                <label className="erdai-skin-color-picker">
+              <div className="nisoo-skin-toolbar">
+                <label className="nisoo-skin-color-picker">
                   <Palette size={14} />
                   <span>自定义色值</span>
                   <input
@@ -982,7 +983,7 @@ export function AvatarWardrobeDrawer({
                 </div>
               </div>
               {communitySkins.length > 0 ? (
-                <div className="erdai-skin-preset-grid">
+                <div className="nisoo-skin-preset-grid">
                   {communitySkins.map((item) => {
                     const sw = item.swatches && item.swatches.length >= 3 ? item.swatches : ['#F8FAFC', '#E2E8F0', '#2563EB'];
                     const selected =
@@ -992,17 +993,17 @@ export function AvatarWardrobeDrawer({
                       <button
                         key={item.id}
                         type="button"
-                        className={`erdai-skin-preset-card${selected ? ' is-selected' : ''}`}
+                        className={`nisoo-skin-preset-card${selected ? ' is-selected' : ''}`}
                         disabled={Boolean(busyMsg)}
                         onClick={() => void handleApplyCloudSkin(item)}
                       >
                         <span
-                          className="erdai-skin-swatch"
+                          className="nisoo-skin-swatch"
                           style={{ background: sw[0], borderColor: sw[2] }}
                         >
                           <i style={{ background: sw[2] }} />
                         </span>
-                        <span className="erdai-skin-copy">
+                        <span className="nisoo-skin-copy">
                           <strong>
                             {item.name.replace(/\s*·\s*Nisoo\s*皮肤$/i, '')}
                             {selected ? <Check size={13} /> : null}
@@ -1020,8 +1021,8 @@ export function AvatarWardrobeDrawer({
               title="动态视频 / 静态壁纸"
               description="支持 MP4 / WebM / 图片。"
             >
-              <div className="erdai-wallpaper-box">
-                <label className="erdai-wallpaper-drop">
+              <div className="nisoo-wallpaper-box">
+                <label className="nisoo-wallpaper-drop">
                   <input
                     type="file"
                     accept=".png,.webp,.jpg,.jpeg,.gif,.apng,.webm,.mp4,.mov"
@@ -1034,20 +1035,20 @@ export function AvatarWardrobeDrawer({
                   />
                   {wallpaperUrl ? (
                     isVideoMediaURL(wallpaperUrl) ? (
-                      <WardrobePreviewVideo src={wallpaperUrl} active={open && activeTab === 'skin'} className="erdai-wallpaper-preview" />
+                      <WardrobePreviewVideo src={wallpaperUrl} active={open && activeTab === 'skin'} className="nisoo-wallpaper-preview" />
                     ) : (
-                      <img src={wallpaperUrl} alt="当前自定义壁纸" className="erdai-wallpaper-preview" />
+                      <img src={wallpaperUrl} alt="当前自定义壁纸" className="nisoo-wallpaper-preview" />
                     )
                   ) : (
-                    <div className="erdai-wallpaper-placeholder">
+                    <div className="nisoo-wallpaper-placeholder">
                       <Image size={20} />
                       <span>点击选择 MP4 / WebM 动态视频或图片设为壁纸</span>
                     </div>
                   )}
                 </label>
 
-                <div className="erdai-wallpaper-controls">
-                  <label className="erdai-range-row">
+                <div className="nisoo-wallpaper-controls">
+                  <label className="nisoo-range-row">
                     <span>壁纸可见度：{displayOpacityPct}%</span>
                     <input
                       type="range"
@@ -1062,7 +1063,7 @@ export function AvatarWardrobeDrawer({
                       }}
                     />
                   </label>
-                  <label className="erdai-range-row">
+                  <label className="nisoo-range-row">
                     <span>毛玻璃柔和度：{displayBlurPx}px</span>
                     <input
                       type="range"
@@ -1107,7 +1108,7 @@ export function AvatarWardrobeDrawer({
               }}
             />
             <div
-              className="erdai-batch-dropzone"
+              className="nisoo-batch-dropzone"
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
@@ -1122,19 +1123,19 @@ export function AvatarWardrobeDrawer({
               </div>
             </div>
 
-            <div className="erdai-slot-grid">
+            <div className="nisoo-slot-grid">
               {AVATAR_STATE_SLOTS.map((item) => {
                 const url = pack?.states?.[item.slot];
                 return (
                   <div
                     key={item.slot}
-                    className={`erdai-slot-card${url ? ' is-filled' : ''}`}
+                    className={`nisoo-slot-card${url ? ' is-filled' : ''}`}
                     onMouseEnter={() => setHoveredSlot(item.slot)}
                     onMouseLeave={() => setHoveredSlot((cur) => (cur === item.slot ? '' : cur))}
                     onFocus={() => setHoveredSlot(item.slot)}
                   >
                     <label
-                      className="erdai-slot-pick"
+                      className="nisoo-slot-pick"
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={(e) => {
                         e.preventDefault();
@@ -1152,7 +1153,7 @@ export function AvatarWardrobeDrawer({
                           e.target.value = '';
                         }}
                       />
-                      <div className="erdai-slot-thumb">
+                      <div className="nisoo-slot-thumb">
                         {url ? (
                           isVideoMediaURL(url) ? (
                             <WardrobePreviewVideo src={url} active={open && activeTab === 'states' && hoveredSlot === item.slot} />
@@ -1163,7 +1164,7 @@ export function AvatarWardrobeDrawer({
                           <Upload size={16} />
                         )}
                       </div>
-                      <div className="erdai-slot-meta">
+                      <div className="nisoo-slot-meta">
                         <strong>
                           {item.label}
                           {item.recommended ? <em>推荐</em> : null}
@@ -1174,7 +1175,7 @@ export function AvatarWardrobeDrawer({
                     {url ? (
                       <button
                         type="button"
-                        className="erdai-slot-clear"
+                        className="nisoo-slot-clear"
                         title={`移除 ${item.slot}`}
                         disabled={Boolean(busyMsg)}
                         onClick={() => void handleDeleteSlot(item.slot)}
@@ -1186,7 +1187,7 @@ export function AvatarWardrobeDrawer({
                 );
               })}
             </div>
-            <div className="erdai-wardrobe-actions">
+            <div className="nisoo-wardrobe-actions">
               <UiButton
                 variant="primary"
                 disabled={Boolean(busyMsg) || !Object.keys(pack?.states || {}).length}
@@ -1200,8 +1201,8 @@ export function AvatarWardrobeDrawer({
 
         {activeTab === 'startup' ? (
           <UiSettingsSection title="桌面启动开场动画">
-            <div className="erdai-startup-settings-card">
-              <label className="erdai-switch-row">
+            <div className="nisoo-startup-settings-card">
+              <label className="nisoo-switch-row">
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   开启启动动画
                   <UiShortcutKey keys={['Esc']} />
@@ -1216,7 +1217,7 @@ export function AvatarWardrobeDrawer({
                 />
               </label>
 
-              <label className="erdai-switch-row">
+              <label className="nisoo-switch-row">
                 <span>开场视频默认静音（勾选更不打扰）</span>
                 <input
                   type="checkbox"
@@ -1226,7 +1227,7 @@ export function AvatarWardrobeDrawer({
                 />
               </label>
 
-              <label className="erdai-range-row">
+              <label className="nisoo-range-row">
                 <span>最长展示时长：{displayStartupSec} 秒</span>
                 <input
                   type="range"
@@ -1243,7 +1244,7 @@ export function AvatarWardrobeDrawer({
               </label>
             </div>
 
-            <label className="erdai-wallpaper-drop" style={{ marginTop: 12 }}>
+            <label className="nisoo-wallpaper-drop" style={{ marginTop: 12 }}>
               <input
                 type="file"
                 accept=".png,.webp,.jpg,.jpeg,.gif,.apng,.webm,.mp4,.mov"
@@ -1256,19 +1257,19 @@ export function AvatarWardrobeDrawer({
               />
               {startupUrl ? (
                 isVideoMediaURL(startupUrl) ? (
-                  <WardrobePreviewVideo src={startupUrl} active={open && activeTab === 'startup'} className="erdai-wallpaper-preview" />
+                  <WardrobePreviewVideo src={startupUrl} active={open && activeTab === 'startup'} className="nisoo-wallpaper-preview" />
                 ) : (
-                  <img src={startupUrl} alt="开场动画素材" className="erdai-wallpaper-preview" />
+                  <img src={startupUrl} alt="开场动画素材" className="nisoo-wallpaper-preview" />
                 )
               ) : (
-                <div className="erdai-wallpaper-placeholder">
+                <div className="nisoo-wallpaper-placeholder">
                   <Film size={20} />
                   <span>点击上传 2–6 秒角色登场视频 / 动图（留空则使用内置「星枢唤醒」流光开场）</span>
                 </div>
               )}
             </label>
 
-            <div className="erdai-wardrobe-actions" style={{ marginTop: 12 }}>
+            <div className="nisoo-wardrobe-actions" style={{ marginTop: 12 }}>
               {onPreviewStartup ? (
                 <UiButton
                   variant="primary"
@@ -1296,6 +1297,7 @@ export function AvatarWardrobeDrawer({
 
         {activeTab === 'engines' ? (
           <>
+            {NISOO_FEATURES.experimental3DStage ? (
             <UiSettingsSection
               title={`3D 形象 · ${personaName}`}
               description="内置 22 角色专属 Three.js 3D 交互形象，支持拖拽旋转、视线跟随与上传 .glb / .vrm 模型。"
@@ -1328,7 +1330,7 @@ export function AvatarWardrobeDrawer({
                   </Suspense>
                 </div>
               ) : null}
-              <div className="erdai-l2d-card">
+              <div className="nisoo-l2d-card">
                 <div>
                   <strong>3D 引擎状态</strong>
                   <span>
@@ -1338,7 +1340,7 @@ export function AvatarWardrobeDrawer({
                   </span>
                 </div>
               </div>
-              <div className="erdai-wardrobe-actions">
+              <div className="nisoo-wardrobe-actions">
                 <UiButton
                   variant={pack?.mode === '3d' ? 'secondary' : 'primary'}
                   disabled={Boolean(busyMsg) || pack?.mode === '3d'}
@@ -1387,9 +1389,10 @@ export function AvatarWardrobeDrawer({
                 </UiAlert>
               ) : null}
             </UiSettingsSection>
+            ) : null}
 
             <UiSettingsSection title={`2.5D 动效工坊 · ${personaName}`}>
-              <div className="erdai-l2d-card">
+              <div className="nisoo-l2d-card">
                 <div>
                   <strong>2.5D 动效状态</strong>
                   <span>
@@ -1401,12 +1404,12 @@ export function AvatarWardrobeDrawer({
                   </span>
                 </div>
               </div>
-              <div className="erdai-wardrobe-actions">
+              <div className="nisoo-wardrobe-actions">
                 <UiButton
                   variant="primary"
                   disabled={Boolean(busyMsg)}
                   onClick={() => {
-                    window.dispatchEvent(new CustomEvent('erdai:open-puppet-studio'));
+                    window.dispatchEvent(new CustomEvent('nisoo:open-puppet-studio'));
                   }}
                 >
                   打开动效工坊
@@ -1461,7 +1464,7 @@ export function AvatarWardrobeDrawer({
                   </Suspense>
                 </div>
               )}
-              <div className="erdai-l2d-card">
+              <div className="nisoo-l2d-card">
                 <div>
                   <strong>模型</strong>
                   <span>{pack?.live2d?.modelJsonUrl ? `已就绪（共 ${pack.live2d.fileCount} 个资源）` : '未导入'}</span>
@@ -1502,7 +1505,7 @@ export function AvatarWardrobeDrawer({
                   </div>
                 </UiAlert>
               ) : null}
-              <div className="erdai-wardrobe-actions">
+              <div className="nisoo-wardrobe-actions">
                 <UiButton
                   variant="primary"
                   disabled={Boolean(busyMsg)}
@@ -1547,7 +1550,7 @@ export function AvatarWardrobeDrawer({
             </UiSettingsSection>
 
             <UiSettingsSection title="默认形象">
-              <div className="erdai-wardrobe-actions">
+              <div className="nisoo-wardrobe-actions">
                 <UiButton
                   variant={pack?.mode === 'builtin' ? 'secondary' : 'primary'}
                   disabled={Boolean(busyMsg)}
@@ -1567,7 +1570,7 @@ export function AvatarWardrobeDrawer({
           </>
         ) : null}
 
-        {busyMsg ? <p className="erdai-wardrobe-busy">{busyMsg}</p> : null}
+        {busyMsg ? <p className="nisoo-wardrobe-busy">{busyMsg}</p> : null}
       </div>
   );
 }

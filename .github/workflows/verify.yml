@@ -37,17 +37,96 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Verify console routes and CSS ratchet
+      - name: Verify WebUI contracts, desktop build, and CSS ratchet
         working-directory: go/webui
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           npm ci --ignore-scripts --no-fund --no-audit
-          node --test tests/css-ratchet.test.mjs tests/navigation-baseline.test.mjs tests/cloud-connection.test.mjs
+          node --test tests/*.test.mjs
+          npm run build:desktop
           if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             BASE_SHA=HEAD
           fi
           node tests/css-ratchet.mjs "$BASE_SHA" HEAD
+      - name: Lint Go modules with golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.15.0
+          working-directory: go
+      - name: Lint runner and bridge Go modules
+        run: |
+          (cd runner && golangci-lint run --config ../go/.golangci.yml ./...)
+          (cd bridge && golangci-lint run --config ../go/.golangci.yml ./...)
+
+  desktop-tauri-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Tauri Linux system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop-tauri/src-tauri -> target
+      - name: Check Rust formatting, Clippy, and unit tests
+        working-directory: desktop-tauri/src-tauri
+        run: |
+          mkdir -p ../../go/webui/dist
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
+  desktop-tauri-windows-check:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop-tauri/src-tauri -> target
+      - name: Check Windows-only Rust code (win32_chrome, Job Object, Clippy, unit tests)
+        working-directory: desktop-tauri/src-tauri
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path ../../go/webui/dist | Out-Null
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
+  desktop-tauri-macos-check:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop-tauri/src-tauri -> target
+      - name: Check macOS-only Rust code (Overlay titlebar, App Menu, Reopen, Clippy, unit tests)
+        working-directory: desktop-tauri/src-tauri
+        run: |
+          mkdir -p ../../go/webui/dist
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
 
   verify:
     runs-on: ubuntu-24.04
@@ -73,7 +152,7 @@ jobs:
           docker run --rm \
             --mount "type=bind,source=$PWD,target=/src,readonly" \
             -e GOPROXY=https://proxy.golang.org,direct \
-            golang:1.26-alpine sh -c "cd /src/go && go run golang.org/x/vuln/cmd/govulncheck@latest ./... && cd /src/desktop && go run golang.org/x/vuln/cmd/govulncheck@latest ./..."
+            golang:1.26-alpine sh -c "cd /src/go && go run golang.org/x/vuln/cmd/govulncheck@latest ./..."
       - name: Build WebUI and run Go tests and vet
         run: docker build --target verify --progress plain .
       - name: Check deployment rollback failure paths
@@ -87,15 +166,10 @@ jobs:
             --tmpfs /tmp:size=64m,noexec,nosuid \
             --mount "type=bind,source=$PWD/media-check/test_server.py,target=/app/test_server.py,readonly" \
             erdai-media-check:verify python -m unittest -v test_server
-      - name: Vet and test desktop module
-        run: |
-          docker run --rm --mount "type=bind,source=$PWD,target=/src,readonly" \
-            --workdir /src/desktop -e GOPROXY=https://proxy.golang.org,direct \
-            golang:1.26-alpine sh -c "go vet ./... && go test -count=1 ./..."
       - name: Smoke-test isolated release image
         run: |
           docker build --tag erdai-agent:verify --progress plain .
-          version=$(sed -n 's/.*erdaiRuntimeVersion[[:space:]]*=[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' go/version.go | head -n 1)
+          version=$(sed -n 's/.*nisooRuntimeVersion[[:space:]]*=[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' go/version.go | head -n 1)
           schema=$(sed -n 's/^const nativeCoreSchemaVersion = \([0-9][0-9]*\)$/\1/p' go/core_schema.go)
           python3 scripts/test-release-smoke.py --image erdai-agent:verify --version "$version" --schema "$schema"
       - name: Run WebUI Playwright E2E smoke test
@@ -123,5 +197,8 @@ jobs:
           PLAYWRIGHT_MODULE_PATH=/tmp/pw-e2e/node_modules/playwright-core/index.mjs \
             ERDAI_CHROME_PATH="$chrome_path" \
             node scripts/e2e-webui-smoke.mjs --url http://127.0.0.1:16282 --token "$e2e_token"
+          PLAYWRIGHT_MODULE_PATH=/tmp/pw-e2e/node_modules/playwright-core/index.mjs \
+            ERDAI_CHROME_PATH="$chrome_path" \
+            node scripts/e2e-webui-core.mjs --url http://127.0.0.1:16282 --token "$e2e_token"
       - name: Race-check recovery, delivery, points and agent optimization
         run: docker build --target verify-race --progress plain .

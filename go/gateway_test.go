@@ -148,7 +148,7 @@ func TestModernWebUIAssetsAndConditionalCaching(t *testing.T) {
 	}
 	script := scriptBuf.String()
 	for _, marker := range []string{
-		"欢迎来到 Nisoo", "外观库", "第 ",
+		"连接 Nisoo 的大脑", "2.5D", "第 ",
 		"/api/v1/appearance-libraries", "/api/v1/runtime/media-quotas",
 	} {
 		if !strings.Contains(script, marker) {
@@ -160,7 +160,7 @@ func TestModernWebUIAssetsAndConditionalCaching(t *testing.T) {
 			t.Fatalf("modern WebUI still contains retired marker %q", removed)
 		}
 	}
-	checkAsset(stylePath, []string{"data-erdai-theme=standard"})
+	checkAsset(stylePath, []string{"data-nisoo-theme=standard"})
 	var styleBuf strings.Builder
 	for _, entry := range assetEntries {
 		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".css") {
@@ -169,7 +169,7 @@ func TestModernWebUIAssetsAndConditionalCaching(t *testing.T) {
 		}
 	}
 	combinedCSS := styleBuf.String()
-	for _, marker := range []string{".persona-modern-grid", ".module-table-pager", "data-erdai-theme=standard"} {
+	for _, marker := range []string{".nisoo-studio", ".nisoo-dark-rail", "data-nisoo-theme=standard"} {
 		if !strings.Contains(combinedCSS, marker) {
 			t.Fatalf("built WebUI CSS chunks missing %q", marker)
 		}

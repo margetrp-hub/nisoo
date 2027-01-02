@@ -60,6 +60,27 @@ type companionEventHub struct {
 	subscribers map[chan companionEventEnvelope]struct{}
 	rawSubs     map[chan companionEvent]struct{}
 	recent      []companionEventEnvelope
+	closed      bool
+}
+
+func (h *companionEventHub) Close() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	h.closed = true
+	for ch := range h.subscribers {
+		close(ch)
+	}
+	for ch := range h.rawSubs {
+		close(ch)
+	}
+	h.subscribers = make(map[chan companionEventEnvelope]struct{})
+	h.rawSubs = make(map[chan companionEvent]struct{})
 }
 
 func newCompanionEventHub() *companionEventHub {
@@ -113,6 +134,10 @@ func (h *companionEventHub) Publish(evt companionEvent) companionEvent {
 	}
 
 	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return evt
+	}
 	h.recent = append(h.recent, env)
 	if len(h.recent) > companionEventHistoryLimit {
 		h.recent = append([]companionEventEnvelope(nil), h.recent[len(h.recent)-companionEventHistoryLimit:]...)
@@ -146,6 +171,11 @@ func (h *companionEventHub) Publish(evt companionEvent) companionEvent {
 func (h *companionEventHub) Subscribe() (<-chan companionEvent, func()) {
 	ch := make(chan companionEvent, 32)
 	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		close(ch)
+		return ch, func() {}
+	}
 	if h.rawSubs == nil {
 		h.rawSubs = make(map[chan companionEvent]struct{})
 	}
@@ -162,6 +192,11 @@ func (h *companionEventHub) Subscribe() (<-chan companionEvent, func()) {
 func (h *companionEventHub) subscribeSSE(replay bool) (<-chan companionEventEnvelope, []companionEventEnvelope, func(), bool) {
 	ch := make(chan companionEventEnvelope, 32)
 	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		close(ch)
+		return ch, nil, func() {}, true
+	}
 	if len(h.subscribers) >= maxCompanionSSESubscribers {
 		h.mu.Unlock()
 		return nil, nil, nil, false
@@ -251,13 +286,25 @@ func (a *AgentRuntime) persistCompanionEventMessage(evt *companionEvent) {
 	evt.Data["messageId"] = msg.ID
 }
 
+func (a *AgentRuntime) CloseCompanionEventHub() {
+	if a == nil {
+		return
+	}
+	if hub := a.eventHub(); hub != nil {
+		hub.Close()
+	}
+}
+
 func (a *AgentRuntime) publishCompanionEvent(evt companionEvent) companionEvent {
 	a.persistCompanionEventMessage(&evt)
 	hub := a.eventHub()
 	if hub == nil {
+		a.recordNotificationInbox(evt)
 		return evt
 	}
-	return hub.Publish(evt)
+	published := hub.Publish(evt)
+	a.recordNotificationInbox(published)
+	return published
 }
 
 func (a *AgentRuntime) handleCompanionEventsSSE(w http.ResponseWriter, r *http.Request) error {
@@ -315,7 +362,10 @@ func (a *AgentRuntime) handleCompanionEventsSSE(w http.ResponseWriter, r *http.R
 		select {
 		case <-r.Context().Done():
 			return nil
-		case env := <-ch:
+		case env, ok := <-ch:
+			if !ok {
+				return nil
+			}
 			if len(seenReplay) > 0 {
 				if _, dup := seenReplay[env.evt.ID]; dup {
 					delete(seenReplay, env.evt.ID)

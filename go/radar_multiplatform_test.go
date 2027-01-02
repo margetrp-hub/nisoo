@@ -301,7 +301,7 @@ func TestOPSGroupsCacheAndVendorGroupingSort(t *testing.T) {
 	idxGemini := strings.Index(rendered, "Gemini Ultra")
 	idxGrok := strings.Index(rendered, "GROK heavy")
 	idxDS := strings.Index(rendered, "DeepSeek")
-	if !(idxGPT >= 0 && idxGPT < idxClaude && idxClaude < idxGemini && idxGemini < idxGrok && idxGrok < idxDS) {
+	if idxGPT < 0 || idxGPT >= idxClaude || idxClaude >= idxGemini || idxGemini >= idxGrok || idxGrok >= idxDS {
 		t.Fatalf("vendor ordering incorrect:\n%s", rendered)
 	}
 }

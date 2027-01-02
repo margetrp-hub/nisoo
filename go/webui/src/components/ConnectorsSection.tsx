@@ -2,9 +2,9 @@ import { createDelayedLoading, findZeroResultSuggestions } from '@ai-design-syst
 import { UiEmptyState, UiSkeleton, useToast } from '@ai-design-system/react';
 import { Blocks, Check, Download, Globe, KeyRound, Plus, RefreshCw, Search, Shield, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { NativeAssistants } from './NativeAssistants';
 import { pushUndoableToast } from './ui';
 import { apiRequest, collectionItems } from '../lib/api';
+import { NisooSelect } from './NisooSelect';
 
 type PresetItem = {
   id: string;
@@ -41,9 +41,11 @@ type SkillItem = {
 };
 
 export function ConnectorsSection({
+  sectionMode = 'all',
   onJumpVault,
   onFeedback,
 }: {
+  sectionMode?: 'all' | 'mcp' | 'skills';
   onJumpVault: () => void;
   onFeedback?: (msg: string, isError?: boolean) => void;
 }) {
@@ -273,24 +275,28 @@ export function ConnectorsSection({
     });
   }, [presets, presetNeedle, filteredPersonalPresets.length]);
 
+  const showMcp = sectionMode === 'all' || sectionMode === 'mcp';
+  const showSkills = sectionMode === 'all' || sectionMode === 'skills';
+
   return (
-    <div className="muse-settings-stack">
-      <NativeAssistants />
-      <div className="muse-settings-card">
-        <div className="muse-settings-card-row">
+    <div className="nisoo-settings-stack">
+      {showMcp ? (
+        <>
+      <div className="nisoo-settings-card">
+        <div className="nisoo-settings-card-row">
           <div>
             <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Blocks size={15} /> 私人连接器与自由扩展
+              <Blocks size={15} /> MCP 工具连接器
             </strong>
             <small>一键接入常用服务或自定义 MCP；凭据统一存入保险柜。</small>
           </div>
-          <div className="muse-inline-btn-pair">
-            <button type="button" className="muse-soft-pill-sm" onClick={onJumpVault}>
+          <div className="nisoo-inline-btn-pair">
+            <button type="button" className="nisoo-soft-pill-sm" onClick={onJumpVault}>
               <KeyRound size={12} /> 保险柜
             </button>
             <button
               type="button"
-              className="muse-primary-pill-sm"
+              className="nisoo-primary-pill-sm"
               onClick={() => setShowCustomForm((v) => !v)}
             >
               <Plus size={13} /> {showCustomForm ? '收起表单' : '自定义连接器'}
@@ -300,9 +306,9 @@ export function ConnectorsSection({
       </div>
 
       {showCustomForm ? (
-        <div className="muse-settings-card muse-vault-form">
+        <div className="nisoo-settings-card nisoo-vault-form">
           <strong style={{ fontSize: 13 }}>新增自定义 MCP 连接器</strong>
-          <div className="muse-vault-form-row">
+          <div className="nisoo-vault-form-row">
             <label>
               <span>连接器名称</span>
               <input
@@ -312,13 +318,18 @@ export function ConnectorsSection({
                 placeholder="例如：我的自建邮箱 / 家庭 NAS"
               />
             </label>
-            <label>
+            <div className="nisoo-vault-field">
               <span>传输方式</span>
-              <select value={customTransport} onChange={(e) => setCustomTransport(e.target.value as 'http' | 'stdio')}>
-                <option value="http">远程 HTTP / Streamable MCP</option>
-                <option value="stdio">本机 / 云端容器 stdio 命令</option>
-              </select>
-            </label>
+              <NisooSelect
+                ariaLabel="传输方式"
+                value={customTransport}
+                onChange={(next) => setCustomTransport(next as 'http' | 'stdio')}
+                options={[
+                  { value: 'http', label: '远程 HTTP / Streamable MCP' },
+                  { value: 'stdio', label: '本机 / 云端容器 stdio 命令' },
+                ]}
+              />
+            </div>
           </div>
 
           {customTransport === 'http' ? (
@@ -332,7 +343,7 @@ export function ConnectorsSection({
               />
             </label>
           ) : (
-            <div className="muse-vault-form-row">
+            <div className="nisoo-vault-form-row">
               <label>
                 <span>命令</span>
                 <input type="text" value={customCommand} onChange={(e) => setCustomCommand(e.target.value)} placeholder="npx / uvx" />
@@ -344,7 +355,7 @@ export function ConnectorsSection({
             </div>
           )}
 
-          <div className="muse-vault-form-row">
+          <div className="nisoo-vault-form-row">
             <label>
               <span>绑定保险柜凭据变量（可选）</span>
               <input
@@ -354,14 +365,19 @@ export function ConnectorsSection({
                 placeholder="如 PERSONAL_EMAIL_PASSWORD"
               />
             </label>
-            <label>
+            <div className="nisoo-vault-field">
               <span>执行安全等级</span>
-              <select value={customApproval} onChange={(e) => setCustomApproval(e.target.value as 'auto' | 'confirm' | 'admin_only')}>
-                <option value="confirm">外发/改动需弹审批卡确认（推荐）</option>
-                <option value="auto">自动执行（适合只读查询）</option>
-                <option value="admin_only">仅管理员手动触发</option>
-              </select>
-            </label>
+              <NisooSelect
+                ariaLabel="执行安全等级"
+                value={customApproval}
+                onChange={(next) => setCustomApproval(next as 'auto' | 'confirm' | 'admin_only')}
+                options={[
+                  { value: 'confirm', label: '外发/改动需弹审批卡确认（推荐）' },
+                  { value: 'auto', label: '自动执行（适合只读查询）' },
+                  { value: 'admin_only', label: '仅管理员手动触发' },
+                ]}
+              />
+            </div>
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
@@ -372,14 +388,14 @@ export function ConnectorsSection({
               placeholder="工具前缀（可选，如 mail_）"
               style={{ maxWidth: 180 }}
             />
-            <button type="button" className="muse-primary-pill-sm" disabled={creating} onClick={() => void handleCreateCustom()}>
+            <button type="button" className="nisoo-primary-pill-sm" disabled={creating} onClick={() => void handleCreateCustom()}>
               <Plus size={13} /> {creating ? '保存中…' : '保存并启用'}
             </button>
           </div>
         </div>
       ) : null}
 
-      <div className="muse-settings-group-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+      <div className="nisoo-settings-group-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <span>精选私人生活模板 ({filteredPersonalPresets.length})</span>
         {presets.length > 4 ? (
           <label className="module-filter-bar" style={{ maxWidth: 220, margin: 0 }}>
@@ -400,7 +416,7 @@ export function ConnectorsSection({
           </label>
         ) : null}
       </div>
-      <div className="muse-settings-card">
+      <div className="nisoo-settings-card">
         {showSkeleton && !presets.length ? (
           <UiSkeleton lines={3} />
         ) : filteredPersonalPresets.length === 0 && !loading ? (
@@ -412,11 +428,11 @@ export function ConnectorsSection({
             {presetNeedle ? (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
                 {zeroPresetSuggestions.map((s) => (
-                  <button key={s.id} type="button" className="muse-soft-pill-sm" onClick={() => setPresetQuery(s.name)}>
+                  <button key={s.id} type="button" className="nisoo-soft-pill-sm" onClick={() => setPresetQuery(s.name)}>
                     {s.name}
                   </button>
                 ))}
-                <button type="button" className="muse-primary-pill-sm" onClick={() => setPresetQuery('')}>
+                <button type="button" className="nisoo-primary-pill-sm" onClick={() => setPresetQuery('')}>
                   清空筛选
                 </button>
               </div>
@@ -424,20 +440,20 @@ export function ConnectorsSection({
           </UiEmptyState>
         ) : (
           filteredPersonalPresets.map((preset) => (
-            <div key={preset.id} className="muse-settings-list-row">
+            <div key={preset.id} className="nisoo-settings-list-row">
               <div style={{ minWidth: 0 }}>
                 <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <span>{preset.name}</span>
                   {preset.approvalMode === 'confirm' ? (
-                    <span className="muse-vault-env-tag"><Shield size={10} /> 审批保护</span>
+                    <span className="nisoo-vault-env-tag"><Shield size={10} /> 审批保护</span>
                   ) : null}
-                  {preset.secretRef ? <code className="muse-vault-env-tag">{preset.secretRef}</code> : null}
+                  {preset.secretRef ? <code className="nisoo-vault-env-tag">{preset.secretRef}</code> : null}
                 </strong>
                 <small>{preset.description}</small>
               </div>
               <button
                 type="button"
-                className={preset.installed ? 'muse-soft-pill-sm' : 'muse-primary-pill-sm'}
+                className={preset.installed ? 'nisoo-soft-pill-sm' : 'nisoo-primary-pill-sm'}
                 disabled={installingId === preset.id}
                 onClick={() => void handleInstallPreset(preset)}
               >
@@ -456,18 +472,18 @@ export function ConnectorsSection({
         )}
       </div>
 
-      <div className="muse-settings-group-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div className="nisoo-settings-group-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span>已接入连接器 ({servers.length})</span>
-        <button type="button" className="muse-soft-pill-sm" aria-busy={loading} disabled={loading} onClick={() => void loadAll()}>
+        <button type="button" className="nisoo-soft-pill-sm" aria-busy={loading} disabled={loading} onClick={() => void loadAll()}>
           <RefreshCw size={11} /> 刷新
         </button>
       </div>
-      <div className="muse-settings-card">
+      <div className="nisoo-settings-card">
         {showSkeleton && !servers.length ? (
           <UiSkeleton lines={2} />
         ) : servers.length ? (
           servers.map((srv) => (
-            <div key={srv.id} className="muse-settings-list-row">
+            <div key={srv.id} className="nisoo-settings-list-row">
               <label style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0, cursor: 'pointer' }}>
                 <input type="checkbox" checked={srv.enabled !== false} onChange={() => void handleToggleServer(srv)} />
                 <div style={{ minWidth: 0 }}>
@@ -481,7 +497,7 @@ export function ConnectorsSection({
               </label>
               <button
                 type="button"
-                className="muse-icon-circle-sm"
+                className="nisoo-icon-circle-sm"
                 title="移除连接器（可 ⌘Z 撤销）"
                 aria-label={`移除 ${srv.name || srv.id}`}
                 onClick={() => handleDeleteServer(srv)}
@@ -496,10 +512,10 @@ export function ConnectorsSection({
       </div>
 
       {techPresets.length > 0 ? (
-        <div className="muse-settings-card">
+        <div className="nisoo-settings-card">
           <button
             type="button"
-            className="muse-soft-btn"
+            className="nisoo-soft-btn"
             style={{ width: '100%', justifyContent: 'space-between' }}
             onClick={() => setShowTechPresets((v) => !v)}
           >
@@ -511,14 +527,14 @@ export function ConnectorsSection({
           {showTechPresets ? (
             <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
               {techPresets.map((preset) => (
-                <div key={preset.id} className="muse-settings-list-row">
+                <div key={preset.id} className="nisoo-settings-list-row">
                   <div style={{ minWidth: 0 }}>
                     <strong>{preset.name}</strong>
                     <small>{preset.description}</small>
                   </div>
                   <button
                     type="button"
-                    className={preset.installed ? 'muse-soft-pill-sm' : 'muse-primary-pill-sm'}
+                    className={preset.installed ? 'nisoo-soft-pill-sm' : 'nisoo-primary-pill-sm'}
                     disabled={installingId === preset.id}
                     onClick={() => void handleInstallPreset(preset)}
                   >
@@ -530,27 +546,47 @@ export function ConnectorsSection({
           ) : null}
         </div>
       ) : null}
+        </>
+      ) : null}
 
-      <div className="muse-settings-group-label">快速导入 SKILL ({skills.length})</div>
-      <div className="muse-settings-card">
-        <div className="muse-import-row">
-          <input
-            type="url"
-            value={skillUrl}
-            onChange={(e) => setSkillUrl(e.target.value)}
-            placeholder="粘贴 SKILL.md 链接或 GitHub 地址…"
-            aria-label="导入技能链接"
-          />
-          <button
-            type="button"
-            className="muse-primary-pill-sm"
-            disabled={importingSkill || !skillUrl.trim()}
-            onClick={() => void handleImportSkill()}
-          >
-            <Plus size={14} /> {importingSkill ? '导入中…' : '导入'}
-          </button>
-        </div>
-      </div>
+      {showSkills ? (
+        <>
+          <div className="nisoo-settings-group-label">快速导入 SKILL ({skills.length})</div>
+          <div className="nisoo-settings-card">
+            <div className="nisoo-import-row">
+              <input
+                type="url"
+                value={skillUrl}
+                onChange={(e) => setSkillUrl(e.target.value)}
+                placeholder="粘贴 SKILL.md 链接或 GitHub 地址…"
+                aria-label="导入技能链接"
+              />
+              <button
+                type="button"
+                className="nisoo-primary-pill-sm"
+                disabled={importingSkill || !skillUrl.trim()}
+                onClick={() => void handleImportSkill()}
+              >
+                <Plus size={14} /> {importingSkill ? '导入中…' : '导入'}
+              </button>
+            </div>
+            {skills.length > 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+                {skills.map((sk) => (
+                  <div key={sk.id} className="nisoo-settings-list-row">
+                    <div style={{ minWidth: 0 }}>
+                      <strong>{sk.name || sk.id}</strong>
+                      {sk.description ? <small>{sk.description}</small> : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : !loading ? (
+              <p className="nisoo-muted-note" style={{ marginTop: 6 }}>暂未导入外部 SKILL，可在上方粘贴 `SKILL.md` 地址导入。</p>
+            ) : null}
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }

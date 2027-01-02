@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,17 +61,17 @@ func (a *AgentRuntime) loadNotifyPolicy(ctx context.Context) notifyPolicyConfig 
 			policy.DefaultTargets = append(policy.DefaultTargets, notifyTarget{
 				Channel:     "telegram",
 				Target:      rawChatID,
-				ConnectorID: strings.TrimSpace(os.Getenv("ERDAI_OPS_TG_CONNECTOR_ID")),
+				ConnectorID: nisooEnv("OPS_TG_CONNECTOR_ID"),
 			})
 		}
-		if webhookURL := strings.TrimSpace(os.Getenv("ERDAI_NOTIFY_WEBHOOK_URL")); webhookURL != "" {
+		if webhookURL := nisooEnv("NOTIFY_WEBHOOK_URL"); webhookURL != "" {
 			policy.DefaultTargets = append(policy.DefaultTargets, notifyTarget{
 				Channel: "webhook",
 				Target:  webhookURL,
 			})
 		}
-		if ch := strings.ToLower(strings.TrimSpace(os.Getenv("ERDAI_NOTIFY_CHANNEL"))); ch != "" {
-			if tgt := strings.TrimSpace(os.Getenv("ERDAI_NOTIFY_TARGET")); tgt != "" {
+		if ch := strings.ToLower(nisooEnv("NOTIFY_CHANNEL")); ch != "" {
+			if tgt := nisooEnv("NOTIFY_TARGET"); tgt != "" {
 				policy.DefaultTargets = append(policy.DefaultTargets, notifyTarget{
 					Channel: ch,
 					Target:  tgt,
@@ -200,10 +199,10 @@ func (a *AgentRuntime) deliverNotificationToTarget(
 		if err != nil || chatID == 0 {
 			return "", "invalid_target", errors.New("target Telegram chat_id is invalid")
 		}
-		if a.platformManager == nil {
+		if a.platformMgr() == nil {
 			return "", "telegram_not_ready", errors.New("no enabled Telegram connector is running")
 		}
-		tg, connID := a.platformManager.ActiveTelegramConnector(connectorID)
+		tg, connID := a.platformMgr().ActiveTelegramConnector(connectorID)
 		if tg == nil {
 			return "", "telegram_not_ready", errors.New("no enabled Telegram connector is running")
 		}
@@ -213,10 +212,10 @@ func (a *AgentRuntime) deliverNotificationToTarget(
 		return connID, "", nil
 
 	case "feishu", "lark":
-		if a.platformManager == nil {
+		if a.platformMgr() == nil {
 			return "", "feishu_not_ready", errors.New("no enabled Feishu connector is running")
 		}
-		feishu, connID := a.platformManager.ActiveFeishuConnector(connectorID)
+		feishu, connID := a.platformMgr().ActiveFeishuConnector(connectorID)
 		if feishu == nil {
 			return "", "feishu_not_ready", errors.New("no enabled Feishu connector is running")
 		}
@@ -226,10 +225,10 @@ func (a *AgentRuntime) deliverNotificationToTarget(
 		return connID, "", nil
 
 	case "discord":
-		if a.platformManager == nil {
+		if a.platformMgr() == nil {
 			return "", "discord_not_ready", errors.New("no enabled Discord connector is running")
 		}
-		disc, connID := a.platformManager.ActiveDiscordConnector(connectorID)
+		disc, connID := a.platformMgr().ActiveDiscordConnector(connectorID)
 		if disc == nil {
 			return "", "discord_not_ready", errors.New("no enabled Discord connector is running")
 		}
@@ -239,10 +238,10 @@ func (a *AgentRuntime) deliverNotificationToTarget(
 		return connID, "", nil
 
 	case "qq", "qq_official":
-		if a.platformManager == nil {
+		if a.platformMgr() == nil {
 			return "", "qq_not_ready", errors.New("no enabled QQ official connector is running")
 		}
-		qq, connID := a.platformManager.ActiveQQOfficialConnector(connectorID)
+		qq, connID := a.platformMgr().ActiveQQOfficialConnector(connectorID)
 		if qq == nil {
 			return "", "qq_not_ready", errors.New("no enabled QQ official connector is running")
 		}
@@ -298,23 +297,24 @@ func (m *platformConnectorManager) ActiveFeishuConnector(preferredID string) (*f
 	if m == nil {
 		return nil, ""
 	}
+	connectors := m.connectorSnapshot()
 	preferredID = strings.TrimSpace(preferredID)
 	if preferredID != "" {
-		if conn, ok := m.connectors[preferredID]; ok {
+		if conn, ok := connectors[preferredID]; ok {
 			if feishu, ok := conn.(*feishuConnector); ok {
 				return feishu, preferredID
 			}
 		}
 	}
-	ids := make([]string, 0, len(m.connectors))
-	for id, conn := range m.connectors {
+	ids := make([]string, 0, len(connectors))
+	for id, conn := range connectors {
 		if _, ok := conn.(*feishuConnector); ok {
 			ids = append(ids, id)
 		}
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		if feishu, ok := m.connectors[id].(*feishuConnector); ok {
+		if feishu, ok := connectors[id].(*feishuConnector); ok {
 			return feishu, id
 		}
 	}
@@ -325,23 +325,24 @@ func (m *platformConnectorManager) ActiveDiscordConnector(preferredID string) (*
 	if m == nil {
 		return nil, ""
 	}
+	connectors := m.connectorSnapshot()
 	preferredID = strings.TrimSpace(preferredID)
 	if preferredID != "" {
-		if conn, ok := m.connectors[preferredID]; ok {
+		if conn, ok := connectors[preferredID]; ok {
 			if disc, ok := conn.(*discordConnector); ok {
 				return disc, preferredID
 			}
 		}
 	}
-	ids := make([]string, 0, len(m.connectors))
-	for id, conn := range m.connectors {
+	ids := make([]string, 0, len(connectors))
+	for id, conn := range connectors {
 		if _, ok := conn.(*discordConnector); ok {
 			ids = append(ids, id)
 		}
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		if disc, ok := m.connectors[id].(*discordConnector); ok {
+		if disc, ok := connectors[id].(*discordConnector); ok {
 			return disc, id
 		}
 	}
@@ -366,23 +367,24 @@ func (m *platformConnectorManager) ActiveQQOfficialConnector(preferredID string)
 	if m == nil {
 		return nil, ""
 	}
+	connectors := m.connectorSnapshot()
 	preferredID = strings.TrimSpace(preferredID)
 	if preferredID != "" {
-		if conn, ok := m.connectors[preferredID]; ok {
+		if conn, ok := connectors[preferredID]; ok {
 			if qq := qqOfficialFromConnector(conn); qq != nil {
 				return qq, preferredID
 			}
 		}
 	}
-	ids := make([]string, 0, len(m.connectors))
-	for id, conn := range m.connectors {
+	ids := make([]string, 0, len(connectors))
+	for id, conn := range connectors {
 		if qqOfficialFromConnector(conn) != nil {
 			ids = append(ids, id)
 		}
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		if qq := qqOfficialFromConnector(m.connectors[id]); qq != nil {
+		if qq := qqOfficialFromConnector(connectors[id]); qq != nil {
 			return qq, id
 		}
 	}

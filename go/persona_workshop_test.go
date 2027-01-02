@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 )
 
 func TestPersonaWorkshopCatalogAndAuth(t *testing.T) {

@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"erdai-agent-core/internal/netguard"
-	"erdai-agent-core/internal/webreader"
+	"nisoo-core/internal/netguard"
+	"nisoo-core/internal/webreader"
 )
 
 const (
@@ -231,7 +231,7 @@ func (a *AgentRuntime) safeFetchURL(ctx context.Context, rawURL string) (string,
 	if err != nil {
 		return "", "", nil, err
 	}
-	req.Header.Set("User-Agent", "Nisoo-Reader/"+erdaiRuntimeVersion)
+	req.Header.Set("User-Agent", "Nisoo-Reader/"+nisooRuntimeVersion)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml,application/rss+xml,application/atom+xml,text/plain,application/json;q=0.9,*/*;q=0.8")
 
 	resp, err := client.Do(req)
@@ -335,14 +335,14 @@ func (a *AgentRuntime) tryFetchXPostViaFxTwitter(ctx context.Context, rawURL str
 		t := fxResp.Tweet
 		title := fmt.Sprintf("@%s (%s) 的 X 推文", t.Author.ScreenName, t.Author.Name)
 		var md strings.Builder
-		md.WriteString(fmt.Sprintf("**作者**：%s (@%s)\n", t.Author.Name, t.Author.ScreenName))
+		fmt.Fprintf(&md, "**作者**：%s (@%s)\n", t.Author.Name, t.Author.ScreenName)
 		if strings.TrimSpace(t.CreatedAt) != "" {
-			md.WriteString(fmt.Sprintf("**发布时间**：%s\n", t.CreatedAt))
+			fmt.Fprintf(&md, "**发布时间**：%s\n", t.CreatedAt)
 		}
-		md.WriteString(fmt.Sprintf("**互动**：👍 %d · 🔁 %d · 💬 %d · 👁 %d\n\n", t.Likes, t.Retweets, t.Replies, t.Views))
+		fmt.Fprintf(&md, "**互动**：👍 %d · 🔁 %d · 💬 %d · 👁 %d\n\n", t.Likes, t.Retweets, t.Replies, t.Views)
 		md.WriteString(strings.TrimSpace(t.Text))
 		if t.Quote != nil && strings.TrimSpace(t.Quote.Text) != "" {
-			md.WriteString(fmt.Sprintf("\n\n> **引用 @%s**：%s", t.Quote.Author.ScreenName, strings.TrimSpace(t.Quote.Text)))
+			fmt.Fprintf(&md, "\n\n> **引用 @%s**：%s", t.Quote.Author.ScreenName, strings.TrimSpace(t.Quote.Text))
 		}
 		outURL := firstNonEmpty(strings.TrimSpace(t.URL), rawURL)
 		return title, md.String(), outURL, true

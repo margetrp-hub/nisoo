@@ -1,0 +1,1371 @@
+/* 7. 输入胶囊流光容器、空态与窄屏引导卡防溢出、暗色高对比、Skip Link */
+.nisoo-composer-glow {
+  border-radius: 23px;
+  padding: 0;
+  transition: padding 180ms ease;
+}
+
+.nisoo-composer-glow.is-active {
+  padding: 1.5px;
+}
+
+.nisoo-composer-glow:not(.is-active) {
+  background: transparent;
+  box-shadow: none;
+}
+
+.nisoo-composer-glow:not(.is-active)::before,
+.nisoo-composer-glow:not(.is-active)::after {
+  opacity: 0;
+}
+
+.nisoo-stage-loading-skeleton,
+.nisoo-skeleton-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  max-width: 720px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+/* 顶部配置引导卡防溢出与暗色高对比 */
+.nisoo-subbars {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+/* 空态首屏垂直居中，有消息时从顶部自然顺流排布，不再悬浮屏幕正中 */
+.nisoo-studio .assistant-chat-stream {
+  margin-block: 0;
+}
+
+.nisoo-studio .assistant-chat-stream:has(.assistant-chat-empty) {
+  margin-block: auto;
+}
+
+.nisoo-studio .assistant-chat-empty {
+  padding-block: 12px 16px;
+}
+
+@media (max-width: 640px) {
+  .nisoo-studio .assistant-chat-messages {
+    padding: 8px 12px 14px;
+  }
+  .nisoo-subbars {
+    padding-inline: 10px;
+  }
+  .nisoo-empty-avatar-wrap {
+    width: 96px;
+    height: 96px;
+    margin-bottom: 12px;
+  }
+  .nisoo-empty-avatar {
+    border-radius: 26px;
+  }
+  .nisoo-empty-presence-dot {
+    width: 12px;
+    height: 12px;
+    right: 3px;
+    bottom: 3px;
+  }
+  .nisoo-studio .assistant-chat-empty {
+    padding-block: 6px 10px;
+  }
+  .nisoo-studio .assistant-chat-empty h2 {
+    font-size: 18px;
+    margin-bottom: 4px;
+  }
+  .nisoo-composer-dock {
+    padding: 4px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* =========================================================================
+   移动端原生级触控手感、防 iOS 自动缩放与非聊天视图底栏
+   ========================================================================= */
+
+.nisoo-mobile-tabbar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 2px;
+  padding: 6px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--nisoo-border, var(--line-soft));
+  background: color-mix(in srgb, var(--nisoo-surface, var(--panel)) 92%, transparent);
+  backdrop-filter: blur(var(--ui-blur-md)) saturate(140%);
+  flex-shrink: 0;
+  z-index: var(--ui-z-raised);
+}
+
+.nisoo-mobile-tabbar-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-block-size: 46px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 120ms ease, background-color 120ms ease, transform 90ms ease;
+}
+
+.nisoo-mobile-tabbar-btn:active {
+  transform: scale(0.95);
+}
+
+.nisoo-mobile-tabbar-btn.is-active {
+  color: var(--ui-accent, var(--nisoo-text, var(--text)));
+  background: color-mix(in srgb, var(--ui-accent, var(--cyan)) 10%, transparent);
+  font-weight: 600;
+}
+
+@media (max-width: 767px) {
+  .nisoo-studio :is(button, a, input, select, textarea) {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .nisoo-studio :is(input, select, textarea) {
+    font-size: 16px;
+  }
+  .nisoo-pill-btn {
+    min-block-size: 38px;
+  }
+  .nisoo-drawer-quick-nav button,
+  .nisoo-new-chat-pill,
+  .nisoo-drawer-footer .nisoo-soft-btn {
+    min-block-size: 42px;
+  }
+  .nisoo-session-row {
+    min-block-size: 48px;
+    padding: 8px 10px;
+  }
+  .nisoo-session-row-ops button {
+    width: 32px;
+    height: 32px;
+  }
+  .nisoo-drawer-sessions {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .nisoo-sheet-grabber-bar {
+    padding: 12px 0 8px;
+    touch-action: none;
+    cursor: grab;
+  }
+  .nisoo-bottom-sheet-surface {
+    transition: transform 180ms var(--ui-ease-out);
+  }
+}
+
+/* =========================================================================
+   Meta AI / Meta Muse 旗舰级对话交互与微动效体系
+   ========================================================================= */
+
+.nisoo-chat-view {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  min-width: 0;
+  min-height: 0;
+}
+
+.nisoo-chat-view .nisoo-chat-column {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 全屏拖拽文件投喂毛玻璃蒙层 */
+.nisoo-chat-dropzone-overlay,
+.nisoo-drop-overlay {
+  position: absolute;
+  inset: 10px;
+  z-index: var(--ui-z-header);
+  border-radius: 24px;
+  border: 2px dashed color-mix(in srgb, var(--ui-accent, var(--cyan)) 58%, transparent);
+  background: color-mix(in srgb, var(--nisoo-surface, var(--panel)) 86%, transparent);
+  backdrop-filter: blur(var(--ui-blur-lg)) saturate(140%);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.nisoo-chat-dropzone-card,
+.nisoo-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 24px 32px;
+  border-radius: 20px;
+  background: var(--nisoo-surface, var(--panel));
+  border: 1px solid var(--nisoo-border, var(--line));
+  box-shadow: 0 20px 50px -16px rgba(15, 23, 42, 0.2);
+  color: var(--nisoo-text, var(--text));
+  text-align: center;
+}
+
+.nisoo-chat-dropzone-card strong,
+.nisoo-drop-card strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.nisoo-chat-dropzone-card span,
+.nisoo-drop-card span {
+  font-size: 13px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+/* 空态首屏：Meta Muse 级鲜活在场开场 + 轻盈灵感药丸 */
+.nisoo-studio .assistant-chat-empty.is-meta-hero {
+  max-width: 640px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding-block: 16px 20px;
+}
+
+.nisoo-studio .assistant-chat-empty.is-meta-hero .nisoo-empty-avatar-wrap {
+  width: 136px;
+  height: 136px;
+  margin: 0 auto 14px;
+}
+
+.nisoo-hero-presence-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 12px;
+  margin-bottom: 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--nisoo-text-secondary, var(--muted));
+  background: color-mix(in srgb, var(--nisoo-surface-muted, var(--ui-soft)) 85%, transparent);
+  border: 1px solid color-mix(in srgb, var(--nisoo-border, var(--line)) 75%, transparent);
+}
+
+.nisoo-hero-presence-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.nisoo-studio .assistant-chat-empty.is-meta-hero h2 {
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  margin: 0 0 10px;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-hero-opener-bubble {
+  max-width: 520px;
+  margin: 0 auto 20px;
+  padding: 12px 18px;
+  border-radius: 20px 20px 20px 6px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--nisoo-text, var(--text));
+  background: var(--nisoo-surface, var(--ui-surface));
+  border: 1px solid color-mix(in srgb, var(--nisoo-border, var(--line)) 82%, transparent);
+  box-shadow: 0 6px 22px -12px rgba(15, 23, 42, 0.14);
+}
+
+.nisoo-suggestion-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 620px;
+}
+
+.nisoo-suggestion-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--nisoo-border, var(--line)) 90%, transparent);
+  background: var(--nisoo-surface, var(--ui-surface));
+  color: var(--nisoo-text, var(--text));
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  box-shadow: 0 2px 8px -4px rgba(15, 23, 42, 0.08);
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 160ms ease;
+}
+
+.nisoo-suggestion-pill:hover {
+  border-color: color-mix(in srgb, var(--ui-accent, #18181b) 42%, var(--nisoo-border, var(--line)));
+  background: color-mix(in srgb, var(--ui-accent, #18181b) 4%, var(--nisoo-surface, var(--ui-surface)));
+  box-shadow: 0 6px 16px -10px rgba(15, 23, 42, 0.16);
+}
+
+.nisoo-suggestion-pill.is-voice {
+  border-color: color-mix(in srgb, var(--ui-accent) 36%, var(--nisoo-border, var(--line)));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--ui-accent) 8%, var(--nisoo-surface, var(--ui-surface))), color-mix(in srgb, var(--ui-info, var(--ui-accent)) 6%, var(--nisoo-surface, var(--ui-surface))));
+}
+
+.nisoo-suggestion-icon {
+  color: var(--nisoo-text-secondary, var(--muted));
+  flex-shrink: 0;
+}
+
+/* iMessage / Meta Messenger 级连续气泡分组 + 角色头像 */
+.nisoo-msg-row-shell {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  width: 100%;
+}
+
+.assistant-msg-user .nisoo-msg-row-shell {
+  justify-content: flex-end;
+}
+
+.nisoo-msg-avatar-col {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+.nisoo-msg-avatar-img {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center 16%;
+  display: block;
+  border: 1px solid color-mix(in srgb, var(--nisoo-border, var(--line)) 80%, transparent);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
+}
+
+.nisoo-msg-col-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.assistant-msg-user .nisoo-msg-col-body {
+  align-items: flex-end;
+}
+
+.nisoo-studio .assistant-msg.is-group-middle,
+.nisoo-studio .assistant-msg.is-group-last {
+  margin-top: -6px;
+}
+
+.nisoo-studio .assistant-msg-assistant.is-group-first .assistant-msg-bubble {
+  border-radius: 18px 18px 18px 6px;
+}
+
+.nisoo-studio .assistant-msg-assistant.is-group-middle .assistant-msg-bubble {
+  border-radius: 6px 18px 18px 6px;
+}
+
+.nisoo-studio .assistant-msg-assistant.is-group-last .assistant-msg-bubble {
+  border-radius: 6px 18px 18px 18px;
+}
+
+.nisoo-studio .assistant-msg-user.is-group-first .assistant-msg-bubble {
+  border-radius: 18px 18px 6px 18px;
+}
+
+.nisoo-studio .assistant-msg-user.is-group-middle .assistant-msg-bubble {
+  border-radius: 18px 6px 6px 18px;
+}
+
+.nisoo-studio .assistant-msg-user.is-group-last .assistant-msg-bubble {
+  border-radius: 18px 6px 18px 18px;
+}
+
+.nisoo-studio .assistant-msg.is-actions-pinned .assistant-msg-actions {
+  opacity: 1;
+}
+
+/* 三层渐进式执行态与三点呼吸打字气泡 */
+.nisoo-status-pill-tier {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  margin-bottom: 6px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--nisoo-text-secondary, var(--muted));
+  background: color-mix(in srgb, var(--nisoo-surface-muted, var(--ui-soft)) 90%, transparent);
+  border: 1px solid color-mix(in srgb, var(--nisoo-border, var(--line)) 70%, transparent);
+}
+
+.assistant-msg-bubble.is-thinking-only {
+  padding: 6px 8px;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.nisoo-status-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ui-accent, #3b82f6);
+  animation: museStatusPulse 1.5s ease-in-out infinite;
+}
+
+.nisoo-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-inline: 2px;
+}
+
+.nisoo-typing-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.45;
+  animation: museTypingBounce 1.15s infinite ease-in-out;
+}
+
+.nisoo-typing-dots i:nth-child(2) { animation-delay: 0.16s; }
+.nisoo-typing-dots i:nth-child(3) { animation-delay: 0.32s; }
+
+@keyframes museTypingBounce {
+  0%, 80%, 100% { transform: translateY(0); opacity: 0.35; }
+  40% { transform: translateY(-3.5px); opacity: 0.95; }
+}
+
+@keyframes museStatusPulse {
+  0%, 100% { opacity: 0.5; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.18); }
+}
+
+/* 沉浸式全双工语音通话浮舱（Meta Muse Embodied Voice Stage） */
+.nisoo-voice-call-stage {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  border-radius: 24px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--ui-accent) 10%, var(--nisoo-surface, var(--ui-surface))), color-mix(in srgb, var(--ui-info, var(--ui-accent)) 8%, var(--nisoo-surface, var(--ui-surface))));
+  border: 1px solid color-mix(in srgb, var(--ui-accent) 28%, var(--nisoo-border, var(--line)));
+  box-shadow: 0 12px 32px -16px color-mix(in srgb, var(--ui-accent) 28%, transparent);
+  position: sticky;
+  top: 8px;
+  z-index: var(--ui-z-sticky);
+  backdrop-filter: blur(var(--ui-blur-md));
+}
+
+.nisoo-voice-call-orb {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  flex-shrink: 0;
+}
+
+.nisoo-voice-call-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--ui-accent) 35%, transparent), color-mix(in srgb, var(--ui-info, var(--ui-accent)) 8%, transparent) 70%, transparent);
+  transform: scale(var(--voice-pulse, 1));
+  transition: transform 140ms var(--ui-ease-out);
+}
+
+.nisoo-voice-call-media {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 2px solid var(--nisoo-surface, var(--ui-surface));
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.16);
+}
+
+.nisoo-voice-call-media .nisoo-state-media-stack,
+.nisoo-voice-call-media img,
+.nisoo-voice-call-media video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.nisoo-voice-call-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.nisoo-voice-call-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-voice-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.22);
+}
+
+.nisoo-voice-call-meta p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nisoo-voice-hangup-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--danger, var(--ui-danger));
+  color: var(--theme-button-text, var(--ui-on-accent));
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 6px 16px -6px rgba(239, 68, 68, 0.55);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.nisoo-voice-hangup-btn:hover {
+  background: var(--danger, var(--ui-danger));
+  box-shadow: 0 8px 20px -6px rgba(220, 38, 38, 0.62);
+}
+
+/* 底部双层悬浮 Meta Composer 舱 + 渐隐过渡 + 队列条 + 引导胶囊 */
+.nisoo-composer-dock.is-meta-floating {
+  position: relative;
+  padding: 8px 20px calc(18px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(to top, var(--nisoo-bg, var(--bg)) 76%, transparent);
+}
+
+.nisoo-composer-pill.is-meta-dock {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 13px 14px 10px 16px;
+  border-radius: 26px;
+  border: 1px solid color-mix(in srgb, var(--nisoo-border, var(--line)) 92%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 12px 32px -12px rgba(15, 23, 42, 0.12),
+    0 2px 6px rgba(15, 23, 42, 0.04);
+}
+
+.nisoo-composer-pill.is-meta-dock textarea {
+  width: 100%;
+  font-size: 14.5px;
+  line-height: 1.55;
+  padding: 0 2px;
+}
+
+.nisoo-composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+}
+
+.nisoo-composer-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nisoo-tone-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--nisoo-border, var(--line)) 85%, transparent);
+  background: color-mix(in srgb, var(--nisoo-surface-muted, var(--ui-soft)) 70%, transparent);
+  color: var(--nisoo-text-secondary, var(--muted));
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.nisoo-tone-chip:hover {
+  color: var(--nisoo-text, var(--text));
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+}
+
+.nisoo-tone-chip.is-custom {
+  color: var(--ui-accent, #2563eb);
+  border-color: color-mix(in srgb, var(--ui-accent, #2563eb) 36%, transparent);
+  background: color-mix(in srgb, var(--ui-accent, #2563eb) 8%, transparent);
+}
+
+.nisoo-queue-send-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--ui-accent, #2563eb) 40%, transparent);
+  background: color-mix(in srgb, var(--ui-accent, #2563eb) 10%, var(--nisoo-surface, var(--ui-surface)));
+  color: var(--ui-accent, #2563eb);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.nisoo-queue-send-btn:hover {
+  background: color-mix(in srgb, var(--ui-accent, #18181b) 18%, var(--nisoo-surface, var(--ui-surface)));
+}
+
+/* 待发队列条（Meta Muse Multi-Intent Queue） */
+.nisoo-queue-strip {
+  padding: 9px 13px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--nisoo-surface, var(--ui-surface)) 92%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ui-accent, #2563eb) 24%, var(--nisoo-border, var(--line)));
+  backdrop-filter: blur(var(--ui-blur-sm));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nisoo-queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nisoo-queue-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ui-accent, #2563eb);
+}
+
+.nisoo-queue-head small {
+  font-size: 11px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-queue-items {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nisoo-queue-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 10px;
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  font-size: 12.5px;
+}
+
+.nisoo-queue-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-queue-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.nisoo-queue-ops button {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.nisoo-queue-ops button:hover {
+  background: color-mix(in srgb, var(--nisoo-text, var(--ui-text)) 8%, transparent);
+  color: var(--nisoo-text, var(--text));
+}
+
+/* 降格后的柔和单行配置引导胶囊（替代顶部压迫告警横幅） */
+.nisoo-setup-inline-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px 7px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nisoo-surface, var(--ui-surface)) 94%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ui-accent, #2563eb) 24%, var(--nisoo-border, var(--line)));
+  box-shadow: 0 4px 14px -8px rgba(15, 23, 42, 0.12);
+  font-size: 12.5px;
+}
+
+.nisoo-setup-inline-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amber, var(--ui-warning));
+  flex-shrink: 0;
+}
+
+.nisoo-setup-inline-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--nisoo-text-secondary, var(--muted));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nisoo-setup-inline-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--nisoo-text, var(--ui-text));
+  color: var(--nisoo-surface, var(--ui-surface));
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.nisoo-setup-inline-close {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* Meta Muse 支线小聊抽屉（Side Chat） */
+.nisoo-sidechat-drawer {
+  width: 348px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--nisoo-border, var(--line));
+  background: color-mix(in srgb, var(--nisoo-surface, var(--ui-surface)) 96%, transparent);
+  backdrop-filter: blur(var(--ui-blur-lg));
+  min-height: 0;
+  animation: museSideChatIn 180ms var(--ui-ease-out-soft);
+}
+
+@keyframes museSideChatIn {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.nisoo-sidechat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 14px;
+  border-bottom: 1px solid var(--nisoo-border, var(--line-soft));
+}
+
+.nisoo-sidechat-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.nisoo-sidechat-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ui-accent, #2563eb) 10%, transparent);
+  color: var(--ui-accent, #2563eb);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.nisoo-sidechat-title strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-sidechat-title small {
+  display: block;
+  font-size: 11px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-sidechat-anchor {
+  margin: 12px 14px 4px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  border: 1px solid color-mix(in srgb, var(--ui-accent) 32%, var(--ui-border));
+}
+
+.nisoo-sidechat-anchor-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--nisoo-text-secondary, var(--muted));
+  margin-bottom: 4px;
+}
+
+.nisoo-sidechat-anchor p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--nisoo-text, var(--text));
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.nisoo-sidechat-stream {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nisoo-sidechat-empty {
+  margin: auto 0;
+  text-align: center;
+  padding: 12px 4px;
+}
+
+.nisoo-sidechat-empty-icon {
+  width: 40px;
+  height: 40px;
+  margin: 0 auto 10px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+}
+
+.nisoo-sidechat-empty-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.nisoo-sidechat-empty p {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-sidechat-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nisoo-sidechat-chips button {
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--ui-surface));
+  color: var(--nisoo-text, var(--text));
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nisoo-sidechat-chips button:hover {
+  border-color: color-mix(in srgb, var(--ui-accent, #2563eb) 45%, var(--nisoo-border, var(--line)));
+}
+
+.nisoo-sidechat-msg {
+  display: flex;
+}
+
+.nisoo-sidechat-msg.is-user {
+  justify-content: flex-end;
+}
+
+.nisoo-sidechat-bubble {
+  max-width: 88%;
+  padding: 9px 12px;
+  border-radius: 15px;
+  font-size: 13px;
+  line-height: 1.55;
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-sidechat-msg.is-user .nisoo-sidechat-bubble {
+  background: var(--nisoo-text, var(--ui-text));
+  color: var(--nisoo-surface, var(--ui-surface));
+  border-radius: 15px 15px 4px 15px;
+}
+
+.nisoo-sidechat-bubble p {
+  margin: 0;
+}
+
+.nisoo-sidechat-err {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--danger, var(--ui-danger));
+}
+
+.nisoo-sidechat-carry {
+  padding: 6px 14px 2px;
+}
+
+.nisoo-sidechat-carry button {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--ui-accent, #2563eb) 34%, transparent);
+  background: color-mix(in srgb, var(--ui-accent, #2563eb) 8%, transparent);
+  color: var(--ui-accent, #2563eb);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.nisoo-sidechat-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--nisoo-border, var(--line-soft));
+}
+
+.nisoo-sidechat-composer textarea {
+  flex: 1;
+  min-height: 36px;
+  max-height: 100px;
+  padding: 8px 12px;
+  border-radius: 16px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  color: var(--nisoo-text, var(--text));
+  font-size: 13.5px;
+  line-height: 1.4;
+  resize: none;
+  outline: none;
+}
+
+@media (max-width: 960px) {
+  .nisoo-sidechat-drawer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    z-index: var(--ui-z-raised);
+    border-left: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .nisoo-studio .assistant-chat-empty.is-meta-hero {
+    padding-block: 6px 10px;
+  }
+  .nisoo-studio .assistant-chat-empty.is-meta-hero .nisoo-empty-avatar-wrap {
+    width: 104px;
+    height: 104px;
+    margin-bottom: 10px;
+  }
+  .nisoo-studio .assistant-chat-empty.is-meta-hero h2 {
+    font-size: 20px;
+    margin-bottom: 8px;
+  }
+  .nisoo-hero-opener-bubble {
+    font-size: 13px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+  }
+  .nisoo-suggestion-pill {
+    padding: 7px 12px;
+    font-size: 12.5px;
+  }
+  .nisoo-composer-dock.is-meta-floating {
+    padding: 4px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+  .nisoo-composer-pill.is-meta-dock {
+    padding: 10px 12px 8px 14px;
+    border-radius: 22px;
+  }
+  .nisoo-voice-call-stage {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+  .nisoo-voice-call-orb,
+  .nisoo-voice-call-media {
+    width: 48px;
+    height: 48px;
+  }
+}
+
+/* 8. 高阶 UI/UX 细节加固（滚动穿透遏制、焦点环、支线回底、热区扩展、光学排版） */
+.nisoo-studio {
+  font-optical-sizing: auto;
+  font-kerning: normal;
+  hanging-punctuation: first last;
+}
+
+.nisoo-studio button,
+.nisoo-studio a,
+.nisoo-studio [role="button"],
+.nisoo-studio [role="tab"] {
+  touch-action: manipulation;
+}
+
+.nisoo-sidechat-stream {
+  overscroll-behavior: contain;
+  overflow-anchor: auto;
+}
+
+.nisoo-sidechat-jump {
+  display: flex;
+  justify-content: center;
+  padding: 4px 12px 0;
+}
+
+.nisoo-sidechat-jump button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--panel));
+  color: var(--nisoo-text, var(--text));
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.nisoo-sidechat-composer textarea:focus-visible,
+.nisoo-theme-icon-btn:focus-visible,
+.nisoo-sidechat-jump button:focus-visible,
+.nisoo-pill-btn:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--ui-accent, var(--cyan, #2563eb)) 75%, transparent);
+  outline-offset: 2px;
+}
+
+.nisoo-theme-icon-btn {
+  flex-shrink: 0;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--panel));
+  color: var(--nisoo-text, var(--text));
+  box-shadow: var(--nisoo-shadow-pill, 0 1px 2px rgba(15, 23, 42, 0.05));
+}
+
+@media (pointer: coarse) {
+  .nisoo-icon-circle-sm,
+  .nisoo-theme-icon-btn,
+  .nisoo-pill-btn,
+  .assistant-msg-actions button {
+    position: relative;
+  }
+  .nisoo-icon-circle-sm::after,
+  .nisoo-theme-icon-btn::after,
+  .nisoo-pill-btn::after,
+  .assistant-msg-actions button::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+    min-width: 44px;
+    min-height: 44px;
+    margin: auto;
+  }
+}
+
+/* ============================================================================
+   Competitive Companion Upgrade: Roster Strip, Inner Thought, @Mention & Care
+   ============================================================================ */
+.nisoo-pill-count {
+  font-style: normal;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: color-mix(in oklab, var(--ui-accent, #2563eb) 14%, transparent);
+  color: var(--ui-accent, #2563eb);
+}
+
+/* 可折叠角色内心独白气泡（Inner Monologue） */
+.nisoo-inner-thought-wrap {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.nisoo-inner-thought-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px dashed color-mix(in oklab, var(--ui-accent, var(--text, #18181b)) 32%, var(--nisoo-border, var(--line)));
+  background: color-mix(in oklab, var(--ui-accent, var(--text, #18181b)) 5%, var(--nisoo-surface, transparent));
+  color: var(--nisoo-text-secondary, var(--muted));
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.nisoo-inner-thought-toggle:hover,
+.nisoo-inner-thought-wrap.is-open .nisoo-inner-thought-toggle {
+  border-style: solid;
+  border-color: color-mix(in oklab, var(--ui-accent, var(--text, #18181b)) 44%, transparent);
+  color: var(--nisoo-text, var(--text));
+  background: color-mix(in oklab, var(--ui-accent, var(--text, #18181b)) 9%, var(--nisoo-surface, transparent));
+}
+
+.nisoo-inner-thought-card {
+  max-width: min(460px, 100%);
+  padding: 8px 12px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in oklab, var(--ui-accent, var(--text, #18181b)) 22%, var(--nisoo-border, var(--line)));
+  background: color-mix(in oklab, var(--ui-accent, var(--text, #18181b)) 5%, var(--nisoo-surface, var(--ui-surface)));
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font-style: italic;
+}
+
+.nisoo-inner-thought-card p {
+  margin: 0;
+}
+
+.nisoo-thought-inline-note {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed color-mix(in oklab, var(--nisoo-border, var(--line)) 75%, transparent);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+/* Hermes 式输入框 @ 快捷召唤浮层 */
+.nisoo-mention-popover {
+  margin-bottom: 8px;
+  border-radius: 16px;
+  border: 1px solid var(--nisoo-border-strong, var(--line));
+  background: var(--nisoo-surface, var(--ui-surface));
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.14);
+  overflow: hidden;
+}
+
+.nisoo-mention-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px;
+  font-size: 11.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  border-bottom: 1px solid var(--nisoo-border, var(--line));
+}
+
+.nisoo-mention-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.nisoo-mention-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--nisoo-text, var(--text));
+  text-align: left;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+
+.nisoo-mention-item:hover,
+.nisoo-mention-item.is-active {
+  background: var(--nisoo-surface-muted, #f3f4f6);
+}
+
+.nisoo-mention-item small {
+  margin-left: auto;
+  color: var(--nisoo-text-secondary, var(--muted));
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.nisoo-mention-tag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: color-mix(in oklab, var(--ui-accent, #2563eb) 14%, transparent);
+  color: var(--ui-accent, #2563eb);
+  flex-shrink: 0;
+}
+
+.nisoo-mention-tag.is-memory {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+
+.nisoo-mention-tag.is-action {
+  background: rgba(245, 158, 11, 0.14);
+  color: var(--amber, var(--ui-warning));
+}
+
+/* 日记抽屉顶部：主动关怀控制条 */
+.nisoo-proactive-care-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in oklab, var(--ui-accent, #2563eb) 22%, var(--nisoo-border, var(--line)));
+  background: color-mix(in oklab, var(--ui-accent, #2563eb) 5%, var(--nisoo-surface-muted, #f8fafc));
+}
+
+.nisoo-proactive-care-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-inline-size: 0;
+}
+
+.nisoo-proactive-care-left strong {
+  display: block;
+  font-size: 13px;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-proactive-care-left small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-proactive-care-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.nisoo-proactive-switch {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--ui-surface));
+  color: var(--nisoo-text-secondary, var(--muted));
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nisoo-proactive-switch.is-on {
+  border-color: var(--green, var(--ui-success));
+  background: rgba(22, 163, 74, 0.14);
+  color: var(--green, var(--ui-success));
+}
+
+.nisoo-care-feedback {
+  margin: 0 0 8px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: rgba(22, 163, 74, 0.1);
+  color: var(--green, var(--ui-success));
+  font-size: 12px;
+}
+
+@media (max-width: 760px) {
+  .nisoo-ledger-header-btn span {
+    display: none;
+  }
+}

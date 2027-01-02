@@ -1,3 +1,4 @@
+import { UiStepper, type StepperItem } from '@ai-design-system/react';
 import { ArrowUpRight, ChevronDown, X } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import { workAPI, WorkPlan, type Work } from './workShared';
@@ -25,6 +26,40 @@ const stateText: Record<string,string> = {
   dsh_pending:'等待 DSH',codex_pending:'等待 Codex', proposed:'等你批准', expired:'已过期', unknown:'待核实', verified:'已核实', failed:'写入失败', occupied:'未覆盖',
   handoff:'待确认接手', succeeded:'已完成', rejected:'已拒绝', unverified:'结果未知', checkpointed:'待续办',
 };
+
+function buildWorkProgressSteps(progress: Progress): StepperItem[] {
+  const st = progress.state;
+  const isSucceeded = st === 'succeeded';
+  const isVerified = st === 'verified';
+  const isConfirming = st === 'proposed' || st === 'handoff';
+  const isError =
+    st === 'failed' ||
+    st === 'expired' ||
+    st === 'rejected' ||
+    st === 'unknown' ||
+    st === 'unverified' ||
+    st === 'occupied';
+  const isPreparing = st === 'dsh_pending' || st === 'codex_pending' || st === 'checkpointed' || !stateText[st];
+
+  return [
+    { id: 'record', title: '记下目标', status: 'done' },
+    {
+      id: 'prepare',
+      title: st === 'codex_pending' ? '等待 Codex' : st === 'dsh_pending' ? '等待 DSH' : '推进中',
+      status: isPreparing ? 'current' : 'done',
+    },
+    {
+      id: 'confirm',
+      title: isConfirming ? (stateText[st] || '核对确认') : isError ? (stateText[st] || '待核实') : '核对确认',
+      status: isError ? 'error' : isVerified || isSucceeded ? 'done' : isConfirming ? 'current' : 'pending',
+    },
+    {
+      id: 'done',
+      title: '已完成',
+      status: isSucceeded ? 'done' : isVerified ? 'current' : 'pending',
+    },
+  ];
+}
 
 type Props = {id:string; expanded:boolean; onOpen:()=>void; onDismiss:()=>void};
 
@@ -119,6 +154,14 @@ export const WorkProgress = memo(function WorkProgress({id, expanded, onOpen, on
       <button type="button" aria-label="停止在此对话跟进" onClick={onDismiss}><X size={16}/></button>
     </div>
     {open && <div className="work-updates">
+      {value ? (
+        <UiStepper
+          variant="dots"
+          className="work-progress-stepper"
+          label="事务阶段进度"
+          steps={buildWorkProgressSteps(value)}
+        />
+      ) : null}
       {events.map(ev => <p key={ev.id} title={new Date(ev.at).toLocaleString()}>
         {lines[ev.kind.slice(5)]}
 
@@ -135,7 +178,7 @@ export const WorkProgress = memo(function WorkProgress({id, expanded, onOpen, on
     <dialog className="work-review" aria-label="确认本地写入" ref={dialog} onClose={() => setPreview(undefined)}>
       {preview && <div className="work-records"><fieldset disabled={busy}>
         <div className="work-row"><strong>{preview.goal}</strong>
-          <button className="muse-goal-btn-ghost" aria-label="关闭预览" onClick={() => dialog.current?.close()}><X size={16}/></button>
+          <button className="nisoo-goal-btn-ghost" aria-label="关闭预览" onClick={() => dialog.current?.close()}><X size={16}/></button>
         </div>
         <WorkPlan item={preview} blocked={busy} act={decide}/>
       </fieldset></div>}

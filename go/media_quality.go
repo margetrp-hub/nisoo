@@ -263,7 +263,8 @@ func (a *AgentRuntime) executeMediaQuality(ctx context.Context, run runRecord, r
 				}
 			}
 		}
-		if current.Assessment.Reason == "pending" {
+		switch current.Assessment.Reason {
+		case "pending":
 			current.Assessment = unverifiedQuality("check_started")
 			if err := save("running"); err != nil {
 				return toolResult{}, err
@@ -287,7 +288,7 @@ func (a *AgentRuntime) executeMediaQuality(ctx context.Context, run runRecord, r
 			if err := save("running"); err != nil {
 				return toolResult{}, err
 			}
-		} else if current.Assessment.Reason == "check_started" {
+		case "check_started":
 			current.Assessment = unverifiedQuality("check_interrupted")
 		}
 		if err := ctx.Err(); err != nil {
@@ -798,7 +799,7 @@ func (a *AgentRuntime) mediaCheckVideo(ctx context.Context, artifact agentAttach
 		return mediaCheckResponse{}, err
 	}
 	httpRequest.Header.Set("Content-Type", "application/json")
-	httpRequest.Header.Set("Authorization", "Bearer "+getenv("ERDAI_MEDIA_CHECK_TOKEN"))
+	httpRequest.Header.Set("Authorization", "Bearer "+nisooEnv("MEDIA_CHECK_TOKEN"))
 	var client http.Client
 	if a.client != nil {
 		client = *a.client

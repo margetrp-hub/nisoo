@@ -2,7 +2,7 @@
 set -eu
 
 model_file=${1:?usage: switch-embedding-model.sh MODEL_FILENAME [ROOT]}
-root=${2:-}
+root=${2:-${NISOO_INSTALL_ROOT:-${ERDAI_INSTALL_ROOT:-}}}
 if [ -z "$root" ]; then
   if [ -d /opt/stacks/erdai ]; then root=/opt/stacks/erdai; else root=/opt/erdai-agent; fi
 fi

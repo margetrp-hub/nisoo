@@ -7,16 +7,19 @@ import {
 } from '@ai-design-system/react';
 import {
   CheckCircle2,
+  ChevronDown,
   Crosshair,
   Download,
   Eye,
   FolderOpen,
   ImagePlus,
   Layers,
+  MessageCircle,
   Mic,
   MicOff,
   RotateCcw,
   ScanEye,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Wand2,
@@ -34,11 +37,17 @@ import {
   decomposePuppetPortrait,
   deletePuppetPack,
   fetchAvatarPack,
+  fetchOfficialPretunedRegistry,
   fetchPuppetPrompts,
+  getOfficialPretunedPuppetList,
+  resolveOfficialPretunedPuppet,
+  subscribeOfficialPretunedRegistry,
   uploadPuppetPack,
   type AvatarPackInfo,
+  type OfficialPretunedPuppetEntry,
   type PuppetPromptPartSpec,
 } from './avatarPackApi';
+import { NISOO_FEATURES } from '../../config/nisooConfig';
 import {
   createDefaultPortraitManifest,
   DEFAULT_PUPPET_POSE,
@@ -55,15 +64,21 @@ import {
 import { PuppetStageCanvas, type PuppetStageCanvasHandle } from './PuppetStageCanvas';
 import '../../styles/puppet-studio.css';
 
-type OfficialPortraitGroup = '招牌看板' | '模型天团' | '经典原创';
+type OfficialPortraitGroup = '模型天团' | '经典原创';
 type PortraitGroupFilter = 'all' | 'flagship' | 'classic';
 type PortraitStyleVariant = '2d' | '3d' | 'realistic';
 
-const PORTRAIT_STYLE_TABS: ReadonlyArray<{ id: PortraitStyleVariant; label: string }> = [
-  { id: '2d', label: '二次元' },
-  { id: '3d', label: '3D 形象' },
-  { id: 'realistic', label: '真人写实' },
-];
+const PORTRAIT_STYLE_TABS: ReadonlyArray<{ id: PortraitStyleVariant; label: string }> =
+  NISOO_FEATURES.experimental3DStage
+    ? [
+        { id: '2d', label: '二次元' },
+        { id: '3d', label: '3D 形象' },
+        { id: 'realistic', label: '真人写实' },
+      ]
+    : [
+        { id: '2d', label: '二次元' },
+        { id: 'realistic', label: '真人写实' },
+      ];
 
 type OfficialPortraitEntry = {
   id: string;
@@ -74,8 +89,6 @@ type OfficialPortraitEntry = {
 };
 
 const OFFICIAL_PORTRAITS: ReadonlyArray<OfficialPortraitEntry> = [
-  // 招牌看板 (1)
-  { id: 'aqi', label: '阿栖', emblem: '招牌看板 · 暖灯双圆窗 oo', group: '招牌看板', url: '/avatars/ensemble/aqi.webp' },
   // 模型天团 (9)
   { id: 'doubao', label: 'SEED豆包', emblem: '红围巾 · 萌芽种子', group: '模型天团', url: '/avatars/ensemble/doubao.webp' },
   { id: 'glm', label: 'G小谱', emblem: '电光蓝 Z-棱镜立方', group: '模型天团', url: '/avatars/ensemble/glm.webp' },
@@ -103,7 +116,7 @@ const PORTRAIT_GROUP_TABS: ReadonlyArray<{ id: PortraitGroupFilter; label: strin
   { id: 'all', label: '全部', count: OFFICIAL_PORTRAITS.length },
   {
     id: 'flagship',
-    label: '招牌与天团',
+    label: '模型天团',
     count: OFFICIAL_PORTRAITS.filter((item) => item.group !== '经典原创').length,
   },
   {
@@ -208,6 +221,8 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
   onApplied?: (pack: AvatarPackInfo) => void;
 }) {
   const toast = useToast();
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
   const stageCanvasRef = useRef<PuppetStageCanvasHandle | null>(null);
   const portraitInputRef = useRef<HTMLInputElement | null>(null);
   const layersInputRef = useRef<HTMLInputElement | null>(null);
@@ -244,6 +259,18 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
   const [prompts, setPrompts] = useState<PuppetPromptPartSpec[]>([]);
   const [masterPromptTemplate, setMasterPromptTemplate] = useState('');
   const [promptsOpen, setPromptsOpen] = useState(false);
+  const [creatorOpen, setCreatorOpen] = useState(false);
+  const [activePretunedId, setActivePretunedId] = useState<string>('');
+  const [officialPretunedList, setOfficialPretunedList] = useState<ReadonlyArray<OfficialPretunedPuppetEntry>>(() =>
+    getOfficialPretunedPuppetList(),
+  );
+
+  useEffect(() => {
+    const sync = () => setOfficialPretunedList(getOfficialPretunedPuppetList());
+    const unsub = subscribeOfficialPretunedRegistry(sync);
+    void fetchOfficialPretunedRegistry().then(sync);
+    return unsub;
+  }, []);
 
   const [saving, setSaving] = useState(false);
   const [pendingRemoveConfirm, setPendingRemoveConfirm] = useState(false);
@@ -283,6 +310,7 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
         setMasterImage(img);
         setMasterFile(null);
         setActivePresetPortrait(presetKey);
+        setActivePretunedId('');
         setPartImages(new Map());
         setPartFiles(new Map());
         setManifest((prev) => ({
@@ -296,7 +324,69 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
     [],
   );
 
-  // Load seeded portrait, or current persona's existing puppet, or matching ensemble portrait
+  const loadOfficialPretunedPuppet = useCallback(
+    async (entry: OfficialPretunedPuppetEntry, options?: { silent?: boolean; signal?: AbortSignal }) => {
+      setError('');
+      setDecomposeNotice('');
+      setQaReport(null);
+      try {
+        const resp = await fetch(entry.manifestUrl, { cache: 'no-cache', signal: options?.signal });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const rawManifest = await resp.json();
+        const norm = normalizePuppetManifest(rawManifest);
+        const nextImgs = new Map<string, HTMLImageElement>();
+        const nextFiles = new Map<string, { file: File; relativePath: string }>();
+        let loadedMaster: HTMLImageElement | null = null;
+        if (norm.master) {
+          try {
+            const masterResolved = resolvePuppetAssetUrl(norm.master, entry.manifestUrl);
+            loadedMaster = await loadHtmlImage(masterResolved);
+          } catch {
+            // Optional master preview
+          }
+        }
+        await Promise.all(
+          norm.parts.map(async (part) => {
+            try {
+              const partResolved = resolvePuppetAssetUrl(part.src, entry.manifestUrl);
+              const img = await loadHtmlImage(partResolved);
+              nextImgs.set(part.id, img);
+            } catch {
+              // Skip missing layer
+            }
+          }),
+        );
+        if (options?.signal?.aborted) return false;
+        if (nextImgs.size === 0) throw new Error('未加载到有效分层素材');
+        if (loadedMaster) {
+          setMasterImage(loadedMaster);
+          setMasterFile(null);
+        }
+        setPartImages(nextImgs);
+        setPartFiles(nextFiles);
+        setManifest({ ...norm, rigMode: 'layered' });
+        setActivePresetPortrait(`pretuned:${entry.id}`);
+        setActivePretunedId(entry.id);
+        if (!options?.silent) {
+          toastRef.current.notify({
+            tone: 'success',
+            title: `已载入官方精调成品「${entry.label}」`,
+            description: `${nextImgs.size} 层出厂已校准，无需调参，点击应用即可切换。`,
+            duration: 2800,
+          });
+        }
+        return true;
+      } catch (err) {
+        if (!options?.signal?.aborted) {
+          setError(err instanceof Error ? err.message : `载入官方精调成品「${entry.label}」失败`);
+        }
+        return false;
+      }
+    },
+    [],
+  );
+
+  // Load seeded portrait, current persona's custom puppet, official pre-tuned 2.5D bundle, or matching portrait
   useEffect(() => {
     const controller = new AbortController();
     let alive = true;
@@ -349,11 +439,22 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
               setMasterFile(null);
               setPartFiles(new Map());
               setActivePresetPortrait('');
+              setActivePretunedId('');
               return;
             }
           } catch {
-            // Fall through to default portrait
+            // Fall through to official pre-tuned bundle or default portrait
           }
+        }
+        await fetchOfficialPretunedRegistry(controller.signal);
+        if (!alive || controller.signal.aborted) return;
+        const officialPretuned = resolveOfficialPretunedPuppet(personaId);
+        if (officialPretuned) {
+          const loaded = await loadOfficialPretunedPuppet(officialPretuned, {
+            silent: true,
+            signal: controller.signal,
+          });
+          if (loaded || !alive || controller.signal.aborted) return;
         }
         const matched = OFFICIAL_PORTRAITS.find((e) => e.id === personaId) || OFFICIAL_PORTRAITS[0];
         await loadPortraitFromUrl(matched.url, `${personaName || matched.label} · 2.5D`, `2d:${matched.id}`);
@@ -371,6 +472,16 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
           );
           return;
         }
+        await fetchOfficialPretunedRegistry(controller.signal);
+        if (!alive || controller.signal.aborted) return;
+        const officialPretuned = resolveOfficialPretunedPuppet(personaId);
+        if (officialPretuned) {
+          const loaded = await loadOfficialPretunedPuppet(officialPretuned, {
+            silent: true,
+            signal: controller.signal,
+          });
+          if (loaded || !alive || controller.signal.aborted) return;
+        }
         const matched = OFFICIAL_PORTRAITS.find((e) => e.id === personaId) || OFFICIAL_PORTRAITS[0];
         await loadPortraitFromUrl(matched.url, `${personaName || matched.label} · 2.5D`, `2d:${matched.id}`);
       });
@@ -379,7 +490,7 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
       alive = false;
       controller.abort();
     };
-  }, [personaId, personaName, initialPortraitUrl, initialPortraitName, loadPortraitFromUrl]);
+  }, [personaId, personaName, initialPortraitUrl, initialPortraitName, loadOfficialPretunedPuppet, loadPortraitFromUrl]);
 
   const handleUploadSinglePortrait = async (ev: ChangeEvent<HTMLInputElement>) => {
     const file = ev.target.files?.[0];
@@ -394,6 +505,7 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
       setMasterImage(img);
       setMasterFile(hasSupportedExt ? file : null);
       setActivePresetPortrait('');
+      setActivePretunedId('');
       setPartImages(new Map());
       setPartFiles(new Map());
       const extMatch = file.name.toLowerCase().match(/\.(png|webp|jpe?g)$/);
@@ -478,6 +590,7 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
       setPartImages(nextPartImages);
       setPartFiles(nextPartFiles);
       setActivePresetPortrait('');
+      setActivePretunedId('');
       setManifest({
         ...nextManifest,
         rigMode: mergedParts.length > 0 ? 'layered' : 'portrait-mesh',
@@ -523,12 +636,22 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
         if (nextParts.length > 0) {
           setPartImages(nextImgs);
           setPartFiles(nextFiles);
+          const calibrated = res.suggestedManifest ? normalizePuppetManifest(res.suggestedManifest) : null;
           setManifest((prev) => ({
             ...prev,
+            ...(calibrated
+              ? {
+                  width: calibrated.width,
+                  height: calibrated.height,
+                  pivots: calibrated.pivots,
+                  eyes: calibrated.eyes,
+                  mouth: calibrated.mouth,
+                }
+              : {}),
             rigMode: 'layered',
             parts: nextParts.sort((a, b) => a.z - b.z),
           }));
-          toast.notify({ tone: 'success', title: `AI 已拆出 ${nextParts.length} 层透明部件`, duration: 3200 });
+          toast.notify({ tone: 'success', title: `AI 已拆出 ${nextParts.length} 层透明部件并自动校准锚点`, duration: 3200 });
           return;
         }
       }
@@ -551,6 +674,11 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
     } finally {
       setDecomposing(false);
     }
+  };
+
+  const handleLoadOfficialPretuned = async (entry: OfficialPretunedPuppetEntry) => {
+    if (decomposing || saving) return;
+    await loadOfficialPretunedPuppet(entry);
   };
 
   const handleLoadPromptsOnly = async () => {
@@ -782,8 +910,19 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
     { key: 'physicsScale', label: '发丝物理', min: 0, max: 2, step: 0.05 },
   ];
 
+  const personaPretunedDefault = useMemo(
+    () => resolveOfficialPretunedPuppet(personaId),
+    [personaId, officialPretunedList],
+  );
+  const isBuiltinPretunedActive = Boolean(
+    personaPretunedDefault &&
+      activePretunedId === personaPretunedDefault.id &&
+      (!existingPack || existingPack.mode === 'builtin'),
+  );
+  const isLayeredRig = manifest.rigMode === 'layered' && partImages.size > 0;
+
   return (
-    <div className="puppet-studio-root" role="region" aria-label="在线 2.5D 动效工坊">
+    <div className="puppet-studio-root" role="region" aria-label="角色 2.5D 形象与动效">
       <input
         ref={portraitInputRef}
         type="file"
@@ -800,101 +939,26 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
         onChange={(e) => void handleImportLayeredPack(e)}
       />
 
-      {/* 1. 素材来源栏 */}
-      <div className="puppet-source-bar">
-        <div className="puppet-source-actions">
-          <UiButton size="sm" variant="primary" onClick={() => portraitInputRef.current?.click()}>
-            <ImagePlus size={14} /> 上传单图立绘
-          </UiButton>
-          <UiButton size="sm" variant="outline" onClick={() => layersInputRef.current?.click()}>
-            <FolderOpen size={14} /> 导入分层包
-          </UiButton>
-          <UiButton
-            size="sm"
-            variant="secondary"
-            disabled={!masterImage || decomposing}
-            onClick={() => void handleDecompose()}
-          >
-            <Wand2 size={14} /> {decomposing ? '拆件中…' : 'AI 自动拆件'}
-          </UiButton>
-        </div>
-
-        <div className="puppet-rail-head">
-          <div className="puppet-rail-head-left">
-            <span className="puppet-rail-label">官方立绘</span>
-            <div className="puppet-style-tabs" role="group" aria-label="切换官方立绘视觉形态">
-              {PORTRAIT_STYLE_TABS.map((styleTab) => (
-                <button
-                  key={styleTab.id}
-                  type="button"
-                  className={`puppet-group-pill${portraitStyle === styleTab.id ? ' is-active' : ''}`}
-                  aria-pressed={portraitStyle === styleTab.id}
-                  onClick={() => setPortraitStyle(styleTab.id)}
-                >
-                  {styleTab.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          {portraitStyle === '2d' ? (
-            <div className="puppet-group-tabs" role="group" aria-label="按角色分组筛选官方立绘">
-              {PORTRAIT_GROUP_TABS.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  className={`puppet-group-pill${portraitGroupFilter === tab.id ? ' is-active' : ''}`}
-                  aria-pressed={portraitGroupFilter === tab.id}
-                  onClick={() => setPortraitGroupFilter(tab.id)}
-                >
-                  <span>{tab.label}</span>
-                  <span className="puppet-group-count" aria-hidden="true">
-                    {tab.count}
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <span className="puppet-rail-hint">核心 10 位 · {portraitStyle === '3d' ? '3D 渲染立绘' : '真人写实立绘'}</span>
-          )}
-        </div>
-
-        <div className="puppet-ensemble-rail" aria-label="官方立绘">
-          {visibleOfficialPortraits.map((item) => {
-            const presetKey = `${portraitStyle}:${item.id}`;
-            return (
-              <button
-                key={presetKey}
-                type="button"
-                className={`puppet-pick-chip${activePresetPortrait === presetKey ? ' is-active' : ''}`}
-                title={`${item.label} · ${item.group} · ${item.emblem}`}
-                onClick={() => void loadPortraitFromUrl(item.resolvedUrl, `${item.label} · 2.5D`, presetKey)}
-              >
-                <img src={item.resolvedUrl} alt="" className="puppet-pick-thumb" loading="lazy" />
-                <span className="puppet-pick-copy">
-                  <strong>{item.label}</strong>
-                  <small>{item.emblem}</small>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
       {error ? <UiAlert tone="danger" title="操作提示" description={error} /> : null}
       {decomposeNotice ? <UiAlert tone="info" title="已保留 2.5D 网格动效" description={decomposeNotice} /> : null}
 
-      {/* 2. 主双栏：实时舞台 + 表情参数面板 */}
+      {/* 1. 消费端双栏主视图：实时互动舞台 + 零滑块形象选择器 */}
       <div className="puppet-studio-grid">
         <section className="puppet-stage-card" aria-label="实时动效预览舞台">
           <div className="puppet-card-head">
             <strong>实时舞台 · {personaName || personaId}</strong>
             <div className="puppet-stage-meta">
-              <UiBadge tone="info">
-                {manifest.rigMode === 'layered' && partImages.size > 0
-                  ? `多层骨骼 (${partImages.size})`
-                  : '2.5D 单图网格'}
+              <UiBadge
+                variant="compound"
+                tone={activePretunedId ? 'success' : 'info'}
+                mono
+                prefix={activePretunedId ? '官方精调' : isLayeredRig ? '多层骨骼' : '2.5D 网格'}
+              >
+                {isLayeredRig ? `${partImages.size} 层` : '单图'}
               </UiBadge>
-              <UiBadge tone="neutral">{backend === 'webgl2' ? 'WebGL2' : 'Canvas2D'}</UiBadge>
+              <UiBadge variant="quiet" mono tone="neutral">
+                {backend === 'webgl2' ? 'WebGL2' : 'Canvas2D'}
+              </UiBadge>
             </div>
           </div>
 
@@ -909,7 +973,7 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
               isSpeaking={simulateSpeech || micActive}
               speakingLevel={micActive ? micLevel : undefined}
               mouseFollow={mouseFollow && !showPins}
-              showPins={showPins}
+              showPins={showPins && creatorOpen}
               onUpdateManifest={setManifest}
               onBackendChange={setBackend}
               ariaLabel={`${personaName || '角色'} 实时 2.5D 动效预览`}
@@ -918,6 +982,200 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
 
           <div className="puppet-stage-toolbar">
             <div className="puppet-stage-toggles">
+              <button
+                type="button"
+                className={`puppet-preset-btn${mouseFollow ? ' is-active' : ''}`}
+                aria-pressed={mouseFollow}
+                onClick={() => setMouseFollow((v) => !v)}
+              >
+                <Eye size={13} /> 眼神跟随
+              </button>
+              <button
+                type="button"
+                className={`puppet-preset-btn${simulateSpeech ? ' is-active' : ''}`}
+                aria-pressed={simulateSpeech}
+                onClick={() => {
+                  if (micActive) stopMicLipSync();
+                  setSimulateSpeech((v) => !v);
+                }}
+              >
+                <MessageCircle size={13} /> {simulateSpeech ? '停止试说' : '试试说话'}
+              </button>
+              <button
+                type="button"
+                className={`puppet-preset-btn${micActive ? ' is-active' : ''}`}
+                aria-pressed={micActive}
+                onClick={() => void toggleMicLipSync()}
+              >
+                {micActive ? <MicOff size={13} /> : <Mic size={13} />}
+                <span>{micActive ? '停止麦克风' : '麦克风试声'}</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section className="puppet-inspector-card puppet-consumer-card" aria-label="角色形象选择">
+          {/* 1A. 官方出厂精调成品（开箱即用，零调参） */}
+          <div className="puppet-consumer-section">
+            <div className="puppet-card-head">
+              <strong>官方精调成品</strong>
+              <UiBadge variant="dot" tone="success">
+                开箱即用 · 免调参
+              </UiBadge>
+            </div>
+            <div className="puppet-pretuned-list" role="group" aria-label="官方精调 2.5D 成品">
+              {officialPretunedList.map((entry) => {
+                const isSelected = activePretunedId === entry.id;
+                const isDefaultActive =
+                  personaPretunedDefault?.id === entry.id && (!existingPack || existingPack.mode === 'builtin');
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    className={`puppet-pretuned-card${isSelected ? ' is-active' : ''}`}
+                    disabled={decomposing || saving}
+                    onClick={() => void handleLoadOfficialPretuned(entry)}
+                  >
+                    <img src={entry.thumbUrl} alt="" className="puppet-pretuned-thumb" />
+                    <span className="puppet-pretuned-copy">
+                      <strong>
+                        {entry.label}
+                        <span className="puppet-pretuned-pill">{entry.badge}</span>
+                      </strong>
+                      <small>{entry.tagline}</small>
+                    </span>
+                    <span className="puppet-pretuned-status">
+                      {isDefaultActive ? '已自动启用' : isSelected ? '预览中' : '选用'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {isBuiltinPretunedActive ? (
+              <p className="puppet-consumer-note">
+                当前角色已默认启用官方出厂精调 2.5D，聊天舞台与家园立牌开箱即用，无需手动调节任何参数。
+              </p>
+            ) : null}
+          </div>
+
+          {/* 1B. 上传自用立绘 */}
+          <div className="puppet-consumer-section">
+            <div className="puppet-card-head">
+              <strong>上传自用立绘</strong>
+              <span className="puppet-rail-hint">选图即激活 2.5D 动效</span>
+            </div>
+            <div className="puppet-source-actions">
+              <UiButton size="sm" variant="primary" onClick={() => portraitInputRef.current?.click()}>
+                <ImagePlus size={14} /> 上传本地图片
+              </UiButton>
+              <UiButton
+                size="sm"
+                variant="outline"
+                disabled={!masterImage || decomposing}
+                title="使用已配置的 Gemini Key 自动拆出透明分层并校准锚点"
+                onClick={() => void handleDecompose()}
+              >
+                <Wand2 size={14} /> {decomposing ? 'Gemini 拆层中…' : 'Gemini 自动拆层'}
+              </UiButton>
+            </div>
+          </div>
+
+          {/* 1C. 官方立绘库 */}
+          <div className="puppet-consumer-section">
+            <div className="puppet-rail-head">
+              <div className="puppet-rail-head-left">
+                <span className="puppet-rail-label">官方立绘库</span>
+                <div className="puppet-style-tabs" role="group" aria-label="切换官方立绘视觉形态">
+                  {PORTRAIT_STYLE_TABS.map((styleTab) => (
+                    <button
+                      key={styleTab.id}
+                      type="button"
+                      className={`puppet-group-pill${portraitStyle === styleTab.id ? ' is-active' : ''}`}
+                      aria-pressed={portraitStyle === styleTab.id}
+                      onClick={() => setPortraitStyle(styleTab.id)}
+                    >
+                      {styleTab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {portraitStyle === '2d' ? (
+                <div className="puppet-group-tabs" role="group" aria-label="按角色分组筛选官方立绘">
+                  {PORTRAIT_GROUP_TABS.map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      className={`puppet-group-pill${portraitGroupFilter === tab.id ? ' is-active' : ''}`}
+                      aria-pressed={portraitGroupFilter === tab.id}
+                      onClick={() => setPortraitGroupFilter(tab.id)}
+                    >
+                      <span>{tab.label}</span>
+                      <span className="puppet-group-count" aria-hidden="true">
+                        {tab.count}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <span className="puppet-rail-hint">核心 10 位</span>
+              )}
+            </div>
+
+            <div className="puppet-ensemble-rail" aria-label="官方立绘">
+              {visibleOfficialPortraits.map((item) => {
+                const presetKey = `${portraitStyle}:${item.id}`;
+                return (
+                  <button
+                    key={presetKey}
+                    type="button"
+                    className={`puppet-pick-chip${activePresetPortrait === presetKey ? ' is-active' : ''}`}
+                    title={`${item.label} · ${item.group} · ${item.emblem}`}
+                    onClick={() => void loadPortraitFromUrl(item.resolvedUrl, `${item.label} · 2.5D`, presetKey)}
+                  >
+                    <img src={item.resolvedUrl} alt="" className="puppet-pick-thumb" loading="lazy" />
+                    <span className="puppet-pick-copy">
+                      <strong>{item.label}</strong>
+                      <small>{item.emblem}</small>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* 2. 创作者精调台（高级 · 默认折叠，不打扰普通用户） */}
+      <section className={`puppet-creator-drawer${creatorOpen ? ' is-open' : ''}`} aria-label="创作者精调台">
+        <button
+          type="button"
+          className="puppet-creator-summary"
+          aria-expanded={creatorOpen}
+          onClick={() => {
+            setCreatorOpen((prev) => {
+              const next = !prev;
+              if (!next && showPins) setShowPins(false);
+              return next;
+            });
+          }}
+        >
+          <span className="puppet-creator-summary-left">
+            <SlidersHorizontal size={14} />
+            <strong>创作者精调台（高级）</strong>
+          </span>
+          <span className="puppet-creator-summary-right">
+            <span>导入分层包 · 姿态/景深/锚点校准 · 导出</span>
+            <ChevronDown size={14} className="puppet-creator-chevron" aria-hidden="true" />
+          </span>
+        </button>
+
+        {creatorOpen ? (
+        <div className="puppet-creator-body">
+          <div className="puppet-creator-toolbar">
+            <div className="puppet-stage-toggles">
+              <UiButton size="sm" variant="outline" onClick={() => layersInputRef.current?.click()}>
+                <FolderOpen size={13} /> 导入分层包
+              </UiButton>
               <button
                 type="button"
                 className={`puppet-preset-btn${showPins ? ' is-active' : ''}`}
@@ -931,18 +1189,15 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
                   <RotateCcw size={12} /> 重置锚点
                 </button>
               ) : null}
-              <button
-                type="button"
-                className={`puppet-preset-btn${mouseFollow ? ' is-active' : ''}`}
-                aria-pressed={mouseFollow}
-                onClick={() => setMouseFollow((v) => !v)}
-              >
-                <Eye size={13} /> 眼神跟随
+              <UiButton size="sm" variant="outline" disabled={!masterImage} onClick={handleRunQaDiff}>
+                <ScanEye size={13} /> 静帧质检
+              </UiButton>
+              <button type="button" className="puppet-preset-btn" onClick={resetPose}>
+                <RotateCcw size={12} /> 复位姿势
               </button>
             </div>
-
-            <UiButton size="sm" variant="outline" disabled={!masterImage} onClick={handleRunQaDiff}>
-              <ScanEye size={13} /> 静帧质检
+            <UiButton size="sm" variant="outline" disabled={saving} onClick={handleExportManifest}>
+              <Download size={13} /> 导出 puppet.json
             </UiButton>
           </div>
 
@@ -951,31 +1206,11 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
               <span>
                 静帧质检：平均偏差 <strong>{qaReport.meanDelta}</strong> · 峰值 <strong>{qaReport.maxDelta}</strong>
               </span>
-              <UiBadge tone={qaReport.pass ? 'success' : 'warning'}>
+              <UiBadge variant="dot" tone={qaReport.pass ? 'success' : 'warning'}>
                 {qaReport.pass ? '对齐通过' : '建议微调锚点'}
               </UiBadge>
             </div>
           ) : null}
-        </section>
-
-        <section className="puppet-inspector-card" aria-label="表情与参数面板">
-          <div className="puppet-card-head">
-            <strong>表情与口型调试</strong>
-            <div className="puppet-stage-meta">
-              <button
-                type="button"
-                className={`puppet-preset-btn${micActive ? ' is-active' : ''}`}
-                aria-pressed={micActive}
-                onClick={() => void toggleMicLipSync()}
-              >
-                {micActive ? <MicOff size={13} /> : <Mic size={13} />}
-                <span>{micActive ? '停止麦克风' : '麦克风口型'}</span>
-              </button>
-              <button type="button" className="puppet-preset-btn" onClick={resetPose}>
-                <RotateCcw size={12} /> 复位
-              </button>
-            </div>
-          </div>
 
           <div className="puppet-preset-row" role="group" aria-label="表情预设">
             {PUPPET_EXPRESSION_PRESETS.map((preset) => (
@@ -1098,12 +1333,17 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
               ))}
             </div>
           </details>
-        </section>
-      </div>
+        </div>
+        ) : null}
+      </section>
 
       {pendingRemoveConfirm && existingPack?.puppet?.manifestUrl ? (
-        <UiAlert tone="warning" title="确认移除当前 2.5D 动效形象">
-          <p style={{ margin: '0 0 8px' }}>移除后将回退到默认或动态形象。</p>
+        <UiAlert tone="warning" title="确认移除自定义 2.5D 动效形象">
+          <p style={{ margin: '0 0 8px' }}>
+            {personaPretunedDefault
+              ? '移除自定义包后将自动恢复该角色的官方精调 2.5D 默认形象。'
+              : '移除后将回退到默认或动态形象。'}
+          </p>
           <div style={{ display: 'flex', gap: 8 }}>
             <UiButton
               size="sm"
@@ -1135,12 +1375,9 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
               disabled={saving}
               onClick={() => setPendingRemoveConfirm(true)}
             >
-              <Trash2 size={14} /> 移除动效形象
+              <Trash2 size={14} /> {personaPretunedDefault ? '恢复官方默认' : '移除自定义形象'}
             </UiButton>
           ) : null}
-          <UiButton size="sm" variant="outline" disabled={saving} onClick={handleExportManifest}>
-            <Download size={14} /> 导出 puppet.json
-          </UiButton>
         </div>
 
         <UiButton
@@ -1148,7 +1385,8 @@ export const PuppetStudioPanel = memo(function PuppetStudioPanel({
           disabled={saving || (!masterImage && partImages.size === 0)}
           onClick={() => void handleApplyToStage()}
         >
-          <CheckCircle2 size={15} /> {saving ? '应用中…' : '应用到当前角色舞台'}
+          <CheckCircle2 size={15} />{' '}
+          {saving ? '应用中…' : isBuiltinPretunedActive ? '已默认启用 · 另存为自定义' : '应用到当前角色'}
         </UiButton>
       </footer>
     </div>

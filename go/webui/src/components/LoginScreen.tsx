@@ -37,7 +37,7 @@ export function LoginScreen({ onSuccess }: { onSuccess: () => void }) {
         : 'idle';
 
   return (
-    <main className="auth-layout friendly-auth admin-auth-shell erdai-auth-split-host">
+    <main className="auth-layout friendly-auth admin-auth-shell nisoo-auth-split-host">
       {isDesktopQueryOrRuntime() ? (
         <div className="desktop-top-drag-strip is-desktop-drag">
           <span className="desktop-top-drag-title">Nisoo</span>
@@ -47,10 +47,10 @@ export function LoginScreen({ onSuccess }: { onSuccess: () => void }) {
       <div className="auth-grid" />
       <UiAuthLayout
         label="Nisoo 管理员登录"
-        className={native ? 'erdai-auth-split native-connect' : 'erdai-auth-split erdai-card-breath is-breath-live'}
+        className={native ? 'nisoo-auth-split native-connect' : 'nisoo-auth-split nisoo-card-breath is-breath-live'}
         visual={!native && (
-          <div className="erdai-auth-visual-panel">
-            <div className="erdai-auth-visual-head">
+          <div className="nisoo-auth-visual-panel">
+            <div className="nisoo-auth-visual-head">
               <div className="auth-mark" style={{ background: 'transparent', padding: 0, boxShadow: 'none' }}>
                 <NisooBrandMark size={40} title="Nisoo" />
               </div>
@@ -59,10 +59,10 @@ export function LoginScreen({ onSuccess }: { onSuccess: () => void }) {
                 <h2>本地优先 · 长期陪伴</h2>
               </div>
             </div>
-            <div className="erdai-auth-characters-wrap">
+            <div className="nisoo-auth-characters-wrap">
               <UiAuthCharacters mode={characterMode} />
             </div>
-            <div className="erdai-auth-highlights">
+            <div className="nisoo-auth-highlights">
               <span><Compass size={13} /> 有记忆、有外观、有声音的角色群像</span>
               <span><ShieldCheck size={13} /> 本机私藏或 24h 云端陪伴 · 数据始终归你</span>
             </div>
@@ -74,7 +74,7 @@ export function LoginScreen({ onSuccess }: { onSuccess: () => void }) {
           </small>
         }
       >
-        <section className="auth-panel erdai-auth-form-card">
+        <section className="auth-panel nisoo-auth-form-card">
           {!native && <span className="hero-kicker">Nisoo</span>}
           <h1>{native ? <><NisooBrandMark size={36} />连接 Nisoo</> : '欢迎回来'}</h1>
           <p>
@@ -193,7 +193,7 @@ export function LoginScreen({ onSuccess }: { onSuccess: () => void }) {
                     />
                     <button
                       type="button"
-                      className="erdai-secret-eye-btn"
+                      className="nisoo-secret-eye-btn"
                       onMouseDown={(ev) => ev.preventDefault()}
                       onClick={() => setShowSecret((v) => !v)}
                       aria-label={showSecret ? '隐藏密码' : '显示密码'}
@@ -224,7 +224,7 @@ export function LoginScreen({ onSuccess }: { onSuccess: () => void }) {
                   />
                   <button
                     type="button"
-                    className="erdai-secret-eye-btn"
+                    className="nisoo-secret-eye-btn"
                     onMouseDown={(ev) => ev.preventDefault()}
                     onClick={() => setShowSecret((v) => !v)}
                     aria-label={showSecret ? '隐藏密钥' : '显示密钥'}

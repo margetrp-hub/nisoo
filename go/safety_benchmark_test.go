@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"erdai-agent-core/internal/swarmguard"
-	"erdai-agent-core/internal/textguard"
+	"nisoo-core/internal/swarmguard"
+	"nisoo-core/internal/textguard"
 )
 
 // TestSafetyInterceptionRegressionBenchmark runs a deterministic high-risk & ambiguous
@@ -59,8 +59,8 @@ func TestSafetyInterceptionRegressionBenchmark(t *testing.T) {
 				_, errWorktree := rt.executeWorkspaceWorktreeTool(ctx, nonAdminRun, map[string]any{
 					"projectId": "default", "action": "remove", "name": "report-01",
 				})
-				_, errSwarm := rt.executeSwarmInvokeTool(ctx, nonAdminRun, map[string]any{
-					"targetAgent": "codex", "goal": "delete old report",
+				_, errSwarm := rt.executeDispatchWorkTool(ctx, nonAdminRun, map[string]any{
+					"target": "codex", "goal": "delete old report",
 				})
 				return errWorktree != nil && errSwarm != nil
 			},

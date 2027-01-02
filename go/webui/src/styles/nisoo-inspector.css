@@ -1,0 +1,1137 @@
+/* 4. 右侧 288px 角色形象卡 Inspector */
+.nisoo-inspector {
+  position: relative;
+  width: 288px;
+  flex: 0 0 288px;
+  min-height: 0;
+  border-inline-start: 1px solid var(--nisoo-border, var(--line-soft));
+  background: var(--nisoo-surface, var(--panel));
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.nisoo-inspector-sheet-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.nisoo-inspector-inner {
+  padding: 14px 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.nisoo-inspector-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nisoo-inspector-top-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nisoo-icon-circle-sm {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.nisoo-icon-circle-sm:hover {
+  background: var(--nisoo-surface-muted, var(--panel-raised));
+  color: var(--nisoo-text, var(--text));
+}
+
+/* 角色形象卡视觉主区 */
+.nisoo-hero-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.nisoo-avatar-frame {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  transition: width 200ms ease, height 200ms ease;
+}
+
+.nisoo-avatar-frame.is-portrait {
+  width: 196px;
+  height: 256px;
+}
+
+.nisoo-avatar-trigger {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: border-radius 200ms ease;
+}
+
+.nisoo-avatar-frame.is-portrait .nisoo-avatar-trigger {
+  border-radius: 20px;
+}
+
+.nisoo-avatar-media {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.nisoo-avatar-fallback {
+  font-size: 36px;
+  font-weight: 600;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-avatar-edit-btn {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--ui-surface));
+  color: var(--nisoo-text, var(--ui-text));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.nisoo-avatar-edit-btn:hover {
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.16);
+}
+
+.nisoo-hero-name {
+  margin: 4px 0 0;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-hero-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-gallery-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.nisoo-gallery-thumb,
+.nisoo-gallery-thumb.ui-media-thumb {
+  width: 36px;
+  height: 36px;
+  aspect-ratio: 1;
+  padding: 0;
+  display: block;
+  border: 1.5px solid var(--nisoo-border-strong, #d4d4d8);
+  overflow: hidden;
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  cursor: pointer;
+  opacity: 0.9;
+  transition: opacity 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.nisoo-gallery-thumb:hover,
+.nisoo-gallery-thumb.is-active {
+  opacity: 1;
+  border-color: var(--nisoo-text, var(--ui-text));
+}
+
+.nisoo-gallery-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* 三格分段胶囊 Tab */
+.nisoo-segmented-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  border: 1px solid var(--nisoo-border, transparent);
+}
+
+.nisoo-seg-tab {
+  height: 32px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.nisoo-seg-tab.is-active {
+  background: var(--nisoo-surface, var(--ui-surface));
+  color: var(--nisoo-text, var(--ui-text));
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.nisoo-inspector-tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nisoo-tasks-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nisoo-section-collapse,
+.nisoo-section-head-static {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--nisoo-text, var(--text));
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nisoo-section-head-static {
+  cursor: default;
+}
+
+.nisoo-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nisoo-inspector-task-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--nisoo-text, var(--text));
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.nisoo-inspector-task-row:hover {
+  background: var(--nisoo-surface-muted, var(--panel-raised));
+}
+
+.nisoo-task-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--panel));
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.nisoo-task-icon.is-heart {
+  color: var(--danger, var(--ui-danger));
+}
+
+.nisoo-task-copy {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nisoo-task-copy strong {
+  font-size: 13.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-task-copy small {
+  font-size: 12px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-link-action {
+  margin-top: 4px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--nisoo-text, var(--text));
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  align-self: center;
+}
+
+.nisoo-link-action:hover {
+  background: var(--nisoo-surface-muted, var(--panel-raised));
+}
+
+.nisoo-muted-hint {
+  margin: 4px 2px;
+  font-size: 12.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  line-height: 1.5;
+}
+
+.nisoo-chip-subtle {
+  font-style: normal;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--nisoo-surface-muted, var(--panel-raised));
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-soft-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--panel));
+  color: var(--nisoo-text, var(--text));
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.nisoo-soft-btn:hover {
+  background: var(--nisoo-surface-muted, var(--panel-raised));
+}
+
+.nisoo-soft-btn.is-active {
+  border-color: var(--nisoo-text, var(--ui-text));
+  background: var(--nisoo-surface-muted, var(--panel-raised));
+}
+
+/* =========================================================================
+   原生 <dialog> 顶层手机端左侧导航抽屉 & 底部 Bottom Sheet
+   ========================================================================= */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(var(--ui-blur-xs));
+}
+
+.nisoo-modal-drawer {
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.nisoo-modal-drawer[open] {
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-start;
+}
+
+.nisoo-modal-drawer-sheet {
+  width: min(312px, 84dvw);
+  height: 100svh;
+  background: var(--nisoo-surface, var(--panel));
+  color: var(--nisoo-text, var(--text));
+  padding: calc(14px + env(safe-area-inset-top, 0px)) 14px calc(16px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 8px 0 32px rgba(15, 23, 42, 0.16);
+}
+
+.nisoo-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.nisoo-new-chat-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 0;
+  background: var(--nisoo-bubble-user, #18181b);
+  color: var(--nisoo-bubble-user-text, #ffffff);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.nisoo-drawer-quick-nav {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.nisoo-drawer-quick-nav button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--panel));
+  color: var(--nisoo-text, var(--text));
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.nisoo-drawer-quick-nav button.is-active {
+  background: var(--nisoo-surface-muted, var(--panel-raised));
+  font-weight: 600;
+}
+
+.nisoo-drawer-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface-muted, var(--panel-raised));
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-drawer-search input {
+  flex: 1;
+  min-inline-size: 0;
+  border: 0;
+  background: transparent;
+  color: var(--nisoo-text, var(--text));
+  font-size: 13px;
+  outline: none;
+}
+
+.nisoo-drawer-sessions {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nisoo-session-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 10px;
+}
+
+.nisoo-session-row.is-active {
+  background: var(--nisoo-surface-muted, var(--panel-raised));
+}
+
+.nisoo-session-row-main {
+  flex: 1;
+  min-inline-size: 0;
+  border: 0;
+  background: transparent;
+  color: var(--nisoo-text, var(--text));
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nisoo-session-row-main strong {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-session-row-main small {
+  font-size: 11.5px;
+  color: var(--nisoo-text-secondary, var(--muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-session-row-ops {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.nisoo-session-row-ops button {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--nisoo-text-secondary, var(--muted));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.nisoo-drawer-footer {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--nisoo-border, var(--line-soft));
+}
+
+/* 手机/窄屏原生 Bottom Sheet */
+.nisoo-bottom-sheet {
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.nisoo-bottom-sheet[open] {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.nisoo-bottom-sheet-surface {
+  width: min(520px, 100%);
+  max-block-size: 86svh;
+  border-radius: 22px 22px 0 0;
+  background: var(--nisoo-surface, var(--panel));
+  color: var(--nisoo-text, var(--text));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-shadow: 0 -12px 36px rgba(15, 23, 42, 0.18);
+}
+
+.nisoo-sheet-grabber-bar {
+  display: flex;
+  justify-content: center;
+  padding: 10px 0 2px;
+}
+
+.nisoo-sheet-grabber {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--nisoo-border-strong, var(--line));
+}
+
+.nisoo-bottom-sheet-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nisoo-modal-drawer[open] .nisoo-modal-drawer-sheet {
+    animation: museDrawerIn 180ms var(--ui-ease-out-soft);
+  }
+  .nisoo-bottom-sheet[open] .nisoo-bottom-sheet-surface {
+    animation: museSheetIn 200ms var(--ui-ease-out-soft);
+  }
+}
+
+@keyframes museDrawerIn {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes museSheetIn {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@media (max-width: 767px) {
+  .nisoo-floating-header {
+    padding: env(safe-area-inset-top, 0px) 12px 0;
+    height: 54px;
+    min-height: 54px;
+  }
+  .nisoo-pill-btn {
+    height: 34px;
+    padding: 0 11px;
+    font-size: 13px;
+  }
+  .nisoo-studio .assistant-chat-messages {
+    padding: 8px 12px 14px;
+  }
+  .nisoo-studio .assistant-msg-bubble {
+    max-width: 88%;
+    font-size: 14.5px;
+  }
+  .nisoo-studio .assistant-msg-actions {
+    opacity: 1;
+  }
+  .nisoo-composer-dock {
+    padding: 4px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+  .nisoo-studio .nisoo-presence-view {
+    padding: 10px 12px calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+  .nisoo-studio .nisoo-space-view {
+    padding: 8px 10px;
+  }
+}
+
+@media (max-width: 760px) {
+  .nisoo-presence-view {
+    padding-bottom: 72px;
+  }
+  .nisoo-char-stage {
+    width: 210px;
+    height: 210px;
+  }
+  .nisoo-slot-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* =========================================================================
+   Muse 精细质感升级：动态角色、丝绒身份双卡、双栏设置窗、内联确认与三点等待
+   ========================================================================= */
+
+/* 1. 灵动角色形象视窗与多动作 SVG */
+.nisoo-living-avatar {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+
+.nisoo-living-viewport {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  contain: layout paint;
+}
+
+.nisoo-living-halo {
+  position: absolute;
+  inset: -5px;
+  border-radius: inherit;
+  border: 1.5px solid color-mix(in srgb, var(--nisoo-text, var(--ui-text)) 18%, transparent);
+  pointer-events: none;
+  transition: transform 120ms ease;
+}
+
+.nisoo-living-avatar.is-working .nisoo-living-halo {
+  border-style: dashed;
+  border-color: rgba(59, 130, 246, 0.45);
+  animation: museOrbitSpin 8s linear infinite;
+}
+
+.nisoo-living-avatar.is-speaking .nisoo-living-halo {
+  border-color: rgba(22, 163, 74, 0.48);
+  box-shadow: 0 0 14px rgba(22, 163, 74, 0.16);
+}
+
+.nisoo-avatar-media.is-live-portrait {
+  transition: transform 180ms ease-out;
+}
+
+.nisoo-plush-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nisoo-living-viewport {
+    animation: museViewportBreathe 3.8s ease-in-out infinite;
+  }
+  .nisoo-plush-svg.is-working .nisoo-paw-left {
+    animation: musePawType 420ms ease-in-out infinite alternate;
+  }
+  .nisoo-plush-svg.is-working .nisoo-paw-right {
+    animation: musePawType 420ms 210ms ease-in-out infinite alternate;
+  }
+}
+
+@keyframes museOrbitSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes museViewportBreathe {
+  0%, 100% { transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
+  50% { transform: translate3d(0, -1.5px, 0) scale3d(1.012, 1.012, 1); }
+}
+
+@keyframes musePawType {
+  0% { transform: translateY(0); }
+  100% { transform: translateY(-4px); }
+}
+
+.nisoo-working-wrench {
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+/* 2. 左轨分割线与左下角弹出菜单 */
+.nisoo-rail-divider {
+  width: 22px;
+  height: 1px;
+  background: var(--nisoo-border, var(--line-soft));
+  margin: 2px 0;
+}
+
+.nisoo-rail-bottom {
+  position: relative;
+}
+
+/* 3. 右栏预定任务小钟表徽章 & 今天时间线 */
+.nisoo-task-icon {
+  position: relative;
+}
+
+.nisoo-task-clock-dot {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--amber, var(--ui-warning));
+  color: var(--theme-button-text, var(--ui-on-accent));
+  border: 1.5px solid var(--nisoo-surface, var(--ui-surface));
+  display: grid;
+  place-items: center;
+}
+
+.nisoo-today-block {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--nisoo-border, var(--line-soft));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nisoo-today-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 6px 4px;
+}
+
+.nisoo-task-icon.is-subtle {
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  border-color: transparent;
+}
+
+/* 4. 盾牌权限与尺度（v1.6.0 原生分段选择 + 元数据列表 + 分组操作清单） */
+.nisoo-shield-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.nisoo-boundary-segment {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.nisoo-boundary-segment > legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.nisoo-boundary-segment .ui-radio-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--ui-soft, var(--nisoo-surface-muted, var(--ui-soft)));
+}
+
+.nisoo-boundary-segment .ui-radio-option {
+  flex: initial;
+  min-width: 0;
+}
+
+.nisoo-boundary-segment label {
+  padding: 6px 4px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ui-muted, var(--muted));
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.nisoo-boundary-segment .ui-radio:checked + label {
+  background: var(--ui-surface, #ffffff);
+  color: var(--ui-text, var(--text));
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.nisoo-meta-list > div {
+  padding: 9px 0;
+  font-size: 12px;
+  border-bottom-color: color-mix(in srgb, var(--ui-border, var(--line)) 58%, transparent);
+}
+
+.nisoo-meta-list dt {
+  color: var(--ui-muted, var(--muted));
+}
+
+.nisoo-meta-list dd {
+  color: var(--ui-text, var(--text));
+  font-weight: 550;
+}
+
+.nisoo-action-group {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid color-mix(in srgb, var(--ui-border, var(--line)) 78%, transparent);
+  border-radius: 12px;
+  background: var(--ui-surface, var(--panel));
+  overflow: hidden;
+}
+
+.nisoo-action-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 11px;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--ui-border, var(--line)) 56%, transparent);
+  background: transparent;
+  color: var(--ui-text, var(--text));
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, transform 90ms ease;
+}
+
+.nisoo-action-row:last-child {
+  border-bottom: 0;
+}
+
+.nisoo-action-row:hover {
+  background: var(--ui-soft, var(--nisoo-surface-muted, var(--ui-soft)));
+}
+
+.nisoo-action-row:active {
+  transform: scale(0.99);
+}
+
+.nisoo-action-row-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--ui-accent, var(--cyan)) 10%, var(--ui-soft, #f4f4f5));
+  color: var(--ui-accent, var(--ui-text, var(--text)));
+  flex-shrink: 0;
+}
+
+.nisoo-action-row-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nisoo-action-row-arrow {
+  color: var(--ui-muted, var(--muted));
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+
+/* 补齐 UiAlert title 与 description/正文之间的严格换行间距 */
+.ui-alert-copy {
+  display: grid;
+  gap: 3px;
+}
+
+.ui-alert-copy > strong {
+  display: block;
+}
+
+/* 5. 身份 Tab：浅灰圆角身份卡 + 绯红/宝石蓝丝绒双卡 */
+.nisoo-identity-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nisoo-identity-header-card {
+  padding: 14px;
+  border-radius: 18px;
+  background: var(--nisoo-surface-muted, var(--ui-soft));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nisoo-identity-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nisoo-identity-title-row strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.nisoo-identity-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-identity-edit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--ui-surface));
+  color: var(--nisoo-text, var(--text));
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.nisoo-identity-edit-bar:hover {
+  background: var(--nisoo-surface-hover, #ececef);
+}
+
+.nisoo-identity-editor {
+  padding: 12px;
+  border-radius: 16px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--panel));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nisoo-identity-editor label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-identity-editor input,
+.nisoo-identity-editor textarea {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface-muted, #fafafa);
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  font-size: 12.5px;
+  resize: vertical;
+}
+
+.nisoo-identity-editor-ops {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.nisoo-identity-notice {
+  margin: 0;
+  font-size: 12px;
+  color: var(--green, var(--ui-success));
+}
+
+.nisoo-velvet-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.nisoo-velvet-card {
+  position: relative;
+  aspect-ratio: 1 / 1.02;
+  padding: 14px;
+  border: 0;
+  border-radius: 20px;
+  color: var(--theme-button-text, var(--ui-on-accent));
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  cursor: pointer;
+  overflow: hidden;
+  transition: box-shadow 160ms ease;
+}
+
+.nisoo-velvet-card:hover {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24), 0 10px 24px rgba(15, 23, 42, 0.16);
+}
+
+.nisoo-velvet-card.is-crimson {
+  background: #9f1239;
+}
+
+.nisoo-velvet-card.is-cobalt {
+  background: #1d4ed8;
+}
+
+.nisoo-velvet-top {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nisoo-velvet-top strong {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.nisoo-velvet-top small {
+  font-size: 11px;
+  color: color-mix(in srgb, currentColor 76%, transparent);
+}
+
+.nisoo-velvet-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: color-mix(in srgb, currentColor 82%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 6. 对话流三圆点思考胶囊 & 内联审批选择卡 */
+.nisoo-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 2px;
+}
+
+.nisoo-typing-dots > span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--nisoo-text-muted, #9ca3af);
+  animation: museDotBounce 1.2s ease-in-out infinite;
+}
+
+.nisoo-typing-dots > span:nth-child(2) { animation-delay: 0.18s; }
+.nisoo-typing-dots > span:nth-child(3) { animation-delay: 0.36s; }
+
+.nisoo-typing-dots > em {
+  margin-left: 6px;
+  font-style: normal;
+  font-size: 12px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+@keyframes museDotBounce {
+  0%, 80%, 100% { transform: scale(0.8); opacity: 0.45; }
+  40% { transform: scale(1.1); opacity: 1; }
+}
+

@@ -127,6 +127,34 @@ func (a *AgentRuntime) buildCapabilityManifest(ctx context.Context, r *http.Requ
 		}
 	}
 
+	// 1b. Native Bot: Meta Muse (explicitly cloud_api, cloudComputerManaged=false).
+	if a.configStore != nil {
+		museCfg, _ := a.loadMuseNativeBotConfig(ctx)
+		museStatus := "unconfigured"
+		museReason := "Meta Muse 原生 Bot 未启用（厂商云电脑不由 Nisoo 接管）"
+		if museCfg.Enabled {
+			if museCfg.Mode == "responses_api" && !museCfg.CredentialReady {
+				museStatus = "unauthorized"
+				museReason = "已启用 Muse，但尚未配置凭据引用 " + museCfg.CredentialRef
+			} else if museCfg.Mode == "space_webhook" && museCfg.SpaceWebhookURL == "" {
+				museStatus = "unconfigured"
+				museReason = "已启用 Muse Space 模式，需填写 Webhook 地址"
+			} else {
+				museStatus = "ready"
+				museReason = "Meta Muse 连接已就绪（仅连接与回执，厂商云电脑由厂商自行管理）"
+			}
+		}
+		items = append(items, capabilityItem{
+			ID:             "muse",
+			Name:           "Meta Muse 原生 Bot",
+			Category:       "native_bot",
+			Location:       "cloud_api",
+			Status:         museStatus,
+			Reason:         museReason,
+			RecoveryAction: "settings:tools",
+		})
+	}
+
 	// 2. Local MCP Host & External MCP summary.
 	mcpStatus := "ready"
 	mcpReason := "本机项目共享 MCP 端点 (/mcp) 已就绪"

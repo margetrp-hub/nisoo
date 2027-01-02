@@ -516,10 +516,6 @@ func decodePersonaCardBytes(rawBytes []byte, filename string) (parsedPersonaCard
 	}, nil
 }
 
-func encodePersonaCard(persona nativePersona, worldbook []nativeWorldbookEntry) (ccv3JSON []byte, charaJSON []byte, err error) {
-	return encodePersonaCardWithBlueprint(persona, worldbook, nil)
-}
-
 func encodePersonaCardWithBlueprint(persona nativePersona, worldbook []nativeWorldbookEntry, bp *PersonaWorkshopBlueprint) (ccv3JSON []byte, charaJSON []byte, err error) {
 	lore := make([]ccv3LoreEntry, 0, len(worldbook))
 	for _, entry := range worldbook {

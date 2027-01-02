@@ -44,7 +44,8 @@ func TestCodexLocalRoundTrip(t *testing.T) {
 		t.Fatal("Codex unavailable")
 	}
 	version, err := x.isolatedCommand(ctx, home, "--version").Output()
-	if err != nil || strings.TrimSpace(string(version)) != "codex-cli "+adapters[0].version {
+	extracted := extractVersionToken(adapters[0], string(version))
+	if err != nil || extracted == "" || !versionSatisfies(extracted, adapters[0].version) {
 		t.Fatal("unverified Codex version")
 	}
 	var calls atomic.Int32

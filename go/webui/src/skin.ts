@@ -16,7 +16,7 @@ export type SkinPreset = {
 
 export const SKIN_PRESETS: readonly SkinPreset[] = [
   {
-    id: 'muse-pure',
+    id: 'nisoo-pure',
     name: '极简纯白',
     subtitle: '高留白纯白画布',
     themeId: 'muse',
@@ -87,10 +87,34 @@ export const SKIN_PRESETS: readonly SkinPreset[] = [
     swatchBottom: '#0f766e',
     isDark: true,
   },
+  {
+    id: 'warm-lamp-house',
+    name: '暖灯小屋',
+    subtitle: '招牌暖纸琥珀伴侣感',
+    themeId: 'warm',
+    accentColor: '#c86443',
+    wallpaperOpacity: 0.26,
+    wallpaperBlur: 8,
+    swatchTop: '#fbf6ee',
+    swatchBottom: '#e9c8a6',
+    isDark: false,
+  },
+  {
+    id: 'ceramic-slate',
+    name: '瓷釉烟灰',
+    subtitle: '低饱和冷炭精密质感',
+    themeId: 'midnight',
+    accentColor: '#94a3b8',
+    wallpaperOpacity: 0.30,
+    wallpaperBlur: 8,
+    swatchTop: '#12151c',
+    swatchBottom: '#334155',
+    isDark: true,
+  },
 ] as const;
 
 export type ExportedSkinFile = {
-  schema: 'erdai-skin-v1';
+  schema: 'nisoo-skin-v1';
   exportedAt: string;
   presetId?: string;
   themeId: UiThemeId;
@@ -105,7 +129,7 @@ export type ExportedSkinFile = {
 
 export function buildExportSkinJSON(input: Omit<ExportedSkinFile, 'schema' | 'exportedAt'>): string {
   const payload: ExportedSkinFile = {
-    schema: 'erdai-skin-v1',
+    schema: 'nisoo-skin-v1',
     exportedAt: new Date().toISOString(),
     ...input,
   };
@@ -119,7 +143,7 @@ export function parseImportedSkinJSON(raw: string): ExportedSkinFile {
       ? (outer.nisooSkin as Record<string, unknown>)
       : outer;
   const schema = typeof inner?.schema === 'string' ? inner.schema : '';
-  if (!inner || typeof inner !== 'object' || (schema !== 'erdai-skin-v1' && schema !== 'nisoo-skin-v1')) {
+  if (!inner || typeof inner !== 'object' || (schema !== 'nisoo-skin-v1' && schema !== 'nisoo-skin-v1')) {
     throw new Error('无效的皮肤文件格式（需要 Nisoo 皮肤包 JSON）');
   }
   const parsed = inner as Partial<ExportedSkinFile>;
@@ -139,7 +163,7 @@ export function parseImportedSkinJSON(raw: string): ExportedSkinFile {
     'grid',
   ];
   return {
-    schema: 'erdai-skin-v1',
+    schema: 'nisoo-skin-v1',
     exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
     presetId: typeof parsed.presetId === 'string' ? parsed.presetId : undefined,
     themeId,

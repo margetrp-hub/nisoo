@@ -21,7 +21,7 @@ import time
 
 
 OWNER_LABEL = "org.erdai.release-smoke"
-DATABASE = "/app/data/erdai-agent-core.sqlite3"
+DATABASE = "/app/data/nisoo.sqlite3"
 
 
 class SmokeFailure(Exception):

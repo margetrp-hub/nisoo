@@ -1,9 +1,10 @@
 import { createDelayedLoading, findZeroResultSuggestions } from '@ai-design-system/effects';
-import { UiEmptyState, UiSkeleton, useToast } from '@ai-design-system/react';
+import { UiDrawer, UiEmptyState, UiSkeleton, useToast } from '@ai-design-system/react';
 import { Clock, Play, Plus, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest } from '../lib/api';
-import { Button, InfoDialog, pushUndoableToast } from './ui';
+import { Button, pushUndoableToast } from './ui';
+import { NisooSelect } from './NisooSelect';
 
 export type CompanionReminderItem = {
   id: string;
@@ -120,7 +121,7 @@ export function RemindersDialog({
       await apiRequest('/api/v1/companion/reminders', {
         method: 'POST',
         body: JSON.stringify({
-          title: title.trim() || '阿栖定时提醒',
+          title: title.trim() || 'Nisoo 定时提醒',
           message: cleanMsg,
           personaId,
           sessionId,
@@ -209,7 +210,14 @@ export function RemindersDialog({
   }, [items, filteredItems.length, query]);
 
   return (
-    <InfoDialog open={open} onOpenChange={onOpenChange} title="定时提醒与主动关怀">
+    <UiDrawer
+      open={open}
+      onOpenChange={onOpenChange}
+      side="right"
+      title="定时提醒与主动关怀"
+      className="nisoo-reminders-drawer"
+    >
+      <div className="nisoo-memory-drawer-body">
       {notice ? <p className="studio-notice">{notice}</p> : null}
       {error ? (
         <div className="assistant-chat-error" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -235,19 +243,31 @@ export function RemindersDialog({
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="标题（可选，默认：阿栖定时提醒）"
+            placeholder="标题（可选，默认：Nisoo 定时提醒）"
           />
-          <select value={mode} onChange={(e) => setMode(e.target.value as 'delay' | 'daily')} aria-label="提醒频率">
-            <option value="delay">倒计时一次</option>
-            <option value="daily">每天定时</option>
-          </select>
+          <NisooSelect
+            size="sm"
+            ariaLabel="提醒频率"
+            value={mode}
+            onChange={(next) => setMode(next as 'delay' | 'daily')}
+            options={[
+              { value: 'delay', label: '倒计时一次' },
+              { value: 'daily', label: '每天定时' },
+            ]}
+          />
           {mode === 'delay' ? (
-            <select value={delayMinutes} onChange={(e) => setDelayMinutes(Number(e.target.value))} aria-label="倒计时长">
-              <option value={5}>5 分钟后</option>
-              <option value={15}>15 分钟后</option>
-              <option value={30}>30 分钟后</option>
-              <option value={60}>1 小时后</option>
-            </select>
+            <NisooSelect
+              size="sm"
+              ariaLabel="倒计时长"
+              value={String(delayMinutes)}
+              onChange={(next) => setDelayMinutes(Number(next))}
+              options={[
+                { value: '5', label: '5 分钟后' },
+                { value: '15', label: '15 分钟后' },
+                { value: '30', label: '30 分钟后' },
+                { value: '60', label: '1 小时后' },
+              ]}
+            />
           ) : (
             <input type="time" value={dailyTime} onChange={(e) => setDailyTime(e.target.value)} aria-label="每日时间" />
           )}
@@ -282,7 +302,7 @@ export function RemindersDialog({
 
       <div className="memory-list">
         {showSkeleton && !items.length ? (
-          <div className="erdai-skeleton-stack">
+          <div className="nisoo-skeleton-stack">
             <UiSkeleton lines={2} />
             <UiSkeleton lines={2} />
           </div>
@@ -329,6 +349,7 @@ export function RemindersDialog({
           ))
         )}
       </div>
-    </InfoDialog>
+      </div>
+    </UiDrawer>
   );
 }

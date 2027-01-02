@@ -30,9 +30,8 @@ func TestCoreConfigSchemaInitializesNatively(t *testing.T) {
 		"persona_samples", "persona_traits", "knowledge_documents", "knowledge_vectors", "runtime_config",
 		"admin_directives", "knowledge_candidates", "model_endpoints", "model_health",
 		"routing_control", "routing_lane_profiles", "tools", "skills", "agent_plugins", "mcp_servers",
-		"integration_settings", "platform_integrations", "audit_events", "shadow_interactions",
+		"integration_settings", "platform_integrations", "audit_events",
 		"agent_policy_templates", "agent_instances", "agent_instance_connectors", "agent_instance_routes", "agent_instance_capabilities",
-		"agent_affiliate_bindings", "agent_points_ledger", "agent_points_catalog",
 	} {
 		var name string
 		if err = store.db.QueryRow(
@@ -44,6 +43,8 @@ func TestCoreConfigSchemaInitializesNatively(t *testing.T) {
 	for _, retired := range []string{
 		"private_bots", "private_bot_idempotency", "private_bot_acl", "private_bot_sessions", "private_bot_activities",
 		"persona_visual_references", "trusted_adapters", "trusted_adapter_health", "capability_manifests", "capability_bindings",
+		"platform_connector_state", "runs", "deliveries", "transport_events", "shadow_interactions",
+		"agent_search_runs", "agent_affiliate_bindings", "agent_affiliate_owners", "agent_points_ledger", "agent_points_catalog",
 	} {
 		var name string
 		if err = store.db.QueryRow("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", retired).Scan(&name); err == nil {
@@ -187,11 +188,11 @@ func TestCoreConfigSchemaInitializesNatively(t *testing.T) {
 		t.Fatalf("media tools = %s", mediaTools)
 	}
 	var activePersona string
-	if err = store.db.QueryRow("SELECT active_persona_id FROM runtime_config WHERE id = 1").Scan(&activePersona); err != nil {
+	if err = store.db.QueryRow("SELECT COALESCE(active_persona_id, '') FROM runtime_config WHERE id = 1").Scan(&activePersona); err != nil {
 		t.Fatal(err)
 	}
-	if activePersona != "aqi" {
-		t.Fatalf("active persona = %q", activePersona)
+	if activePersona != "" {
+		t.Fatalf("expected empty active_persona_id on fresh install (aqi retired), got %q", activePersona)
 	}
 	var naturalSkillMode string
 	if err = store.db.QueryRow("SELECT activation_mode FROM skills WHERE id = 'natural-cn-dialogue'").Scan(&naturalSkillMode); err != nil {
@@ -872,6 +873,15 @@ func TestCoreConfigSchemaMigratesV14RuntimeIdentity(t *testing.T) {
 		INSERT INTO audit_events (actor, action, target_type, target_id, created_at) VALUES (
 			'admin', 'update', 'integration', 'astrbot_transport', '2026-08-02T00:00:00Z'
 		);
+		CREATE TABLE IF NOT EXISTS shadow_interactions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			transport TEXT NOT NULL,
+			conversation_hash TEXT NOT NULL,
+			sender_hash TEXT NOT NULL,
+			lane TEXT NOT NULL,
+			route_json TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		);
 		INSERT INTO shadow_interactions (
 			transport, conversation_hash, sender_hash, lane, route_json, created_at
 		) VALUES (
@@ -914,7 +924,7 @@ func TestCoreConfigSchemaMigratesV14RuntimeIdentity(t *testing.T) {
 	if adapter != "core:memory_recall" || endpointAdapter != "generate_image" {
 		t.Fatalf("adapter migration = %q, %q", adapter, endpointAdapter)
 	}
-	var credentialRefs, rules, auditTarget, shadowRoute string
+	var credentialRefs, rules, auditTarget string
 	if err = store.db.QueryRow("SELECT credential_refs_json FROM platform_integrations WHERE id = 'telegram-main'").Scan(&credentialRefs); err != nil {
 		t.Fatal(err)
 	}
@@ -924,8 +934,9 @@ func TestCoreConfigSchemaMigratesV14RuntimeIdentity(t *testing.T) {
 	if err = store.db.QueryRow("SELECT target_id FROM audit_events LIMIT 1").Scan(&auditTarget); err != nil {
 		t.Fatal(err)
 	}
-	if err = store.db.QueryRow("SELECT route_json FROM shadow_interactions LIMIT 1").Scan(&shadowRoute); err != nil {
-		t.Fatal(err)
+	var retiredShadow string
+	if err = store.db.QueryRow("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shadow_interactions'").Scan(&retiredShadow); err == nil {
+		t.Fatalf("retired shadow_interactions table should be dropped by v91 migration")
 	}
 	if strings.Contains(credentialRefs, "ASTRBOT_") || !strings.Contains(credentialRefs, "ERDAI_TELEGRAM_TOKEN") {
 		t.Fatalf("credential refs migration = %s", credentialRefs)
@@ -933,8 +944,8 @@ func TestCoreConfigSchemaMigratesV14RuntimeIdentity(t *testing.T) {
 	if strings.Contains(rules, "AstrBot") || strings.Contains(rules, "渠道运行层") || !strings.Contains(rules, "Go 平台连接器") {
 		t.Fatalf("protected rules migration = %s", rules)
 	}
-	if auditTarget != "channel_runtime" || strings.Contains(shadowRoute, "astrbot") || !strings.Contains(shadowRoute, "generate_image") {
-		t.Fatalf("historical metadata migration = %q, %s", auditTarget, shadowRoute)
+	if auditTarget != "channel_runtime" {
+		t.Fatalf("historical metadata migration = %q", auditTarget)
 	}
 }
 

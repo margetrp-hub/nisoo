@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
@@ -16,14 +17,24 @@ import {
   AVATAR_PACK_UPDATED_EVENT,
   DEFAULT_AVATAR_PERSONA_ID,
   fetchAvatarPack,
+  getOfficialPretunedRegistryMap,
   preloadAvatarPackStates,
   resolvePresenceState,
   resolveStateMediaURL,
+  subscribeOfficialPretunedRegistry,
   type AvatarPackInfo,
 } from './avatarPackApi';
+import { NISOO_FEATURES } from '../../config/nisooConfig';
 import { ChibiStateStageMedia, usePrefersReducedMotion, useStageVisibilityPaused } from './ChibiStateStageMedia';
 import { InteractiveBuiltinStageRig } from './InteractiveBuiltinStageRig';
 import { useSpeakingLevel } from '../chat/speakingLevelStore';
+import { resolveMediaUrl } from '../../lib/api';
+import {
+  EXPRESSION_EMOTIONS,
+  EXPRESSION_EMOTION_LABELS,
+  type DayCycle,
+  type ExpressionEmotion,
+} from '../chat/voiceSentenceEmotion';
 
 const Live2DStageCanvas = lazy(() =>
   import('./Live2DStageCanvas').then((m) => ({ default: m.Live2DStageCanvas })),
@@ -53,7 +64,7 @@ const VoiceGroundGlow = memo(function VoiceGroundGlow({
   if (!isSpeaking && !isListening) return null;
   return (
     <div
-      className="erdai-voice-ground-glow"
+      className="nisoo-voice-ground-glow"
       aria-hidden="true"
       style={{
         background: `radial-gradient(closest-side, ${accent}44, transparent 78%)`,
@@ -80,7 +91,13 @@ function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
-function loadStageBox(persistKey: string, defaultSize: number, defaultRoam: boolean): StageBoxState {
+function loadStageBox(
+  persistKey: string,
+  defaultSize: number,
+  defaultRoam: boolean,
+  minSize: number = MIN_STAGE_SIZE,
+  maxSize: number = MAX_STAGE_SIZE,
+): StageBoxState {
   try {
     if (typeof window !== 'undefined') {
       const raw = window.localStorage.getItem(persistKey);
@@ -91,7 +108,7 @@ function loadStageBox(persistKey: string, defaultSize: number, defaultRoam: bool
           offsetY: typeof parsed.offsetY === 'number' && Number.isFinite(parsed.offsetY) ? parsed.offsetY : 0,
           size:
             typeof parsed.size === 'number' && Number.isFinite(parsed.size)
-              ? clamp(parsed.size, MIN_STAGE_SIZE, MAX_STAGE_SIZE)
+              ? clamp(parsed.size, minSize, maxSize)
               : defaultSize,
           roam: typeof parsed.roam === 'boolean' ? parsed.roam : defaultRoam,
         };
@@ -119,11 +136,16 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
   batchCompleted,
   fallbackVideoUrl,
   fallbackImageUrl,
+  expressionItems,
+  activeEmotion = 'neutral',
+  dayCycle = 'day',
   compact = false,
   draggableResizable = false,
   roamEnabled = false,
   defaultSize = DEFAULT_STAGE_SIZE,
-  persistKey = 'erdai:avatar-stage-box:v1',
+  minSize = MIN_STAGE_SIZE,
+  maxSize = MAX_STAGE_SIZE,
+  persistKey = 'nisoo:avatar-stage-box:v1',
   floatingHint,
   onClick,
   onDoubleClick,
@@ -144,10 +166,15 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
   batchCompleted?: boolean;
   fallbackVideoUrl?: string;
   fallbackImageUrl?: string;
+  expressionItems?: Record<string, string>;
+  activeEmotion?: ExpressionEmotion;
+  dayCycle?: DayCycle;
   compact?: boolean;
   draggableResizable?: boolean;
   roamEnabled?: boolean;
   defaultSize?: number;
+  minSize?: number;
+  maxSize?: number;
   persistKey?: string;
   floatingHint?: string;
   onClick?: () => void;
@@ -165,9 +192,14 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
   const [live2dFailed, setLive2dFailed] = useState(false);
   const [puppetFailed, setPuppetFailed] = useState(false);
   const [threeDFailed, setThreeDFailed] = useState(false);
+  const pretunedRegistryMap = useSyncExternalStore(
+    subscribeOfficialPretunedRegistry,
+    getOfficialPretunedRegistryMap,
+    getOfficialPretunedRegistryMap,
+  );
 
   const [stageBox, setStageBox] = useState<StageBoxState>(() =>
-    loadStageBox(persistKey, defaultSize, roamEnabled),
+    loadStageBox(persistKey, defaultSize, roamEnabled, minSize, maxSize),
   );
   const [isDragging, setIsDragging] = useState(false);
   const [roamRange, setRoamRange] = useState({ x: 28, y: 12 });
@@ -210,8 +242,8 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
       return;
     }
     prevPersistConfigRef.current = { persistKey, defaultSize, roamEnabled };
-    setStageBox(loadStageBox(persistKey, defaultSize, roamEnabled));
-  }, [persistKey, defaultSize, roamEnabled]);
+    setStageBox(loadStageBox(persistKey, defaultSize, roamEnabled, minSize, maxSize));
+  }, [persistKey, defaultSize, roamEnabled, minSize, maxSize]);
 
   useEffect(() => {
     if (!didMountStageBoxRef.current) {
@@ -281,10 +313,14 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     return () => ro.disconnect();
   }, [draggableResizable, roamEnabled, stageBox.size]);
 
-  // 纯 HTML 3D GPU 合成层视线、微动作歪头与拖拽倾角（0 次 SVG Layout）
+  // 纯 HTML 3D GPU 合成层视线、微动作歪头与拖拽倾角（0 次 SVG Layout；WebGL 2.5D/3D 自身已有真实视线/转头，不叠加外层 CSS 3D 透视以免重影或裁切）
   const applyGazeTiltDom = useCallback((gx: number, gy: number) => {
     const el = gazeTiltLayerRef.current;
     if (!el) return;
+    if (stageRef.current?.getAttribute('data-avatar-mode') === 'puppet' || stageRef.current?.getAttribute('data-avatar-mode') === '3d') {
+      el.style.transform = '';
+      return;
+    }
     const mAction = microActionRef.current;
     const pReact = petReactRef.current;
     const actionTilt = pReact ? -4.5 : mAction === 'tilt-left' ? -5.5 : mAction === 'tilt-right' ? 5.5 : 0;
@@ -475,15 +511,15 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     (delta: number) => {
       const parentEl = stageRef.current?.parentElement;
       const viewportCap = parentEl
-        ? Math.max(MIN_STAGE_SIZE, Math.min(MAX_STAGE_SIZE, Math.min(parentEl.clientWidth - 24, parentEl.clientHeight - 24)))
-        : MAX_STAGE_SIZE;
+        ? Math.max(minSize, Math.min(maxSize, Math.min(parentEl.clientWidth - 24, parentEl.clientHeight - 24)))
+        : maxSize;
       setStageBox((prev) => {
-        const nextSize = clamp(prev.size + delta, MIN_STAGE_SIZE, viewportCap);
+        const nextSize = clamp(prev.size + delta, minSize, viewportCap);
         const bounded = clampOffsetsToParent(prev.offsetX, prev.offsetY, nextSize);
         return { ...prev, size: nextSize, offsetX: bounded.x, offsetY: bounded.y };
       });
     },
-    [clampOffsetsToParent],
+    [clampOffsetsToParent, minSize, maxSize],
   );
 
   const handleStageWheel = (ev: ReactWheelEvent<HTMLDivElement>) => {
@@ -529,8 +565,26 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     () => resolveStateMediaURL(safeStates, presence.state, failedStateUrls),
     [safeStates, presence.state, failedStateUrls],
   );
-  const useThreeD = !threeDFailed && pack?.mode === '3d';
-  const usePuppet = !useThreeD && !puppetFailed && pack?.mode === 'puppet' && Boolean(pack.puppet?.manifestUrl);
+  const officialPretunedPuppet = useMemo(() => {
+    const key = (personaId || '').trim().toLowerCase();
+    return key && Object.prototype.hasOwnProperty.call(pretunedRegistryMap, key)
+      ? pretunedRegistryMap[key]
+      : null;
+  }, [personaId, pretunedRegistryMap]);
+  const resolvedPuppetManifestUrl =
+    pack?.mode === 'puppet' && pack.puppet?.manifestUrl
+      ? pack.puppet.manifestUrl
+      : (!pack || pack.mode === 'builtin') && officialPretunedPuppet
+        ? officialPretunedPuppet.manifestUrl
+        : '';
+  const resolvedPuppetMasterUrl =
+    pack?.mode === 'puppet' && pack.puppet?.masterUrl
+      ? pack.puppet.masterUrl
+      : (!pack || pack.mode === 'builtin') && officialPretunedPuppet
+        ? officialPretunedPuppet.masterUrl
+        : undefined;
+  const useThreeD = NISOO_FEATURES.experimental3DStage && !threeDFailed && pack?.mode === '3d';
+  const usePuppet = !useThreeD && !puppetFailed && Boolean(resolvedPuppetManifestUrl);
   const useLive2D =
     !useThreeD &&
     !usePuppet &&
@@ -556,7 +610,14 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     !useFallbackVideo &&
     Boolean(fallbackImageUrl) &&
     !failedStateUrls.has(fallbackImageUrl || '');
-  const hasVisualMedia = usePuppet || useStates || useFallbackVideo || useFallbackImage;
+  const hasVisualMedia = useStates || useFallbackVideo || useFallbackImage;
+  const resolvedAvatarMode = useThreeD
+    ? '3d'
+    : usePuppet
+      ? 'puppet'
+      : useLive2D
+        ? 'live2d'
+        : pack?.mode || 'builtin';
 
   const handleStateMediaError = useCallback((badUrl: string) => {
     setFailedStateUrls((prev) => {
@@ -569,10 +630,11 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
 
   const isRoamingActive = Boolean(draggableResizable && roamEnabled && stageBox.roam && !isDragging);
 
+  const stageHeightPx = usePuppet ? Math.round(stageBox.size * 1.33) : stageBox.size;
   const stageStyle: CSSProperties | undefined = draggableResizable
     ? ({
         width: `${stageBox.size}px`,
-        height: `${stageBox.size}px`,
+        height: `${stageHeightPx}px`,
         transform: `translate3d(${stageBox.offsetX.toFixed(1)}px, ${stageBox.offsetY.toFixed(1)}px, 0)`,
         '--roam-x': `${roamRange.x}px`,
         '--roam-y': `${roamRange.y}px`,
@@ -583,7 +645,9 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
     <div
       ref={stageRef}
       className={[
-        'erdai-char-stage',
+        'nisoo-char-stage',
+        'nisoo-presence-stage',
+        `is-time-${dayCycle}`,
         compact ? 'is-compact' : '',
         draggableResizable ? 'is-floating-frame' : '',
         isRoamingActive ? 'is-roaming' : '',
@@ -594,6 +658,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
         .filter(Boolean)
         .join(' ')}
       data-presence={presence.state}
+      data-avatar-mode={resolvedAvatarMode}
       style={stageStyle}
       title={floatingHint || (draggableResizable ? '按住拖动位置 · 悬停顶部微控栏调整大小 · 点击互动' : undefined)}
       onPointerDown={handleStagePointerDown}
@@ -626,14 +691,14 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
       />
 
       {draggableResizable ? (
-        <div className="erdai-avatar-float-controls" data-avatar-control="true">
-          <span className="erdai-avatar-drag-chip" title="按住角色即可自由拖动">
+        <div className="nisoo-avatar-float-controls" data-avatar-control="true">
+          <span className="nisoo-avatar-drag-chip" title="按住角色即可自由拖动">
             <Move size={11} />
             <span>{Math.round(stageBox.size)}px</span>
           </span>
           <button
             type="button"
-            className="erdai-avatar-mini-btn"
+            className="nisoo-avatar-mini-btn"
             onClick={(e) => {
               e.stopPropagation();
               nudgeStageSize(-24);
@@ -645,7 +710,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
           </button>
           <button
             type="button"
-            className="erdai-avatar-mini-btn"
+            className="nisoo-avatar-mini-btn"
             onClick={(e) => {
               e.stopPropagation();
               nudgeStageSize(24);
@@ -658,7 +723,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
           {roamEnabled ? (
             <button
               type="button"
-              className={`erdai-avatar-mini-btn${stageBox.roam ? ' is-active' : ''}`}
+              className={`nisoo-avatar-mini-btn${stageBox.roam ? ' is-active' : ''}`}
               onClick={(e) => {
                 e.stopPropagation();
                 setStageBox((prev) => ({ ...prev, roam: !prev.roam }));
@@ -671,7 +736,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
           ) : null}
           <button
             type="button"
-            className="erdai-avatar-mini-btn"
+            className="nisoo-avatar-mini-btn"
             onClick={(e) => {
               e.stopPropagation();
               resetStageBox();
@@ -684,12 +749,12 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
         </div>
       ) : null}
 
-      <div className="erdai-char-roam-layer">
-        <div className="erdai-char-breathe-layer">
-          <div ref={gazeTiltLayerRef} className="erdai-char-gaze-layer">
-            <div className="erdai-char-viewport">
+      <div className="nisoo-char-roam-layer">
+        <div className="nisoo-char-breathe-layer">
+          <div ref={gazeTiltLayerRef} className="nisoo-char-gaze-layer">
+            <div className="nisoo-char-viewport">
               {useThreeD ? (
-                <Suspense fallback={<div className="erdai-stage-loading">唤醒 3D 形象…</div>}>
+                <Suspense fallback={<div className="nisoo-stage-loading">唤醒 3D 形象…</div>}>
                   <ThreeDStageCanvas
                     personaId={personaId}
                     personaName={personaName}
@@ -703,25 +768,25 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
                     paused={isStagePaused}
                     interactiveRotate={!draggableResizable}
                     onError={setThreeDFailed}
-                    ariaLabel={`${personaName || '阿栖'} 3D 交互形象（${presence.label}）`}
+                    ariaLabel={`${personaName || '伙伴'} 3D 交互形象（${presence.label}）`}
                   />
                 </Suspense>
-              ) : usePuppet && pack.puppet?.manifestUrl ? (
-                <Suspense fallback={<div className="erdai-stage-loading">唤醒 2.5D 动效…</div>}>
+              ) : usePuppet && resolvedPuppetManifestUrl ? (
+                <Suspense fallback={<div className="nisoo-stage-loading">唤醒 2.5D 动效…</div>}>
                   <PuppetStageCanvas
-                    manifestUrl={pack.puppet.manifestUrl}
-                    masterUrlFallback={pack.puppet.masterUrl}
+                    manifestUrl={resolvedPuppetManifestUrl}
+                    masterUrlFallback={resolvedPuppetMasterUrl}
                     presenceState={presence.state}
                     speakingLevel={speakingLevel}
                     isSpeaking={isSpeaking}
                     compact={compact}
                     paused={isStagePaused}
                     onLoadFailure={setPuppetFailed}
-                    ariaLabel={`${personaName || '阿栖'} 2.5D 动效形象（${presence.label}）`}
+                    ariaLabel={`${personaName || '伙伴'} 2.5D 动效形象（${presence.label}）`}
                   />
                 </Suspense>
               ) : useLive2D && pack.live2d?.modelJsonUrl ? (
-                <Suspense fallback={<div className="erdai-stage-loading">唤醒 Live2D…</div>}>
+                <Suspense fallback={<div className="nisoo-stage-loading">唤醒 Live2D…</div>}>
                   <Live2DStageCanvas
                     modelJsonUrl={pack.live2d.modelJsonUrl}
                     cubismCoreUrl={pack.live2d.cubismCoreUrl}
@@ -734,11 +799,25 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
                     onLoadFailure={setLive2dFailed}
                   />
                 </Suspense>
+              ) : expressionItems && EXPRESSION_EMOTIONS.some((e) => Boolean(expressionItems[e])) ? (
+                <div className="nisoo-expression-stack" aria-label={`${personaName || '伙伴'} 表情舞台（${EXPRESSION_EMOTION_LABELS[activeEmotion]}）`}>
+                  {EXPRESSION_EMOTIONS.filter((e) => Boolean(expressionItems[e])).map((emo) => {
+                    const targetEmo = expressionItems[activeEmotion] ? activeEmotion : (expressionItems.neutral ? 'neutral' : emo);
+                    return (
+                      <img
+                        key={emo}
+                        src={resolveMediaUrl(expressionItems[emo])}
+                        alt={`${personaName || '伙伴'} ${EXPRESSION_EMOTION_LABELS[emo]}`}
+                        className={`nisoo-expression-layer${emo === targetEmo ? ' is-shown' : ''}`}
+                      />
+                    );
+                  })}
+                </div>
               ) : useStates ? (
                 <ChibiStateStageMedia
                   url={activeStateUrl}
                   paused={isStagePaused}
-                  alt={`${personaName || '阿栖'} 动态形象（${presence.label}）`}
+                  alt={`${personaName || '伙伴'} 动态形象（${presence.label}）`}
                   onMediaError={handleStateMediaError}
                 />
               ) : useFallbackVideo && fallbackVideoUrl ? (
@@ -746,14 +825,14 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
                   url={fallbackVideoUrl}
                   forceVideo
                   paused={isStagePaused}
-                  alt={`${personaName || '阿栖'} 角色动态形象`}
+                  alt={`${personaName || '伙伴'} 角色动态形象`}
                   onMediaError={handleStateMediaError}
                 />
               ) : useFallbackImage && fallbackImageUrl ? (
                 <ChibiStateStageMedia
                   url={fallbackImageUrl}
                   paused={isStagePaused}
-                  alt={`${personaName || '阿栖'} 角色形象`}
+                  alt={`${personaName || '伙伴'} 角色形象`}
                   onMediaError={handleStateMediaError}
                 />
               ) : (
@@ -775,7 +854,7 @@ export const PresenceCharacterStage = memo(function PresenceCharacterStage({
       </div>
 
       {dropActive ? (
-        <div className="erdai-drop-callout">松手交给 {personaName || '阿栖'} 处理文件</div>
+        <div className="nisoo-drop-callout">松手交给 {personaName || '伙伴'} 处理文件</div>
       ) : null}
     </div>
   );

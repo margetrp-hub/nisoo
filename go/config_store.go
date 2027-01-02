@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
@@ -21,18 +22,19 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"erdai-agent-core/internal/sqliteutil"
+	"nisoo-core/internal/sqliteutil"
 )
 
 const maxPersonaAvatarBytes = 512 * 1024
 
 type coreConfigStore struct {
-	db       *sql.DB
-	readDB   *sql.DB
-	dbPath   string
-	mediaDir string
-	sharedDB bool
-	aead     cipher.AEAD
+	db                  *sql.DB
+	readDB              *sql.DB
+	dbPath              string
+	mediaDir            string
+	sharedDB            bool
+	aead                cipher.AEAD
+	missingMediaFetcher func(ctx context.Context, requestURI, destPath string, isPeerFetch bool) bool
 }
 
 type coreAPIError struct {
@@ -53,7 +55,7 @@ var (
 )
 
 func canUseDefaultConfigTemplate() bool {
-	if !sqliteTestFastMode {
+	if !sqliteTestFastMode || !shouldSeedLegacyIdols() {
 		return false
 	}
 	for _, key := range []string{
@@ -223,6 +225,15 @@ type nativePersona struct {
 	SourceVersion           string   `json:"sourceVersion"`
 	AvatarDataURI           string   `json:"avatarDataUri"`
 	VisualDescription       string   `json:"visualDescription"`
+	ForegroundActive        bool     `json:"foregroundActive"`
+	LifecycleTier           string   `json:"lifecycleTier"`
+	InvitedBy               string   `json:"invitedBy,omitempty"`
+	InvitedSessionID        string   `json:"invitedSessionId,omitempty"`
+	PreferredEngine         string   `json:"preferredEngine,omitempty"`
+	SourceKind              string   `json:"sourceKind"`      // local | subscription | native_bot
+	MemoryScope             string   `json:"memoryScope"`     // all | project | isolated
+	PermissionLevel         string   `json:"permissionLevel"` // readonly | approve | project_write
+	HomesteadResident       bool     `json:"homesteadResident"`
 	CreatedAt               string   `json:"createdAt"`
 	UpdatedAt               string   `json:"updatedAt"`
 }
@@ -273,6 +284,14 @@ type corePersonaPayload struct {
 	SourceVersion           *string   `json:"sourceVersion"`
 	AvatarDataURI           *string   `json:"avatarDataUri"`
 	VisualDescription       *string   `json:"visualDescription"`
+	ForegroundActive        *bool     `json:"foregroundActive"`
+	LifecycleTier           *string   `json:"lifecycleTier"`
+	InvitedBy               *string   `json:"invitedBy"`
+	InvitedSessionID        *string   `json:"invitedSessionId"`
+	PreferredEngine         *string   `json:"preferredEngine"`
+	SourceKind              *string   `json:"sourceKind"`
+	MemoryScope             *string   `json:"memoryScope"`
+	PermissionLevel         *string   `json:"permissionLevel"`
 }
 
 type coreWorldbookPayload struct {
@@ -313,12 +332,16 @@ var corePersonaCreateFields = coreFieldSet(
 	"id", "namespace", "name", "description", "personality", "scenario", "firstMessage",
 	"systemPrompt", "postHistoryInstructions", "messageExample", "alternateGreetings", "tags",
 	"creator", "characterVersion", "sourceFormat", "sourceVersion", "avatarDataUri", "visualDescription",
+	"foregroundActive", "lifecycleTier", "invitedBy", "invitedSessionId", "preferredEngine",
+	"sourceKind", "memoryScope", "permissionLevel",
 )
 
 var corePersonaUpdateFields = coreFieldSet(
 	"name", "description", "personality", "scenario", "firstMessage", "systemPrompt",
 	"postHistoryInstructions", "messageExample", "alternateGreetings", "tags", "creator",
 	"characterVersion", "sourceFormat", "sourceVersion", "avatarDataUri", "visualDescription",
+	"foregroundActive", "lifecycleTier", "invitedBy", "invitedSessionId", "preferredEngine",
+	"sourceKind", "memoryScope", "permissionLevel",
 )
 
 var coreWorldbookCreateFields = coreFieldSet(
@@ -511,16 +534,17 @@ func (a *AgentRuntime) handleCoreConfig(w http.ResponseWriter, r *http.Request, 
 	isAppearanceLibrary := path == "/api/v1/appearance-libraries" || strings.HasPrefix(path, "/api/v1/appearance-libraries/")
 	isSharedWorldbook := path == "/api/v1/worldbooks" || strings.HasPrefix(path, "/api/v1/worldbooks/")
 	isVisualScene := path == "/api/v1/visual-scenes" || strings.HasPrefix(path, "/api/v1/visual-scenes/")
+	isMusePrompts := path == "/api/v1/muse-prompts" || strings.HasPrefix(path, "/api/v1/muse-prompts/")
 	isPersonaBinding := path == "/api/v1/persona-bindings" || strings.HasPrefix(path, "/api/v1/persona-bindings/")
 	isAgentInstance := path == "/api/v1/agent-policy-templates" || strings.HasPrefix(path, "/api/v1/agent-policy-templates/") ||
 		path == "/api/v1/agent-instances" || strings.HasPrefix(path, "/api/v1/agent-instances/") ||
 		path == "/api/v1/agent-instance-routes" || strings.HasPrefix(path, "/api/v1/agent-instance-routes/") ||
 		path == "/api/v1/agent-instance-capabilities" || strings.HasPrefix(path, "/api/v1/agent-instance-capabilities/")
-	if !isPrepare && !isConfig && !isConfigLayers && !isPersona && !isPersonaRuntime && !isPersonaBinding && !isAgentInstance && !isAppearanceLibrary && !isSharedWorldbook && !isVisualScene {
+	if !isPrepare && !isConfig && !isConfigLayers && !isPersona && !isPersonaRuntime && !isPersonaBinding && !isAgentInstance && !isAppearanceLibrary && !isSharedWorldbook && !isVisualScene && !isMusePrompts {
 		return false
 	}
 	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete {
-		adminOK := tokenMatches(r.Header.Get(adminTokenHeader), a.adminToken)
+		adminOK := tokenMatches(requestAdminToken(r), a.adminToken)
 		runtimeOK := isPrepare && a.authorized(r)
 		if !adminOK && !runtimeOK {
 			message := "administrator service token required"
@@ -568,6 +592,8 @@ func (a *AgentRuntime) handleCoreConfig(w http.ResponseWriter, r *http.Request, 
 		err = a.configStore.handleSharedWorldbookRequest(w, r, path)
 	case isVisualScene:
 		err = a.configStore.handleVisualSceneRequest(w, r, path)
+	case isMusePrompts:
+		err = a.handleMusePromptsRequest(w, r, path)
 	case isPersonaRuntime:
 		err = a.configStore.handlePersonaRuntimeRequest(w, r, path)
 	case isPersonaBinding:
@@ -586,6 +612,10 @@ func (a *AgentRuntime) handleCoreConfig(w http.ResponseWriter, r *http.Request, 
 	}
 	if err != nil {
 		writeCoreAPIError(w, err)
+		return true
+	}
+	if !isPrepare && (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete) {
+		a.NotifyBrainMutated()
 	}
 	return true
 }
@@ -621,7 +651,13 @@ func (s *coreConfigStore) handlePersonaRequest(w http.ResponseWriter, r *http.Re
 			if err != nil {
 				return err
 			}
-			data, err := s.listPersonas(namespace, limit, offset)
+			scope := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("scope")))
+			var data corePage[nativePersona]
+			if scope == "foreground" {
+				data, err = s.listForegroundPersonas(namespace, limit, offset)
+			} else {
+				data, err = s.listPersonas(namespace, limit, offset)
+			}
 			if err != nil {
 				return err
 			}
@@ -654,9 +690,8 @@ func (s *coreConfigStore) handlePersonaRequest(w http.ResponseWriter, r *http.Re
 	isPersonaWorldbooksPath := len(parts) == 2 && parts[1] == "worldbooks"
 	isExportCardPath := len(parts) == 2 && parts[1] == "export-card"
 	isImpactPath := len(parts) == 2 && parts[1] == "impact"
-	if len(parts) != 1 &&
-		!(len(parts) == 2 && (parts[1] == "worldbook" || parts[1] == "samples" || parts[1] == "traits")) &&
-		!(len(parts) == 3 && (parts[1] == "worldbook" || parts[1] == "samples" || parts[1] == "traits")) &&
+	isPersonaSubResource := (len(parts) == 2 || len(parts) == 3) && (parts[1] == "worldbook" || parts[1] == "samples" || parts[1] == "traits")
+	if len(parts) != 1 && !isPersonaSubResource &&
 		!isAppearanceLibraryPath && !isPersonaWorldbooksPath && !isExportCardPath && !isImpactPath {
 		return &coreAPIError{status: http.StatusNotFound, code: "not_found", message: "route not found"}
 	}
@@ -817,26 +852,121 @@ func decodeJSONStringList(raw string) []string {
 	return values
 }
 
+func normalizePersonaLifecycleFields(value *nativePersona) {
+	if value == nil {
+		return
+	}
+	tier := strings.ToLower(strings.TrimSpace(value.LifecycleTier))
+	switch tier {
+	case "primary", "promoted", "session", "archived":
+		value.LifecycleTier = tier
+	default:
+		if !value.ForegroundActive {
+			value.LifecycleTier = "archived"
+		} else {
+			value.LifecycleTier = "promoted"
+		}
+	}
+	sk := strings.ToLower(strings.TrimSpace(value.SourceKind))
+	switch sk {
+	case "local", "subscription", "native_bot":
+		value.SourceKind = sk
+	default:
+		value.SourceKind = "local"
+	}
+	ms := strings.ToLower(strings.TrimSpace(value.MemoryScope))
+	switch ms {
+	case "all", "project", "isolated":
+		value.MemoryScope = ms
+	default:
+		if value.SourceKind == "local" {
+			value.MemoryScope = "all"
+		} else {
+			value.MemoryScope = "project"
+		}
+	}
+	pl := strings.ToLower(strings.TrimSpace(value.PermissionLevel))
+	switch pl {
+	case "readonly", "approve", "project_write":
+		value.PermissionLevel = pl
+	default:
+		if value.SourceKind == "native_bot" {
+			value.PermissionLevel = "readonly"
+		} else {
+			value.PermissionLevel = "approve"
+		}
+	}
+	value.HomesteadResident = value.LifecycleTier == "primary" || value.LifecycleTier == "promoted"
+}
+
 func scanNativePersona(scanner interface{ Scan(...any) error }) (nativePersona, error) {
 	var value nativePersona
 	var alternate, tags string
+	var foregroundInt int
 	err := scanner.Scan(
 		&value.ID, &value.Namespace, &value.Name, &value.Description, &value.Personality,
 		&value.Scenario, &value.FirstMessage, &value.SystemPrompt, &value.PostHistoryInstructions,
 		&value.MessageExample, &alternate, &tags, &value.Creator, &value.CharacterVersion,
 		&value.SourceFormat, &value.SourceVersion, &value.AvatarDataURI, &value.VisualDescription,
+		&foregroundInt, &value.LifecycleTier, &value.InvitedBy, &value.InvitedSessionID,
+		&value.PreferredEngine, &value.SourceKind, &value.MemoryScope, &value.PermissionLevel,
 		&value.CreatedAt, &value.UpdatedAt,
 	)
+	value.ForegroundActive = foregroundInt != 0
 	value.AlternateGreetings = decodeJSONStringList(alternate)
 	value.Tags = decodeJSONStringList(tags)
+	normalizePersonaLifecycleFields(&value)
 	return value, err
 }
 
 const nativePersonaColumns = `
 	id, namespace, name, description, personality, scenario, first_message, system_prompt,
 	post_history_instructions, message_example, alternate_greetings_json, tags_json, creator,
-	character_version, source_format, source_version, avatar_data_uri, visual_description, created_at, updated_at
+	character_version, source_format, source_version, avatar_data_uri, visual_description,
+	COALESCE(foreground_active, 1), COALESCE(lifecycle_tier, ''), COALESCE(invited_by, ''), COALESCE(invited_session_id, ''),
+	COALESCE(preferred_engine, ''), COALESCE(source_kind, ''), COALESCE(memory_scope, ''), COALESCE(permission_level, ''),
+	created_at, updated_at
 `
+
+const nativePersonaRuntimeColumns = `
+	id, namespace, name, description, personality, scenario, first_message, system_prompt,
+	post_history_instructions, message_example, alternate_greetings_json, tags_json, creator,
+	character_version, source_format, source_version, '' AS avatar_data_uri, visual_description,
+	COALESCE(foreground_active, 1), COALESCE(lifecycle_tier, ''), COALESCE(invited_by, ''), COALESCE(invited_session_id, ''),
+	COALESCE(preferred_engine, ''), COALESCE(source_kind, ''), COALESCE(memory_scope, ''), COALESCE(permission_level, ''),
+	created_at, updated_at
+`
+
+func (s *coreConfigStore) personaAvatarDataURI(id string) string {
+	var avatar string
+	err := s.readOrPrimaryDB().QueryRow(
+		"SELECT COALESCE(avatar_data_uri, '') FROM personas WHERE id = ?", id,
+	).Scan(&avatar)
+	if err != nil {
+		return ""
+	}
+	return avatar
+}
+
+func (s *coreConfigStore) listPersonaIDsAndNames(namespace string, limit int) ([]nativePersona, error) {
+	rows, err := s.readOrPrimaryDB().Query(
+		"SELECT id, name FROM personas WHERE namespace = ? ORDER BY updated_at DESC, id LIMIT ?",
+		namespace, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []nativePersona{}
+	for rows.Next() {
+		var value nativePersona
+		if err := rows.Scan(&value.ID, &value.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, value)
+	}
+	return out, rows.Err()
+}
 
 func (s *coreConfigStore) persona(namespace, id string) (nativePersona, bool, error) {
 	value, err := scanNativePersona(s.readOrPrimaryDB().QueryRow(
@@ -855,7 +985,31 @@ func (s *coreConfigStore) listPersonas(namespace string, limit, offset int) (cor
 		return result, err
 	}
 	rows, err := rdb.Query(
-		"SELECT "+nativePersonaColumns+" FROM personas WHERE namespace = ? ORDER BY updated_at DESC, id LIMIT ? OFFSET ?",
+		"SELECT "+nativePersonaColumns+" FROM personas WHERE namespace = ? ORDER BY CASE WHEN lifecycle_tier = 'primary' THEN 0 ELSE 1 END, COALESCE(foreground_active, 1) DESC, updated_at DESC, id LIMIT ? OFFSET ?",
+		namespace, limit, offset,
+	)
+	if err != nil {
+		return result, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		value, err := scanNativePersona(rows)
+		if err != nil {
+			return result, err
+		}
+		result.Items = append(result.Items, value)
+	}
+	return result, rows.Err()
+}
+
+func (s *coreConfigStore) listForegroundPersonas(namespace string, limit, offset int) (corePage[nativePersona], error) {
+	result := corePage[nativePersona]{Items: []nativePersona{}, Limit: limit, Offset: offset}
+	rdb := s.readOrPrimaryDB()
+	if err := rdb.QueryRow("SELECT count(*) FROM personas WHERE namespace = ? AND COALESCE(foreground_active, 1) = 1", namespace).Scan(&result.Total); err != nil {
+		return result, err
+	}
+	rows, err := rdb.Query(
+		"SELECT "+nativePersonaColumns+" FROM personas WHERE namespace = ? AND COALESCE(foreground_active, 1) = 1 ORDER BY CASE WHEN lifecycle_tier = 'primary' THEN 0 ELSE 1 END, updated_at DESC, id LIMIT ? OFFSET ?",
 		namespace, limit, offset,
 	)
 	if err != nil {
@@ -942,6 +1096,60 @@ func personaPayloadValues(payload corePersonaPayload, current nativePersona) (na
 			return current, err
 		}
 	}
+	if payload.ForegroundActive != nil {
+		current.ForegroundActive = *payload.ForegroundActive
+	}
+	if payload.LifecycleTier != nil {
+		tier := strings.ToLower(strings.TrimSpace(*payload.LifecycleTier))
+		switch tier {
+		case "", "primary", "promoted", "session", "archived":
+			current.LifecycleTier = tier
+			if tier == "archived" {
+				current.ForegroundActive = false
+			} else if tier != "" {
+				current.ForegroundActive = true
+			}
+		default:
+			return current, coreInvalid("lifecycleTier must be primary, promoted, session, or archived")
+		}
+	}
+	if payload.InvitedBy != nil {
+		current.InvitedBy = strings.ToLower(strings.TrimSpace(*payload.InvitedBy))
+	}
+	if payload.InvitedSessionID != nil {
+		current.InvitedSessionID = strings.TrimSpace(*payload.InvitedSessionID)
+	}
+	if payload.PreferredEngine != nil {
+		current.PreferredEngine = truncateRunes(strings.TrimSpace(*payload.PreferredEngine), 160)
+	}
+	if payload.SourceKind != nil {
+		sk := strings.ToLower(strings.TrimSpace(*payload.SourceKind))
+		switch sk {
+		case "", "local", "subscription", "native_bot":
+			current.SourceKind = sk
+		default:
+			return current, coreInvalid("sourceKind must be local, subscription, or native_bot")
+		}
+	}
+	if payload.MemoryScope != nil {
+		ms := strings.ToLower(strings.TrimSpace(*payload.MemoryScope))
+		switch ms {
+		case "", "all", "project", "isolated":
+			current.MemoryScope = ms
+		default:
+			return current, coreInvalid("memoryScope must be all, project, or isolated")
+		}
+	}
+	if payload.PermissionLevel != nil {
+		pl := strings.ToLower(strings.TrimSpace(*payload.PermissionLevel))
+		switch pl {
+		case "", "readonly", "approve", "project_write":
+			current.PermissionLevel = pl
+		default:
+			return current, coreInvalid("permissionLevel must be readonly, approve, or project_write")
+		}
+	}
+	normalizePersonaLifecycleFields(&current)
 	return current, nil
 }
 
@@ -970,7 +1178,7 @@ func (s *coreConfigStore) createPersona(payload corePersonaPayload) (nativePerso
 	if exists != 0 {
 		return nativePersona{}, coreInvalid("persona id already exists")
 	}
-	value, err := personaPayloadValues(payload, nativePersona{Namespace: namespace, SourceFormat: "native"})
+	value, err := personaPayloadValues(payload, nativePersona{Namespace: namespace, SourceFormat: "native", ForegroundActive: true})
 	if err != nil {
 		return nativePersona{}, err
 	}
@@ -979,17 +1187,24 @@ func (s *coreConfigStore) createPersona(payload corePersonaPayload) (nativePerso
 	value.UpdatedAt = value.CreatedAt
 	alternate, _ := json.Marshal(value.AlternateGreetings)
 	tags, _ := json.Marshal(value.Tags)
+	fgInt := 1
+	if !value.ForegroundActive {
+		fgInt = 0
+	}
 	_, err = s.db.Exec(`
 		INSERT INTO personas (
 			id, namespace, name, description, personality, scenario, first_message,
 			system_prompt, post_history_instructions, message_example, alternate_greetings_json,
 			tags_json, creator, character_version, source_format, source_version, avatar_data_uri, visual_description,
-			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			foreground_active, lifecycle_tier, invited_by, invited_session_id, preferred_engine,
+			source_kind, memory_scope, permission_level, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, value.ID, value.Namespace, value.Name, value.Description, value.Personality, value.Scenario,
 		value.FirstMessage, value.SystemPrompt, value.PostHistoryInstructions, value.MessageExample,
 		string(alternate), string(tags), value.Creator, value.CharacterVersion, value.SourceFormat,
-		value.SourceVersion, value.AvatarDataURI, value.VisualDescription, value.CreatedAt, value.UpdatedAt)
+		value.SourceVersion, value.AvatarDataURI, value.VisualDescription, fgInt,
+		value.LifecycleTier, value.InvitedBy, value.InvitedSessionID, value.PreferredEngine,
+		value.SourceKind, value.MemoryScope, value.PermissionLevel, value.CreatedAt, value.UpdatedAt)
 	if err != nil {
 		return nativePersona{}, err
 	}
@@ -1014,16 +1229,24 @@ func (s *coreConfigStore) updatePersona(namespace, id string, payload corePerson
 	value.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	alternate, _ := json.Marshal(value.AlternateGreetings)
 	tags, _ := json.Marshal(value.Tags)
+	fgInt := 1
+	if !value.ForegroundActive {
+		fgInt = 0
+	}
 	_, err = s.db.Exec(`
 		UPDATE personas SET name = ?, description = ?, personality = ?, scenario = ?, first_message = ?,
 			system_prompt = ?, post_history_instructions = ?, message_example = ?,
 			alternate_greetings_json = ?, tags_json = ?, creator = ?, character_version = ?,
-			source_format = ?, source_version = ?, avatar_data_uri = ?, visual_description = ?, updated_at = ?
+			source_format = ?, source_version = ?, avatar_data_uri = ?, visual_description = ?,
+			foreground_active = ?, lifecycle_tier = ?, invited_by = ?, invited_session_id = ?,
+			preferred_engine = ?, source_kind = ?, memory_scope = ?, permission_level = ?, updated_at = ?
 		WHERE namespace = ? AND id = ?
 	`, value.Name, value.Description, value.Personality, value.Scenario, value.FirstMessage,
 		value.SystemPrompt, value.PostHistoryInstructions, value.MessageExample, string(alternate),
 		string(tags), value.Creator, value.CharacterVersion, value.SourceFormat, value.SourceVersion,
-		value.AvatarDataURI, value.VisualDescription, value.UpdatedAt, namespace, id)
+		value.AvatarDataURI, value.VisualDescription, fgInt, value.LifecycleTier, value.InvitedBy,
+		value.InvitedSessionID, value.PreferredEngine, value.SourceKind, value.MemoryScope,
+		value.PermissionLevel, value.UpdatedAt, namespace, id)
 	if err != nil {
 		return nativePersona{}, true, err
 	}

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"erdai-agent-core/internal/workbench"
+	"nisoo-core/internal/workbench"
 )
 
 type personalSpaceConfig struct {
@@ -208,8 +208,8 @@ func (a *AgentRuntime) handleWorkbenchAPI(w http.ResponseWriter, r *http.Request
 		return err
 	}
 
-	switch {
-	case path == "/api/v1/workbench/config":
+	switch path {
+	case "/api/v1/workbench/config":
 		if r.Method == http.MethodGet {
 			mgmtWriteData(w, http.StatusOK, cfg)
 			return nil
@@ -237,7 +237,7 @@ func (a *AgentRuntime) handleWorkbenchAPI(w http.ResponseWriter, r *http.Request
 		}
 		return mgmtMethodNotAllowed()
 
-	case path == "/api/v1/workbench/overview":
+	case "/api/v1/workbench/overview":
 		if r.Method != http.MethodGet {
 			return mgmtMethodNotAllowed()
 		}
@@ -249,7 +249,7 @@ func (a *AgentRuntime) handleWorkbenchAPI(w http.ResponseWriter, r *http.Request
 		mgmtWriteData(w, http.StatusOK, ov)
 		return nil
 
-	case path == "/api/v1/workbench/graph":
+	case "/api/v1/workbench/graph":
 		if r.Method != http.MethodGet {
 			return mgmtMethodNotAllowed()
 		}
@@ -260,7 +260,7 @@ func (a *AgentRuntime) handleWorkbenchAPI(w http.ResponseWriter, r *http.Request
 		mgmtWriteData(w, http.StatusOK, graph)
 		return nil
 
-	case path == "/api/v1/workbench/notes":
+	case "/api/v1/workbench/notes":
 		if r.Method == http.MethodGet {
 			q := r.URL.Query().Get("q")
 			cat := r.URL.Query().Get("category")
@@ -310,7 +310,7 @@ func (a *AgentRuntime) handleWorkbenchAPI(w http.ResponseWriter, r *http.Request
 		}
 		return mgmtMethodNotAllowed()
 
-	case path == "/api/v1/workbench/note":
+	case "/api/v1/workbench/note":
 		if r.Method != http.MethodGet {
 			return mgmtMethodNotAllowed()
 		}
@@ -325,7 +325,7 @@ func (a *AgentRuntime) handleWorkbenchAPI(w http.ResponseWriter, r *http.Request
 		mgmtWriteData(w, http.StatusOK, detail)
 		return nil
 
-	case path == "/api/v1/workbench/bridge-jobs":
+	case "/api/v1/workbench/bridge-jobs":
 		if r.Method != http.MethodGet {
 			return mgmtMethodNotAllowed()
 		}
@@ -333,7 +333,7 @@ func (a *AgentRuntime) handleWorkbenchAPI(w http.ResponseWriter, r *http.Request
 		mgmtWriteData(w, http.StatusOK, resp)
 		return nil
 
-	case path == "/api/v1/workbench/bridge-approve":
+	case "/api/v1/workbench/bridge-approve":
 		if r.Method != http.MethodPost {
 			return mgmtMethodNotAllowed()
 		}
@@ -410,10 +410,10 @@ func (a *AgentRuntime) fetchWorkbenchBridgeJobs(ctx context.Context) map[string]
 	}
 }
 
-func (a *AgentRuntime) approveWorkbenchBridgeJob(ctx context.Context, jobID string, allow bool, note string) (any, error) {
+func (a *AgentRuntime) dispatchWorkbenchBridgeApprove(ctx context.Context, jobID string, allow bool, note string) (any, error) {
 	serverID := a.findEnabledDevBridgeServerID()
 	if serverID == "" {
-		return nil, coreInvalid("erdai-dev-bridge MCP server is not enabled")
+		return nil, coreInvalid("nisoo-dev-bridge MCP server is not enabled")
 	}
 	raw, err := a.callNativeMCPTool(ctx, mcpBridgeRoute{
 		ServerID:         serverID,
@@ -433,6 +433,45 @@ func (a *AgentRuntime) approveWorkbenchBridgeJob(ctx context.Context, jobID stri
 	var parsed any
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return map[string]any{"ok": true, "raw": string(raw)}, nil
+	}
+	return parsed, nil
+}
+
+func (a *AgentRuntime) approveWorkbenchBridgeJob(ctx context.Context, jobID string, allow bool, note string) (any, error) {
+	parsed, err := a.dispatchWorkbenchBridgeApprove(ctx, jobID, allow, note)
+	if err != nil {
+		return nil, err
+	}
+	// TECH-DEBT E5: record/settle bridge approval in execution_receipts as single audit source of truth.
+	if a.configStore != nil && a.configStore.db != nil && strings.TrimSpace(jobID) != "" {
+		state := "rejected"
+		if allow {
+			state = "approved"
+		}
+		now := mgmtNow()
+		res, _ := a.configStore.db.ExecContext(ctx,
+			`UPDATE execution_receipts
+			 SET state=?, decided_by='admin-client', decided_at=?, updated_at=?, action_version=action_version+1
+			 WHERE source='dev_bridge' AND event_id=? AND state='pending'`,
+			state, now, now, "bridge:"+strings.TrimSpace(jobID))
+		if n, _ := res.RowsAffected(); n == 0 {
+			_, _ = a.upsertExecutionReceipt(ctx, executionReceiptRecord{
+				WorkID:    strings.TrimSpace(jobID),
+				Source:    "dev_bridge",
+				EventID:   "bridge:" + strings.TrimSpace(jobID),
+				Seq:       1,
+				Kind:      "approval_card",
+				State:     state,
+				DecidedBy: "admin-client",
+				DecidedAt: now,
+				Payload: map[string]any{
+					"jobId":  strings.TrimSpace(jobID),
+					"target": "dev-bridge job " + strings.TrimSpace(jobID),
+					"scope":  "dev_bridge_approval",
+					"note":   truncateRunes(strings.TrimSpace(note), 300),
+				},
+			})
+		}
 	}
 	return parsed, nil
 }

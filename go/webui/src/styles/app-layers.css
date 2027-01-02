@@ -1,0 +1,19 @@
+/* Canonical App CSS Cascade Layer Order (TECH-DEBT W4)
+   Deterministic precedence regardless of chunk order:
+   nisoo-base < nisoo-theme < craft-ui < nisoo-legacy < nisoo-shell < nisoo-components < nisoo-workspace < nisoo-overrides */
+@layer nisoo-base, nisoo-theme, craft-ui, nisoo-legacy, nisoo-shell, nisoo-components, nisoo-workspace, nisoo-overrides;
+
+@import '../styles.css' layer(nisoo-base);
+@import '../theme-tokens.css' layer(nisoo-theme);
+@import '../theme-ohlao.css' layer(nisoo-theme);
+@import '../theme-nisoo.css' layer(nisoo-theme);
+
+@import '@ai-design-system/react/tokens.css' layer(craft-ui);
+@import '@ai-design-system/react/core.css' layer(craft-ui);
+@import '@ai-design-system/react/languages.css' layer(craft-ui);
+@import '@ai-design-system/react/kinetic.css' layer(craft-ui);
+@import '@ai-design-system/react/desktop-shell.css' layer(craft-ui);
+
+@import '../admin-console-bootstrap.css' layer(nisoo-components);
+@import './breath-indicators.css' layer(nisoo-components);
+@import './prd-v17.css' layer(nisoo-components);

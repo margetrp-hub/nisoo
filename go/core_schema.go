@@ -8,10 +8,9 @@ import (
 	"time"
 )
 
-// The v90 schema adds native_dispatch_intents (Write-Intent crash recovery),
-// native_context_sync (incremental prompt throttling), swarm_delegations
-// (Agent Swarm P2 tracking), and extends execution_receipts for decision_card.
-const nativeCoreSchemaVersion = 90
+// The v91 schema retires 10 dead legacy tables (TECH-DEBT D8) and removes
+// duplicate local affiliate/points table definitions.
+const nativeCoreSchemaVersion = 91
 const coreSchemaMetaRev = 1
 
 const routingUndoSchema = `CREATE TABLE IF NOT EXISTS routing_undo (
@@ -131,6 +130,10 @@ CREATE TABLE IF NOT EXISTS model_usage_events (
   output_cost_per_million REAL NOT NULL DEFAULT 0,
   estimated_cost REAL NOT NULL DEFAULT 0,
   source TEXT NOT NULL DEFAULT 'runtime_observed',
+  persona_id TEXT NOT NULL DEFAULT '',
+  channel TEXT NOT NULL DEFAULT '',
+  lane TEXT NOT NULL DEFAULT '',
+  first_token_ms INTEGER NOT NULL DEFAULT 0,
   usage_source TEXT NOT NULL DEFAULT 'observed',
   project_id TEXT NOT NULL DEFAULT '',
   task_id TEXT NOT NULL DEFAULT '',
@@ -142,6 +145,9 @@ CREATE INDEX IF NOT EXISTS idx_model_usage_endpoint_created
 
 CREATE INDEX IF NOT EXISTS idx_model_usage_provider_created
   ON model_usage_events(provider, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_model_usage_created_cost
+  ON model_usage_events(created_at, estimated_cost);
 
 CREATE TABLE IF NOT EXISTS personas (
   id TEXT PRIMARY KEY,
@@ -162,6 +168,14 @@ CREATE TABLE IF NOT EXISTS personas (
   source_version TEXT NOT NULL DEFAULT '',
 	avatar_data_uri TEXT NOT NULL DEFAULT '',
 	visual_description TEXT NOT NULL DEFAULT '',
+	foreground_active INTEGER NOT NULL DEFAULT 1,
+	lifecycle_tier TEXT NOT NULL DEFAULT '',
+	invited_by TEXT NOT NULL DEFAULT '',
+	invited_session_id TEXT NOT NULL DEFAULT '',
+	preferred_engine TEXT NOT NULL DEFAULT '',
+	source_kind TEXT NOT NULL DEFAULT '',
+	memory_scope TEXT NOT NULL DEFAULT '',
+	permission_level TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -710,39 +724,6 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
   updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS runs (
-  id TEXT PRIMARY KEY,
-  interaction_id TEXT,
-  state TEXT NOT NULL,
-  lane TEXT NOT NULL,
-  requested_capabilities_json TEXT NOT NULL DEFAULT '[]',
-  selected_endpoint_id TEXT REFERENCES model_endpoints(id) ON DELETE SET NULL,
-  fallback_endpoint_ids_json TEXT NOT NULL DEFAULT '[]',
-  route_explanation_json TEXT NOT NULL DEFAULT '{}',
-  error_code TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS deliveries (
-  id TEXT PRIMARY KEY,
-  run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
-  transport_id TEXT NOT NULL,
-  conversation_ref TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('pending', 'sending', 'delivered', 'failed', 'cancelled')),
-  payload_json TEXT NOT NULL,
-  external_message_id TEXT,
-  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-  next_attempt_at TEXT,
-  last_error TEXT,
-  idempotency_key TEXT NOT NULL UNIQUE,
-  reply_handle TEXT,
-  lease_owner TEXT,
-  lease_expires_at TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS audit_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   actor TEXT NOT NULL,
@@ -750,21 +731,6 @@ CREATE TABLE IF NOT EXISTS audit_events (
   target_type TEXT NOT NULL,
   target_id TEXT,
   details_json TEXT NOT NULL DEFAULT '{}',
-  created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS shadow_interactions (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  transport TEXT NOT NULL,
-  conversation_hash TEXT NOT NULL,
-  sender_hash TEXT NOT NULL,
-  message_length INTEGER NOT NULL DEFAULT 0 CHECK (message_length >= 0),
-  has_image INTEGER NOT NULL DEFAULT 0 CHECK (has_image IN (0, 1)),
-  has_audio INTEGER NOT NULL DEFAULT 0 CHECK (has_audio IN (0, 1)),
-  legacy_model TEXT NOT NULL DEFAULT '',
-  lane TEXT NOT NULL,
-  selected_endpoint_id TEXT REFERENCES model_endpoints(id) ON DELETE SET NULL,
-  route_json TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
 
@@ -844,12 +810,6 @@ CREATE TABLE IF NOT EXISTS platform_integrations (
   updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS platform_connector_state (
-  connector_id TEXT PRIMARY KEY,
-  state_cipher BLOB NOT NULL,
-  updated_at TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS persona_bindings (
   id TEXT PRIMARY KEY,
   persona_id TEXT NOT NULL REFERENCES personas(id) ON DELETE CASCADE,
@@ -862,68 +822,6 @@ CREATE TABLE IF NOT EXISTS persona_bindings (
   updated_at TEXT NOT NULL,
   UNIQUE(transport, transport_instance, conversation_ref)
 );
-
-CREATE TABLE IF NOT EXISTS transport_events (
-  event_id TEXT PRIMARY KEY,
-  idempotency_key TEXT NOT NULL UNIQUE,
-  run_id TEXT UNIQUE REFERENCES runs(id) ON DELETE SET NULL,
-  transport TEXT NOT NULL,
-  transport_instance TEXT NOT NULL,
-  conversation_ref TEXT NOT NULL,
-  conversation_kind TEXT NOT NULL CHECK (conversation_kind IN ('group', 'private')),
-  sender_ref TEXT NOT NULL,
-  reply_handle TEXT NOT NULL,
-  is_wake INTEGER NOT NULL CHECK (is_wake IN (0, 1)),
-  occurred_at TEXT NOT NULL,
-  accepted INTEGER NOT NULL CHECK (accepted IN (0, 1)),
-  disposition TEXT NOT NULL CHECK (disposition IN ('observe', 'owned', 'rejected')),
-  decision_state TEXT NOT NULL,
-  decision_reason TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS agent_affiliate_bindings (
-  transport TEXT NOT NULL,
-  transport_instance TEXT NOT NULL,
-  sender_ref TEXT NOT NULL,
-  affiliate_code TEXT NOT NULL,
-  bound_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  PRIMARY KEY (transport, transport_instance, sender_ref)
-);
-
-CREATE TABLE IF NOT EXISTS agent_points_ledger (
-  id TEXT PRIMARY KEY,
-  transport TEXT NOT NULL,
-  transport_instance TEXT NOT NULL,
-  sender_ref TEXT NOT NULL,
-  entry_type TEXT NOT NULL CHECK (entry_type IN ('check_in', 'redemption', 'adjustment')),
-  points INTEGER NOT NULL CHECK (points <> 0),
-  reference_key TEXT NOT NULL,
-  note TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL,
-  UNIQUE (transport, transport_instance, sender_ref, reference_key)
-);
-
-CREATE TABLE IF NOT EXISTS agent_affiliate_owners (
-  affiliate_code TEXT PRIMARY KEY COLLATE NOCASE,
-  transport TEXT NOT NULL,
-  transport_instance TEXT NOT NULL,
-  sender_ref TEXT NOT NULL,
-  verified_at TEXT NOT NULL,
-  evidence TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS agent_points_catalog (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  cost_points INTEGER NOT NULL CHECK (cost_points > 0),
-  stock INTEGER NOT NULL DEFAULT -1 CHECK (stock >= -1),
-  enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
 `
 
 const nativeCoreIndexes = `
@@ -935,9 +833,7 @@ CREATE INDEX IF NOT EXISTS idx_persona_samples_persona ON persona_samples(person
 CREATE INDEX IF NOT EXISTS idx_persona_traits_persona ON persona_traits(persona_id, enabled, weight DESC);
 CREATE INDEX IF NOT EXISTS idx_knowledge_namespace ON knowledge_documents(namespace, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_skills_enabled ON skills(enabled, priority DESC, id);
-CREATE INDEX IF NOT EXISTS idx_deliveries_pending ON deliveries(status, next_attempt_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_events(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_shadow_interactions_created ON shadow_interactions(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_admin_directives_enabled ON admin_directives(enabled, created_at, id);
 CREATE INDEX IF NOT EXISTS idx_knowledge_candidates_status ON knowledge_candidates(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_platform_integrations_type ON platform_integrations(platform_type, id);
@@ -948,9 +844,6 @@ CREATE INDEX IF NOT EXISTS idx_agent_instance_connectors_match
   ON agent_instance_connectors(connector_id, enabled, priority DESC);
 CREATE INDEX IF NOT EXISTS idx_agent_instance_routes_match
   ON agent_instance_routes(enabled, connector_id, transport, conversation_ref, priority DESC);
-CREATE INDEX IF NOT EXISTS idx_transport_events_run ON transport_events(run_id);
-CREATE INDEX IF NOT EXISTS idx_transport_events_conversation
-  ON transport_events(transport, conversation_ref, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_appearance_libraries_namespace
   ON appearance_libraries(namespace, enabled DESC, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_appearance_library_references_library
@@ -1034,6 +927,18 @@ func dropRetiredCoreTables(tx coreSchemaTx) error {
 		"trusted_adapters",
 		"capability_bindings",
 		"capability_manifests",
+		// TECH-DEBT D8: retired legacy & duplicate local affiliate/points tables (v91).
+		// Drop child tables referencing runs before runs to satisfy PRAGMA foreign_keys = ON.
+		"platform_connector_state",
+		"deliveries",
+		"transport_events",
+		"runs",
+		"shadow_interactions",
+		"agent_search_runs",
+		"agent_affiliate_bindings",
+		"agent_affiliate_owners",
+		"agent_points_ledger",
+		"agent_points_catalog",
 	} {
 		if _, err := tx.Exec("DROP TABLE IF EXISTS " + table); err != nil {
 			return err
@@ -1100,7 +1005,7 @@ func migrateCoreConfig(db *sql.DB) error {
 	if fastCurrent == nativeCoreSchemaVersion {
 		var rev, idolSeeded int
 		if err := db.QueryRow("SELECT rev, idol_seeded FROM core_schema_meta WHERE id = 1").Scan(&rev, &idolSeeded); err == nil && rev == coreSchemaMetaRev {
-			if idolSeeded == 1 {
+			if idolSeeded == 1 || !shouldSeedLegacyIdols() {
 				return nil
 			}
 			var hasIdol int
@@ -1127,7 +1032,7 @@ func migrateCoreConfig(db *sql.DB) error {
 		_ = tx.QueryRow("SELECT rev FROM core_schema_meta WHERE id = 1").Scan(&prevMetaRev)
 	}
 	if current == nativeCoreSchemaVersion && prevMetaRev == coreSchemaMetaRev {
-		if prevIdolSeeded == 1 {
+		if prevIdolSeeded == 1 || !shouldSeedLegacyIdols() {
 			return nil
 		}
 		var hasIdol int
@@ -1166,6 +1071,14 @@ func migrateCoreConfig(db *sql.DB) error {
 		{"personas", "namespace", "TEXT NOT NULL DEFAULT 'default'"},
 		{"personas", "avatar_data_uri", "TEXT NOT NULL DEFAULT ''"},
 		{"personas", "visual_description", "TEXT NOT NULL DEFAULT ''"},
+		{"personas", "foreground_active", "INTEGER NOT NULL DEFAULT 1"},
+		{"personas", "lifecycle_tier", "TEXT NOT NULL DEFAULT ''"},
+		{"personas", "invited_by", "TEXT NOT NULL DEFAULT ''"},
+		{"personas", "invited_session_id", "TEXT NOT NULL DEFAULT ''"},
+		{"personas", "preferred_engine", "TEXT NOT NULL DEFAULT ''"},
+		{"personas", "source_kind", "TEXT NOT NULL DEFAULT ''"},
+		{"personas", "memory_scope", "TEXT NOT NULL DEFAULT ''"},
+		{"personas", "permission_level", "TEXT NOT NULL DEFAULT ''"},
 		{"worldbook_entries", "selective_logic", "TEXT NOT NULL DEFAULT 'and_any'"},
 		{"worldbook_entries", "scan_depth", "INTEGER NOT NULL DEFAULT 0"},
 		{"appearance_libraries", "outfit_length", "TEXT NOT NULL DEFAULT 'auto' CHECK (outfit_length IN ('auto', 'short', 'long'))"},
@@ -1186,9 +1099,6 @@ func migrateCoreConfig(db *sql.DB) error {
 		{"runtime_config", "avoid_repetitive_openers", "INTEGER NOT NULL DEFAULT 1 CHECK (avoid_repetitive_openers IN (0, 1))"},
 		{"platform_integrations", "settings_json", "TEXT NOT NULL DEFAULT '{}'"},
 		{"platform_integrations", "credential_refs_json", "TEXT NOT NULL DEFAULT '{}'"},
-		{"deliveries", "reply_handle", "TEXT"},
-		{"deliveries", "lease_owner", "TEXT"},
-		{"deliveries", "lease_expires_at", "TEXT"},
 		{"model_usage_events", "usage_source", "TEXT NOT NULL DEFAULT 'observed'"},
 		{"model_usage_events", "project_id", "TEXT NOT NULL DEFAULT ''"},
 		{"model_usage_events", "task_id", "TEXT NOT NULL DEFAULT ''"},
@@ -1239,12 +1149,17 @@ func migrateCoreConfig(db *sql.DB) error {
 				return err
 			}
 		}
+		if current < 91 {
+			if err = dropRetiredCoreTables(tx); err != nil {
+				return err
+			}
+		}
 		if _, err = tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", nativeCoreSchemaVersion)); err != nil {
 			return err
 		}
 	}
 	idolSeeded := prevIdolSeeded
-	if idolSeeded == 0 {
+	if idolSeeded == 0 && shouldSeedLegacyIdols() {
 		var hasIdol int
 		if err = tx.QueryRow(idolPackPresenceSQL).Scan(&hasIdol); err != nil {
 			return err

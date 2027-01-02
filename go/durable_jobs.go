@@ -794,6 +794,23 @@ func (a *AgentRuntime) createDurableJob(ctx context.Context, input durableJobCre
 	}
 	if a.configStore != nil {
 		_ = a.configStore.mgmtAudit("create", "durable_job", id, []string{"goal", "status", "plan"})
+		if status == durableJobWaitingApproval && a.configStore.db != nil {
+			_, _ = a.upsertExecutionReceipt(ctx, executionReceiptRecord{
+				WorkspaceID: workspace,
+				WorkID:      id,
+				Source:      "durable_job",
+				EventID:     "job:" + id,
+				Seq:         1,
+				Kind:        "approval_card",
+				State:       "pending",
+				Payload: map[string]any{
+					"jobId":  id,
+					"target": title,
+					"scope":  "durable_job_approval",
+					"goal":   truncateRunes(goal, 240),
+				},
+			})
+		}
 	}
 	value, err := a.durableJobRecord(ctx, id)
 	return value, false, err
@@ -855,6 +872,17 @@ func (a *AgentRuntime) transitionDurableJob(ctx context.Context, id, action, act
 	}
 	if a.configStore != nil {
 		_ = a.configStore.mgmtAudit(action, "durable_job", id, []string{"status"})
+		if a.configStore.db != nil && (action == "approve" || (status == durableJobWaitingApproval && action == "cancel")) {
+			rcptState := "approved"
+			if action == "cancel" {
+				rcptState = "rejected"
+			}
+			_, _ = a.configStore.db.ExecContext(ctx,
+				`UPDATE execution_receipts
+				 SET state=?, decided_by=?, decided_at=?, updated_at=?, action_version=action_version+1
+				 WHERE source='durable_job' AND event_id=? AND state='pending'`,
+				rcptState, firstNonEmpty(strings.TrimSpace(actor), "admin-client"), now, now, "job:"+id)
+		}
 	}
 	return a.durableJobRecord(ctx, id)
 }

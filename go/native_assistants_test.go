@@ -50,7 +50,7 @@ func TestNativeAssistants(t *testing.T) {
 			t.Fatal("bad response")
 		}
 		m := body.Data
-		if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" || m.SchemaVersion != 1 || m.Revision != uint64(i) || m.Device != "core" || m.ExecutionEnabled || len(m.Items) != 6 || m.ExpiresAt.Sub(m.CheckedAt) != 5*time.Minute {
+		if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" || m.SchemaVersion != 1 || m.Revision != uint64(i) || m.Device != "core" || m.ExecutionEnabled || len(m.Items) < 9 || m.ExpiresAt.Sub(m.CheckedAt) != 5*time.Minute {
 			t.Fatal(rec.Body.String())
 		}
 		for _, a := range m.Items {

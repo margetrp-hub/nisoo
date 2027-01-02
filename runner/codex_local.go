@@ -130,7 +130,8 @@ func (c LocalProvider) askCodexWithExecutable(ctx context.Context, x executable,
 		}
 	}
 	version, err := cachedVersionOutput(ctx, x, home)
-	if err != nil || strings.TrimSpace(version) != "codex-cli "+adapters[0].version {
+	extracted := extractVersionToken(adapters[0], version)
+	if err != nil || extracted == "" || !versionSatisfies(extracted, adapters[0].version) {
 		return
 	}
 	prompt := transcript[len(transcript)-1]
@@ -165,6 +166,9 @@ stream_max_retries = 0
 	}
 	cmd := x.isolatedCommand(ctx, home, adapters[0].args...)
 	cmd.Dir = cwd
+	if usingWorkspace {
+		cmd.Env = LockGitPushEnv(cmd.Env)
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return

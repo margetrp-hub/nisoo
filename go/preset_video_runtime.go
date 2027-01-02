@@ -274,10 +274,6 @@ func (a *AgentRuntime) recentlyUsedPresetVideoSet(conversationRef string, now ti
 	return out
 }
 
-func targetPersonaForPresetVideo(message, fallbackPersonaID string) string {
-	return (&AgentRuntime{}).resolveAuthorizedPeerTargetPersona("", message, fallbackPersonaID)
-}
-
 func (a *AgentRuntime) tryServePresetVideo(
 	ctx context.Context,
 	run runRecord,

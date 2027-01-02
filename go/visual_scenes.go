@@ -426,10 +426,6 @@ func visualSceneMatchesTimeOfDay(sc visualSceneRecord, hour int) bool {
 	return true
 }
 
-func (s *coreConfigStore) pickIndependentVisualScene(personaID string, isEnsemble bool, seed uint64, history []visualGenerationPlan) (visualSceneRecord, bool) {
-	return s.pickIndependentVisualSceneAt(personaID, isEnsemble, seed, history, time.Now())
-}
-
 func (s *coreConfigStore) pickIndependentVisualSceneAt(personaID string, isEnsemble bool, seed uint64, history []visualGenerationPlan, now time.Time) (visualSceneRecord, bool) {
 	if s == nil || s.db == nil {
 		return visualSceneRecord{}, false

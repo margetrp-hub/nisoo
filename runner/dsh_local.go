@@ -49,11 +49,34 @@ func dshPayload(raw []byte, transcript []string) ([]byte, bool) {
 	return body, err == nil
 }
 
+// DSHStreamOptions configures a single DSH ACP turn with explicit write governance.
+type DSHStreamOptions struct {
+	WorkDir             string
+	Home                string
+	Thread              string
+	AllowWorkspaceWrite bool
+	Transcript          []string
+}
+
 func (c LocalProvider) AskDSH(ctx context.Context, home, thread string, transcript []string) AssistantReceipt {
-	return c.AskDSHStream(ctx, "", home, thread, transcript, ACPStreamHooks{})
+	return c.AskDSHStreamWithOptions(ctx, DSHStreamOptions{
+		Home:       home,
+		Thread:     thread,
+		Transcript: transcript,
+	}, ACPStreamHooks{})
 }
 
 func (c LocalProvider) AskDSHStream(ctx context.Context, workDir, home, thread string, transcript []string, hooks ACPStreamHooks) (receipt AssistantReceipt) {
+	return c.AskDSHStreamWithOptions(ctx, DSHStreamOptions{
+		WorkDir:    workDir,
+		Home:       home,
+		Thread:     thread,
+		Transcript: transcript,
+	}, hooks)
+}
+
+func (c LocalProvider) AskDSHStreamWithOptions(ctx context.Context, opts DSHStreamOptions, hooks ACPStreamHooks) (receipt AssistantReceipt) {
+	workDir, home, thread, transcript := opts.WorkDir, opts.Home, opts.Thread, opts.Transcript
 	receipt.State = "unavailable"
 	if !c.Valid() || c.Model != DSHModel || !filepath.IsAbs(home) || len(transcript)%2 != 1 || (thread == "") != (len(transcript) == 1) {
 		return
@@ -93,7 +116,19 @@ func (c LocalProvider) AskDSHStream(ctx context.Context, workDir, home, thread s
 	}
 	cmd := x.isolatedCommand(ctx, home, "--profile", "acp", "--patch", file)
 	cmd.Dir = cwd
-	cmd.Env = append(cmd.Env, "DSH_PERMISSION_MODE=read-only", "DEEPSEEK_API_KEY=nisoo-local-placeholder")
+	dshPermMode := "read-only"
+	allowWrite := opts.AllowWorkspaceWrite && strings.TrimSpace(workDir) != "" && cwd == strings.TrimSpace(workDir)
+	if allowWrite {
+		dshPermMode = "default"
+	}
+	cmd.Env = append(cmd.Env,
+		"DSH_PERMISSION_MODE="+dshPermMode,
+		"NISOO_WORKSPACE_WRITE="+map[bool]string{true: "1", false: "0"}[allowWrite],
+		"DEEPSEEK_API_KEY=nisoo-local-placeholder",
+	)
+	if allowWrite {
+		cmd.Env = LockGitPushEnv(cmd.Env)
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return

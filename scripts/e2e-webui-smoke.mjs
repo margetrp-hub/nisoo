@@ -281,13 +281,13 @@ async function checkWorkRecords(page, token) {
     await other.locator('.bento-overview').waitFor();
     await other.goto(new URL('/chat', page.url()).href);
     const local = other.getByRole('button',{name:'先体验角色和家园'});
-    await local.or(other.locator('.muse-shell')).first().waitFor();
+    await local.or(other.locator('.nisoo-studio')).first().waitFor();
     if(await local.isVisible()) await local.click();
-    await other.locator('.muse-composer-wrap textarea').first().waitFor();
+    await other.locator('.nisoo-composer-dock textarea').first().waitFor();
     const skipIntro=other.getByText('跳过开场',{exact:true});
     if(await skipIntro.isVisible()) await skipIntro.click();
     if (process.env.NISOO_QA_DIR) await other.screenshot({path:path.join(process.env.NISOO_QA_DIR,'second-client.png')});
-    await other.getByRole('button',{name:'事务与提醒', exact:true}).last().click();
+    await other.getByRole('button',{name:'目标', exact:true}).last().click();
     const detail=other.getByRole('region',{name:'我的事务'});
     await detail.getByText('核对项目交付',{exact:true}).first().click();
     await detail.getByRole('textbox', { name: '下一步', exact: true }).fill('保留手机草稿');
@@ -379,7 +379,7 @@ async function checkWorkRecords(page, token) {
   await click('确认完成');
   await click('继续办理');
   await button('引用到对话').click();
-  const input = page.locator('.muse-composer-wrap textarea').first();
+  const input = page.locator('.nisoo-composer-dock textarea').first();
   await input.waitFor();
   const draft = await input.inputValue();
   assert(draft.includes('private result') && !draft.includes('private rule'), 'withdrawn rule referenced');
@@ -395,7 +395,7 @@ async function checkWorkRecords(page, token) {
   await input.fill('');
   console.log('PASS group switch isolates private draft and clears tracking');
   await page.locator('.assistant-chat-empty').waitFor({timeout:5000});
-  await page.getByRole('button', { name: '事务与提醒', exact: true }).click();
+  await page.getByRole('button', { name: '目标', exact: true }).click();
   await area.getByText('核对项目交付', {exact:true}).first().waitFor();
   console.log('PASS work checkpoints, scoped handoff downloads, manual acceptance, reopen and reference');
 }
@@ -483,7 +483,7 @@ async function checkWorkshop(page) {
   }
   await page.getByRole('button', { name: '关闭创意工坊' }).click();
   await page.getByRole('button', { name: '返回对话', exact: true }).click();
-  await page.locator('.muse-composer-wrap textarea').waitFor();
+  await page.locator('.nisoo-composer-dock textarea').waitFor();
   console.log('PASS six dimensions, 3D room, workshop thumbnails and responsive layout');
 }
 
@@ -579,7 +579,7 @@ async function main() {
     await page.waitForSelector('.bento-overview', { timeout: 15000 });
     await page.waitForSelector('.bento-pulse-grid .erdai-card-breath', { timeout: 10000 });
 
-    const defaultTheme = await page.locator('html').getAttribute('data-erdai-theme');
+    const defaultTheme = await page.locator('html').getAttribute('data-nisoo-theme');
     assert(defaultTheme === 'muse', `expected default theme "muse", got "${defaultTheme}"`);
 
     const screenshotDir = path.join(REPO_ROOT, 'docs', 'screenshots');
@@ -598,7 +598,7 @@ async function main() {
       await appearance.getByRole('button', { name: new RegExp(label), pressed: true }).waitFor({ timeout: 4000 });
     }
     await appearance.getByRole('button', { name: '恢复默认' }).click();
-    await page.locator('html[data-erdai-theme="muse"]').waitFor({ timeout: 4000 });
+    await page.locator('html[data-nisoo-theme="muse"]').waitFor({ timeout: 4000 });
     await page.keyboard.press('Escape');
 
     // 3. 验证管理台 Ctrl+K 全局快捷跳转面板与 ModulePage 按需拆包导航
@@ -619,13 +619,13 @@ async function main() {
     // 4. 跳转 /chat 并验证 Muse 伴侣工作台 3.0 核心页面、自由悬浮形象、双弹簧页签、SSE 与 MCP
     await page.goto(`${baseUrl}/chat`, { waitUntil: 'domcontentloaded', timeout: 20000 });
     const tryLocal = page.getByRole('button', { name: '先体验角色和家园' });
-    await tryLocal.or(page.locator('.muse-shell')).first().waitFor();
+    await tryLocal.or(page.locator('.nisoo-studio')).first().waitFor();
     if (await tryLocal.isVisible()) {
       await page.getByText('欢迎来到 Nisoo',{exact:true}).waitFor({timeout:4000});
       await tryLocal.click();
     }
-    await page.waitForSelector('.muse-shell', { timeout: 15000 });
-    await page.waitForSelector('.muse-composer-wrap textarea', { timeout: 10000 });
+    await page.waitForSelector('.nisoo-studio', { timeout: 15000 });
+    await page.waitForSelector('.nisoo-composer-dock textarea', { timeout: 10000 });
 
     if (process.env.NISOO_TEST_STT==='1') await checkTranscription(page);
     await checkWorkshop(page);
@@ -656,7 +656,7 @@ async function main() {
     assert(newSession.ok() && (await newSession.json())?.data?.id, 'new chat session was not created');
 
     // 验证「提醒与约定」菜单、动态与空间、沉浸陪聊舞台的实际入口。
-    await page.getByRole('button', { name: '事务与提醒', exact: true }).click();
+    await page.getByRole('button', { name: '目标', exact: true }).click();
     await page.waitForSelector('.muse-goals-page h1', { timeout: 8000 });
     if (process.env.NISOO_TEST_WORK === '1') await checkWorkRecords(page, opts.token);
     await page.getByRole('button', { name: '目标更多操作' }).click();
@@ -669,7 +669,7 @@ async function main() {
     const legacyHandleCount = await page.locator('.erdai-avatar-resize-handle').count();
     assert(legacyHandleCount === 0, `expected resize dot handles removed, got ${legacyHandleCount}`);
     await page.getByRole('button', { name: '对话', exact: true }).click();
-    await page.waitForSelector('.muse-composer-wrap textarea', { timeout: 8000 });
+    await page.waitForSelector('.nisoo-composer-dock textarea', { timeout: 8000 });
 
     // 验证聊天区冗余悬浮形象开关与浮层已移除，以及右栏双弹簧指示器就绪
     const floatBtnCount = await page.locator('button[aria-label="悬浮虚拟形象"]').count();
@@ -762,7 +762,7 @@ async function main() {
         await page.getByRole('button',{name:'快速切换伴侣角色'}).click();
         await page.getByRole('menuitemcheckbox',{name}).click();
       };
-      const input = page.locator('.muse-composer-wrap textarea').first();
+      const input = page.locator('.nisoo-composer-dock textarea').first();
       await page.route(stream, async route => {
         payloads.push(route.request().postDataJSON());
         await route.fulfill({ contentType:'text/event-stream', body:'event: done\ndata: {"reply":"ROUND-REPLY"}\n\n' });
@@ -798,7 +798,7 @@ async function main() {
     await page.waitForFunction(() => !document.querySelector('dialog.muse-shortcut-dialog[open]'), null, { timeout: 4000 });
 
     // 验证草稿写入 sessionStorage 与斜杠菜单唤醒
-    const composer = page.locator('.muse-composer-wrap textarea');
+    const composer = page.locator('.nisoo-composer-dock textarea');
     await composer.fill('/switch');
     await page.waitForSelector('.muse-slash-menu', { timeout: 4000 });
     await composer.fill('测试草稿防丢');
@@ -916,7 +916,7 @@ async function checkTranscription(page) {
   const panel = page.locator('.stt-settings');
   const scope = panel.getByLabel('适用范围');
   const service = panel.getByLabel('转写连接');
-  const input = page.locator('.muse-composer-wrap textarea');
+  const input = page.locator('.nisoo-composer-dock textarea');
   const button = name => page.getByRole('button', {name, exact:true});
   async function open() {
     await button('设置').click();
@@ -947,7 +947,7 @@ async function checkTranscription(page) {
     await stop.click();
     const result = (await (await response).json()).data;
     assert(result?.connection==='qa-stt-'+route, 'wrong audio route');
-    await page.waitForFunction(text=>document.querySelector('.muse-composer-wrap textarea')?.value===text, 'SPEECH_'+route,{timeout:5000});
+    await page.waitForFunction(text=>document.querySelector('.nisoo-composer-dock textarea')?.value===text, 'SPEECH_'+route,{timeout:5000});
     await input.fill('');
   }
   async function switchTo(name) {
@@ -1143,7 +1143,7 @@ async function checkPrdV17Closeout(page, baseUrl, token) {
   assert(subLose.status === 409, `A26 duplicate submission should return 409, got ${subLose.status}`);
 
   // 3.3 验证收敛后的补充设置向导 (FirstLaunchSetupPage dialog) 打开并关闭保留草稿
-  const composerBox = page.locator('.muse-composer-wrap textarea');
+  const composerBox = page.locator('.nisoo-composer-dock textarea');
   await composerBox.fill('DRAFT_KEEP_V14');
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '模型与口吻', exact: true }).click();
@@ -1166,6 +1166,6 @@ async function checkPrdV17Closeout(page, baseUrl, token) {
   await page.goto(`${baseUrl}/control/points`, { waitUntil: 'domcontentloaded', timeout: 15000 });
   await page.getByRole('heading', { name: '积分功能已停用' }).waitFor({ timeout: 8000 });
   await page.goto(`${baseUrl}/chat`, { waitUntil: 'domcontentloaded', timeout: 15000 });
-  await page.waitForSelector('.muse-shell', { timeout: 10000 });
+  await page.waitForSelector('.nisoo-studio', { timeout: 10000 });
   console.log('PASS PRD v1.7 closeout (materials hub, /mcp grant/revoke, zero-role, concurrent/expired approval, capabilities, 5 viewports, points retired)');
 }

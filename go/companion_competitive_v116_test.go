@@ -70,7 +70,7 @@ func TestCompanionPartyUpToFourAndProactiveCareWithMemory(t *testing.T) {
 	}
 
 	body, _ := json.Marshal(map[string]any{"personaId": "aqi"})
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/companion/proactive/care", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/companion/proactive/care?force=1", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(adminTokenHeader, managementAdminToken)
 	rec := httptest.NewRecorder()

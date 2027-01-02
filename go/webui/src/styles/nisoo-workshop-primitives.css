@@ -1,0 +1,189 @@
+/* Shared Muse dialog / workshop primitives (imported by nisoo-dialogs.css & persona-workshop.css) */
+
+@keyframes museGallerySpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.nisoo-spin {
+  animation: museGallerySpin 0.9s linear infinite;
+}
+
+.nisoo-gallery-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.nisoo-gallery-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 46px 20px;
+  border-radius: 18px;
+  background: var(--nisoo-surface-muted, var(--panel-raised));
+  color: var(--nisoo-text-secondary, var(--muted));
+  font-size: 13px;
+}
+
+.nisoo-gallery-filter-chip {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--panel));
+  color: var(--nisoo-text-secondary, var(--muted));
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
+}
+
+.nisoo-gallery-filter-chip:hover {
+  color: var(--nisoo-text, var(--text));
+  background: var(--nisoo-surface-muted, var(--panel-raised));
+}
+
+.nisoo-gallery-filter-chip.is-active {
+  background: var(--nisoo-text, var(--text));
+  border-color: var(--nisoo-text, var(--text));
+  color: var(--nisoo-surface, var(--panel));
+}
+
+.nisoo-primary-pill-sm,
+.nisoo-soft-pill-sm {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 130ms ease, border-color 130ms ease, opacity 130ms ease;
+}
+
+.nisoo-primary-pill-sm {
+  border: 0;
+  background: var(--ui-accent, var(--nisoo-text, var(--text)));
+  color: var(--ui-on-accent, var(--nisoo-surface, var(--panel)));
+}
+
+.nisoo-primary-pill-sm:disabled,
+.nisoo-soft-pill-sm:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.nisoo-soft-pill-sm {
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--panel));
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-soft-pill-sm:hover:not(:disabled) {
+  background: var(--nisoo-surface-muted, var(--panel-raised));
+}
+
+.nisoo-inline-btn-pair {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.nisoo-settings-alert {
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 12.5px;
+}
+
+.nisoo-settings-alert.is-ok {
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+  color: var(--green);
+}
+
+.nisoo-settings-alert.is-err {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+.nisoo-custom-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.nisoo-custom-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nisoo-custom-field span {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--nisoo-text, var(--text));
+}
+
+.nisoo-custom-field em {
+  font-style: normal;
+  color: var(--danger);
+}
+
+.nisoo-custom-field input,
+.nisoo-custom-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--nisoo-border, var(--line));
+  background: var(--nisoo-surface, var(--panel));
+  color: var(--nisoo-text, var(--text));
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.nisoo-custom-field input:focus,
+.nisoo-custom-field textarea:focus {
+  outline: none;
+  border-color: var(--nisoo-text, var(--text));
+  background: var(--nisoo-surface, var(--panel));
+}
+
+.nisoo-archetype-avatar,
+.nisoo-archetype-avatar.ui-media-thumb {
+  width: 40px;
+  height: 40px;
+  aspect-ratio: 1;
+  color: var(--nisoo-surface, var(--panel));
+  font-size: 16px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-soft, 0 6px 14px color-mix(in srgb, var(--text) 14%, transparent));
+}
+
+.nisoo-archetype-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.nisoo-archetype-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--nisoo-surface, var(--panel));
+  border: 1px solid var(--nisoo-border, var(--line-soft));
+  color: var(--nisoo-text-secondary, var(--muted));
+  font-size: 11px;
+}

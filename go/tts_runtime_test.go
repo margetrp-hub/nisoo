@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 	"github.com/gorilla/websocket"
 )
 

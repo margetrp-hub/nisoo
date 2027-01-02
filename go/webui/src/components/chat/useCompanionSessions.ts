@@ -2,7 +2,8 @@ import { useToast } from '@ai-design-system/react';
 import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import { pushUndoableToast } from '../ui';
-import type { ChatAttachment, ChatMessage, CompanionSession } from './types';
+import { multiSessionStore } from './multiSessionStore';
+import type { ChatAttachment, ChatMessage, ChatToolStep, CompanionSession } from './types';
 
 export function useCompanionSessions({
   personaId,
@@ -65,6 +66,7 @@ export function useCompanionSessions({
     const seq = ++listSeqRef.current;
     try {
       const qs = new URLSearchParams();
+      qs.set('excludeEmpty', '1');
       if (q && q.trim()) qs.set('q', q.trim());
       const res = await apiRequest<{ items?: CompanionSession[] }>(
         `/api/v1/chat/sessions?${qs.toString()}`,
@@ -85,8 +87,19 @@ export function useCompanionSessions({
     const controller = new AbortController();
     openAbortRef.current = controller;
     const seq = ++openSeqRef.current;
-    setError('');
+    multiSessionStore.markRead(sessionId);
+    setError(multiSessionStore.getError(sessionId));
+    // 0ms instant switch from hot multi-session pool (preserves live background streams without flicker).
+    const cachedMsgs = multiSessionStore.getMessages(sessionId);
+    if (cachedMsgs) {
+      setActiveSessionId(sessionId);
+      setMessages(cachedMsgs);
+      if (multiSessionStore.isStreaming(sessionId)) {
+        return;
+      }
+    }
     try {
+      const cleanSessionId = sessionId.replace(/^mobile:/, '');
       const detail = await apiRequest<{
         session: CompanionSession;
         messages: Array<{
@@ -98,27 +111,43 @@ export function useCompanionSessions({
           segments?: string[];
           images?: string[];
           attachments?: ChatAttachment[];
+          toolSteps?: ChatToolStep[];
           createdAt: string;
         }>;
-      }>(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}`, { signal: controller.signal });
+      }>(`/api/v1/chat/sessions/${encodeURIComponent(cleanSessionId)}`, { signal: controller.signal });
       if (controller.signal.aborted || openSeqRef.current !== seq) return;
       setActiveSessionId(detail.session.id);
       if (detail.session.personaId) setPersonaId(detail.session.personaId);
       setBubbleMode(detail.session.bubbleMode);
       setAutoTts(detail.session.autoTts);
-      setMessages(
-        (detail.messages || []).map((m) => ({
-          id: m.id,
-          role: m.role,
-          text: m.content,
-          mood: m.mood,
-          innerThought: m.innerThought,
-          segments: m.segments,
-          images: m.images,
-          attachments: m.attachments,
-          createdAt: Date.parse(m.createdAt) || Date.now(),
-        })),
+      if (detail.session.engineId) {
+        multiSessionStore.setSessionMeta(detail.session.id, {
+          agent: detail.session.engineId,
+          projectId: detail.session.projectId || '',
+          ...(detail.session.nativeThreadId
+            ? { threadAgent: detail.session.engineId, threadId: detail.session.nativeThreadId }
+            : {}),
+        });
+      }
+      setSessions((prev) =>
+        prev.some((s) => s.id === detail.session.id)
+          ? prev.map((s) => (s.id === detail.session.id ? { ...s, ...detail.session } : s))
+          : [detail.session, ...prev],
       );
+      const mapped: ChatMessage[] = (detail.messages || []).map((m) => ({
+        id: m.id,
+        role: m.role,
+        text: m.content,
+        mood: m.mood,
+        innerThought: m.innerThought,
+        segments: m.segments,
+        images: m.images,
+        attachments: m.attachments,
+        toolSteps: Array.isArray(m.toolSteps) && m.toolSteps.length > 0 ? m.toolSteps : undefined,
+        createdAt: Date.parse(m.createdAt) || Date.now(),
+      }));
+      const effective = multiSessionStore.hydrateFromServer(detail.session.id, mapped);
+      setMessages(effective);
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
       if (openSeqRef.current === seq) {
@@ -127,19 +156,44 @@ export function useCompanionSessions({
     }
   }, [setAutoTts, setBubbleMode, setError, setMessages, setPersonaId]);
 
-  const createNewSession = useCallback(async (overridePersona?: string) => {
+  // Draft-first: switch into an unsaved empty canvas without persisting a zombie "新对话" row.
+  const startDraftSession = useCallback((overridePersona?: string) => {
+    openAbortRef.current?.abort();
+    setError('');
+    if (overridePersona) {
+      setPersonaId(overridePersona);
+    }
+    setActiveSessionId('');
+    setMessages([]);
+  }, [setError, setMessages, setPersonaId]);
+
+  const createNewSession = useCallback(async (
+    overridePersona?: string,
+    initialAgent?: string,
+    projectId?: string,
+    opts?: { isEphemeral?: boolean; engineId?: string; title?: string },
+  ) => {
     setError('');
     const targetPersona = overridePersona || personaId;
+    const resolvedEngine = (opts?.engineId || (initialAgent && initialAgent !== 'default' ? initialAgent : '')).trim().toLowerCase();
     try {
       const created = await apiRequest<CompanionSession>('/api/v1/chat/sessions', {
         method: 'POST',
         body: JSON.stringify({
           personaId: targetPersona,
+          projectId: opts?.isEphemeral ? '' : (projectId || ''),
+          engineId: resolvedEngine,
+          isEphemeral: Boolean(opts?.isEphemeral),
+          title: opts?.title || '',
           styleId: activeStyleId,
           bubbleMode,
           autoTts,
         }),
       });
+      multiSessionStore.setMessages(created.id, []);
+      if (resolvedEngine) {
+        multiSessionStore.setSessionMeta(created.id, { agent: resolvedEngine, projectId: created.projectId || '' });
+      }
       setActiveSessionId(created.id);
       setMessages([]);
       setSessions((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
@@ -150,6 +204,78 @@ export function useCompanionSessions({
       return '';
     }
   }, [activeStyleId, autoTts, bubbleMode, personaId, setError, setMessages]);
+
+  const promoteEphemeralSession = useCallback(async (sessId: string, projectId: string) => {
+    if (!sessId) return null;
+    try {
+      const res = await apiRequest<{ session: CompanionSession }>(
+        `/api/v1/chat/sessions/${encodeURIComponent(sessId)}/promote-project`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ projectId: projectId || 'default' }),
+        },
+      );
+      const updated = res.session;
+      if (updated?.id) {
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === updated.id ? { ...s, ...updated, isEphemeral: Boolean(updated.isEphemeral) } : s,
+          ),
+        );
+      }
+      return updated || null;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '转入项目失败');
+      return null;
+    }
+  }, [setError]);
+
+  const handoffSessionDeliverable = useCallback(async (
+    sourceSessionId: string,
+    payload: {
+      targetSessionId?: string;
+      targetPersonaId?: string;
+      targetEngineId?: string;
+      targetProjectId?: string;
+      messageText?: string;
+      openNewSession?: boolean;
+      title?: string;
+    },
+  ) => {
+    if (!sourceSessionId) return null;
+    try {
+      const res = await apiRequest<{
+        sourceSessionId: string;
+        targetSession: CompanionSession;
+      }>(`/api/v1/chat/sessions/${encodeURIComponent(sourceSessionId)}/handoff`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (res.targetSession?.id) {
+        setSessions((prev) => [res.targetSession, ...prev.filter((s) => s.id !== res.targetSession.id)]);
+      }
+      return res.targetSession || null;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '交接失败');
+      return null;
+    }
+  }, [setError]);
+
+  const assignSessionProject = useCallback(async (sessId: string, nextProjectId: string) => {
+    if (!sessId) return false;
+    setSessions((prev) => prev.map((s) => (s.id === sessId ? { ...s, projectId: nextProjectId } : s)));
+    try {
+      await apiRequest(`/api/v1/chat/sessions/${encodeURIComponent(sessId)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ projectId: nextProjectId }),
+      });
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '归类会话到项目失败');
+      void loadSessionsList(sessionQuery);
+      return false;
+    }
+  }, [loadSessionsList, sessionQuery, setError]);
 
   const toggleSessionPin = useCallback(async (sess: CompanionSession) => {
     const nextPinned = !sess.pinned;
@@ -231,6 +357,7 @@ export function useCompanionSessions({
       },
       onCommit: async () => {
         pendingDeletesRef.current.delete(sessId);
+        multiSessionStore.deleteSlot(sessId);
         await apiRequest(`/api/v1/chat/sessions/${encodeURIComponent(sessId)}`, { method: 'DELETE' });
       },
       onCommitError: (err) => {
@@ -265,7 +392,11 @@ export function useCompanionSessions({
     setSessionQuery,
     loadSessionsList,
     openSession,
+    startDraftSession,
     createNewSession,
+    promoteEphemeralSession,
+    handoffSessionDeliverable,
+    assignSessionProject,
     toggleSessionPin,
     renameSessionItem,
     deleteSessionItem,

@@ -13,7 +13,8 @@ const SAFE_UI_PREFIXES = [
   'ui-slash-', 'ui-tool-', 'ui-backdrop', 'ui-glow-', 'ui-scroll', 'ui-theme',
   'ui-stat-', 'ui-progress-', 'ui-heartbeat-', 'ui-popconfirm-', 'ui-empty-',
   'ui-metadata-', 'ui-radio-', 'ui-skeleton-', 'ui-shortcut-', 'ui-menu-',
-  'ui-btn', 'ui-swatch', 'ui-color',
+  'ui-desktop-', 'ui-sidepanel-', 'ui-direction-', 'ui-family-', 'ui-choice-',
+  'ui-btn', 'ui-swatch', 'ui-color', 'ui-kbd',
 ];
 
 function splitSelectors(sel: string): string[] {
@@ -132,6 +133,8 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     sourcemap: false,
+    // `three-core` (~660 kB) is isolated and lazy-loaded only when experimental3DStage or Homestead 3D is opened.
+    chunkSizeWarningLimit: 700,
     rolldownOptions: {
       output: {
         codeSplitting: {

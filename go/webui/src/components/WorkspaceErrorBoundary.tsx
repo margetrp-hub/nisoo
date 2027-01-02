@@ -1,7 +1,7 @@
 import { AlertTriangle, RefreshCw, RotateCcw } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
-const CHUNK_RELOAD_GUARD_KEY = 'erdai_webui_chunk_reload';
+const CHUNK_RELOAD_GUARD_KEY = 'nisoo_webui_chunk_reload';
 
 type Props = {
   children: ReactNode;
@@ -93,7 +93,7 @@ export class WorkspaceErrorBoundary extends Component<Props, State> {
     }
     return (
       <main className="loading-screen connection-recovery admin-loading-shell">
-        <div className="admin-recovery-card erdai-card-breath is-breath-alert" role="alert">
+        <div className="admin-recovery-card nisoo-card-breath is-breath-alert" role="alert">
           <AlertTriangle size={30} />
           <strong>工作台视图遇到意外错误</strong>
           <p>
@@ -101,10 +101,10 @@ export class WorkspaceErrorBoundary extends Component<Props, State> {
             {this.state.error.message ? `（${this.state.error.message}）` : ''}
           </p>
           <div style={{ display: 'inline-flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
-            <button type="button" className="muse-goal-btn-ghost" onClick={this.handleReset}>
+            <button type="button" className="nisoo-goal-btn-ghost" onClick={this.handleReset}>
               <RotateCcw size={14} /> 重试渲染
             </button>
-            <button type="button" className="muse-goal-btn-primary" onClick={this.handleReload}>
+            <button type="button" className="nisoo-goal-btn-primary" onClick={this.handleReload}>
               <RefreshCw size={14} /> 刷新工作台
             </button>
           </div>

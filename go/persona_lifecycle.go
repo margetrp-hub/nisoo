@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 )
 
 type personaReadinessItem struct {
@@ -65,14 +65,11 @@ func decodeAvatarDataURI(raw string) ([]byte, string, string, bool) {
 	if !strings.Contains(header, ";base64") {
 		return nil, "", "", false
 	}
-	var mimeType, ext string
 	switch {
-	case strings.Contains(header, "image/png"):
-		mimeType, ext = "image/png", ".png"
-	case strings.Contains(header, "image/jpeg"), strings.Contains(header, "image/jpg"):
-		mimeType, ext = "image/jpeg", ".jpg"
-	case strings.Contains(header, "image/webp"):
-		mimeType, ext = "image/webp", ".webp"
+	case strings.Contains(header, "image/png"),
+		strings.Contains(header, "image/jpeg"),
+		strings.Contains(header, "image/jpg"),
+		strings.Contains(header, "image/webp"):
 	default:
 		return nil, "", "", false
 	}
@@ -84,6 +81,7 @@ func decodeAvatarDataURI(raw string) ([]byte, string, string, bool) {
 	if err != nil || len(data) == 0 || len(data) > maxPersonaReferenceImageBytes {
 		return nil, "", "", false
 	}
+	var mimeType, ext string
 	detected := http.DetectContentType(data)
 	switch detected {
 	case "image/png":

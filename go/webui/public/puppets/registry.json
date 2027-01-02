@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "description": "Nisoo 官方出厂离线精调 2.5D 角色成品注册表（单一数据源，前端舞台/工坊/家园统一读取）",
+  "items": [
+    {
+      "id": "hajimi",
+      "label": "哈吉米",
+      "tagline": "异色瞳猫耳 · 14 层出厂精调 2.5D",
+      "badge": "14 层成品 · 免调即用",
+      "manifestUrl": "/puppets/hajimi/puppet.json",
+      "masterUrl": "/puppets/hajimi/master.png",
+      "thumbUrl": "/stickers/hajimi/got_it.png",
+      "partCount": 14,
+      "stickersManifestUrl": "/stickers/hajimi/manifest.json",
+      "homesteadStandee": {
+        "idleUrl": "/stickers/hajimi/got_it.png",
+        "waveUrl": "/stickers/hajimi/celebrate.png",
+        "rimColor": "#c4b5fd"
+      }
+    }
+  ]
+}

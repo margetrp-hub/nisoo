@@ -442,3 +442,49 @@ func TestMergeBridgeFileConfigListenAndRepoTraversal(t *testing.T) {
 		t.Fatalf("expected parent traversal rejected")
 	}
 }
+
+func TestBridgeJobsPersistAcrossRestart(t *testing.T) {
+	t.Parallel()
+	wtRoot := t.TempDir()
+	wl, err := NewRepoWhitelist([]string{wtRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr1 := NewBridgeManager(wl, wtRoot, "", RunnerConfig{EnableMock: true}, nil, "")
+	mgr1.mu.Lock()
+	mgr1.jobs["job-done"] = &DevJob{
+		ID:        "job-done",
+		Runner:    RunnerMock,
+		RepoRoot:  wtRoot,
+		WorkDir:   wtRoot,
+		Mode:      "plan",
+		Goal:      "completed task",
+		Status:    JobCompleted,
+		Summary:   "ok",
+		CreatedAt: "2027-01-01T00:00:00Z",
+		UpdatedAt: "2027-01-01T00:00:01Z",
+	}
+	mgr1.jobs["job-inflight"] = &DevJob{
+		ID:        "job-inflight",
+		Runner:    RunnerMock,
+		RepoRoot:  wtRoot,
+		WorkDir:   wtRoot,
+		Mode:      "edit",
+		Goal:      "interrupted task",
+		Status:    JobRunning,
+		CreatedAt: "2027-01-01T00:00:02Z",
+		UpdatedAt: "2027-01-01T00:00:02Z",
+	}
+	mgr1.persistJobsLocked()
+	mgr1.mu.Unlock()
+
+	mgr2 := NewBridgeManager(wl, wtRoot, "", RunnerConfig{EnableMock: true}, nil, "")
+	doneJob, err := mgr2.GetTask("job-done")
+	if err != nil || doneJob.Status != JobCompleted || doneJob.Summary != "ok" {
+		t.Fatalf("expected persisted completed job, got err=%v job=%+v", err, doneJob)
+	}
+	interruptedJob, err := mgr2.GetTask("job-inflight")
+	if err != nil || interruptedJob.Status != JobFailed || !strings.Contains(interruptedJob.ErrorText, "restarted") {
+		t.Fatalf("expected in-flight job marked failed after restart, got err=%v job=%+v", err, interruptedJob)
+	}
+}

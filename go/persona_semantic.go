@@ -305,7 +305,7 @@ func mergeRuntimeToolPolicyForSkills(current, raw runtimeToolPolicy, skills []mg
 	}
 	for _, tool := range raw.Tools {
 		canonical := canonicalToolAdapter(tool.AdapterRef)
-		if !(wantTools[tool.ID] || wantTools[tool.Name] || wantTools[canonicalToolAdapter(tool.Name)] || wantTools[canonical]) {
+		if !wantTools[tool.ID] && !wantTools[tool.Name] && !wantTools[canonicalToolAdapter(tool.Name)] && !wantTools[canonical] {
 			continue
 		}
 		if existingTools[tool.ID] || existingTools[tool.Name] || (canonical != "" && existingTools[canonical]) {
@@ -319,7 +319,7 @@ func mergeRuntimeToolPolicyForSkills(current, raw runtimeToolPolicy, skills []mg
 		}
 	}
 	for _, server := range raw.MCPServers {
-		if !(wantMCP[server.ID] || wantMCP[server.Name]) {
+		if !wantMCP[server.ID] && !wantMCP[server.Name] {
 			continue
 		}
 		if existingMCP[server.ID] || existingMCP[server.Name] {

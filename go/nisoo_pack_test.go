@@ -146,7 +146,7 @@ func TestNisooPackImportStrategiesRollbackAtomicityAndCCv3(t *testing.T) {
 		Format:         nisooPackFormatName,
 		FormatVersion:  nisooPackFormatVersion,
 		ExportedAt:     "2026-12-15T10:00:00Z",
-		SourceVersion:  erdaiRuntimeVersion,
+		SourceVersion:  nisooRuntimeVersion,
 		SchemaVersion:  nativeCoreSchemaVersion,
 		ContentLicense: nisooPackLicenseNotice,
 		Personas: []nativePersona{
@@ -277,7 +277,7 @@ func TestNisooPackImportStrategiesRollbackAtomicityAndCCv3(t *testing.T) {
 		Format:         nisooPackFormatName,
 		FormatVersion:  nisooPackFormatVersion,
 		ExportedAt:     "2026-12-15T10:00:00Z",
-		SourceVersion:  erdaiRuntimeVersion,
+		SourceVersion:  nisooRuntimeVersion,
 		SchemaVersion:  nativeCoreSchemaVersion,
 		ContentLicense: nisooPackLicenseNotice,
 		Personas: []nativePersona{

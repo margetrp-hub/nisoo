@@ -71,7 +71,7 @@ export const ChatSidebar = memo(function ChatSidebar({
   const trimmedQuery = sessionQuery.trim();
 
   return (
-    <aside className="assistant-session-sidebar muse-sidechat-panel" aria-label="历史对话">
+    <aside className="assistant-session-sidebar nisoo-sidechat-panel" aria-label="历史对话">
       <header className={`sidechat-head${desktopMode ? ' is-desktop-drag' : ''}`}>
         <label className="sidechat-search">
           <Search size={14} aria-hidden="true" />

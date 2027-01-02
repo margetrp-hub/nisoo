@@ -1,0 +1,155 @@
+{
+  "suite": "Nisoo-Models",
+  "version": "1.0.0",
+  "updatedAt": "2026-12-20",
+  "license": "Apache-2.0",
+  "optionalForApiKeyUsers": true,
+  "tiers": {
+    "api-key-only": {
+      "label": "填 Key 免部署（默认推荐）",
+      "description": "无需下载或部署任何本地模型，填写任意主流厂商 API Key 即可完整使用对话、20 位角色、免费语音与纯 Go FTS5 本地记忆。",
+      "models": []
+    },
+    "sense-lite": {
+      "label": "Nisoo-Sense 轻量三件套（CPU ~301 MB）",
+      "description": "纯 CPU 单引擎，提供专属中文语义向量 + 4头意图情绪路由 + 上下文拟人守卫。",
+      "models": ["nisoo-embed-v1", "nisoo-router-v1", "nisoo-guard-v1"]
+    },
+    "sense-full": {
+      "label": "Nisoo-Sense 完整四件套（CPU ~845 MB）",
+      "description": "纯 CPU 单引擎，在轻量三件套基础上加入高精度记忆/知识交叉精排模型。",
+      "models": ["nisoo-embed-v1", "nisoo-router-v1", "nisoo-guard-v1", "nisoo-rerank-v1"]
+    },
+    "chat-4b": {
+      "label": "Nisoo-Chat 4B 轻装离线档（2.33 GB）",
+      "description": "适配 6 GB 显存独显或 8 GB+ 统一内存笔记本的全离线通用伴侣对话主模型。",
+      "models": ["nisoo-chat-4b-v1"]
+    },
+    "chat-14b": {
+      "label": "Nisoo-Chat 14B 旗舰离线档（8.38 GB）",
+      "description": "适配 12 GB+ 显存或 16 GB+ 统一内存 Mac 的旗舰级离线通用伴侣对话主模型。",
+      "models": ["nisoo-chat-14b-v1"]
+    }
+  },
+  "models": [
+    {
+      "id": "nisoo-router-v1",
+      "legacyId": "erdai-router-v6",
+      "kind": "router",
+      "format": "onnx-int8",
+      "baseModel": "hfl/chinese-macbert-base",
+      "license": "Apache-2.0",
+      "relativePath": "nisoo-router-v1/nisoo-router-v1-int8.onnx",
+      "bytes": 102591927,
+      "sha256": "cfb11acd9f3711301d2253b6a419fb2ba80425f2a7fc39e169ed7e9132370321",
+      "metrics": {
+        "intentAccuracy": 0.9449,
+        "intentMacroF1": 0.9498,
+        "emotionAccuracy": 0.9559,
+        "emotionMacroF1": 0.9212
+      }
+    },
+    {
+      "id": "nisoo-rerank-v1",
+      "legacyId": "erdai-reranker-v3",
+      "kind": "reranker",
+      "format": "onnx-int8",
+      "baseModel": "BAAI/bge-reranker-v2-m3",
+      "license": "Apache-2.0",
+      "relativePath": "nisoo-rerank-v1/nisoo-rerank-v1-int8.onnx",
+      "bytes": 569897171,
+      "sha256": "4e722ce384b9118897dca6ab4d0d23ed9b2fd8c4c424c43fd27134cf012384ca",
+      "metrics": {
+        "valRocAuc": 0.9964,
+        "oodRocAuc": 0.9869,
+        "oodChitchatFprAt035": 0.0089
+      }
+    },
+    {
+      "id": "nisoo-guard-v1",
+      "legacyId": "erdai-human-guard-v4",
+      "kind": "guard",
+      "format": "onnx-int8",
+      "baseModel": "hfl/chinese-macbert-base",
+      "license": "Apache-2.0",
+      "relativePath": "nisoo-guard-v1/nisoo-guard-v1-int8.onnx",
+      "bytes": 102579219,
+      "sha256": "5a8e2e341c23ac6f83912ca5203681cf6af2c930c9deb60b1cf813cfbc5fe194",
+      "metrics": {
+        "valAccuracy": 0.9825,
+        "valMacroF1": 0.9855,
+        "oodAccuracy": 0.9875,
+        "oodMacroF1": 0.9892,
+        "oodAiLeakF1": 1.0,
+        "oodSlopF1": 1.0,
+        "oodUnbackedOocRecall": 1.0
+      }
+    },
+    {
+      "id": "nisoo-embed-v1",
+      "legacyId": "bge-base-erdai-v6",
+      "kind": "embedding",
+      "format": "onnx-int8",
+      "baseModel": "BAAI/bge-base-zh-v1.5",
+      "license": "MIT",
+      "dimensions": 768,
+      "relativePath": "nisoo-embed-v1/nisoo-embed-v1-int8.onnx",
+      "bytes": 102575653,
+      "sha256": "456080ce3ce01533027852f1357b5fda7fe6121d5ede54d2bf6779cce47b65b5",
+      "metrics": {
+        "valPairwiseAcc": 0.9857,
+        "valAvgMargin": 0.3598,
+        "oodPairwiseAcc": 1.0,
+        "oodAvgMargin": 0.2818
+      },
+      "ggufVariant": {
+        "relativePath": "nisoo-embed-v1-q8_0.gguf",
+        "bytes": 109917728,
+        "sha256": "ed63776c29d5efc99fc0d6bd33960d01e028a03e99f2701f7a3c98ac1a42ec65",
+        "valPairwiseAcc": 0.9786,
+        "oodPairwiseAcc": 1.0
+      }
+    },
+    {
+      "id": "nisoo-chat-4b-v1",
+      "kind": "chat",
+      "format": "gguf-q4_k_m",
+      "baseModel": "Qwen/Qwen3-4B",
+      "license": "Apache-2.0",
+      "relativePath": "nisoo-chat-4b-v1-q4_k_m.gguf",
+      "modelfile": "Modelfile.nisoo-chat-4b",
+      "minVramGb": 4,
+      "recommendedVramGb": 6,
+      "bytes": 2497287968,
+      "sha256": "25a9af1314d5d2c77bf667eb048fa88b67f8d1d32d9194af42298092aa0f6148",
+      "metrics": {
+        "dpoEvalRewardAccuracy": 0.9722,
+        "dpoEvalMargin": 0.2859,
+        "blind12ProbesTotal": 12,
+        "internalPersonaLeakHits": 0,
+        "aiSlopOrThinkLeakHits": 0,
+        "thoughtSwitchExactMatch": 12
+      }
+    },
+    {
+      "id": "nisoo-chat-14b-v1",
+      "legacyId": "erdai-14b-v64-universal",
+      "kind": "chat",
+      "format": "gguf-q4_k_m",
+      "baseModel": "Qwen/Qwen3-14B",
+      "license": "Apache-2.0",
+      "relativePath": "nisoo-chat-14b-v1-q4_k_m.gguf",
+      "modelfile": "Modelfile.nisoo-chat-14b",
+      "minVramGb": 10,
+      "recommendedVramGb": 12,
+      "bytes": 9001753120,
+      "sha256": "d5c6c8380026a5b08c57d6780e441540c7412bcd24a8e8edb1213f9c2a59b279",
+      "metrics": {
+        "blind12ProbesTotal": 12,
+        "internalPersonaLeakHits": 0,
+        "aiSlopOrThinkLeakHits": 0,
+        "thoughtSwitchExactMatch": 12
+      }
+    }
+  ]
+}

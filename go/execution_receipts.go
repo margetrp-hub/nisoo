@@ -11,13 +11,14 @@ import (
 	"strings"
 	"time"
 
-	"erdai-agent-core/internal/textguard"
+	"nisoo-core/internal/textguard"
 )
 
 const (
-	executionReceiptsPath = "/api/v1/execution-receipts"
-	approvalsDecidePath   = "/api/v1/approvals/decide"
-	maxCommandReceiptSize = 12 * 1024
+	executionReceiptsPath       = "/api/v1/execution-receipts"
+	approvalsDecidePath         = "/api/v1/approvals/decide"
+	maxCommandReceiptSize       = 12 * 1024
+	staleCommandReceiptDuration = time.Hour
 )
 
 type executionReceiptRecord struct {
@@ -31,6 +32,8 @@ type executionReceiptRecord struct {
 	Seq           int            `json:"seq"`
 	Kind          string         `json:"kind"` // approval_card | diff_card | command_receipt | decision_card
 	State         string         `json:"state"`
+	HonestyMark   string         `json:"honestyMark,omitempty"` // verified (✓) | unknown (?) | failed (!)
+	Waypoints     []string       `json:"waypoints,omitempty"`   // closed-vocabulary execution trail
 	ActionVersion int            `json:"actionVersion"`
 	ExpiresAt     string         `json:"expiresAt,omitempty"`
 	Payload       map[string]any `json:"payload"`
@@ -38,6 +41,96 @@ type executionReceiptRecord struct {
 	DecidedAt     string         `json:"decidedAt,omitempty"`
 	CreatedAt     string         `json:"createdAt"`
 	UpdatedAt     string         `json:"updatedAt"`
+}
+
+var allowedReceiptWaypoints = map[string]bool{
+	"turn": true, "agent": true, "dispatch": true, "provider": true, "reference": true,
+	"approval": true, "decision": true, "diff": true, "command": true, "read": true,
+	"edit": true, "write": true, "search": true, "browser": true, "memory": true,
+	"mcp": true, "skill": true, "tool": true,
+}
+
+func receiptHonestyVerdict(state string) string {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "verified", "approved", "answered", "completed":
+		return "verified"
+	case "failed", "rejected", "expired", "cancelled", "local_stopped":
+		return "failed"
+	default:
+		return "unknown"
+	}
+}
+
+func honestyRank(mark string) int {
+	switch mark {
+	case "verified":
+		return 0
+	case "unknown":
+		return 1
+	case "failed":
+		return 2
+	default:
+		return 1
+	}
+}
+
+func sanitizeReceiptWaypoints(raw any, kind string) []string {
+	var out []string
+	appendKey := func(s string) {
+		key := strings.ToLower(strings.TrimSpace(s))
+		if allowedReceiptWaypoints[key] {
+			out = append(out, key)
+		} else if strings.HasPrefix(key, "mcp") {
+			out = append(out, "mcp")
+		} else if strings.HasPrefix(key, "skill") {
+			out = append(out, "skill")
+		}
+	}
+	if list, ok := raw.([]any); ok {
+		for _, item := range list {
+			if s, ok := item.(string); ok {
+				appendKey(s)
+			}
+		}
+	} else if slist, ok := raw.([]string); ok {
+		for _, s := range slist {
+			appendKey(s)
+		}
+	}
+	if len(out) == 0 {
+		switch kind {
+		case "approval_card":
+			out = []string{"turn", "approval"}
+		case "decision_card":
+			out = []string{"turn", "decision"}
+		case "diff_card":
+			out = []string{"turn", "diff"}
+		default:
+			out = []string{"turn", "dispatch", "command"}
+		}
+	}
+	return out
+}
+
+func populateReceiptHonesty(rec *executionReceiptRecord) {
+	if rec == nil {
+		return
+	}
+	rec.HonestyMark = receiptHonestyVerdict(rec.State)
+	if rec.Payload != nil {
+		rec.Waypoints = sanitizeReceiptWaypoints(rec.Payload["waypoints"], rec.Kind)
+	} else {
+		rec.Waypoints = sanitizeReceiptWaypoints(nil, rec.Kind)
+	}
+}
+
+func isReceiptInFlight(state string) bool {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "pending", "running", "in_progress", "waiting_human":
+		return true
+	default:
+		return false
+	}
 }
 
 func isTerminalReceiptState(state string) bool {
@@ -98,10 +191,12 @@ func (a *AgentRuntime) upsertExecutionReceipt(ctx context.Context, rec execution
 		`SELECT id, state, action_version FROM execution_receipts WHERE workspace_id=? AND source=? AND event_id=? AND seq=?`,
 		rec.WorkspaceID, rec.Source, rec.EventID, rec.Seq).Scan(&existingID, &existingState, &existingVer)
 	if err == nil {
-		// Strict terminal state protection: once a receipt reaches ANY terminal state
-		// (approved/rejected/expired/verified/failed/cancelled/completed/local_stopped),
-		// never allow subsequent upserts to overwrite it with either non-terminal or another terminal state.
-		if isTerminalReceiptState(existingState) || existingState == rec.State {
+		// Strict terminal & downgrade-only honesty protection (Rearview lattice):
+		// 1) Once a receipt reaches ANY terminal state, never overwrite it.
+		// 2) Once an execution has settled into unknown/unknown_after_crash (non-in-flight),
+		//    do not allow a plain retry upsert to silently wash it back to verified.
+		existingSettledDegraded := !isReceiptInFlight(existingState) && honestyRank(receiptHonestyVerdict(rec.State)) < honestyRank(receiptHonestyVerdict(existingState))
+		if isTerminalReceiptState(existingState) || existingState == rec.State || existingSettledDegraded {
 			return scanExecutionReceipt(tx.QueryRowContext(ctx,
 				`SELECT id, workspace_id, session_id, work_id, run_id, source, event_id, seq, kind, state,
 				        action_version, expires_at, payload_json, decided_by, decided_at, created_at, updated_at
@@ -152,6 +247,18 @@ func (a *AgentRuntime) upsertExecutionReceipt(ctx context.Context, rec execution
 	if err = tx.Commit(); err != nil {
 		return rec, err
 	}
+	populateReceiptHonesty(&rec)
+	if (rec.Kind == "approval_card" || rec.Kind == "decision_card") && (rec.State == "pending" || rec.State == "waiting_human") {
+		a.broadcastMobileRelayEvent("approval_needed", map[string]any{
+			"receiptId":     rec.ID,
+			"kind":          rec.Kind,
+			"state":         rec.State,
+			"actionVersion": rec.ActionVersion,
+			"target":        rec.Payload["target"],
+			"question":      rec.Payload["question"],
+			"sessionId":     rec.SessionID,
+		})
+	}
 	return rec, nil
 }
 
@@ -168,7 +275,36 @@ func scanExecutionReceipt(scanner interface{ Scan(...any) error }) (executionRec
 	}
 	rec.Payload = map[string]any{}
 	_ = json.Unmarshal([]byte(payloadJSON), &rec.Payload)
+	populateReceiptHonesty(&rec)
 	return rec, nil
+}
+
+// reapStaleExecutionReceipts closes unclosed in-flight command receipts older than maxAge
+// into honest "unknown" state (never faking completion).
+func (a *AgentRuntime) reapStaleExecutionReceipts(ctx context.Context, maxAge time.Duration) (int64, error) {
+	if a == nil || a.configStore == nil || a.configStore.db == nil {
+		return 0, nil
+	}
+	if maxAge <= 0 {
+		maxAge = staleCommandReceiptDuration
+	}
+	now := time.Now().UTC()
+	cutoff := now.Add(-maxAge).Format(time.RFC3339Nano)
+	nowStr := now.Format(time.RFC3339Nano)
+	res, err := a.configStore.db.ExecContext(ctx, `
+		UPDATE execution_receipts
+		SET state = 'unknown',
+		    payload_json = json_set(COALESCE(NULLIF(payload_json, ''), '{}'), '$.staleReason', 'stale_timeout'),
+		    updated_at = ?
+		WHERE kind = 'command_receipt'
+		  AND state IN ('running', 'in_progress', 'pending')
+		  AND updated_at < ?
+	`, nowStr, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
 }
 
 func (a *AgentRuntime) getExecutionReceipt(ctx context.Context, id string) (executionReceiptRecord, error) {
@@ -182,6 +318,7 @@ func (a *AgentRuntime) listExecutionReceipts(ctx context.Context, sessionID, wor
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
+	_, _ = a.reapStaleExecutionReceipts(ctx, staleCommandReceiptDuration)
 	readDB := a.configStore.readOrPrimaryDB()
 	var rows *sql.Rows
 	var err error
@@ -261,7 +398,11 @@ func (a *AgentRuntime) handleExecutionReceipts(w http.ResponseWriter, r *http.Re
 			return coreInvalid("kind 必须为 approval_card、diff_card、command_receipt 或 decision_card")
 		}
 		if strings.TrimSpace(body.State) == "" {
-			body.State = "pending"
+			if body.Kind == "command_receipt" {
+				body.State = "unknown"
+			} else {
+				body.State = "pending"
+			}
 		}
 		if body.Kind == "command_receipt" && body.Payload != nil {
 			cmd, _ := body.Payload["command"].(string)
@@ -341,8 +482,10 @@ func (a *AgentRuntime) handleApprovalsDecide(w http.ResponseWriter, r *http.Requ
 		ActionVersion int    `json:"actionVersion"`
 		Decision      string `json:"decision"` // approve | reject
 		ActorDevice   string `json:"actorDevice"`
+		ResultHash    string `json:"resultHash,omitempty"`
+		Note          string `json:"note,omitempty"`
 	}
-	if _, err := decodeCoreObject(r, coreFieldSet("id", "actionVersion", "decision", "actorDevice"), "approval decision", &body); err != nil {
+	if _, err := decodeCoreObject(r, coreFieldSet("id", "actionVersion", "decision", "actorDevice", "resultHash", "note"), "approval decision", &body); err != nil {
 		return err
 	}
 	body.ID = strings.TrimSpace(body.ID)
@@ -377,6 +520,17 @@ func (a *AgentRuntime) handleApprovalsDecide(w http.ResponseWriter, r *http.Requ
 			status:  http.StatusConflict,
 			code:    "approval_conflict",
 			message: fmt.Sprintf("该审批已被其他端处理（当前状态：%s），本次重复提交已拒绝。", rec.State),
+		}
+	}
+
+	// Enforce resultHash binding on partner_dispatch receipts before state transition.
+	if rec.Source == "partner_dispatch" && strings.TrimSpace(body.ResultHash) != "" {
+		if expectedHash, _ := rec.Payload["resultHash"].(string); expectedHash != "" && !tokenMatches(body.ResultHash, expectedHash) {
+			return &coreAPIError{
+				status:  http.StatusConflict,
+				code:    "result_hash_mismatch",
+				message: "结果已变化，批准绑定的 resultHash 不匹配，请重新查看后再批",
+			}
 		}
 	}
 
@@ -427,6 +581,45 @@ func (a *AgentRuntime) handleApprovalsDecide(w http.ResponseWriter, r *http.Requ
 		return err
 	}
 	a.notifyApprovalWaiter(updated.ID, updated.State)
+
+	// TECH-DEBT E5: unify settlement across partner_dispatch, durable_job, dev_bridge, and work_file.
+	switch updated.Source {
+	case "partner_dispatch":
+		delegationID, _ := updated.Payload["delegationId"].(string)
+		if delegationID = strings.TrimSpace(delegationID); delegationID == "" {
+			delegationID = strings.TrimSpace(updated.WorkID)
+		}
+		if delegationID != "" {
+			delState := "cancelled"
+			if nextState == "approved" {
+				delState = "completed"
+			}
+			_, _ = a.configStore.db.ExecContext(ctx,
+				`UPDATE swarm_delegations SET state=?, error_message=?, updated_at=?
+				 WHERE delegation_id=? AND state='waiting_human'`,
+				delState, truncateRunes(strings.TrimSpace(body.Note), 300), nowStr, delegationID)
+		}
+	case "durable_job":
+		jobID, _ := updated.Payload["jobId"].(string)
+		if jobID = strings.TrimSpace(jobID); jobID == "" {
+			jobID = strings.TrimSpace(updated.WorkID)
+		}
+		if jobID != "" {
+			action := "cancel"
+			if nextState == "approved" {
+				action = "approve"
+			}
+			_, _ = a.transitionDurableJob(ctx, jobID, action, actor)
+		}
+	case "dev_bridge":
+		jobID, _ := updated.Payload["jobId"].(string)
+		if jobID = strings.TrimSpace(jobID); jobID == "" {
+			jobID = strings.TrimSpace(updated.WorkID)
+		}
+		if jobID != "" {
+			_, _ = a.dispatchWorkbenchBridgeApprove(ctx, jobID, nextState == "approved", body.Note)
+		}
+	}
 
 	// If approved and linked to a work record with a proposed local write plan, run the
 	// locked two-phase transition (checkpointed -> waiting_external -> settleWorkFile) and emit a DiffCard.

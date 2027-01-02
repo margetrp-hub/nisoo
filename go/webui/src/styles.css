@@ -69,15 +69,15 @@ html,
   display: none;
 }
 
-.erdai-skip-link {
+.nisoo-skip-link {
   position: fixed;
   top: -120px;
   left: 12px;
-  z-index: 120;
+  z-index: var(--ui-z-floating);
   padding: 8px 14px;
   border-radius: 8px;
   background: var(--ui-accent, #18181b);
-  color: #ffffff;
+  color: var(--theme-button-text, var(--ui-on-accent));
   font-size: 13px;
   font-weight: 600;
   text-decoration: none;
@@ -85,7 +85,7 @@ html,
   transition: top 140ms ease;
 }
 
-.erdai-skip-link:focus-visible {
+.nisoo-skip-link:focus-visible {
   top: 12px;
   outline: 2px solid #ffffff;
   outline-offset: 2px;
@@ -332,23 +332,27 @@ button:disabled {
 .dialog-layer {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: var(--ui-z-header);
 }
 
 .dialog-overlay {
   position: fixed;
   inset: 0;
   background: rgb(3 7 10 / .76);
-  backdrop-filter: blur(9px) saturate(115%);
+  backdrop-filter: blur(var(--ui-blur-sm)) saturate(115%);
 }
 
 .dialog-content {
   position: fixed;
   top: 50%;
   left: 50%;
-  z-index: 51;
+  z-index: var(--ui-z-header);
+  display: flex;
+  flex-direction: column;
   width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 56px);
   overflow: hidden;
+  overscroll-behavior: contain;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--panel);
@@ -359,6 +363,7 @@ button:disabled {
 
 .dialog-header {
   display: flex;
+  flex: 0 0 auto;
   min-height: 64px;
   align-items: flex-start;
   justify-content: space-between;
@@ -382,6 +387,10 @@ button:disabled {
 }
 
 .dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 18px;
 }
 
@@ -413,7 +422,7 @@ button:disabled {
   position: fixed;
   right: 18px;
   bottom: 18px;
-  z-index: 30;
+  z-index: var(--ui-z-raised);
   display: inline-flex;
   max-width: min(420px, calc(100vw - 36px));
   align-items: center;
@@ -616,7 +625,7 @@ button:disabled {
   }
 }
 
-html[data-erdai-theme="standard"] {
+html[data-nisoo-theme="standard"] {
   --shell: #f5f6f7;
   --shell-soft: #f0f1f2;
   --panel: #ffffff;
@@ -639,7 +648,7 @@ html[data-erdai-theme="standard"] {
   font-family: "Segoe UI Variable Text", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
 }
 
-html[data-erdai-theme="standard"] body {
+html[data-nisoo-theme="standard"] body {
   color: var(--text);
   background-color: var(--shell);
   background-image:
@@ -648,66 +657,66 @@ html[data-erdai-theme="standard"] body {
   background-size: 64px 64px;
 }
 
-html[data-erdai-theme="standard"] body::before {
+html[data-nisoo-theme="standard"] body::before {
   background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--shell) 86%, transparent));
 }
 
-html[data-erdai-theme="standard"] :is(.instance-switch, .input-wrap) {
+html[data-nisoo-theme="standard"] :is(.instance-switch, .input-wrap) {
   border-color: var(--line);
   color: var(--text);
   background: var(--panel-raised);
 }
 
-html[data-erdai-theme="standard"] .ui-button-primary {
+html[data-nisoo-theme="standard"] .ui-button-primary {
   border-color: color-mix(in srgb, var(--cyan) 80%, var(--line));
   color: var(--theme-button-text);
   background: var(--cyan);
   box-shadow: 0 3px 0 color-mix(in srgb, var(--text) 34%, transparent);
 }
 
-html[data-erdai-theme="standard"] :is(.ui-button-secondary, .ui-button-ghost) {
+html[data-nisoo-theme="standard"] :is(.ui-button-secondary, .ui-button-ghost) {
   border-color: var(--line);
   color: var(--text);
   background: var(--panel-raised);
 }
 
-html[data-erdai-theme="standard"] :is(.ui-button-secondary, .ui-button-ghost):hover {
+html[data-nisoo-theme="standard"] :is(.ui-button-secondary, .ui-button-ghost):hover {
   border-color: color-mix(in srgb, var(--cyan) 52%, var(--line));
   color: var(--text);
   background: var(--panel-hover);
 }
 
-html[data-erdai-theme="standard"] .sidebar {
+html[data-nisoo-theme="standard"] .sidebar {
   background-image: linear-gradient(180deg, color-mix(in srgb, var(--cyan) 6%, transparent), transparent 26%);
 }
 
-html[data-erdai-theme="standard"] :is(.metric-rail, .module-metric-rail) {
+html[data-nisoo-theme="standard"] :is(.metric-rail, .module-metric-rail) {
   border-color: var(--line);
   background: color-mix(in srgb, var(--panel) 88%, transparent);
   box-shadow: 0 14px 34px color-mix(in srgb, var(--text) 7%, transparent);
 }
 
-html[data-erdai-theme="standard"] :is(.metric-cell:hover, .module-metric:hover) {
+html[data-nisoo-theme="standard"] :is(.metric-cell:hover, .module-metric:hover) {
   background: var(--panel-hover);
 }
 
-html[data-erdai-theme="standard"] .dialog-overlay {
+html[data-nisoo-theme="standard"] .dialog-overlay {
   background: color-mix(in srgb, var(--text) 38%, transparent);
 }
 
-html[data-erdai-theme="standard"] .dialog-content {
+html[data-nisoo-theme="standard"] .dialog-content {
   box-shadow: 0 32px 90px color-mix(in srgb, var(--text) 30%, transparent);
 }
 
-html[data-erdai-theme="standard"] .dialog-header {
+html[data-nisoo-theme="standard"] .dialog-header {
   background: linear-gradient(90deg, color-mix(in srgb, var(--cyan) 10%, transparent), transparent 42%);
 }
 
-html[data-erdai-theme="standard"] :is(.topbar-inner, .sidebar, .ui-panel) {
+html[data-nisoo-theme="standard"] :is(.topbar-inner, .sidebar, .ui-panel) {
   box-shadow: none;
 }
 
-html[data-erdai-theme="standard"] :is(.ui-panel, .metric-cell, .module-metric, .inventory-item):hover {
+html[data-nisoo-theme="standard"] :is(.ui-panel, .metric-cell, .module-metric, .inventory-item):hover {
   transform: none;
 }
 
@@ -715,28 +724,17 @@ html[data-erdai-theme="standard"] :is(.ui-panel, .metric-cell, .module-metric, .
 
 /* 直觉式一键接入模型栏与凭据快捷点选 */
 
-/* 桌面无边框拖拽区与深色窗口控制按钮（Wails Frameless） */
+/* 桌面无边框拖拽区与深色窗口控制按钮（Tauri Frameless） */
 .is-desktop-drag {
-  --wails-draggable: drag;
   user-select: none;
-}
-
-.is-desktop-drag button,
-.is-desktop-drag select,
-.is-desktop-drag input,
-.is-desktop-drag textarea,
-.is-desktop-drag a,
-.is-desktop-drag [role="button"],
-.desktop-window-controls {
-  --wails-draggable: no-drag;
 }
 
 .desktop-window-controls {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  margin-left: 6px;
-  padding-left: 8px;
+  margin-left: 4px;
+  padding-left: 6px;
   border-left: 1px solid var(--line-soft);
   flex-shrink: 0;
 }
@@ -770,33 +768,53 @@ html[data-erdai-theme="standard"] :is(.ui-panel, .metric-cell, .module-metric, .
   color: #fca5a5;
 }
 
+.nisoo-settings-topbar .desktop-window-controls {
+  border-left: 0;
+  margin-left: 2px;
+  padding-left: 2px;
+}
+
+.nisoo-board-head .desktop-window-controls {
+  border-left: 1px solid color-mix(in srgb, var(--ui-border, var(--line)) 72%, transparent);
+  margin-left: 4px;
+  padding-left: 6px;
+}
+
+.nisoo-close-dialog:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .nisoo-close-dialog {
-  --wails-draggable: no-drag;
   width: min(390px, calc(100vw - 32px));
   padding: 22px;
   margin: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--ui-border, var(--line));
   border-radius: 18px;
-  background: var(--panel);
-  color: var(--text);
-  box-shadow: 0 14px 50px #0002;
+  background: var(--ui-surface, var(--panel));
+  color: var(--ui-text, var(--text));
+  box-shadow: var(--ui-shadow-lg, var(--ui-shadow-md));
   font-size: 14px;
 }
-.nisoo-close-dialog::backdrop { background: rgb(15 18 28 / 30%); }
-.nisoo-close-dialog h2 { margin: 0; font-size: 18px; }
-.nisoo-close-dialog p { margin: 10px 0 16px; color: var(--muted); line-height: 1.65; }
-.nisoo-close-dialog label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-.nisoo-close-dialog footer { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 22px; }
+.nisoo-close-dialog::backdrop {
+  --nisoo-dialog-scrim: rgba(0, 0, 0, 0.52);
+  background: var(--nisoo-dialog-scrim);
+}
+.nisoo-close-dialog h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.nisoo-close-dialog p { margin: 10px 0 16px; color: var(--ui-muted, var(--muted)); line-height: 1.6; }
+.nisoo-close-dialog label { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13.5px; }
+.nisoo-close-dialog footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
 .nisoo-close-dialog button {
   cursor: pointer;
   background: transparent;
   color: inherit;
-  border: 1px solid var(--line);
+  border: 1px solid var(--ui-border, var(--line));
   border-radius: 9px;
-  padding: 8px 10px;
+  padding: 7px 12px;
   font: inherit;
   font-size: 13px;
+  transition: background-color 140ms ease, border-color 140ms ease;
 }
-.nisoo-close-dialog button:first-child { margin-right: auto; border-color: transparent; }
-.nisoo-close-dialog button:last-child { background: var(--text); color: var(--panel); }
-.nisoo-close-dialog button:hover { box-shadow: 0 0 0 2px var(--line); }
+.nisoo-close-dialog button:first-child { margin-right: auto; border-color: color-mix(in srgb, var(--ui-border, var(--line)) 75%, transparent); }
+.nisoo-close-dialog button:last-child { background: var(--ui-accent, var(--text)); color: var(--ui-on-accent, var(--panel)); border-color: transparent; }
+.nisoo-close-dialog button:hover { background: color-mix(in srgb, var(--ui-text, var(--text)) 8%, transparent); }
+.nisoo-close-dialog button:last-child:hover { opacity: 0.92; background: var(--ui-accent, var(--text)); }

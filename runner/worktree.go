@@ -91,3 +91,41 @@ func CollectGitSummary(dir string) (statusText string, diffStat string, changedF
 	}
 	return statusText, diffStat, changedFiles
 }
+
+// IsGitRepo reports whether dir lives inside a valid Git working tree.
+func IsGitRepo(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := command(ctx, "git", "", "-C", dir, "rev-parse", "--is-inside-work-tree").Output()
+	return err == nil && strings.TrimSpace(string(out)) == "true"
+}
+
+// LockGitPushEnv appends OpenFactory-style Git push-lock environment overrides so
+// autonomous worker agents can fetch, diff, and branch freely while accidental
+// `git push` to remote HTTPS/SSH origins fails closed without touching repo config.
+func LockGitPushEnv(env []string) []string {
+	out := make([]string, 0, len(env)+10)
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "GIT_CONFIG_COUNT=") ||
+			strings.HasPrefix(kv, "GIT_CONFIG_KEY_") ||
+			strings.HasPrefix(kv, "GIT_CONFIG_VALUE_") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	out = append(out,
+		"GIT_CONFIG_COUNT=4",
+		"GIT_CONFIG_KEY_0=url.nisoo-push-locked://blocked/.pushInsteadOf",
+		"GIT_CONFIG_VALUE_0=https://",
+		"GIT_CONFIG_KEY_1=url.nisoo-push-locked://blocked/.pushInsteadOf",
+		"GIT_CONFIG_VALUE_1=http://",
+		"GIT_CONFIG_KEY_2=url.nisoo-push-locked://blocked/.pushInsteadOf",
+		"GIT_CONFIG_VALUE_2=ssh://",
+		"GIT_CONFIG_KEY_3=url.nisoo-push-locked://blocked/.pushInsteadOf",
+		"GIT_CONFIG_VALUE_3=git@",
+	)
+	return out
+}

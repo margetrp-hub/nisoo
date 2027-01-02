@@ -145,7 +145,17 @@ type patchSidecarClassification struct {
 }
 
 func patchSidecarBaseURL() string {
-	return strings.TrimRight(strings.TrimSpace(os.Getenv("ERDAI_PATCH_SIDECAR_URL")), "/")
+	if v := strings.TrimRight(strings.TrimSpace(os.Getenv("NISOO_SENSE_URL")), "/"); v != "" {
+		return v
+	}
+	return strings.TrimRight(nisooEnv("PATCH_SIDECAR_URL"), "/")
+}
+
+func patchSidecarKey() string {
+	if v := strings.TrimSpace(os.Getenv("NISOO_SENSE_KEY")); v != "" {
+		return v
+	}
+	return nisooEnv("LOCAL_SEMANTIC_KEY")
 }
 
 func (a *AgentRuntime) callPatchSidecarClassify(ctx context.Context, path, text string) (patchSidecarClassification, bool) {
@@ -155,7 +165,7 @@ func (a *AgentRuntime) callPatchSidecarClassify(ctx context.Context, path, text 
 func (a *AgentRuntime) callPatchSidecarClassifyWithContext(ctx context.Context, path, text, prevContext string) (patchSidecarClassification, bool) {
 	baseURL := patchSidecarBaseURL()
 	text = strings.TrimSpace(text)
-	key := strings.TrimSpace(os.Getenv("ERDAI_LOCAL_SEMANTIC_KEY"))
+	key := patchSidecarKey()
 	if baseURL == "" || text == "" || key == "" {
 		return patchSidecarClassification{}, false
 	}
@@ -487,16 +497,6 @@ func isPatchRouteVoicePerformance(route patchSidecarClassification) bool {
 func isPatchRoutePersonaMemoryContext(ctx context.Context) bool {
 	route, ok := patchRouteClassificationFromContext(ctx)
 	return ok && isPatchRoutePersonaMemory(route)
-}
-
-func isPatchRouteVisualMediaContext(ctx context.Context) bool {
-	route, ok := patchRouteClassificationFromContext(ctx)
-	return ok && isPatchRouteVisualMedia(route)
-}
-
-func isPatchRouteVoicePerformanceContext(ctx context.Context) bool {
-	route, ok := patchRouteClassificationFromContext(ctx)
-	return ok && isPatchRouteVoicePerformance(route)
 }
 
 type cachedRunRouteEntry struct {

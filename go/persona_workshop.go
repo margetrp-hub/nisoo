@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 )
 
 const personaWorkshopVersion = "workshop-v1"

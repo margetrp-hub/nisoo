@@ -106,7 +106,7 @@ func newManagementRuntime(t *testing.T) *AgentRuntime {
 		);
 		INSERT INTO integration_settings VALUES (
 			'channel_runtime',
-			'{"mode":"off","agentCoreUrl":"http://erdai-agent-core:6280","consumerId":"erdai-runtime","captureUnaddressedGroups":false,"requestTimeoutSeconds":5,"deliveryPollSeconds":2,"fallbackOnCoreError":false,"compatibilitySyncEnabled":true}',
+			'{"mode":"off","agentCoreUrl":"http://nisoo-core:6280","consumerId":"erdai-runtime","captureUnaddressedGroups":false,"requestTimeoutSeconds":5,"deliveryPollSeconds":2,"fallbackOnCoreError":false,"compatibilitySyncEnabled":true}',
 			'2026-08-02T00:00:00Z'
 		);
 		INSERT INTO integration_settings VALUES (
@@ -358,7 +358,7 @@ func TestManagementIntegrationAndPlatformCRUD(t *testing.T) {
 			{"id": "onebot-primary", "type": "aiocqhttp", "displayName": "OneBot Primary", "enabled": false},
 		},
 	}, "admin")
-	if registry.Code != http.StatusOK || !strings.Contains(registry.Body.String(), `"runtimeVersion":"`+erdaiRuntimeVersion+`"`) || !strings.Contains(registry.Body.String(), `"id":"onebot-primary"`) {
+	if registry.Code != http.StatusOK || !strings.Contains(registry.Body.String(), `"runtimeVersion":"`+nisooRuntimeVersion+`"`) || !strings.Contains(registry.Body.String(), `"id":"onebot-primary"`) {
 		t.Fatalf("platform registry update = %d: %s", registry.Code, registry.Body.String())
 	}
 	catalogMutation := managementRequest(t, runtime, http.MethodPut, "/api/v1/integrations/channel_platforms", map[string]any{

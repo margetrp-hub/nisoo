@@ -125,3 +125,78 @@ func TestSystemLocalEnginesResolvesEmbeddingViaBindingTable(t *testing.T) {
 		t.Fatalf("expected healthy local embedding engine joined via model_endpoint_connections, got %+v", embed)
 	}
 }
+
+func TestSystemLocalEnginesSupportsNisooSenseAliasAndProbeEndpoint(t *testing.T) {
+	senseSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer nisoo-sense-secret" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":                  true,
+			"service":             "nisoo-sense",
+			"version":             "1.0.0",
+			"profile":             "full",
+			"embed_model":         "nisoo-embed-v1",
+			"router_model":        "nisoo-router-v1",
+			"router_multi_task":   true,
+			"guard_model":         "nisoo-guard-v1",
+			"guard_context_aware": true,
+			"reranker_model":      "nisoo-rerank-v1",
+		})
+	}))
+	defer senseSrv.Close()
+
+	t.Setenv("ERDAI_PATCH_SIDECAR_URL", "")
+	t.Setenv("ERDAI_LOCAL_SEMANTIC_KEY", "")
+	t.Setenv("NISOO_SENSE_URL", senseSrv.URL)
+	t.Setenv("NISOO_SENSE_KEY", "nisoo-sense-secret")
+
+	rt := newIdleRuntime(t)
+	defer rt.Close()
+	rt.adminToken = managementAdminToken
+
+	rec := managementRequest(t, rt, http.MethodGet, "/api/v1/system/local-engines?refresh=1", nil, "admin")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/system/local-engines = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !json.Valid(rec.Body.Bytes()) {
+		t.Fatalf("invalid json response")
+	}
+	var env struct {
+		Data struct {
+			DeploymentStyle string                   `json:"deploymentStyle"`
+			Engines         []localEngineProbeResult `json:"engines"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if env.Data.DeploymentStyle != "enhanced_local_models" {
+		t.Fatalf("expected enhanced_local_models, got %q", env.Data.DeploymentStyle)
+	}
+	if env.Data.Engines[0].Details["embed_model"] != "nisoo-embed-v1" {
+		t.Fatalf("expected embed_model nisoo-embed-v1, got %+v", env.Data.Engines[0].Details)
+	}
+
+	probeRec := managementRequest(t, rt, http.MethodGet, "/api/v1/system/nisoo-models/probe", nil, "admin")
+	if probeRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/system/nisoo-models/probe = %d: %s", probeRec.Code, probeRec.Body.String())
+	}
+	var pEnv struct {
+		Data struct {
+			Sense map[string]any `json:"sense"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(probeRec.Body.Bytes(), &pEnv); err != nil {
+		t.Fatalf("unmarshal probe: %v", err)
+	}
+	if detected, _ := pEnv.Data.Sense["detected"].(bool); !detected {
+		t.Fatalf("expected sense detected=true, got %+v", pEnv.Data.Sense)
+	}
+}

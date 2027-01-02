@@ -28,7 +28,7 @@ func delegateSubtaskRuntimeTool() runtimeTool {
 	return runtimeTool{
 		ID:             "core-delegate-subtask",
 		Name:           "delegate_subtask",
-		Description:    "将复杂多网页深读、长文本对比或跨资料整理交给独立隔离的子执行器完成（仅管理员可用）。普通实时新闻或事实查询请直接调用 grok_web_search，不要绕道调用本工具。",
+		Description:    "将复杂多网页深读、长文本对比或跨资料整理交给独立隔离的子执行器完成（仅管理员可用）。可按当下场景用 taskLabel 自由命名分工（不限定固定工种）。普通实时新闻或事实查询请直接调用 grok_web_search，不要绕道调用本工具。",
 		AdapterRef:     "core:delegate_subtask",
 		ApprovalMode:   "admin_only",
 		RiskLevel:      1,
@@ -39,6 +39,10 @@ func delegateSubtaskRuntimeTool() runtimeTool {
 				"goal": map[string]any{
 					"type":        "string",
 					"description": "明确要子执行器完成的调研或整理目标",
+				},
+				"taskLabel": map[string]any{
+					"type":        "string",
+					"description": "可选：本项子任务的开放名称（例如：文献核查、合同比对、行程规划、代码排查等，按当下需求自由命名）",
 				},
 				"contextHint": map[string]any{
 					"type":        "string",
@@ -65,6 +69,10 @@ func (a *AgentRuntime) executeDelegateSubtaskTool(ctx context.Context, run runRe
 	if goal == "" {
 		return toolResult{}, errors.New("goal is required")
 	}
+	taskLabel := truncateRunes(strings.TrimSpace(stringArgument(args, "taskLabel")), 24)
+	if taskLabel == "" {
+		taskLabel = "子任务"
+	}
 	contextHint := strings.TrimSpace(stringArgument(args, "contextHint"))
 	maxSteps := intArgument(args, "maxSteps", 3)
 	if maxSteps < 1 {
@@ -74,9 +82,92 @@ func (a *AgentRuntime) executeDelegateSubtaskTool(ctx context.Context, run runRe
 		maxSteps = 4
 	}
 
-	targets, err := a.subagentProviderTargets()
+	targets, err := a.subagentProviderTargetsForPool(ctx, "worker")
 	if err != nil {
 		return toolResult{}, err
+	}
+
+	// Synchronize open-label subtask status to Right Board (swarm_delegations) & Scheme-B dot row (execution_receipts)
+	sessionID := strings.TrimPrefix(strings.TrimSpace(run.ConversationRef), "mobile:")
+	delegationID := ""
+	receiptEventID := ""
+	thinkingTrace := []string{fmt.Sprintf("目标：%s", truncateRunes(goal, 180))}
+	if sessionID != "" && a.configStore != nil && a.configStore.db != nil {
+		if rec, dErr := a.upsertSwarmDelegation(ctx, swarmDelegationRecord{
+			ParentRunID: run.ID,
+			SessionID:   sessionID,
+			FromAgent:   firstNonEmpty(strings.TrimSpace(run.PersonaID), "aqi"),
+			ToAgent:     taskLabel,
+			HopDepth:    1,
+			Goal:        truncateRunes(goal, 240),
+			State:       "running",
+		}); dErr == nil {
+			delegationID = rec.DelegationID
+		}
+		if evID, idErr := randomID("evsub"); idErr == nil {
+			receiptEventID = evID
+			_, _ = a.upsertExecutionReceipt(ctx, executionReceiptRecord{
+				SessionID: sessionID,
+				RunID:     run.ID,
+				Source:    "core",
+				EventID:   receiptEventID,
+				Seq:       1,
+				Kind:      "command_receipt",
+				State:     "running",
+				Payload: map[string]any{
+					"workerRole":    taskLabel,
+					"engineLabel":   targets[0].Model,
+					"pipeline":      truncateRunes(goal, 120),
+					"thinkingTrace": strings.Join(thinkingTrace, "\n"),
+					"delegationId":  delegationID,
+					"waypoints":     []string{"turn", "tool"},
+				},
+			})
+		}
+	}
+	finalizeSubtaskRecord := func(state, summary, usedModel string, steps int, errMsg string) {
+		if sessionID == "" || a.configStore == nil || a.configStore.db == nil {
+			return
+		}
+		if delegationID != "" {
+			dState := "completed"
+			if state == "failed" {
+				dState = "failed"
+			}
+			_, _ = a.upsertSwarmDelegation(ctx, swarmDelegationRecord{
+				DelegationID:  delegationID,
+				ParentRunID:   run.ID,
+				SessionID:     sessionID,
+				FromAgent:     firstNonEmpty(strings.TrimSpace(run.PersonaID), "aqi"),
+				ToAgent:       taskLabel,
+				HopDepth:      1,
+				Goal:          truncateRunes(goal, 240),
+				State:         dState,
+				ProgressCount: steps,
+				ResultSummary: truncateRunes(summary, 360),
+				ErrorMessage:  truncateRunes(errMsg, 240),
+			})
+		}
+		if receiptEventID != "" {
+			_, _ = a.upsertExecutionReceipt(ctx, executionReceiptRecord{
+				SessionID: sessionID,
+				RunID:     run.ID,
+				Source:    "core",
+				EventID:   receiptEventID,
+				Seq:       2,
+				Kind:      "command_receipt",
+				State:     state,
+				Payload: map[string]any{
+					"workerRole":    taskLabel,
+					"engineLabel":   firstNonEmpty(usedModel, targets[0].Model),
+					"pipeline":      truncateRunes(firstNonEmpty(summary, errMsg, goal), 180),
+					"thinkingTrace": truncateRunes(strings.Join(thinkingTrace, "\n"), 2400),
+					"stepsUsed":     steps,
+					"delegationId":  delegationID,
+					"waypoints":     []string{"turn", "tool"},
+				},
+			})
+		}
 	}
 
 	subCtx, cancel := context.WithTimeout(withSubagentContext(ctx), 75*time.Second)
@@ -117,26 +208,37 @@ func (a *AgentRuntime) executeDelegateSubtaskTool(ctx context.Context, run runRe
 				fallbackPayload["tool_choice"] = "none"
 			}
 			if fbComp, fbIdx, fbErr := a.chatCompletionWithTargets(fallbackCtx, fallbackPayload, targets, 0, nil); fbErr == nil && len(fbComp.Choices) > 0 {
-				if run.ID != "" && fbIdx >= 0 && fbIdx < len(targets) {
-					a.recordProviderUsage(run.ID, targets[fbIdx], fbComp.Usage)
+				usedModel := ""
+				if fbIdx >= 0 && fbIdx < len(targets) {
+					usedModel = targets[fbIdx].Model
+					if run.ID != "" {
+						a.recordProviderUsage(run.ID, targets[fbIdx], fbComp.Usage)
+					}
 				}
 				if summary := strings.TrimSpace(fbComp.Choices[0].Message.Content); summary != "" {
+					thinkingTrace = append(thinkingTrace, "结论摘要："+truncateRunes(summary, 320))
+					finalizeSubtaskRecord("verified", summary, usedModel, stepsUsed, "")
 					encoded, _ := json.Marshal(map[string]any{
 						"ok":        true,
+						"taskLabel": taskLabel,
 						"stepsUsed": stepsUsed,
 						"summary":   truncateRunes(summary, 3000),
 					})
 					return toolResult{Content: string(encoded)}, nil
 				}
 			}
+			partialText := strings.Join(collectedToolSummaries, "\n\n")
+			finalizeSubtaskRecord("unknown", partialText, "", stepsUsed, "partial_result")
 			encoded, _ := json.Marshal(map[string]any{
 				"ok":        true,
 				"partial":   true,
+				"taskLabel": taskLabel,
 				"stepsUsed": stepsUsed,
-				"summary":   truncateRunes(strings.Join(collectedToolSummaries, "\n\n"), 3000),
+				"summary":   truncateRunes(partialText, 3000),
 			})
 			return toolResult{Content: string(encoded)}, nil
 		}
+		finalizeSubtaskRecord("failed", "", "", stepsUsed, err.Error())
 		return toolResult{}, err
 	}
 	for step := 0; step < maxSteps; step++ {
@@ -168,8 +270,15 @@ func (a *AgentRuntime) executeDelegateSubtaskTool(ctx context.Context, run runRe
 			if summary == "" {
 				return preservePartialOrFail(errors.New("subagent returned empty summary"))
 			}
+			usedModel := ""
+			if usedIdx >= 0 && usedIdx < len(targets) {
+				usedModel = targets[usedIdx].Model
+			}
+			thinkingTrace = append(thinkingTrace, "结论摘要："+truncateRunes(summary, 320))
+			finalizeSubtaskRecord("verified", summary, usedModel, stepsUsed, "")
 			encoded, _ := json.Marshal(map[string]any{
 				"ok":        true,
+				"taskLabel": taskLabel,
 				"stepsUsed": stepsUsed,
 				"summary":   truncateRunes(summary, 3000),
 			})
@@ -229,9 +338,11 @@ func (a *AgentRuntime) executeDelegateSubtaskTool(ctx context.Context, run runRe
 			})
 			if itemSummary := extractSubagentToolSummary(call.Function.Name, res.Content); itemSummary != "" {
 				collectedToolSummaries = append(collectedToolSummaries, itemSummary)
+				thinkingTrace = append(thinkingTrace, fmt.Sprintf("第 %d 步 · %s", stepsUsed, truncateRunes(itemSummary, 220)))
 			}
 		}
 	}
+	finalizeSubtaskRecord("failed", "", "", maxSteps, fmt.Sprintf("subagent exceeded %d steps", maxSteps))
 	return toolResult{}, fmt.Errorf("subagent exceeded %d steps", maxSteps)
 }
 
@@ -251,12 +362,16 @@ func extractSubagentToolSummary(toolName, raw string) string {
 	return fmt.Sprintf("[%s] %s", toolName, truncateRunes(strings.TrimSpace(raw), 1200))
 }
 
-func (a *AgentRuntime) subagentProviderTargets() ([]runtimeProviderTarget, error) {
+func (a *AgentRuntime) subagentProviderTargetsForPool(ctx context.Context, poolID string) ([]runtimeProviderTarget, error) {
 	if a == nil || a.configStore == nil {
 		return nil, errors.New("configuration store is unavailable")
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var policy providerPolicyConfig
-	_ = a.integrationConfig(context.Background(), "provider_policy", &policy)
+	_ = a.integrationConfig(ctx, "provider_policy", &policy)
+	var fallback []runtimeProviderTarget
 	var lastErr error
 	for _, lane := range []string{"reasoning", "chat"} {
 		route, err := a.configStore.simulateNativeRoute(lane)
@@ -267,11 +382,16 @@ func (a *AgentRuntime) subagentProviderTargets() ([]runtimeProviderTarget, error
 		route = rebalanceEquivalentRouteCandidates(route, nextRouteBalanceSlot())
 		targets, targetErr := a.providerRouteTargets(route, policy, nil, "", "")
 		if targetErr == nil && len(targets) > 0 {
-			return targets, nil
+			fallback = targets
+			break
 		}
 		if targetErr != nil {
 			lastErr = targetErr
 		}
+	}
+	ordered := a.reorderTargetsByRoutingPool(ctx, poolID, policy, fallback)
+	if len(ordered) > 0 {
+		return ordered, nil
 	}
 	if lastErr != nil {
 		return nil, fmt.Errorf("no eligible LLM target configured for delegate_subtask: %w", lastErr)

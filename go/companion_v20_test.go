@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"erdai-agent-core/internal/desktop"
+	"nisoo-core/internal/desktop"
 	"github.com/gorilla/websocket"
 )
 
@@ -376,7 +376,7 @@ func TestDesktopBootFlagsLockAndAuthRedirect(t *testing.T) {
 	release()
 
 	// Stale dead PID lockfile should be reclaimed automatically
-	stalePath := filepath.Join(lockDir, "erdai-desktop.lock")
+	stalePath := filepath.Join(lockDir, "nisoo.lock")
 	if err := os.WriteFile(stalePath, []byte(strconv.Itoa(99999999)), 0o600); err != nil {
 		t.Fatal(err)
 	}

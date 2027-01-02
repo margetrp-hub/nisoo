@@ -49,7 +49,7 @@ class ProSyncScriptTest(unittest.TestCase):
                 json.dumps({"mode": "remote", "remoteUrl": "https://pro.example.com", "quietHoursEnabled": True}),
                 encoding="utf-8",
             )
-            db = sqlite3.connect(root / "erdai-agent-core.sqlite3")
+            db = sqlite3.connect(root / "nisoo.sqlite3")
             db.execute("PRAGMA user_version = 89")
             db.execute(
                 "CREATE TABLE provider_connections (id TEXT PRIMARY KEY, provider TEXT, protocol TEXT, api_base TEXT, credential_ref TEXT, pricing_url TEXT, timeout_seconds INTEGER, enabled INTEGER)"

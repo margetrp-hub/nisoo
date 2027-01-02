@@ -153,6 +153,13 @@ func (a *AgentRuntime) pruneHistoricalRuntimeTables(ctx context.Context, now tim
 				)`,
 				args: []any{cutoff30d, storageRetentionBatchLimit},
 			},
+			{
+				table: "notification_inbox",
+				query: `DELETE FROM notification_inbox WHERE id IN (
+					SELECT id FROM notification_inbox WHERE created_at < ? ORDER BY created_at LIMIT ?
+				)`,
+				args: []any{cutoff30d, storageRetentionBatchLimit},
+			},
 		}
 		for _, step := range configSteps {
 			n, err := deleteBoundedRows(ctx, a.configStore.db, step.query, step.args...)

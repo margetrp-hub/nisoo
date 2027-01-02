@@ -85,7 +85,7 @@ func (m *BridgeManager) SubmitPipeline(req PipelineRequest) (*DevJob, error) {
 	branch := ""
 	worktreeUsed := false
 	if needsEdit {
-		branch = fmt.Sprintf("erdai-bridge/pipeline-%s", jobID)
+		branch = fmt.Sprintf("nisoo-bridge/pipeline-%s", jobID)
 		wtPath, wtErr := runner.CreateIsolatedWorktree(repoRoot, m.WorktreeRoot, branch, jobID)
 		if wtErr != nil {
 			return nil, &RunnerError{Code: "worktree_failed", Message: wtErr.Error()}
@@ -123,6 +123,7 @@ func (m *BridgeManager) SubmitPipeline(req PipelineRequest) (*DevJob, error) {
 	m.mu.Lock()
 	m.jobs[jobID] = job
 	m.evictOldJobsLocked()
+	m.persistJobsLocked()
 	snapshot := m.cloneJobLocked(job)
 	m.mu.Unlock()
 

@@ -24,7 +24,7 @@ func TestMemoryDeletionTombstoneBlocksAutoReplayResurrection(t *testing.T) {
 	rt.workers.Wait()
 
 	ctx := context.Background()
-	scope := personaMemoryScope("doubao", "user", "companion-owner")
+	scope := personaMemoryScope("doubao", "user", mobileOwnerSenderRef)
 
 	mem, created, err := rt.memory.AddMemoryWithMetadata(ctx, scope, "用户偏好无糖美式咖啡", MemoryMetadata{
 		Source: "auto_capture", Kind: "preference", Confidence: 0.9, Importance: 0.8,
@@ -33,7 +33,7 @@ func TestMemoryDeletionTombstoneBlocksAutoReplayResurrection(t *testing.T) {
 		t.Fatalf("add memory failed: created=%v err=%v", created, err)
 	}
 
-	usedBefore := rt.collectUsedMemorySummaries(ctx, "doubao", "美式咖啡", 5)
+	usedBefore := rt.collectUsedMemorySummaries(ctx, "doubao", mobileOwnerSenderRef, "美式咖啡", 5)
 	if len(usedBefore) == 0 || usedBefore[0].ID != mem.ID {
 		t.Fatalf("expected recalled memory summary before delete, got %+v", usedBefore)
 	}
@@ -51,7 +51,7 @@ func TestMemoryDeletionTombstoneBlocksAutoReplayResurrection(t *testing.T) {
 		t.Fatalf("deleted memory resurrected on replay: resurrected=%v err=%v", resurrected, err)
 	}
 
-	usedAfter := rt.collectUsedMemorySummaries(ctx, "doubao", "美式咖啡", 5)
+	usedAfter := rt.collectUsedMemorySummaries(ctx, "doubao", mobileOwnerSenderRef, "美式咖啡", 5)
 	if len(usedAfter) != 0 {
 		t.Fatalf("deleted memory still recalled after deletion: %+v", usedAfter)
 	}

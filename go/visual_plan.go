@@ -42,6 +42,7 @@ type visualGenerationPlan struct {
 	PhotographerName   string               `json:"photographerName,omitempty"`
 	DailyMotifAnchor   string               `json:"dailyMotifAnchor,omitempty"`
 	VideoMotionAnchor  string               `json:"videoMotionAnchor,omitempty"`
+	MusePromptSlug     string               `json:"musePromptSlug,omitempty"`
 	NSFWLevel          string               `json:"nsfwLevel,omitempty"`
 	Variables          map[string]string    `json:"variables"`
 	Prompt             string               `json:"prompt"`
@@ -490,13 +491,17 @@ func (a *AgentRuntime) prepareVisualGeneration(ctx context.Context, run runRecor
 			nsfwLevel = effectiveNSFWLevel(boundaryPolicy, run.Transport, run.ConversationKind, run.ConversationRef)
 		}
 	}
+	museSlug, cleanMuseUserPrompt := parseExplicitMusePromptSlug(prompt)
+	if museSlug != "" && cleanMuseUserPrompt != "" {
+		prompt = cleanMuseUserPrompt
+	}
 	plan = visualGenerationPlan{Version: 1, OperationID: opID, MediaType: kind, Attempt: attempt,
 		PersonaID: snapshot.PersonaID, AppearanceID: snapshot.AppearanceID, AppearanceRevision: snapshot.Revision, BindingRevision: snapshot.BindingRevision,
 		ReferenceDigest: snapshot.ReferenceDigest, Reference: snapshot.Reference, EnsembleReferences: append([]string(nil), snapshot.EnsembleRefs...), Identity: snapshot.Identity,
 		OutfitLength: snapshot.OutfitLength, UserPrompt: prompt, Seed: nextSelfieVariationSeed(prompt, snapshot.AppearanceID, now),
 		StylePrompt: snapshot.StylePrompt, Style: snapshot.Style, EnsembleMembers: append([]string(nil), snapshot.EnsembleMembers...),
 		SubjectPersonaID: snapshot.SubjectPersonaID, SubjectName: snapshot.SubjectName, PhotographerName: snapshot.PhotographerName,
-		NSFWLevel: nsfwLevel, CreatedAt: now.Format(time.RFC3339Nano)}
+		MusePromptSlug: museSlug, NSFWLevel: nsfwLevel, CreatedAt: now.Format(time.RFC3339Nano)}
 	if a != nil && a.configStore != nil && snapshot.AppearanceID != "" {
 		targetCosID := firstNonEmpty(strings.TrimSpace(snapshot.SubjectPersonaID), strings.TrimSpace(snapshot.PersonaID))
 		_, plan.DailyMotifAnchor, plan.VideoMotionAnchor = personaAppearanceAnchorsResolved(a.configStore, targetCosID)
@@ -1185,7 +1190,17 @@ func compileVisualGenerationPrompt(plan visualGenerationPlan, correction string)
 	if plan.MediaType == "video" {
 		promptLimit = maxVideoPromptBytes
 	}
-	if plan.AppearanceID == "" && strings.TrimSpace(correction) == "" {
+	return compileVisualGenerationPromptForBudget(plan, correction, promptLimit)
+}
+
+func compileVisualGenerationPromptForBudget(plan visualGenerationPlan, correction string, promptLimit int) (string, error) {
+	if promptLimit <= 0 {
+		promptLimit = maxImagePromptBytes
+		if plan.MediaType == "video" {
+			promptLimit = maxVideoPromptBytes
+		}
+	}
+	if plan.AppearanceID == "" && strings.TrimSpace(correction) == "" && strings.TrimSpace(plan.MusePromptSlug) == "" {
 		if len(plan.UserPrompt) > promptLimit {
 			return "", errors.New("explicit visual requirements exceed provider prompt limit; shorten the request")
 		}
@@ -1358,6 +1373,18 @@ func compileVisualGenerationPrompt(plan visualGenerationPlan, correction string)
 	}
 	if plan.NSFWLevel != "" {
 		parts = append(parts, compileNSFWVisualInstruction(plan.NSFWLevel))
+	}
+	if slug := strings.TrimSpace(plan.MusePromptSlug); slug != "" {
+		if item, ok := lookupMusePromptBySlug(slug); ok {
+			tmpl := strings.TrimSpace(item.PromptZh)
+			if tmpl == "" {
+				tmpl = strings.TrimSpace(item.PromptEn)
+			}
+			if tmpl != "" {
+				parts = append(parts, fmt.Sprintf("【套用 Muse 导演模板·%s（仅复用镜头语言、分镜节奏、光线与音频控制，严禁覆盖上方角色外观身份）】\n%s",
+					firstNonEmpty(item.TitleZh, item.TitleEn, item.Slug), tmpl))
+			}
+		}
 	}
 	if len(mandatory) > promptLimit {
 		return "", errors.New("explicit visual requirements, identity and configured style exceed provider prompt limit; shorten the request or style")

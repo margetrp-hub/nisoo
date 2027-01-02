@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { apiRequest, collectionItems } from '../lib/api';
 import { voiceRoutePath } from '../lib/voiceRoute';
 import { pushUndoableToast } from './ui';
+import { NisooSelect } from './NisooSelect';
 
 type Route = { connection: string; model: string; language: string; voice: string; revision: number };
 type View = { default: Route; persona: Route; effective: Route; source: 'persona' | 'default' | 'legacy'; ready: boolean };
@@ -94,41 +95,65 @@ export function VoiceRouteSettings({ slot, personaId, name }: Props) {
     setScope(nextScope);
   }
 
-  return <details className={`muse-settings-card voice-route-settings ${slot}-settings`} onToggle={e => { if (e.currentTarget.open && !opened) setOpened(true); }}>
+  return <details className={`nisoo-settings-card voice-route-settings ${slot}-settings`} onToggle={e => { if (e.currentTarget.open && !opened) setOpened(true); }}>
     <summary>{tts ? '角色朗读' : '录音转写'}{dirty ? ' · 未保存' : stashedOtherCount ? ' · 有暂存' : ''}</summary>
-    <div className="muse-settings-stack">
-      <label>适用范围<select value={scope} className="muse-native-select" disabled={busy} onChange={e => {
-        handleScopeChange(e.target.value === 'persona' ? 'persona' : 'default');
-      }}>
-        <option value="default">默认设置</option>
-        {personaId && <option value="persona">仅 {name || personaId}</option>}
-      </select></label>
+    <div className="nisoo-settings-stack">
+      <div className="nisoo-voice-route-row">
+        <span>适用范围</span>
+        <NisooSelect
+          size="sm"
+          align="end"
+          className="nisoo-settings-select"
+          ariaLabel={`${label}适用范围`}
+          value={scope}
+          disabled={busy}
+          onChange={(next) => handleScopeChange(next === 'persona' ? 'persona' : 'default')}
+          options={[
+            { value: 'default', label: '默认设置' },
+            ...(personaId ? [{ value: 'persona', label: `仅 ${name || personaId}` }] : []),
+          ]}
+        />
+      </div>
       {data && draft && <>
         <small>当前{data.source === 'persona' ? '由角色指定' : personal ? '沿用默认设置' : '默认'} · {status}
           {!data.ready && data.source !== 'legacy' && effective?.connection !== 'off' && ' · 连接或凭据不可用'}
           {!tts && data.source === 'legacy' && !data.ready && ' · 暂无可用凭据'}</small>
-        <label>{label}连接<select value={draft.connection} className="muse-native-select" disabled={busy} onChange={e => setDraft({ ...draft, connection: e.target.value })}>
-          <option value="">{personal ? '继承默认设置' : legacy}</option>
-          <option value="off">关闭{label}</option>
-          {custom && !choices.some(c => c.id === draft.connection) && <option disabled value={draft.connection}>连接不可用</option>}
-          {choices.map(c => <option key={c.id} value={c.id}>{c.provider === c.id ? c.id : `${c.provider} · ${c.id}`}</option>)}
-        </select></label>
+        <div className="nisoo-voice-route-row">
+          <span>{label}连接</span>
+          <NisooSelect
+            size="sm"
+            align="end"
+            className="nisoo-settings-select"
+            ariaLabel={`${label}连接`}
+            value={draft.connection}
+            disabled={busy}
+            onChange={(next) => setDraft({ ...draft, connection: next })}
+            options={[
+              { value: '', label: personal ? '继承默认设置' : legacy },
+              { value: 'off', label: `关闭${label}` },
+              ...(custom && !choices.some(c => c.id === draft.connection)
+                ? [{ value: draft.connection, label: '连接不可用', disabled: true }]
+                : []),
+              ...choices.map(c => ({ value: c.id, label: c.provider === c.id ? c.id : `${c.provider} · ${c.id}` })),
+            ]}
+          />
+        </div>
         {(custom || (personal && !draft.connection && (!tts || (target && target !== 'off')))) && <>
-          <label>{tts ? '合成模型' : '识别模型'}<input className="muse-native-select" disabled={busy} maxLength={120} value={draft.model}
+          <label>{tts ? '合成模型' : '识别模型'}<input className="nisoo-native-select" disabled={busy} maxLength={120} value={draft.model}
             placeholder={tts && custom ? '例如 tts-1' : `${personal ? '继承 ' : ''}${data.default.model || 'whisper-1'}`}
             onChange={e => setDraft({ ...draft, model: e.target.value })}/></label>
-          {tts ? <label>音色 ID<input className="muse-native-select" disabled={busy} maxLength={120} value={draft.voice}
+          {tts ? <label>音色 ID<input className="nisoo-native-select" disabled={busy} maxLength={120} value={draft.voice}
             placeholder={custom ? '例如 alloy' : `继承 ${data.default.voice}`} onChange={e => setDraft({ ...draft, voice: e.target.value })}/></label>
-          : <label>语言代码<input className="muse-native-select" disabled={busy} maxLength={12} placeholder={personal ? `继承 ${data.default.language || '自动识别'}` : 'zh / en / auto'} value={draft.language} onChange={e => setDraft({ ...draft, language: e.target.value })}/></label>}
+          : <label>语言代码<input className="nisoo-native-select" disabled={busy} maxLength={12} placeholder={personal ? `继承 ${data.default.language || '自动识别'}` : 'zh / en / auto'} value={draft.language} onChange={e => setDraft({ ...draft, language: e.target.value })}/></label>}
         </>}
         {target && target !== 'off' && <small>{tts ? '朗读文字' : '录音'}直连该服务，失败时不自动回落。</small>}
         {!choices.length && <small>暂无可用兼容连接。</small>}
       </>}
       {notice && <small role="status">{notice}</small>}
-      <div className="muse-settings-card-row stt-actions">
-        {personal && draft && <button type="button" className="muse-soft-pill-sm" disabled={busy || !(draft.connection || draft.model || draft.language || draft.voice)} onClick={() => setDraft({connection:'', model:'', voice:'', language:'', revision:draft.revision})}>全部继承</button>}
-        <button type="button" className="muse-soft-pill-sm" disabled={busy} onClick={() => { delete stashedDraftsRef.current[scope]; setRetry(x => x+1); }}>重载</button>
-        <button type="button" className="muse-primary-pill-sm" disabled={busy || !dirty || incomplete} onClick={() => void save()} aria-label={`保存${label}设置`}>保存</button>
+      <div className="nisoo-settings-card-row stt-actions">
+        {personal && draft && <button type="button" className="nisoo-soft-pill-sm" disabled={busy || !(draft.connection || draft.model || draft.language || draft.voice)} onClick={() => setDraft({connection:'', model:'', voice:'', language:'', revision:draft.revision})}>全部继承</button>}
+        <button type="button" className="nisoo-soft-pill-sm" disabled={busy} onClick={() => { delete stashedDraftsRef.current[scope]; setRetry(x => x+1); }}>重载</button>
+        <button type="button" className="nisoo-primary-pill-sm" disabled={busy || !dirty || incomplete} onClick={() => void save()} aria-label={`保存${label}设置`}>保存</button>
       </div>
     </div>
   </details>;

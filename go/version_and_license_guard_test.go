@@ -23,8 +23,8 @@ func TestVersionSingleSourceOfTruth(t *testing.T) {
 	if want == "" {
 		t.Fatal("VERSION file is empty")
 	}
-	if erdaiRuntimeVersion != want {
-		t.Fatalf("go/version.go erdaiRuntimeVersion=%q != VERSION=%q", erdaiRuntimeVersion, want)
+	if nisooRuntimeVersion != want {
+		t.Fatalf("go/version.go nisooRuntimeVersion=%q != VERSION=%q", nisooRuntimeVersion, want)
 	}
 
 	readJSONVersion := func(rel string, extractor func(map[string]any) string) {
@@ -50,9 +50,8 @@ func TestVersionSingleSourceOfTruth(t *testing.T) {
 		v, _ := m["version"].(string)
 		return v
 	})
-	readJSONVersion("desktop/wails.json", func(m map[string]any) string {
-		info, _ := m["info"].(map[string]any)
-		v, _ := info["productVersion"].(string)
+	readJSONVersion("desktop-tauri/src-tauri/tauri.conf.json", func(m map[string]any) string {
+		v, _ := m["version"].(string)
 		return v
 	})
 
@@ -62,9 +61,17 @@ func TestVersionSingleSourceOfTruth(t *testing.T) {
 	}{
 		{"CURRENT_RELEASE.md", "runtime_version: " + want},
 		{"CURRENT_RELEASE.md", fmt.Sprintf("schema_version: %d", nativeCoreSchemaVersion)},
+		{"CURRENT_RELEASE.md", "source_repository: ohlao/nisoo"},
 		{"README.md", "release-v" + want},
+		{"README.md", fmt.Sprintf("Schema%%20v%d", nativeCoreSchemaVersion)},
+		{"README.md", fmt.Sprintf("Schema v%d", nativeCoreSchemaVersion)},
+		{"README.en.md", "release-v" + want},
+		{"README.en.md", fmt.Sprintf("Schema%%20v%d", nativeCoreSchemaVersion)},
+		{"README.en.md", fmt.Sprintf("Schema v%d", nativeCoreSchemaVersion)},
 		{"SYSTEM_GUIDE.md", "源码基线：v" + want},
-		{"desktop/kernel.go", `var desktopClientVersion = "` + want + `"`},
+		{"desktop-tauri/src-tauri/Cargo.toml", `version = "` + want + `"`},
+		{"compose.lite.yml", "ghcr.io/ohlao/nisoo:v" + want},
+		{"compose.companion.yml", "ghcr.io/ohlao/nisoo:v" + want},
 	} {
 		b, readErr := os.ReadFile(filepath.Join(repoRoot, check.rel))
 		if readErr != nil {
@@ -72,6 +79,74 @@ func TestVersionSingleSourceOfTruth(t *testing.T) {
 		}
 		if !strings.Contains(string(b), check.contains) {
 			t.Fatalf("%s missing canonical version marker %q", check.rel, check.contains)
+		}
+	}
+
+	// Enforce Craft UI version consistency between go/webui/package.json and README.en.md.
+	pkgRaw, err := os.ReadFile(filepath.Join(repoRoot, "go", "webui", "package.json"))
+	if err != nil {
+		t.Fatalf("read go/webui/package.json: %v", err)
+	}
+	var pkgDoc struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	if err := json.Unmarshal(pkgRaw, &pkgDoc); err != nil {
+		t.Fatalf("parse go/webui/package.json: %v", err)
+	}
+	if craftSpec := pkgDoc.Dependencies["@ai-design-system/react"]; craftSpec != "" {
+		if m := regexp.MustCompile(`(\d+\.\d+\.\d+)`).FindStringSubmatch(craftSpec); len(m) == 2 {
+			readmeEn, _ := os.ReadFile(filepath.Join(repoRoot, "README.en.md"))
+			wantCraft := "Craft UI v" + m[1]
+			if !strings.Contains(string(readmeEn), wantCraft) {
+				t.Fatalf("README.en.md missing synced Craft UI version %q (from go/webui/package.json)", wantCraft)
+			}
+		}
+	}
+
+	// Enforce zero legacy margetrp-hub/ defaults in production configs, Go defaults, and docs.
+	for _, rel := range []string{
+		"compose.lite.yml",
+		"compose.companion.yml",
+		"go/main.go",
+		"go/management_installation.go",
+		"go/mcp_ecosystem.go",
+		"runtime.env.example",
+		"scripts/install-update-agent.sh",
+		"CURRENT_RELEASE.md",
+		"README.md",
+		"README.en.md",
+		"models/nisoo-models-v1/README.md",
+	} {
+		b, readErr := os.ReadFile(filepath.Join(repoRoot, rel))
+		if readErr != nil {
+			t.Fatalf("read %s: %v", rel, readErr)
+		}
+		if strings.Contains(string(b), "margetrp-hub/") {
+			t.Fatalf("%s still contains legacy repository reference margetrp-hub/ (use ohlao/nisoo)", rel)
+		}
+	}
+
+	// Enforce every screenshot referenced by README.md / README.en.md exists, and retired E2E/legacy shots stay deleted.
+	shotRe := regexp.MustCompile(`\./docs/screenshots/[A-Za-z0-9._-]+\.png`)
+	for _, rel := range []string{"README.md", "README.en.md"} {
+		b, readErr := os.ReadFile(filepath.Join(repoRoot, rel))
+		if readErr != nil {
+			t.Fatalf("read %s: %v", rel, readErr)
+		}
+		for _, match := range shotRe.FindAllString(string(b), -1) {
+			diskPath := filepath.Join(repoRoot, filepath.FromSlash(strings.TrimPrefix(match, "./")))
+			info, statErr := os.Stat(diskPath)
+			if statErr != nil || info.Size() == 0 {
+				t.Fatalf("%s references missing or empty screenshot %s", rel, match)
+			}
+		}
+	}
+	for _, retiredShot := range []string{
+		"docs/screenshots/nisoo-companion-chat.png",
+		"docs/screenshots/nisoo-console-overview.png",
+	} {
+		if _, err := os.Stat(filepath.Join(repoRoot, retiredShot)); err == nil {
+			t.Fatalf("retired legacy/E2E screenshot still present: %s", retiredShot)
 		}
 	}
 }
@@ -120,72 +195,51 @@ func TestOpenSourceAndContentLicenseSplit(t *testing.T) {
 	}
 }
 
-// TestConsoleNavigationArchitectureGuard enforces the converged Nisoo Console IA:
-// 5 groups, 10 pages (6 core simple-tier + 4 pro-tier), <= 36 tabs total and <= 4 tabs per page.
-func TestConsoleNavigationArchitectureGuard(t *testing.T) {
+// TestSingleSurfaceWorkspaceArchitectureGuard enforces the converged single-surface UI:
+// legacy multi-shell /control pages (AppShell, OverviewPage, ModulePage, consoleNav, admin-console.css)
+// remain permanently retired, and full-page Settings keeps 4 single-noun groups without compound labels.
+func TestSingleSurfaceWorkspaceArchitectureGuard(t *testing.T) {
 	t.Parallel()
 	repoRoot := filepath.Clean("..")
-	raw, err := os.ReadFile(filepath.Join(repoRoot, "go", "webui", "src", "lib", "consoleNav.ts"))
+	retiredLegacyPaths := []string{
+		"go/webui/src/components/AppShell.tsx",
+		"go/webui/src/pages/OverviewPage.tsx",
+		"go/webui/src/pages/ModulePage.tsx",
+		"go/webui/src/pages/PointsPage.tsx",
+		"go/webui/src/pages/TaskInboxPage.tsx",
+		"go/webui/src/lib/consoleNav.ts",
+		"go/webui/src/admin-console.css",
+		"go/webui/src/styles/console",
+		"go/webui/src/pages/modules",
+		"go/webui/src/components/MuseSettingsModal.tsx",
+		"go/webui/src/components/NisooToolboxPanel.tsx",
+		"go/webui/src/theme-muse.css",
+		"go/toolbox_theo.go",
+	}
+	for _, rel := range retiredLegacyPaths {
+		if _, err := os.Stat(filepath.Join(repoRoot, rel)); err == nil {
+			t.Fatalf("retired legacy /control artifact resurrected: %s", rel)
+		}
+	}
+
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "go", "webui", "src", "components", "settings", "settingsCatalog.tsx"))
 	if err != nil {
-		t.Fatalf("read consoleNav.ts: %v", err)
+		t.Fatalf("read settingsCatalog.tsx: %v", err)
 	}
 	src := string(raw)
-	start := strings.Index(src, "export const CONSOLE_NAV_GROUPS")
-	end := strings.Index(src, "] as const;")
+	for _, group := range []string{"group: '应用'", "group: '模型'", "group: '集成'", "group: '数据'"} {
+		if !strings.Contains(src, group) {
+			t.Fatalf("settingsCatalog.tsx missing required settings group %q", group)
+		}
+	}
+	itemRe := regexp.MustCompile(`label:\s*'([^']+)'`)
+	start := strings.Index(src, "const SETTINGS_NAV_GROUPS")
+	end := strings.Index(src, "const ALL_NAV_ITEMS")
 	if start < 0 || end <= start {
-		t.Fatalf("could not locate CONSOLE_NAV_GROUPS array in consoleNav.ts")
+		t.Fatal("could not locate SETTINGS_NAV_GROUPS in settingsCatalog.tsx")
 	}
-	block := src[start:end]
-
-	groupRe := regexp.MustCompile(`accent:\s*'(?:cyan|rose|amber|violet|green)'`)
-	groupCount := len(groupRe.FindAllString(block, -1))
-	if groupCount != 5 {
-		t.Fatalf("expected exactly 5 console nav groups, got %d", groupCount)
-	}
-
-	// Each page item declares tier: 'core' | 'pro' followed by tabs: [ ... ]
-	itemRe := regexp.MustCompile(`id:\s*'([a-z]+)'[\s\S]*?tier:\s*'(core|pro)'[\s\S]*?tabs:\s*\[([\s\S]*?)\]`)
-	tabRe := regexp.MustCompile(`\{\s*id:\s*'([a-z_]+)'`)
-	matches := itemRe.FindAllStringSubmatch(block, -1)
-	if len(matches) != 10 {
-		t.Fatalf("expected exactly 10 console pages, got %d", len(matches))
-	}
-
-	coreCount := 0
-	proCount := 0
-	totalTabs := 0
-	seenPages := map[string]bool{}
-	for _, m := range matches {
-		pageID := m[1]
-		tier := m[2]
-		tabsBody := m[3]
-		if seenPages[pageID] {
-			t.Fatalf("duplicate console page id %q", pageID)
-		}
-		seenPages[pageID] = true
-		if tier == "core" {
-			coreCount++
-		} else {
-			proCount++
-		}
-		tabMatches := tabRe.FindAllStringSubmatch(tabsBody, -1)
-		if len(tabMatches) == 0 || len(tabMatches) > 4 {
-			t.Fatalf("page %q has %d tabs; expected 1..4", pageID, len(tabMatches))
-		}
-		seenTabs := map[string]bool{}
-		for _, tm := range tabMatches {
-			tid := tm[1]
-			if seenTabs[tid] {
-				t.Fatalf("page %q has duplicate tab id %q", pageID, tid)
-			}
-			seenTabs[tid] = true
-		}
-		totalTabs += len(tabMatches)
-	}
-	if coreCount != 6 || proCount != 4 {
-		t.Fatalf("expected 6 core pages and 4 pro pages, got core=%d pro=%d", coreCount, proCount)
-	}
-	if totalTabs > 36 {
-		t.Fatalf("expected <= 36 total console tabs, got %d", totalTabs)
+	matches := itemRe.FindAllStringSubmatch(src[start:end], -1)
+	if len(matches) < 12 || len(matches) > 20 {
+		t.Fatalf("expected 12..20 full-page settings items, got %d", len(matches))
 	}
 }

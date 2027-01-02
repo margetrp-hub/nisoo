@@ -1,8 +1,18 @@
 #!/bin/sh
 set -eu
 
-root=${1:-${ERDAI_INSTALL_ROOT:-/opt/erdai-agent}}
-repository=${ERDAI_UPDATE_REPOSITORY:-margetrp-hub/nisoo}
+if [ -n "${1:-}" ]; then
+  root=$1
+elif [ -n "${NISOO_INSTALL_ROOT:-}" ]; then
+  root=$NISOO_INSTALL_ROOT
+elif [ -n "${ERDAI_INSTALL_ROOT:-}" ]; then
+  root=$ERDAI_INSTALL_ROOT
+elif [ -d /opt/stacks/erdai ]; then
+  root=/opt/stacks/erdai
+else
+  root=/opt/erdai-agent
+fi
+repository=${NISOO_UPDATE_REPOSITORY:-${ERDAI_UPDATE_REPOSITORY:-ohlao/nisoo}}
 unit=/etc/systemd/system/erdai-update-agent.service
 agent=$root/app/scripts/erdai-update-agent.sh
 
@@ -30,6 +40,7 @@ PrivateTmp=true
 ProtectSystem=strict
 NoNewPrivileges=true
 ReadWritePaths=$root
+Environment=NISOO_INSTALL_ROOT=$root
 Environment=ERDAI_INSTALL_ROOT=$root
 Environment=ERDAI_UPDATE_REPOSITORY=$repository
 Environment=ERDAI_UPDATE_REQUEST_FILE=$root/data/update-request.json

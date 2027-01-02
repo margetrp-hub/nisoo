@@ -1,7 +1,7 @@
 package main
 
 import (
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 	"fmt"
 	"strings"
 	"sync"
@@ -165,10 +165,6 @@ func normalizeAvatarSlotName(slot string) string {
 }
 
 var defaultPersonaCardV4Map = buildDefaultPersonaCardV4Catalog()
-
-func defaultPersonaCardV4Catalog() map[string]PersonaCardV4 {
-	return defaultPersonaCardV4Map
-}
 
 func buildDefaultPersonaCardV4Catalog() map[string]PersonaCardV4 {
 	return map[string]PersonaCardV4{

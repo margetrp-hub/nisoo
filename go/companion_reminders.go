@@ -124,7 +124,7 @@ func (s *coreConfigStore) createCompanionReminder(rec companionReminderRecord) (
 	}
 	rec.Title = strings.TrimSpace(rec.Title)
 	if rec.Title == "" {
-		rec.Title = "阿栖定时提醒"
+		rec.Title = "Nisoo 定时提醒"
 	}
 	rec.PersonaID = strings.TrimSpace(rec.PersonaID)
 	rec.SessionID = strings.TrimSpace(rec.SessionID)

@@ -13,6 +13,15 @@ import (
 func TestLiteBootstrapGeneratesAndReusesSecrets(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "lite-data")
 	keysToClear := []string{
+		"NISOO_ADMIN_TOKEN",
+		"NISOO_RUN_ENCRYPTION_KEY",
+		"NISOO_RUNTIME_IDENTITY_SECRET",
+		"NISOO_RUNTIME_TOKEN",
+		"NISOO_MOBILE_API_TOKEN",
+		"NISOO_CONFIG_DATABASE",
+		"NISOO_RUNTIME_DATABASE",
+		"NISOO_MEDIA_DIR",
+		"NISOO_MANAGED_CREDENTIALS_FILE",
 		"ERDAI_ADMIN_TOKEN",
 		"ERDAI_RUN_ENCRYPTION_KEY",
 		"ERDAI_RUNTIME_IDENTITY_SECRET",
@@ -34,11 +43,14 @@ func TestLiteBootstrapGeneratesAndReusesSecrets(t *testing.T) {
 	if !summary1.Enabled || len(summary1.GeneratedNames) != 5 {
 		t.Fatalf("expected 5 generated secrets on fresh lite boot, got %+v", summary1)
 	}
-	firstAdmin := os.Getenv("ERDAI_ADMIN_TOKEN")
-	firstEnc := os.Getenv("ERDAI_RUN_ENCRYPTION_KEY")
-	firstMob := os.Getenv("ERDAI_MOBILE_API_TOKEN")
+	firstAdmin := os.Getenv("NISOO_ADMIN_TOKEN")
+	firstEnc := os.Getenv("NISOO_RUN_ENCRYPTION_KEY")
+	firstMob := os.Getenv("NISOO_MOBILE_API_TOKEN")
 	if len(firstAdmin) < 32 || firstEnc == "" || len(firstMob) < 16 {
 		t.Fatalf("generated secrets violate length requirements: admin=%d enc=%q mob=%d", len(firstAdmin), firstEnc, len(firstMob))
+	}
+	if !strings.HasSuffix(os.Getenv("NISOO_CONFIG_DATABASE"), "nisoo.sqlite3") {
+		t.Fatalf("expected nisoo.sqlite3 default database path, got %q", os.Getenv("NISOO_CONFIG_DATABASE"))
 	}
 	if _, statErr := os.Stat(summary1.SecretsFile); statErr != nil {
 		t.Fatalf("expected secrets file at %s: %v", summary1.SecretsFile, statErr)
@@ -55,18 +67,18 @@ func TestLiteBootstrapGeneratesAndReusesSecrets(t *testing.T) {
 	if len(summary2.GeneratedNames) != 0 {
 		t.Fatalf("expected second lite boot to reuse persisted secrets, regenerated: %v", summary2.GeneratedNames)
 	}
-	if os.Getenv("ERDAI_ADMIN_TOKEN") != firstAdmin || os.Getenv("ERDAI_RUN_ENCRYPTION_KEY") != firstEnc {
+	if os.Getenv("NISOO_ADMIN_TOKEN") != firstAdmin || os.Getenv("NISOO_RUN_ENCRYPTION_KEY") != firstEnc {
 		t.Fatal("reloaded lite secrets differed from persisted values")
 	}
 
 	// Explicit env var must take precedence over secrets file
 	explicitAdmin := strings.Repeat("A", 40)
-	t.Setenv("ERDAI_ADMIN_TOKEN", explicitAdmin)
+	t.Setenv("NISOO_ADMIN_TOKEN", explicitAdmin)
 	if _, err := bootstrapLiteEnvironment(dataDir); err != nil {
 		t.Fatal(err)
 	}
-	if os.Getenv("ERDAI_ADMIN_TOKEN") != explicitAdmin {
-		t.Fatalf("explicit env admin token overridden: got %q", os.Getenv("ERDAI_ADMIN_TOKEN"))
+	if os.Getenv("NISOO_ADMIN_TOKEN") != explicitAdmin {
+		t.Fatalf("explicit env admin token overridden: got %q", os.Getenv("NISOO_ADMIN_TOKEN"))
 	}
 }
 
@@ -154,5 +166,21 @@ func TestQuickSetupAPIConfiguresProviderModelAndStyle(t *testing.T) {
 	}, "admin")
 	if fullRes.Code != http.StatusOK || !strings.Contains(fullRes.Body.String(), `"discordConfigured":true`) || !strings.Contains(fullRes.Body.String(), `"activeVoiceId":"zh-CN-XiaoxiaoNeural"`) {
 		t.Fatalf("quick-setup ollama + voice + discord failed: %d %s", fullRes.Code, fullRes.Body.String())
+	}
+
+	// Zhipu GLM + nisoo-local presets
+	zhipuRes := managementRequest(t, runtime, http.MethodPost, "/api/v1/quick-setup", map[string]any{
+		"providerPreset": "zhipu",
+		"apiKey":         "zhipu-test-key-123456",
+	}, "admin")
+	if zhipuRes.Code != http.StatusOK || !strings.Contains(zhipuRes.Body.String(), `"glm-4.5-air"`) {
+		t.Fatalf("quick-setup zhipu failed: %d %s", zhipuRes.Code, zhipuRes.Body.String())
+	}
+	nisooLocalRes := managementRequest(t, runtime, http.MethodPost, "/api/v1/quick-setup", map[string]any{
+		"providerPreset": "nisoo-local",
+		"apiBase":        mockModels.URL,
+	}, "admin")
+	if nisooLocalRes.Code != http.StatusOK || !strings.Contains(nisooLocalRes.Body.String(), `"nisoo-chat-4b"`) {
+		t.Fatalf("quick-setup nisoo-local failed: %d %s", nisooLocalRes.Code, nisooLocalRes.Body.String())
 	}
 }

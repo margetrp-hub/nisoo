@@ -39,6 +39,11 @@
   gap: 4px;
 }
 
+.personal-space-tabs-bar {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
 .personal-space-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -206,7 +211,7 @@
   border-radius: 999px;
   font-size: 10.5px;
   border: 1px solid rgba(245, 158, 11, 0.45);
-  color: #f59e0b;
+  color: var(--amber, var(--ui-warning));
 }
 
 .personal-space-reader {
@@ -350,7 +355,7 @@
     inset: 0;
     width: 100vw;
     max-width: 100vw;
-    z-index: 50;
+    z-index: var(--ui-z-header);
     border-left: none;
   }
 }

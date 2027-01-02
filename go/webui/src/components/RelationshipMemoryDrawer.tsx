@@ -1,9 +1,10 @@
 import { createDelayedLoading, createScrollRestoration, findZeroResultSuggestions } from '@ai-design-system/effects';
-import { UiEmptyState, UiSkeleton, UiTabs, useToast } from '@ai-design-system/react';
+import { UiDrawer, UiEmptyState, UiSkeleton, UiTabs, useToast } from '@ai-design-system/react';
 import { BellRing, BookHeart, History, Layers, List, LoaderCircle, Network, Pin, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, InfoDialog, pushUndoableToast } from './ui';
+import { Button, pushUndoableToast } from './ui';
 import { apiRequest } from '../lib/api';
+import { NisooSelect } from './NisooSelect';
 
 export type RelationshipMemoryItem = {
   id: string;
@@ -517,24 +518,26 @@ export function RelationshipMemoryDrawer({
   };
 
   return (
-    <InfoDialog
+    <UiDrawer
       open={open}
       onOpenChange={onOpenChange}
+      side="right"
       title={`${personaName || '她'}的日记 · 记忆档案与心事`}
       className="memory-drawer-dialog"
     >
-      <div className="muse-proactive-care-bar">
-        <div className="muse-proactive-care-left">
+      <div className="nisoo-memory-drawer-body">
+      <div className="nisoo-proactive-care-bar">
+        <div className="nisoo-proactive-care-left">
           <BellRing size={14} aria-hidden="true" />
           <div>
             <strong>允许{personaName || '她'}主动找我</strong>
             <small>免打扰时段 {proactiveQuiet} · 会结合日记里的忌口与近况来惦记你</small>
           </div>
         </div>
-        <div className="muse-proactive-care-actions">
+        <div className="nisoo-proactive-care-actions">
           <button
             type="button"
-            className={`muse-proactive-switch${proactiveEnabled ? ' is-on' : ''}`}
+            className={`nisoo-proactive-switch${proactiveEnabled ? ' is-on' : ''}`}
             role="switch"
             aria-checked={proactiveEnabled}
             onClick={() => void toggleProactiveCare()}
@@ -552,7 +555,7 @@ export function RelationshipMemoryDrawer({
           </Button>
         </div>
       </div>
-      {careFeedback ? <p className="muse-care-feedback">{careFeedback}</p> : null}
+      {careFeedback ? <p className="nisoo-care-feedback">{careFeedback}</p> : null}
 
       <div className="memory-mode-bar">
         <UiTabs
@@ -621,13 +624,19 @@ export function RelationshipMemoryDrawer({
       {viewMode === 'list' ? (
       <form className="studio-form memory-add-form" onSubmit={(e) => void handleAdd(e)}>
         <div className="memory-form-row">
-          <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="记忆分类">
-            <option value="nickname">称呼关系</option>
-            <option value="preference">喜好忌口</option>
-            <option value="routine">作息习惯</option>
-            <option value="milestone">纪念大事</option>
-            <option value="recent">近期近况</option>
-          </select>
+          <NisooSelect
+            size="sm"
+            ariaLabel="记忆分类"
+            value={category}
+            onChange={setCategory}
+            options={[
+              { value: 'nickname', label: '称呼关系' },
+              { value: 'preference', label: '喜好忌口' },
+              { value: 'routine', label: '作息习惯' },
+              { value: 'milestone', label: '纪念大事' },
+              { value: 'recent', label: '近期近况' },
+            ]}
+          />
           <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="标题（同名新事实会自动形成演进链）" />
           <label className="memory-pin-check">
             <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
@@ -646,7 +655,7 @@ export function RelationshipMemoryDrawer({
       {viewMode === 'core' ? (
         <div className="memory-list">
           {showSkeleton && !coreBlocks.length ? (
-            <div className="erdai-skeleton-stack">
+            <div className="nisoo-skeleton-stack">
               <UiSkeleton lines={3} />
               <UiSkeleton lines={3} />
             </div>
@@ -687,7 +696,7 @@ export function RelationshipMemoryDrawer({
             </Button>
           </div>
           {showSkeleton && !reflections.length ? (
-            <div className="erdai-skeleton-stack">
+            <div className="nisoo-skeleton-stack">
               <UiSkeleton lines={2} />
               <UiSkeleton lines={2} />
             </div>
@@ -717,14 +726,14 @@ export function RelationshipMemoryDrawer({
       ) : viewMode === 'graph' ? (
         <div className="memory-graph-stage">
           {showSkeleton && !graphData ? (
-            <div className="erdai-skeleton-stack">
+            <div className="nisoo-skeleton-stack">
               <UiSkeleton lines={4} />
             </div>
           ) : graphNodes.length <= 1 && !loading ? (
             <UiEmptyState illustration="empty" title="星图里还没有记忆节点" description="切回列表记录一条偏好或纪念日后自动生成。" />
           ) : (
             <>
-              <svg viewBox="0 0 520 350" className="memory-graph-svg" role="img" aria-label="阿栖双时序关系记忆星图">
+              <svg viewBox="0 0 520 350" className="memory-graph-svg" role="img" aria-label="双时序关系记忆星图">
                 {graphEdges.map((edge, idx) => {
                   const p1 = positions[edge.from];
                   const p2 = positions[edge.to];
@@ -737,7 +746,13 @@ export function RelationshipMemoryDrawer({
                       y1={p1.y}
                       x2={p2.x}
                       y2={p2.y}
-                      stroke={isSupersede ? '#f59e0b' : edge.active ? 'rgba(56,189,248,0.45)' : 'rgba(148,163,184,0.28)'}
+                      stroke={
+                        isSupersede
+                          ? 'var(--ui-warning, var(--amber))'
+                          : edge.active
+                            ? 'color-mix(in srgb, var(--ui-accent, var(--accent)) 48%, transparent)'
+                            : 'color-mix(in srgb, var(--ui-muted, var(--muted)) 34%, transparent)'
+                      }
                       strokeWidth={isSupersede ? 1.8 : 1.1}
                       strokeDasharray={isSupersede || !edge.active ? '4 3' : undefined}
                     />
@@ -748,12 +763,14 @@ export function RelationshipMemoryDrawer({
                   if (!p) return null;
                   const r = node.kind === 'core' ? 24 : node.kind === 'category' ? 14 : node.kind === 'memory' ? 10 : 7;
                   const fill = node.kind === 'core'
-                    ? '#0ea5e9'
+                    ? 'var(--ui-accent, var(--accent))'
                     : node.kind === 'category'
-                      ? '#0d9488'
+                      ? 'var(--ui-warning, var(--amber))'
                       : node.kind === 'entity'
-                        ? '#10b981'
-                        : node.active ? '#38bdf8' : '#64748b';
+                        ? 'var(--ui-success, var(--green))'
+                        : node.active
+                          ? 'var(--ui-info, var(--violet, var(--ui-accent)))'
+                          : 'var(--ui-muted, var(--muted))';
                   return (
                     <g
                       key={node.id}
@@ -761,7 +778,7 @@ export function RelationshipMemoryDrawer({
                       className="memory-graph-node"
                       onClick={() => setSelectedNode(node)}
                     >
-                      <circle r={r} fill={fill} opacity={node.active ? 0.92 : 0.52} stroke="#0f172a" strokeWidth="1.5" />
+                      <circle r={r} fill={fill} opacity={node.active ? 0.92 : 0.52} stroke="var(--ui-surface, var(--panel))" strokeWidth="1.5" />
                       <text y={r + 12} textAnchor="middle" fontSize={node.kind === 'core' ? '11' : '9.5'} fill="currentColor">
                         {node.label.slice(0, 10)}
                       </text>
@@ -786,7 +803,7 @@ export function RelationshipMemoryDrawer({
       ) : (
         <div className="memory-list" ref={listScrollRef}>
           {showSkeleton && !items.length ? (
-            <div className="erdai-skeleton-stack">
+            <div className="nisoo-skeleton-stack">
               <UiSkeleton lines={2} />
               <UiSkeleton lines={2} />
             </div>
@@ -864,6 +881,7 @@ export function RelationshipMemoryDrawer({
           )}
         </div>
       )}
-    </InfoDialog>
+      </div>
+    </UiDrawer>
   );
 }

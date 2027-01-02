@@ -1187,21 +1187,3 @@ func applyGroupFlowScoreWithEvents(
 	}
 	return adjusted
 }
-
-func (a *AgentRuntime) applyGroupFlowScore(
-	ctx context.Context,
-	memoryConversation, personaID string,
-	addressKeywords []string,
-	message string,
-	score float64,
-	unaddressedMode string,
-) float64 {
-	if a == nil || a.memory == nil || score <= 0 {
-		return score
-	}
-	recent, err := a.memory.RecentPersonaGroupEvents(ctx, memoryConversation, personaID, 20)
-	if err != nil {
-		return score
-	}
-	return applyGroupFlowScoreWithEvents(recent, addressKeywords, message, score, unaddressedMode)
-}

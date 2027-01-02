@@ -152,14 +152,6 @@ func normalizeKnowledgeNamespaces(namespaces []string) []string {
 	return result
 }
 
-func stringSliceToAny(values []string) []any {
-	args := make([]any, len(values))
-	for i, value := range values {
-		args[i] = value
-	}
-	return args
-}
-
 func knowledgeNamespaceFilter(namespaces []string) (string, []any) {
 	namespaces = normalizeKnowledgeNamespaces(namespaces)
 	placeholders := make([]string, len(namespaces))
@@ -870,7 +862,7 @@ func (a *AgentRuntime) keywordChunkScoresForNamespaces(ctx context.Context, name
 	if len(scores) > 0 {
 		return scores
 	}
-	if terms := nativeKeywordTerms(query); len(terms) > 0 && !(len(terms) == 1 && terms[0] == strings.TrimSpace(query)) {
+	if terms := nativeKeywordTerms(query); len(terms) > 0 && (len(terms) != 1 || terms[0] != strings.TrimSpace(query)) {
 		runChunkLike(terms)
 	}
 	return scores

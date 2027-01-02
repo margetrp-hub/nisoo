@@ -34,336 +34,32 @@ import {
 import { apiRequest, buildClientAuthHeaders, resolveApiUrl, type Persona } from '../../lib/api';
 import { useVoiceAudition } from './useVoiceAudition';
 import '../../styles/persona-workshop.css';
+import {
+  WORKSHOP_TAG_QUICK_FILTERS,
+  buildInitialBlueprint,
+  normalizeBlueprintPayload,
+  parseCatchphraseText,
+  readExtraNumber,
+  readExtraString,
+  readExtraStringArray,
+  resolveAvatarColor,
+  type PersonaWorkshopActivatedPayload,
+  type PersonaWorkshopBlueprint,
+  type PersonaWorkshopPanelProps,
+  type VoiceTTSPreviewResponse,
+  type WorkshopArchetypePreset,
+  type WorkshopBlueprintGetResponse,
+  type WorkshopCatalogResponse,
+  type WorkshopCompiledPersona,
+  type WorkshopConflict,
+  type WorkshopCreateResponse,
+  type WorkshopDimension,
+  type WorkshopDimensionItem,
+  type WorkshopPreviewResponse,
+  type WorkshopSelectionMode,
+} from './personaWorkshopTypes';
 
-export type PersonaWorkshopBlueprint = {
-  name: string;
-  tagline: string;
-  personalityPrimaryId: string;
-  personalitySecondaryId?: string;
-  speechStyleId: string;
-  relationshipId: string;
-  traitIds: string[];
-  voicePresetId: string;
-  visualPresetId: string;
-  visualLoraId?: string;
-  customTraitsNote?: string;
-  customVisualNote?: string;
-  customCatchphrases?: string[];
-  sharedWorldbookIds?: string[];
-};
-
-export type WorkshopDimensionItem = {
-  id: string;
-  label: string;
-  tagline?: string;
-  description?: string;
-  tags?: string[];
-  promptFragment?: string;
-  conflictsWith?: string[];
-  triggers?: string[];
-  supports?: string[];
-  conflicts?: string[];
-  extra?: Record<string, unknown>;
-};
-
-export type WorkshopSelectionMode =
-  | 'single_plus_contrast'
-  | 'single'
-  | 'multi_1_3'
-  | string;
-
-export type WorkshopDimension = {
-  key: string;
-  title: string;
-  subtitle?: string;
-  selectionMode: WorkshopSelectionMode;
-  items: WorkshopDimensionItem[];
-};
-
-export type WorkshopArchetypePreset = {
-  archetypeId: string;
-  name: string;
-  tagline?: string;
-  blueprint: PersonaWorkshopBlueprint;
-};
-
-export type WorkshopCatalogResponse = {
-  version?: string;
-  dimensions: WorkshopDimension[];
-  presetsFromArchetypes?: WorkshopArchetypePreset[];
-};
-
-export type WorkshopConflict = {
-  level: 'warn' | 'error' | string;
-  blockA?: string;
-  blockB?: string;
-  reason: string;
-};
-
-export type WorkshopCompiledPersona = {
-  name?: string;
-  tagline?: string;
-  tags?: string[];
-  description?: string;
-  personality?: string;
-  scenario?: string;
-  firstMessage?: string;
-  systemPrompt?: string;
-  postHistory?: string;
-  expressionPrompt?: string;
-  visualDescription?: string;
-  visualOverride?: string;
-  voiceHint?: string;
-  voicePresetId?: string;
-  loraManifestRef?: string;
-  catchphrases?: string[];
-  maxReplyChars?: number;
-  maxReplySentences?: number;
-  traitsCount?: number;
-  samplesCount?: number;
-  worldbooksCount?: number;
-  structuredBlockPrompt?: string;
-};
-
-export type WorkshopPreviewResponse = {
-  ok?: boolean;
-  conflicts?: WorkshopConflict[];
-  compiled?: WorkshopCompiledPersona;
-  blueprint?: PersonaWorkshopBlueprint;
-};
-
-export type WorkshopCreateResponse = {
-  ok?: boolean;
-  personaId?: string;
-  persona?: Persona;
-  conflicts?: WorkshopConflict[];
-  compiled?: WorkshopCompiledPersona;
-  blueprint?: PersonaWorkshopBlueprint;
-};
-
-export type PersonaWorkshopActivatedPayload = {
-  personaId: string;
-  persona?: Persona;
-  isNew: boolean;
-};
-
-type WorkshopBlueprintGetResponse = {
-  ok?: boolean;
-  personaId?: string;
-  inferred?: boolean;
-  blueprint?: PersonaWorkshopBlueprint;
-  compiled?: WorkshopCompiledPersona;
-  conflicts?: WorkshopConflict[];
-};
-
-type VoiceTTSPreviewResponse = {
-  ok?: boolean;
-  audioUrl?: string;
-  fallback?: string;
-  voicePresetId?: string;
-  voice?: string;
-  styleHint?: string;
-};
-
-type PersonaWorkshopPanelProps = {
-  active: boolean;
-  editPersonaId?: string;
-  importedBlueprint?: PersonaWorkshopBlueprint | null;
-  onClearEditMode?: () => void;
-  onActivated: (payload: PersonaWorkshopActivatedPayload) => Promise<void> | void;
-  onCloseModal: () => void;
-  onSwitchToSimpleForm: () => void;
-};
-
-const WORKSHOP_TAG_QUICK_FILTERS: Array<{
-  id: string;
-  label: string;
-  keywords: string[];
-}> = [
-  { id: 'all', label: '全部标签', keywords: [] },
-  {
-    id: 'queen',
-    label: '高冷 / 御姐',
-    keywords: ['高冷', '御姐', '女王', '清冷', '大姐姐', '年上', '高岭之花', '浓颜'],
-  },
-  {
-    id: 'loli',
-    label: '萝莉 / 甜妹',
-    keywords: ['萝莉', '甜萌', '甜妹', '撒娇', '软萌', '双马尾', '粘人', '软糯'],
-  },
-  {
-    id: 'tsun',
-    label: '傲娇 / 奶凶',
-    keywords: ['傲娇', '奶凶', '毒舌心软', '嘴硬', '冤家', '双标', '好胜'],
-  },
-  {
-    id: 'dark',
-    label: '腹黑 / 病娇 / 小恶魔',
-    keywords: ['腹黑', '病娇', '小恶魔', '占有欲', '偏执', '天然黑', '吃醋', '独占'],
-  },
-  {
-    id: 'gentle',
-    label: '温柔 / 治愈',
-    keywords: ['温柔', '治愈', '森系', '知性', '陪伴', '共情'],
-  },
-  {
-    id: 'shy',
-    label: '社恐 / 呆萌',
-    keywords: ['社恐', '宅女', '呆萌', '慢热', '慵懒', '反差萌'],
-  },
-  {
-    id: 'boy',
-    label: '少年 / 男主',
-    keywords: ['男', '少年', '忠犬', '直球', '清隽'],
-  },
-];
-
-function readExtraString(item: WorkshopDimensionItem | undefined, key: string): string {
-  if (!item?.extra) return '';
-  const val = item.extra[key];
-  return typeof val === 'string' ? val.trim() : '';
-}
-
-function readExtraNumber(item: WorkshopDimensionItem | undefined, key: string): number | null {
-  if (!item?.extra) return null;
-  const val = item.extra[key];
-  return typeof val === 'number' && Number.isFinite(val) ? val : null;
-}
-
-function readExtraStringArray(item: WorkshopDimensionItem | undefined, key: string): string[] {
-  if (!item?.extra) return [];
-  const val = item.extra[key];
-  if (!Array.isArray(val)) return [];
-  return val.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0);
-}
-
-function parseCatchphraseText(raw: string): string[] {
-  return raw
-    .split(/[\n,，、;；]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .slice(0, 8);
-}
-
-function buildInitialBlueprint(catalog: WorkshopCatalogResponse): PersonaWorkshopBlueprint {
-  const byKey = new Map<string, WorkshopDimension>();
-  for (const dim of catalog.dimensions || []) {
-    byKey.set(dim.key, dim);
-  }
-  const firstId = (key: string) => byKey.get(key)?.items?.[0]?.id || '';
-  const traitItems = byKey.get('traits')?.items || [];
-  const defaultTraits = traitItems.slice(0, Math.min(2, traitItems.length)).map((t) => t.id);
-  const visualFirst = byKey.get('visualPreset')?.items?.[0];
-  const defaultLoraId = readExtraString(visualFirst, 'loraId');
-
-  return {
-    name: '',
-    tagline: '',
-    personalityPrimaryId: firstId('personality'),
-    personalitySecondaryId: '',
-    speechStyleId: firstId('speechStyle'),
-    relationshipId: firstId('relationship'),
-    traitIds: defaultTraits,
-    voicePresetId: firstId('voicePreset'),
-    visualPresetId: firstId('visualPreset'),
-    visualLoraId: defaultLoraId,
-    customTraitsNote: '',
-    customVisualNote: '',
-    customCatchphrases: [],
-  };
-}
-
-function normalizeBlueprintPayload(
-  raw: unknown,
-  catalog: WorkshopCatalogResponse | null,
-): PersonaWorkshopBlueprint | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const obj = raw as Record<string, unknown>;
-  const candidate =
-    obj.blueprint && typeof obj.blueprint === 'object' && !Array.isArray(obj.blueprint)
-      ? (obj.blueprint as Record<string, unknown>)
-      : obj;
-
-  const str = (key: string) => {
-    const val = candidate[key];
-    return typeof val === 'string' ? val.trim() : '';
-  };
-
-  const strArr = (key: string) => {
-    const val = candidate[key];
-    if (!Array.isArray(val)) return [];
-    return val
-      .filter((item): item is string => typeof item === 'string')
-      .map((s) => s.trim())
-      .filter(Boolean);
-  };
-
-  const base = catalog ? buildInitialBlueprint(catalog) : null;
-  const validIdsFor = (dimKey: string) => {
-    const dim = catalog?.dimensions.find((d) => d.key === dimKey);
-    return dim ? new Set(dim.items.map((item) => item.id)) : null;
-  };
-  const pickValid = (dimKey: string, val: string, fallback: string) => {
-    if (!val) return fallback;
-    const valid = validIdsFor(dimKey);
-    if (!valid || valid.size === 0 || valid.has(val)) return val;
-    return fallback;
-  };
-
-  const traitSet = validIdsFor('traits');
-  const rawTraits = strArr('traitIds').filter((id) => !traitSet || traitSet.has(id));
-  const nextTraits = (rawTraits.length > 0 ? rawTraits : base?.traitIds || []).slice(0, 3);
-
-  const primary = pickValid('personality', str('personalityPrimaryId'), base?.personalityPrimaryId || '');
-  const rawSecondary = str('personalitySecondaryId');
-  const secondary =
-    rawSecondary && rawSecondary !== primary
-      ? pickValid('personality', rawSecondary, '')
-      : '';
-
-  const speech = pickValid('speechStyle', str('speechStyleId'), base?.speechStyleId || '');
-  const rel = pickValid('relationship', str('relationshipId'), base?.relationshipId || '');
-  const voice = pickValid('voicePreset', str('voicePresetId'), base?.voicePresetId || '');
-  const visual = pickValid('visualPreset', str('visualPresetId'), base?.visualPresetId || '');
-
-  if (!primary && !speech && !rel && !voice && !visual) {
-    return null;
-  }
-
-  return {
-    name: str('name'),
-    tagline: str('tagline'),
-    personalityPrimaryId: primary,
-    personalitySecondaryId: secondary,
-    speechStyleId: speech,
-    relationshipId: rel,
-    traitIds: nextTraits,
-    voicePresetId: voice,
-    visualPresetId: visual,
-    visualLoraId: str('visualLoraId'),
-    customTraitsNote: str('customTraitsNote'),
-    customVisualNote: str('customVisualNote'),
-    customCatchphrases: strArr('customCatchphrases').slice(0, 8),
-    ...(Array.isArray(candidate.sharedWorldbookIds)
-      ? { sharedWorldbookIds: strArr('sharedWorldbookIds') }
-      : {}),
-  };
-}
-
-function resolveAvatarColor(seed: string): string {
-  const palettes = [
-    '#be123c',
-    '#2563eb',
-    '#0284c7',
-    '#059669',
-    '#b45309',
-  ];
-  let hash = 0;
-  for (let i = 0; i < seed.length; i += 1) {
-    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
-  }
-  return palettes[hash % palettes.length];
-}
+export type { PersonaWorkshopActivatedPayload, PersonaWorkshopBlueprint, PersonaWorkshopPanelProps };
 
 export function PersonaWorkshopPanel({
   active,
@@ -988,7 +684,7 @@ export function PersonaWorkshopPanel({
     matchedCount: number,
   ) => {
     if (!dim.items || dim.items.length === 0) {
-      return <div className="muse-workshop-dim-empty">该维度暂无可用积木</div>;
+      return <div className="nisoo-workshop-dim-empty">该维度暂无可用积木</div>;
     }
 
     const noMatchBanner =
@@ -1001,14 +697,14 @@ export function PersonaWorkshopPanel({
                 })
               : [];
             return (
-              <div className="muse-workshop-filter-empty-note">
+              <div className="nisoo-workshop-filter-empty-note">
                 <span>未找到匹配积木，已保留当前选中项。</span>
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   {suggestions.map((s) => (
                     <button
                       key={s.id}
                       type="button"
-                      className="muse-workshop-clear-link"
+                      className="nisoo-workshop-clear-link"
                       onClick={() => {
                         setTagSearchQuery(s.label);
                         setActiveQuickTagId('all');
@@ -1019,7 +715,7 @@ export function PersonaWorkshopPanel({
                   ))}
                   <button
                     type="button"
-                    className="muse-workshop-clear-link"
+                    className="nisoo-workshop-clear-link"
                     onClick={() => {
                       setTagSearchQuery('');
                       setActiveQuickTagId('all');
@@ -1037,17 +733,17 @@ export function PersonaWorkshopPanel({
     if (dim.key === 'personality' || dim.selectionMode === 'single_plus_contrast') {
       const primaryConflicts = new Set(selectedPrimaryPersonality?.conflictsWith || []);
       return (
-        <div className="muse-workshop-personality-wrap">
+        <div className="nisoo-workshop-personality-wrap">
           {noMatchBanner}
-          <div className="muse-workshop-sublabel">主性格底色（必选 1 项）</div>
-          <div className="muse-workshop-block-grid">
+          <div className="nisoo-workshop-sublabel">主性格底色（必选 1 项）</div>
+          <div className="nisoo-workshop-block-grid">
             {visibleItems.map((item) => {
               const isPrimary = blueprint.personalityPrimaryId === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  className={`muse-workshop-block${isPrimary ? ' is-selected' : ''}`}
+                  className={`nisoo-workshop-block${isPrimary ? ' is-selected' : ''}`}
                   onClick={() => {
                     setSelectedPresetId('');
                     setBlueprint((prev) => ({
@@ -1060,10 +756,10 @@ export function PersonaWorkshopPanel({
                     }));
                   }}
                 >
-                  <div className="muse-workshop-block-head">
+                  <div className="nisoo-workshop-block-head">
                     <strong>{item.label}</strong>
                     {isPrimary ? (
-                      <span className="muse-workshop-badge is-primary">
+                      <span className="nisoo-workshop-badge is-primary">
                         <Check size={11} />
                         <span>主</span>
                       </span>
@@ -1075,12 +771,12 @@ export function PersonaWorkshopPanel({
             })}
           </div>
 
-          <div className="muse-workshop-sublabel">
+          <div className="nisoo-workshop-sublabel">
             <span>反差副性格（可选，点击可取消）</span>
             {selectedSecondaryPersonality ? (
               <button
                 type="button"
-                className="muse-workshop-clear-link"
+                className="nisoo-workshop-clear-link"
                 onClick={() =>
                   setBlueprint((prev) => ({ ...prev, personalitySecondaryId: '' }))
                 }
@@ -1089,7 +785,7 @@ export function PersonaWorkshopPanel({
               </button>
             ) : null}
           </div>
-          <div className="muse-workshop-chip-pool">
+          <div className="nisoo-workshop-chip-pool">
             {visibleItems.map((item) => {
               const isPrimary = blueprint.personalityPrimaryId === item.id;
               const isSecondary = blueprint.personalitySecondaryId === item.id;
@@ -1108,7 +804,7 @@ export function PersonaWorkshopPanel({
                         ? '与当前主性格存在冲突或强反差'
                         : item.tagline || item.label
                   }
-                  className={`muse-workshop-contrast-chip${isSecondary ? ' is-selected' : ''}${hasConflict && !isPrimary ? ' has-conflict' : ''}`}
+                  className={`nisoo-workshop-contrast-chip${isSecondary ? ' is-selected' : ''}${hasConflict && !isPrimary ? ' has-conflict' : ''}`}
                   onClick={() => {
                     setSelectedPresetId('');
                     setBlueprint((prev) => ({
@@ -1120,7 +816,7 @@ export function PersonaWorkshopPanel({
                 >
                   <span>{item.label}</span>
                   {hasConflict && !isPrimary ? (
-                    <AlertTriangle size={11} className="muse-workshop-warn-ico" />
+                    <AlertTriangle size={11} className="nisoo-workshop-warn-ico" />
                   ) : null}
                 </button>
               );
@@ -1133,9 +829,9 @@ export function PersonaWorkshopPanel({
     // 维度 4：情绪特质（多选 1~3 个）
     if (dim.key === 'traits' || dim.selectionMode === 'multi_1_3') {
       return (
-        <div className="muse-workshop-traits-wrap">
+        <div className="nisoo-workshop-traits-wrap">
           {noMatchBanner}
-          <div className="muse-workshop-block-grid">
+          <div className="nisoo-workshop-block-grid">
             {visibleItems.map((item) => {
               const selected = blueprint.traitIds.includes(item.id);
               const limitReached = !selected && blueprint.traitIds.length >= 3;
@@ -1143,16 +839,16 @@ export function PersonaWorkshopPanel({
                 <button
                   key={item.id}
                   type="button"
-                  className={`muse-workshop-block${selected ? ' is-selected' : ''}${limitReached ? ' is-muted' : ''}`}
+                  className={`nisoo-workshop-block${selected ? ' is-selected' : ''}${limitReached ? ' is-muted' : ''}`}
                   onClick={() => {
                     setSelectedPresetId('');
                     toggleTrait(item.id);
                   }}
                 >
-                  <div className="muse-workshop-block-head">
+                  <div className="nisoo-workshop-block-head">
                     <strong>{item.label}</strong>
                     {selected ? (
-                      <span className="muse-workshop-badge is-primary">
+                      <span className="nisoo-workshop-badge is-primary">
                         <Check size={11} />
                       </span>
                     ) : null}
@@ -1163,8 +859,8 @@ export function PersonaWorkshopPanel({
             })}
           </div>
 
-          <div className="muse-workshop-extra-grid">
-            <label className="muse-custom-field">
+          <div className="nisoo-workshop-extra-grid">
+            <label className="nisoo-custom-field">
               <span>补充特质 / 反差小习惯（可选）</span>
               <input
                 type="text"
@@ -1176,7 +872,7 @@ export function PersonaWorkshopPanel({
                 maxLength={120}
               />
             </label>
-            <label className="muse-custom-field">
+            <label className="nisoo-custom-field">
               <span>自定义口癖（可选，逗号或顿号分隔）</span>
               <input
                 type="text"
@@ -1229,9 +925,9 @@ export function PersonaWorkshopPanel({
     };
 
     return (
-      <div className="muse-workshop-single-wrap">
+      <div className="nisoo-workshop-single-wrap">
         {noMatchBanner}
-        <div className="muse-workshop-block-grid">
+        <div className="nisoo-workshop-block-grid">
           {visibleItems.map((item) => {
             const isSelected = selectedId === item.id;
             const loraId = readExtraString(item, 'loraId');
@@ -1246,20 +942,20 @@ export function PersonaWorkshopPanel({
               <button
                 key={item.id}
                 type="button"
-                className={`muse-workshop-block${isSelected ? ' is-selected' : ''}`}
+                className={`nisoo-workshop-block${isSelected ? ' is-selected' : ''}`}
                 onClick={() => handleSelectSingle(item)}
               >
-                <div className="muse-workshop-block-head">
+                <div className="nisoo-workshop-block-head">
                   <strong>{item.label}</strong>
                   {isSelected ? (
-                    <span className="muse-workshop-badge is-primary">
+                    <span className="nisoo-workshop-badge is-primary">
                       <Check size={11} />
                     </span>
                   ) : null}
                 </div>
                 {subHint ? <p>{subHint}</p> : null}
                 {Array.isArray(item.tags) && item.tags.length > 0 ? (
-                  <div className="muse-workshop-block-tags">
+                  <div className="nisoo-workshop-block-tags">
                     {item.tags.slice(0, 3).map((tag) => (
                       <span key={tag}>{tag}</span>
                     ))}
@@ -1271,15 +967,15 @@ export function PersonaWorkshopPanel({
         </div>
 
         {dim.key === 'voicePreset' && selectedVoicePreset ? (
-          <div className="muse-workshop-voice-audition-bar">
-            <div className="muse-workshop-voice-audition-info">
+          <div className="nisoo-workshop-voice-audition-bar">
+            <div className="nisoo-workshop-voice-audition-info">
               <Volume2 size={14} />
               <span>当前声线：{selectedVoicePreset.label}</span>
               {selectedVoicePreset.tagline ? <small>{selectedVoicePreset.tagline}</small> : null}
             </div>
             <button
               type="button"
-              className="muse-soft-pill-sm muse-workshop-voice-audition-btn"
+              className="nisoo-soft-pill-sm nisoo-workshop-voice-audition-btn"
               onClick={() =>
                 void handleAuditionVoice(selectedVoicePreset.id, selectedVoicePreset.label)
               }
@@ -1300,8 +996,8 @@ export function PersonaWorkshopPanel({
         ) : null}
 
         {dim.key === 'visualPreset' ? (
-          <div className="muse-workshop-extra-grid">
-            <label className="muse-custom-field">
+          <div className="nisoo-workshop-extra-grid">
+            <label className="nisoo-custom-field">
               <span>视觉 LoRA ID（可选微调）</span>
               <input
                 type="text"
@@ -1316,7 +1012,7 @@ export function PersonaWorkshopPanel({
                 maxLength={80}
               />
             </label>
-            <label className="muse-custom-field">
+            <label className="nisoo-custom-field">
               <span>补充穿搭 / 光影描述（可选）</span>
               <input
                 type="text"
@@ -1352,7 +1048,7 @@ export function PersonaWorkshopPanel({
 
   if (loadingCatalog && !catalog) {
     return (
-      <div className="muse-gallery-pane" style={{ padding: 20 }}>
+      <div className="nisoo-gallery-pane" style={{ padding: 20 }}>
         {showCatalogSkeleton ? (
           <div style={{ display: 'grid', gap: 14 }}>
             <UiSkeleton lines={3} />
@@ -1366,12 +1062,12 @@ export function PersonaWorkshopPanel({
 
   if (catalogError && !catalog) {
     return (
-      <div className="muse-gallery-pane">
+      <div className="nisoo-gallery-pane">
         <UiEmptyState illustration="offline" title="工坊目录暂未加载" description={catalogError}>
-          <div className="muse-workshop-fallback-actions">
+          <div className="nisoo-workshop-fallback-actions">
             <button
               type="button"
-              className="muse-soft-pill-sm"
+              className="nisoo-soft-pill-sm"
               onClick={() => void loadCatalog(true)}
             >
               <RefreshCw size={13} />
@@ -1379,7 +1075,7 @@ export function PersonaWorkshopPanel({
             </button>
             <button
               type="button"
-              className="muse-primary-pill-sm"
+              className="nisoo-primary-pill-sm"
               onClick={onSwitchToSimpleForm}
             >
               <SlidersHorizontal size={13} />
@@ -1417,19 +1113,19 @@ export function PersonaWorkshopPanel({
 
   return (
     <form
-      className="muse-gallery-pane muse-workshop-root"
+      className="nisoo-gallery-pane nisoo-workshop-root"
       onSubmit={(ev) => void handleCreatePersona(ev)}
     >
       {/* 顶部工具栏：精选配方魔改 + Blueprint JSON 导入/导出 + 极简表单切换 */}
-      <div className="muse-workshop-toolbar">
-        <div className="muse-workshop-preset-picker">
-          <span className="muse-workshop-toolbar-label">
+      <div className="nisoo-workshop-toolbar">
+        <div className="nisoo-workshop-preset-picker">
+          <span className="nisoo-workshop-toolbar-label">
             <Wand2 size={13} />
             <span>配方魔改：</span>
           </span>
           <select
             aria-label="加载精选配方魔改"
-            className="muse-workshop-select"
+            className="nisoo-workshop-select"
             value={selectedPresetId}
             onChange={(e) => {
               const target = presets.find((p) => p.archetypeId === e.target.value);
@@ -1460,10 +1156,10 @@ export function PersonaWorkshopPanel({
           </select>
         </div>
 
-        <div className="muse-workshop-toolbar-actions">
+        <div className="nisoo-workshop-toolbar-actions">
           <button
             type="button"
-            className="muse-soft-pill-sm"
+            className="nisoo-soft-pill-sm"
             onClick={() => void handleExportBlueprint()}
             title="复制当前 Blueprint JSON 到剪贴板"
           >
@@ -1472,7 +1168,7 @@ export function PersonaWorkshopPanel({
           </button>
           <button
             type="button"
-            className={`muse-soft-pill-sm${showJsonPanel ? ' is-active' : ''}`}
+            className={`nisoo-soft-pill-sm${showJsonPanel ? ' is-active' : ''}`}
             onClick={handleToggleJsonPanel}
             title="粘贴或编辑 Blueprint JSON"
           >
@@ -1481,7 +1177,7 @@ export function PersonaWorkshopPanel({
           </button>
           <button
             type="button"
-            className="muse-soft-pill-sm"
+            className="nisoo-soft-pill-sm"
             onClick={onSwitchToSimpleForm}
             title="切换为传统 5 字段极简文本表单"
           >
@@ -1492,8 +1188,8 @@ export function PersonaWorkshopPanel({
       </div>
 
       {isEditing ? (
-        <div className="muse-workshop-edit-banner">
-          <div className="muse-workshop-edit-banner-text">
+        <div className="nisoo-workshop-edit-banner">
+          <div className="nisoo-workshop-edit-banner-text">
             <strong>正在热改角色「{editPersonaId}」</strong>
             <span>
               {editLoading
@@ -1505,7 +1201,7 @@ export function PersonaWorkshopPanel({
           </div>
           <button
             type="button"
-            className="muse-soft-pill-sm"
+            className="nisoo-soft-pill-sm"
             onClick={() => {
               onClearEditMode?.();
               setEditInferred(false);
@@ -1523,17 +1219,17 @@ export function PersonaWorkshopPanel({
         </div>
       ) : null}
 
-      {editError ? <div className="muse-settings-alert is-err">{editError}</div> : null}
+      {editError ? <div className="nisoo-settings-alert is-err">{editError}</div> : null}
 
       {/* 可折叠的 Blueprint JSON 导入/导出框 */}
       {showJsonPanel ? (
-        <div className="muse-workshop-json-drawer">
-          <div className="muse-workshop-json-head">
+        <div className="nisoo-workshop-json-drawer">
+          <div className="nisoo-workshop-json-head">
             <strong>Blueprint JSON 导入 / 编辑</strong>
-            <div className="muse-inline-btn-pair">
+            <div className="nisoo-inline-btn-pair">
               <button
                 type="button"
-                className="muse-soft-pill-sm"
+                className="nisoo-soft-pill-sm"
                 onClick={() => void handlePasteFromClipboard()}
               >
                 <Upload size={12} />
@@ -1541,7 +1237,7 @@ export function PersonaWorkshopPanel({
               </button>
               <button
                 type="button"
-                className="muse-primary-pill-sm"
+                className="nisoo-primary-pill-sm"
                 onClick={handleImportJson}
               >
                 <Check size={12} />
@@ -1549,9 +1245,9 @@ export function PersonaWorkshopPanel({
               </button>
             </div>
           </div>
-          {jsonError ? <div className="muse-settings-alert is-err">{jsonError}</div> : null}
+          {jsonError ? <div className="nisoo-settings-alert is-err">{jsonError}</div> : null}
           <textarea
-            className="muse-workshop-json-textarea"
+            className="nisoo-workshop-json-textarea"
             rows={5}
             value={jsonDraft}
             onChange={(e) => setJsonDraft(e.target.value)}
@@ -1560,23 +1256,23 @@ export function PersonaWorkshopPanel({
         </div>
       ) : null}
 
-      {createError ? <div className="muse-settings-alert is-err">{createError}</div> : null}
+      {createError ? <div className="nisoo-settings-alert is-err">{createError}</div> : null}
 
-      <div className="muse-workshop-layout">
+      <div className="nisoo-workshop-layout">
         {/* 左栏：身份输入 + 6 维积木拼装区 */}
-        <div className="muse-workshop-builder">
-          <section className="muse-workshop-dim-card">
-            <div className="muse-workshop-dim-head">
-              <div className="muse-workshop-dim-title-row">
-                <span className="muse-workshop-dim-index">0</span>
+        <div className="nisoo-workshop-builder">
+          <section className="nisoo-workshop-dim-card">
+            <div className="nisoo-workshop-dim-head">
+              <div className="nisoo-workshop-dim-title-row">
+                <span className="nisoo-workshop-dim-index">0</span>
                 <div>
                   <h3>基础身份名片</h3>
                   <p>先定下名字与一句话记忆点，6 维积木会在右侧即时合成开场白与设定</p>
                 </div>
               </div>
             </div>
-            <div className="muse-custom-form-grid">
-              <label className="muse-custom-field">
+            <div className="nisoo-custom-form-grid">
+              <label className="nisoo-custom-field">
                 <span>
                   角色名称 <em>*</em>
                 </span>
@@ -1592,7 +1288,7 @@ export function PersonaWorkshopPanel({
                   required
                 />
               </label>
-              <label className="muse-custom-field">
+              <label className="nisoo-custom-field">
                 <span>一句话标语</span>
                 <input
                   type="text"
@@ -1607,8 +1303,8 @@ export function PersonaWorkshopPanel({
             </div>
           </section>
 
-          <div className="muse-workshop-tag-filter-bar" role="region" aria-label="人物标准标签快筛">
-            <div className="muse-workshop-tag-search-box">
+          <div className="nisoo-workshop-tag-filter-bar" role="region" aria-label="人物标准标签快筛">
+            <div className="nisoo-workshop-tag-search-box">
               <Search size={13} />
               <input
                 type="text"
@@ -1627,7 +1323,7 @@ export function PersonaWorkshopPanel({
               {tagSearchQuery || activeQuickTagId !== 'all' ? (
                 <button
                   type="button"
-                  className="muse-workshop-tag-clear-btn"
+                  className="nisoo-workshop-tag-clear-btn"
                   onClick={() => {
                     setTagSearchQuery('');
                     setActiveQuickTagId('all');
@@ -1638,12 +1334,12 @@ export function PersonaWorkshopPanel({
                 </button>
               ) : null}
             </div>
-            <div className="muse-workshop-tag-pills">
+            <div className="nisoo-workshop-tag-pills">
               {WORKSHOP_TAG_QUICK_FILTERS.map((tagFilter) => (
                 <button
                   key={tagFilter.id}
                   type="button"
-                  className={`muse-gallery-filter-chip${activeQuickTagId === tagFilter.id ? ' is-active' : ''}`}
+                  className={`nisoo-gallery-filter-chip${activeQuickTagId === tagFilter.id ? ' is-active' : ''}`}
                   onClick={() => setActiveQuickTagId(tagFilter.id)}
                 >
                   {tagFilter.label}
@@ -1672,32 +1368,32 @@ export function PersonaWorkshopPanel({
                 ? `匹配 ${matchedCount} / ${totalCount} · ${countHint}`
                 : countHint;
             return (
-              <section key={dim.key} className="muse-workshop-dim-card">
-                <div className="muse-workshop-dim-head">
-                  <div className="muse-workshop-dim-title-row">
-                    <span className="muse-workshop-dim-index">{idx + 1}</span>
+              <section key={dim.key} className="nisoo-workshop-dim-card">
+                <div className="nisoo-workshop-dim-head">
+                  <div className="nisoo-workshop-dim-title-row">
+                    <span className="nisoo-workshop-dim-index">{idx + 1}</span>
                     <div>
                       <h3>{dim.title}</h3>
                       {dim.subtitle ? <p>{dim.subtitle}</p> : null}
                     </div>
                   </div>
-                  <span className="muse-workshop-dim-pill">{displayPill}</span>
+                  <span className="nisoo-workshop-dim-pill">{displayPill}</span>
                 </div>
                 {renderDimensionBody(dim, visibleItems, matchedCount)}
               </section>
             );
           })}
           {sharedWorldbooks.length > 0 ? (
-            <section className="muse-workshop-dim-card">
-              <div className="muse-workshop-dim-head">
-                <div className="muse-workshop-dim-title-row">
-                  <span className="muse-workshop-dim-index">+</span>
+            <section className="nisoo-workshop-dim-card">
+              <div className="nisoo-workshop-dim-head">
+                <div className="nisoo-workshop-dim-title-row">
+                  <span className="nisoo-workshop-dim-index">+</span>
                   <div>
                     <h3>共享世界书联动（可选多选）</h3>
                     <p>勾选同一本世界书的角色共享世界观与合影互认；全不勾选则保持完全独立。</p>
                   </div>
                 </div>
-                <span className="muse-workshop-dim-pill">
+                <span className="nisoo-workshop-dim-pill">
                   {(blueprint.sharedWorldbookIds || []).length > 0
                     ? `已选 ${(blueprint.sharedWorldbookIds || []).length} 本`
                     : '独立世界观'}
@@ -1714,7 +1410,7 @@ export function PersonaWorkshopPanel({
                         alignItems: 'center',
                         gap: 6,
                         padding: '6px 12px',
-                        borderRadius: 10,
+                        borderRadius: 'var(--ui-radius-md, 10px)',
                         border: `1px solid ${selected ? 'var(--cyan, #38bdf8)' : 'var(--line, rgba(255,255,255,0.14))'}`,
                         background: selected ? 'rgba(56, 189, 248, 0.14)' : 'transparent',
                         cursor: 'pointer',
@@ -1745,26 +1441,26 @@ export function PersonaWorkshopPanel({
         </div>
 
         {/* 右栏：实时拼装预览区 */}
-        <aside className="muse-workshop-preview" aria-label="角色实时预览">
-          <div className="muse-workshop-preview-card">
-            <div className="muse-workshop-preview-head">
+        <aside className="nisoo-workshop-preview" aria-label="角色实时预览">
+          <div className="nisoo-workshop-preview-card">
+            <div className="nisoo-workshop-preview-head">
               <div
-                className="muse-archetype-avatar"
+                className="nisoo-archetype-avatar"
                 style={{ background: resolveAvatarColor(previewName) }}
                 aria-hidden="true"
               >
                 {previewName.slice(0, 1)}
               </div>
-              <div className="muse-workshop-preview-title">
-                <div className="muse-workshop-preview-name-row">
+              <div className="nisoo-workshop-preview-title">
+                <div className="nisoo-workshop-preview-name-row">
                   <h4>{previewName}</h4>
                   {previewLoading ? (
-                    <span className="muse-workshop-syncing">
-                      <LoaderCircle size={12} className="muse-spin" />
+                    <span className="nisoo-workshop-syncing">
+                      <LoaderCircle size={12} className="nisoo-spin" />
                       <span>合成中</span>
                     </span>
                   ) : (
-                    <span className="muse-workshop-syncing is-ready">
+                    <span className="nisoo-workshop-syncing is-ready">
                       <Blocks size={12} />
                       <span>实时预览</span>
                     </span>
@@ -1775,18 +1471,18 @@ export function PersonaWorkshopPanel({
             </div>
 
             {previewError ? (
-              <div className="muse-settings-alert is-err">{previewError}</div>
+              <div className="nisoo-settings-alert is-err">{previewError}</div>
             ) : null}
 
             {/* ① 冲突 / 反差警告 */}
             {conflicts.length > 0 ? (
-              <div className="muse-workshop-conflicts">
+              <div className="nisoo-workshop-conflicts">
                 {conflicts.map((conflict, cIdx) => {
                   const isErr = conflict.level === 'error';
                   return (
                     <div
                       key={`${conflict.blockA || ''}-${conflict.blockB || ''}-${cIdx}`}
-                      className={`muse-workshop-conflict-item${isErr ? ' is-error' : ' is-warn'}`}
+                      className={`nisoo-workshop-conflict-item${isErr ? ' is-error' : ' is-warn'}`}
                     >
                       <AlertTriangle size={14} />
                       <div>
@@ -1803,19 +1499,19 @@ export function PersonaWorkshopPanel({
                 })}
               </div>
             ) : compiled ? (
-              <div className="muse-workshop-ok-banner">
+              <div className="nisoo-workshop-ok-banner">
                 <Check size={13} />
                 <span>6 维积木契合度良好，无互斥冲突</span>
               </div>
             ) : null}
 
             {/* ② 首句开场白 */}
-            <div className="muse-workshop-preview-section">
-              <span className="muse-workshop-preview-label">
+            <div className="nisoo-workshop-preview-section">
+              <span className="nisoo-workshop-preview-label">
                 <MessageSquareQuote size={12.5} />
                 <span>首句开场白 (firstMessage)</span>
               </span>
-              <blockquote className="muse-workshop-quote">
+              <blockquote className="nisoo-workshop-quote">
                 {compiled?.firstMessage
                   ? `“${compiled.firstMessage}”`
                   : '选择积木后自动生成角色第一句打招呼台词…'}
@@ -1824,11 +1520,11 @@ export function PersonaWorkshopPanel({
 
             {/* 口癖标签 */}
             {previewCatchphrases.length > 0 ? (
-              <div className="muse-workshop-preview-section">
-                <span className="muse-workshop-preview-label">口癖与句式锚点</span>
-                <div className="muse-archetype-tags">
+              <div className="nisoo-workshop-preview-section">
+                <span className="nisoo-workshop-preview-label">口癖与句式锚点</span>
+                <div className="nisoo-archetype-tags">
                   {previewCatchphrases.map((phrase) => (
-                    <span key={phrase} className="muse-archetype-tag">
+                    <span key={phrase} className="nisoo-archetype-tag">
                       “{phrase}”
                     </span>
                   ))}
@@ -1837,18 +1533,18 @@ export function PersonaWorkshopPanel({
             ) : null}
 
             {/* 音色 & 视觉底座 / LoRA */}
-            <div className="muse-workshop-meta-list">
-              <div className="muse-workshop-meta-row">
+            <div className="nisoo-workshop-meta-list">
+              <div className="nisoo-workshop-meta-row">
                 <span>
                   <Volume2 size={12.5} />
                   <span>音色声线</span>
                 </span>
-                <div className="muse-workshop-meta-voice-val">
+                <div className="nisoo-workshop-meta-voice-val">
                   <strong>{previewVoiceHint}</strong>
                   {blueprint.voicePresetId ? (
                     <button
                       type="button"
-                      className="muse-soft-pill-sm muse-workshop-voice-audition-btn"
+                      className="nisoo-soft-pill-sm nisoo-workshop-voice-audition-btn"
                       onClick={() =>
                         void handleAuditionVoice(
                           blueprint.voicePresetId,
@@ -1871,19 +1567,19 @@ export function PersonaWorkshopPanel({
                   ) : null}
                 </div>
               </div>
-              <div className="muse-workshop-meta-row">
+              <div className="nisoo-workshop-meta-row">
                 <span>视觉底座</span>
                 <strong>{selectedVisualPreset?.label || '未选择'}</strong>
               </div>
-              <div className="muse-workshop-meta-row">
+              <div className="nisoo-workshop-meta-row">
                 <span>LoRA 锚点</span>
                 <code>{previewLoraRef}</code>
               </div>
               {compiled?.visualDescription ? (
-                <p className="muse-workshop-visual-desc">{compiled.visualDescription}</p>
+                <p className="nisoo-workshop-visual-desc">{compiled.visualDescription}</p>
               ) : null}
               {compiled ? (
-                <div className="muse-workshop-stats-line">
+                <div className="nisoo-workshop-stats-line">
                   <span>
                     回复限制：
                     {compiled.maxReplyChars ? `${compiled.maxReplyChars}字` : '默认'}
@@ -1898,38 +1594,38 @@ export function PersonaWorkshopPanel({
             </div>
 
             {/* ③ 可折叠查看 <persona_blocks_v1> 结构化积木 Prompt */}
-            <div className="muse-workshop-prompt-fold">
+            <div className="nisoo-workshop-prompt-fold">
               <button
                 type="button"
-                className="muse-workshop-fold-toggle"
+                className="nisoo-workshop-fold-toggle"
                 aria-expanded={promptExpanded}
                 onClick={() => setPromptExpanded((prev) => !prev)}
               >
-                <span className="muse-workshop-fold-title">
+                <span className="nisoo-workshop-fold-title">
                   <Code2 size={13} />
                   <span>查看 &lt;persona_blocks_v1&gt; 结构化积木 Prompt</span>
                 </span>
                 {promptExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
               </button>
               {promptExpanded ? (
-                <pre className="muse-workshop-prompt-code">
+                <pre className="nisoo-workshop-prompt-code">
                   {compiled?.structuredBlockPrompt || '等待后端编译 <persona_blocks_v1>…'}
                 </pre>
               ) : null}
             </div>
 
             {/* 底部主生成 / 热更新 & CCv3 导出按钮 */}
-            <div className="muse-workshop-preview-footer">
+            <div className="nisoo-workshop-preview-footer">
               {isEditing ? (
-                <div className="muse-workshop-export-row">
+                <div className="nisoo-workshop-export-row">
                   <button
                     type="button"
-                    className="muse-soft-pill-sm"
+                    className="nisoo-soft-pill-sm"
                     disabled={Boolean(exportingFormat) || editLoading}
                     onClick={() => void handleExportCard('ccv3_png')}
                   >
                     {exportingFormat === 'ccv3_png' ? (
-                      <LoaderCircle size={12.5} className="muse-spin" />
+                      <LoaderCircle size={12.5} className="nisoo-spin" />
                     ) : (
                       <Download size={12.5} />
                     )}
@@ -1937,12 +1633,12 @@ export function PersonaWorkshopPanel({
                   </button>
                   <button
                     type="button"
-                    className="muse-soft-pill-sm"
+                    className="nisoo-soft-pill-sm"
                     disabled={Boolean(exportingFormat) || editLoading}
                     onClick={() => void handleExportCard('ccv3_json')}
                   >
                     {exportingFormat === 'ccv3_json' ? (
-                      <LoaderCircle size={12.5} className="muse-spin" />
+                      <LoaderCircle size={12.5} className="nisoo-spin" />
                     ) : (
                       <FileJson size={12.5} />
                     )}
@@ -1952,12 +1648,12 @@ export function PersonaWorkshopPanel({
               ) : null}
               <button
                 type="submit"
-                className="muse-primary-pill-sm muse-workshop-submit-btn"
+                className="nisoo-primary-pill-sm nisoo-workshop-submit-btn"
                 disabled={creating || editLoading || !blueprintReadyForPreview || hasBlockingError}
               >
                 {creating ? (
                   <>
-                    <LoaderCircle size={14} className="muse-spin" />
+                    <LoaderCircle size={14} className="nisoo-spin" />
                     <span>{isEditing ? '正在热更新…' : '正在拼装角色…'}</span>
                   </>
                 ) : isEditing ? (

@@ -78,22 +78,13 @@ type videoTask struct {
 	URL    string
 }
 
-type grokVideoPolicy struct {
-	Enabled             bool     `json:"enabled"`
-	APIBase             string   `json:"apiBase"`
-	CredentialRef       string   `json:"credentialRef"`
-	MediaConnectionIDs  []string `json:"mediaConnectionIds"`
-	VideoModel          string   `json:"videoModel"`
-	VideoTimeoutSeconds int      `json:"videoTimeoutSeconds"`
-}
-
 type videoGenerationOptions struct {
 	AspectRatio string
 	Resolution  string
 	Duration    int
 }
 
-var videoAspectRatioToken = regexp.MustCompile(`(?i)16\s*:\s*9|9\s*:\s*16|1\s*:\s*1|4\s*:\s*3|3\s*:\s*4|横屏|横版|竖屏|竖版|正方形|方形|\b(?:landscape|horizontal|widescreen|portrait|vertical|square)\b`)
+var videoAspectRatioToken = regexp.MustCompile(`(?i)21\s*:\s*9|16\s*:\s*9|9\s*:\s*16|1\s*:\s*1|4\s*:\s*3|3\s*:\s*4|横屏|横版|竖屏|竖版|正方形|方形|\b(?:landscape|horizontal|widescreen|portrait|vertical|square)\b`)
 
 func videoAspectRatioForPrompt(prompt string) string {
 	prompt = strings.ReplaceAll(prompt, "\uff1a", ":")
@@ -170,6 +161,10 @@ func videoAspectRatioConjunction(value string) bool {
 }
 
 func videoGenerationOptionsForPrompt(prompt string) videoGenerationOptions {
+	return videoGenerationOptionsForPromptAndModel(prompt, "")
+}
+
+func videoGenerationOptionsForPromptAndModel(prompt, model string) videoGenerationOptions {
 	normalized := strings.ToLower(strings.TrimSpace(prompt))
 	normalized = strings.ReplaceAll(normalized, "\uff1a", ":")
 	normalized = strings.ReplaceAll(normalized, " ", "")
@@ -186,7 +181,7 @@ func videoGenerationOptionsForPrompt(prompt string) videoGenerationOptions {
 	case strings.Contains(normalized, "720p"):
 		options.Resolution = "720p"
 	}
-	if duration := parseExplicitVideoDurationSeconds(prompt); duration > 0 {
+	if duration := parseExplicitVideoDurationSecondsForModel(prompt, model); duration > 0 {
 		options.Duration = duration
 	}
 	return options
@@ -198,14 +193,20 @@ var (
 		token   string
 		seconds int
 	}{
+		{"三十秒", 30}, {"二十秒", 20}, {"十五秒", 15}, {"十二秒", 12},
 		{"十秒", 10}, {"九秒", 9}, {"八秒", 8}, {"七秒", 7}, {"六秒", 6}, {"五秒", 5}, {"四秒", 4}, {"三秒", 4},
 	}
 )
 
-func parseExplicitVideoDurationSeconds(prompt string) int {
+func parseExplicitVideoDurationSecondsForModel(prompt, model string) int {
 	trimmed := strings.TrimSpace(prompt)
 	if trimmed == "" {
 		return 0
+	}
+	maxSec := videoMaxDurationForModel(model)
+	clampMax := maxSec
+	if !isMuseVideoModel(model) {
+		clampMax = 15
 	}
 	matches := videoDurationDigitPattern.FindAllStringSubmatch(trimmed, -1)
 	for i := len(matches) - 1; i >= 0; i-- {
@@ -219,9 +220,9 @@ func parseExplicitVideoDurationSeconds(prompt string) int {
 		if sec < 4 {
 			return 4
 		}
-		if sec > 10 {
-			if sec <= 15 {
-				return 10
+		if sec > maxSec {
+			if sec <= clampMax {
+				return maxSec
 			}
 			continue
 		}
@@ -229,6 +230,9 @@ func parseExplicitVideoDurationSeconds(prompt string) int {
 	}
 	for _, item := range videoDurationCNTokens {
 		if strings.Contains(trimmed, item.token) {
+			if item.seconds > maxSec {
+				return maxSec
+			}
 			return item.seconds
 		}
 	}
@@ -240,11 +244,12 @@ func applyVideoGenerationOptions(
 	prompt string,
 	model string,
 ) error {
-	options := videoGenerationOptionsForPrompt(prompt)
+	options := videoGenerationOptionsForPromptAndModel(prompt, model)
 	if options.AspectRatio == "" {
 		return errors.New("no supported video aspect ratio satisfies the requested exclusions")
 	}
 	if options.Resolution == "1080p" &&
+		isGrokVideoModel(model) &&
 		!strings.Contains(strings.ToLower(strings.TrimSpace(model)), "1.5") {
 		return errors.New("1080p requires a Grok video 1.5 model; use 720p or switch the video model")
 	}
@@ -293,7 +298,8 @@ func (a *AgentRuntime) generateVideo(ctx context.Context, run runRecord, prompt 
 				return toolResult{}, err
 			}
 		}
-		compiled, err := compileVisualGenerationPrompt(attemptPlan, correction)
+		promptBudget := a.primaryVideoPromptBudget(attemptCtx)
+		compiled, err := compileVisualGenerationPromptForBudget(attemptPlan, correction, promptBudget)
 		if err != nil {
 			return toolResult{}, err
 		}
@@ -346,7 +352,7 @@ func (a *AgentRuntime) generateVideoAttempt(ctx context.Context, run runRecord, 
 		return toolResult{}, errors.New("Grok video generation is disabled")
 	}
 	type videoTarget struct {
-		base, credential, model string
+		base, credential, model, provider, protocol string
 	}
 	targets := make([]videoTarget, 0, 2)
 	candidates, candidatesErr := a.mediaProviderCandidates(ctx, policy.MediaConnectionIDs, "video_generation")
@@ -356,7 +362,13 @@ func (a *AgentRuntime) generateVideoAttempt(ctx context.Context, run runRecord, 
 				base, baseErr := secureServiceBase(candidate.Connection.APIBase)
 				if baseErr == nil {
 					base = normalizeProviderAPIBase(candidate.Connection.Protocol, base)
-					targets = append(targets, videoTarget{base: base, credential: credential, model: candidate.Model})
+					targets = append(targets, videoTarget{
+						base:       base,
+						credential: credential,
+						model:      candidate.Model,
+						provider:   candidate.Connection.Provider,
+						protocol:   candidate.Connection.Protocol,
+					})
 				}
 			}
 		}
@@ -371,7 +383,7 @@ func (a *AgentRuntime) generateVideoAttempt(ctx context.Context, run runRecord, 
 		if credential == "" || strings.TrimSpace(policy.VideoModel) == "" {
 			return toolResult{}, errors.New("Grok video generation is not configured")
 		}
-		targets = append(targets, videoTarget{base: base, credential: credential, model: policy.VideoModel})
+		targets = append(targets, videoTarget{base: base, credential: credential, model: policy.VideoModel, protocol: "openai_compatible"})
 	}
 	timeout := time.Duration(policy.VideoTimeoutSeconds) * time.Second
 	if timeout <= 0 {
@@ -388,10 +400,6 @@ func (a *AgentRuntime) generateVideoAttempt(ctx context.Context, run runRecord, 
 	}()
 
 	requestID := stableVideoAttemptRequestID(run, operationID, attempt)
-	request := map[string]any{"prompt": fitVideoProviderPrompt(prompt)}
-	if reference != "" {
-		request["reference_images"] = []map[string]string{{"url": reference}}
-	}
 	receipt := videoGenerationReceipt{RequestID: requestID, Phase: "pending"}
 	var receiptID string
 	if a.db != nil && a.taskGraphRunExists(run.ID) {
@@ -438,11 +446,18 @@ func (a *AgentRuntime) generateVideoAttempt(ctx context.Context, run runRecord, 
 		if task.ID != "" {
 			break
 		}
-		candidateRequest := make(map[string]any, len(request)+1)
-		for key, value := range request {
-			candidateRequest[key] = value
+		isMuseTarget := isMuseMediaTarget(target.provider, target.protocol, target.model)
+		candidateRequest := map[string]any{
+			"model":  target.model,
+			"prompt": fitVideoProviderPromptForModel(prompt, target.model),
 		}
-		candidateRequest["model"] = target.model
+		if reference != "" {
+			if isMuseTarget {
+				candidateRequest["images"] = buildMuseReferenceImages(reference, nil)
+			} else {
+				candidateRequest["reference_images"] = []map[string]string{{"url": reference}}
+			}
+		}
 		if optionsErr := applyVideoGenerationOptions(candidateRequest, userPrompt, target.model); optionsErr != nil {
 			lastErr = optionsErr
 			continue
@@ -451,7 +466,21 @@ func (a *AgentRuntime) generateVideoAttempt(ctx context.Context, run runRecord, 
 		if err = a.saveMediaReceipt(videoContext, receiptID, "running", receipt); err != nil {
 			return toolResult{}, err
 		}
-		payload, createErr := a.createVideoTask(videoContext, target.base+"/videos/generations", candidateRequest, requestID, target.credential)
+		endpoints := museVideoCreateEndpoints(target.base, isMuseTarget)
+		var createErr error
+		for idx, endpoint := range endpoints {
+			if isMuseTarget && idx > 0 && reference != "" {
+				candidateRequest["reference_images"] = []map[string]string{{"url": reference}}
+			}
+			payload, createErr = a.createVideoTask(videoContext, endpoint, candidateRequest, requestID, target.credential)
+			if createErr == nil {
+				break
+			}
+			if idx+1 < len(endpoints) && isVideoRouteNotSupported(createErr) {
+				continue
+			}
+			break
+		}
 		if createErr != nil {
 			lastErr = createErr
 			if uncertainVideoCreateError(createErr) {
@@ -850,10 +879,17 @@ func normalizeVideoTask(payload map[string]any) videoTask {
 	if video == nil && dataItem != nil {
 		video = objectValue(dataItem, "video")
 	}
+	outputObj := objectValue(source, "output")
+	if outputObj == nil {
+		outputObj = objectValue(source, "result")
+	}
 	id := firstVideoString(source, "request_id", "requestId", "task_id", "taskId", "id", "video_id", "videoId")
 	assetURL := firstVideoString(source, "url", "video_url", "videoUrl", "output_url", "outputUrl", "result_url", "resultUrl")
 	if assetURL == "" {
 		assetURL = firstVideoString(video, "url", "video_url", "videoUrl")
+	}
+	if assetURL == "" {
+		assetURL = firstVideoString(outputObj, "url", "video_url", "videoUrl", "output_url", "outputUrl")
 	}
 	if assetURL == "" {
 		assetURL = firstVideoString(dataItem, "url", "video_url", "videoUrl")

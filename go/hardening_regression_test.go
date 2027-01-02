@@ -36,7 +36,19 @@ func TestHardeningSearchRecoveryAfterRestart(t *testing.T) {
 	if err := a.finishSearchRunFailure(run.ID, "failure", errors.New("outage")); err != nil {
 		t.Fatal(err)
 	}
-	// A migrated legacy reservation must not return on a second restart.
+	// Simulate an older DB that still has legacy agent_search_runs rows; recovery must migrate and drop it.
+	if _, err := a.db.Exec(`CREATE TABLE IF NOT EXISTS agent_search_runs (
+		run_id TEXT PRIMARY KEY,
+		query_hash TEXT NOT NULL,
+		status TEXT NOT NULL,
+		result_cipher BLOB,
+		sources_cipher BLOB,
+		error_message TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	)`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := a.db.Exec(`INSERT INTO agent_search_runs
 		SELECT * FROM agent_search_queries WHERE query_hash = ?`, searchQueryHash("running")); err != nil {
 		t.Fatal(err)
@@ -60,9 +72,9 @@ func TestHardeningSearchRecoveryAfterRestart(t *testing.T) {
 		if _, _, handled, err := b.beginSearchRun(&run, "failure"); !handled || err == nil || err.Error() != "outage" {
 			t.Fatalf("restart incorrectly cleared completed failure: handled=%v err=%v", handled, err)
 		}
-		var legacyCount int
-		if err := b.db.QueryRow(`SELECT count(*) FROM agent_search_runs`).Scan(&legacyCount); err != nil || legacyCount != 0 {
-			t.Fatalf("legacy receipts were not drained: count=%d err=%v", legacyCount, err)
+		var legacyTbl string
+		if err := b.db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='agent_search_runs'`).Scan(&legacyTbl); err == nil {
+			t.Fatalf("restart %d: retired agent_search_runs table still exists", restart)
 		}
 		if err := b.Close(); err != nil {
 			t.Fatal(err)

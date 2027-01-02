@@ -107,7 +107,7 @@ func TestProbeChild(t *testing.T) {
 		}
 		switch os.Args[i+1] {
 		case "unverified":
-			fmt.Println("codex-cli 0.178.0-alpha.6")
+			fmt.Println("codex-cli 0.0.1")
 		case "timeout":
 			time.Sleep(30 * time.Second)
 		case "broken":
@@ -149,5 +149,51 @@ func TestProbeFailureRecovery(t *testing.T) {
 	res, err := Run(t.Context(), path, root, "-test.run=^TestProbeChild$", "--", "failed")
 	if err == nil || res.ExitCode != 7 || res.Summary != "started\n[stderr]\nstopped" {
 		t.Fatal(res, err)
+	}
+}
+
+func TestVersionSatisfiesAndNpmCmdShim(t *testing.T) {
+	if !versionSatisfies("0.178.0-alpha.5", ">=0.1.0") {
+		t.Fatal("expected 0.178.0-alpha.5 >= 0.1.0")
+	}
+	if !versionSatisfies("1.2.3", ">=0.1.0") {
+		t.Fatal("expected 1.2.3 >= 0.1.0")
+	}
+	if versionSatisfies("0.0.9", ">=0.1.0") {
+		t.Fatal("expected 0.0.9 < 0.1.0")
+	}
+
+	dir := t.TempDir()
+	nodeExe := filepath.Join(dir, "node.exe")
+	if err := os.WriteFile(nodeExe, []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scriptDir := filepath.Join(dir, "node_modules", "@openai", "codex", "bin")
+	if err := os.MkdirAll(scriptDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scriptPath := filepath.Join(scriptDir, "codex.js")
+	if err := os.WriteFile(scriptPath, []byte("console.log('ok')"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmdPath := filepath.Join(dir, "codex.cmd")
+	shimContent := "@ECHO off\r\n\"%dp0%\\node.exe\"  \"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n"
+	if err := os.WriteFile(cmdPath, []byte(shimContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := resolveNpmCmdShim(cmdPath)
+	if !ok {
+		t.Fatal("expected resolveNpmCmdShim to unwrap valid npm .cmd shim")
+	}
+	if got.path != nodeExe || len(got.prefix) != 1 || got.prefix[0] != scriptPath {
+		t.Fatalf("unexpected unwrapped shim: %+v", got)
+	}
+	// Traversal outside shim directory must be rejected.
+	badCmd := filepath.Join(dir, "evil.cmd")
+	if err := os.WriteFile(badCmd, []byte("\"%dp0%\\..\\outside.js\"\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := resolveNpmCmdShim(badCmd); ok {
+		t.Fatal("expected directory traversal .cmd shim to be rejected")
 	}
 }

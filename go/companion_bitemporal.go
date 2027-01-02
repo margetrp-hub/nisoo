@@ -196,7 +196,7 @@ func (s *coreConfigStore) buildRelationshipMemoryGraph(personaID string) (map[st
 	if err != nil {
 		return nil, err
 	}
-	centerLabel := "我与阿栖"
+	centerLabel := "我与主控"
 	if pid := strings.TrimSpace(personaID); pid != "" {
 		var pName string
 		if qErr := s.db.QueryRow(`SELECT name FROM personas WHERE id = ?`, pid).Scan(&pName); qErr == nil && strings.TrimSpace(pName) != "" {

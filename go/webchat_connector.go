@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"erdai-agent-core/internal/netguard"
+	"nisoo-core/internal/netguard"
 	"errors"
 	"io"
 	"net"
@@ -210,7 +210,7 @@ func (c *webchatConnector) handleInbound(w http.ResponseWriter, r *http.Request,
 		input.Text = nativeAttachmentOnlyPrompt(input.Attachments)
 	}
 	isAdmin := false
-	hasAdminHeader := c.runtime != nil && c.runtime.adminToken != "" && tokenMatches(r.Header.Get(adminTokenHeader), c.runtime.adminToken)
+	hasAdminHeader := c.runtime != nil && c.runtime.adminToken != "" && tokenMatches(requestAdminToken(r), c.runtime.adminToken)
 	if (c.token != "" && c.authorized(r)) || hasAdminHeader {
 		isAdmin = nativePlatformIsAdmin(c.admins, input.SenderID)
 	}

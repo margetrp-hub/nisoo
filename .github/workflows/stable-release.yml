@@ -36,6 +36,11 @@ jobs:
           tag=${GITHUB_REF_NAME}
           version=${tag#v}
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          file_version=$(tr -d ' \r\n' < VERSION)
+          if [ "$file_version" != "$version" ]; then
+            echo "::error::Tag ${tag} does not match VERSION (${file_version})" >&2
+            exit 1
+          fi
           schema=$(sed -n 's/^const nativeCoreSchemaVersion = \([0-9][0-9]*\)$/\1/p' go/core_schema.go)
           test -n "$schema"
           echo "version=$version" >> "$GITHUB_OUTPUT"

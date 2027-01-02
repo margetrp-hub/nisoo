@@ -1,4 +1,5 @@
 import { type SlashCommandItem } from '@ai-design-system/react';
+import type { DesktopAutonomyMode } from '@ai-design-system/tokens/desktop-shell';
 import {
   forwardRef,
   memo,
@@ -16,6 +17,7 @@ import {
   type QueuedPromptPreview,
   type ReplyToneMode,
 } from './AgentAiComposer';
+import type { NisooShellMode } from './types';
 
 export type ComposerSubmitPayload = {
   text: string;
@@ -55,10 +57,18 @@ type ChatComposerHostProps = {
   onChangeReplyToneMode?: (mode: ReplyToneMode) => void;
   nativeAssistant?: string;
   onChangeNativeAssistant?: (agent: string) => void;
-  nativeAssistantOptions?: Array<{ id: string; label: string }>;
+  nativeAssistantOptions?: Array<{ id: string; label: string; hint?: string }>;
+  onOpenAccountsSettings?: () => void;
   activeProjectName?: string;
   includeProjectRules?: boolean;
   onToggleProjectRules?: (enabled: boolean) => void;
+  shellMode?: NisooShellMode;
+  workAutonomyMode?: DesktopAutonomyMode;
+  onChangeWorkAutonomyMode?: (mode: DesktopAutonomyMode) => void;
+  activeModelLabel?: string;
+  personaName?: string;
+  turnCount?: number;
+  onOpenSettings?: () => void;
   setupHint?: { onOpenSetup: () => void; onDismiss: () => void } | null;
   minimal?: boolean;
   slashCommands?: ReadonlyArray<SlashCommandItem>;
@@ -78,13 +88,39 @@ type ChatComposerHostProps = {
   onDismissError?: () => void;
 };
 
+const DRAFT_INDEX_KEY = 'nisoo:chat-drafts-idx:v1';
+const DRAFT_MAX_ENTRIES = 20;
+const DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function readDraftIndex(): Array<{ key: string; ts: number }> {
+  try {
+    const raw = window.localStorage.getItem(DRAFT_INDEX_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 function persistDraftSync(key: string, value: string): void {
   if (typeof window === 'undefined' || !key) return;
   try {
-    if (value.trim()) {
-      window.sessionStorage.setItem(key, value);
+    const now = Date.now();
+    const trimmed = value.trim();
+    const idx = readDraftIndex().filter((item) => item && item.key !== key && now - Number(item.ts || 0) < DRAFT_TTL_MS);
+    if (trimmed) {
+      window.localStorage.setItem(key, value);
+      idx.unshift({ key, ts: now });
+      const evicted = idx.slice(DRAFT_MAX_ENTRIES);
+      for (const stale of evicted) {
+        window.localStorage.removeItem(stale.key);
+      }
+      window.localStorage.setItem(DRAFT_INDEX_KEY, JSON.stringify(idx.slice(0, DRAFT_MAX_ENTRIES)));
     } else {
+      window.localStorage.removeItem(key);
       window.sessionStorage.removeItem(key);
+      window.localStorage.setItem(DRAFT_INDEX_KEY, JSON.stringify(idx));
     }
   } catch {
     // storage unavailable
@@ -94,6 +130,8 @@ function persistDraftSync(key: string, value: string): void {
 function readDraftSync(key: string): string {
   if (typeof window === 'undefined' || !key) return '';
   try {
+    const persistent = window.localStorage.getItem(key);
+    if (persistent) return persistent;
     return window.sessionStorage.getItem(key) || '';
   } catch {
     return '';
@@ -129,9 +167,17 @@ export const ChatComposerHost = memo(
       nativeAssistant = 'default',
       onChangeNativeAssistant,
       nativeAssistantOptions,
+      onOpenAccountsSettings,
       activeProjectName,
       includeProjectRules = true,
       onToggleProjectRules,
+      shellMode = 'chat',
+      workAutonomyMode = 'approve',
+      onChangeWorkAutonomyMode,
+      activeModelLabel,
+      personaName,
+      turnCount = 0,
+      onOpenSettings,
       setupHint,
       minimal = true,
       slashCommands,
@@ -286,9 +332,17 @@ export const ChatComposerHost = memo(
         nativeAssistant={nativeAssistant}
         onChangeNativeAssistant={onChangeNativeAssistant}
         nativeAssistantOptions={nativeAssistantOptions}
+        onOpenAccountsSettings={onOpenAccountsSettings}
         activeProjectName={activeProjectName}
         includeProjectRules={includeProjectRules}
         onToggleProjectRules={onToggleProjectRules}
+        shellMode={shellMode}
+        workAutonomyMode={workAutonomyMode}
+        onChangeWorkAutonomyMode={onChangeWorkAutonomyMode}
+        activeModelLabel={activeModelLabel}
+        personaName={personaName}
+        turnCount={turnCount}
+        onOpenSettings={onOpenSettings}
         setupHint={setupHint}
         slashCommands={slashCommands}
         onSlashCommand={onSlashCommand}

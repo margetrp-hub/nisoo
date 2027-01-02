@@ -67,6 +67,9 @@ func (a *AgentRuntime) handleNativeAssistants(w http.ResponseWriter, r *http.Req
 		fallback, _ = filepath.Abs(filepath.Dir(db))
 	}
 	items := runner.Inspect(r.Context(), check, fallback)
+	if codyncItem := runner.InspectCodync(r.Context(), check); codyncItem.Status != "missing" {
+		items = append(items, codyncItem)
+	}
 	for _, custom := range a.listCustomAdapterManifests(r.Context()) {
 		if custom.Kind == "cli" && custom.Category == "assistant" && custom.Protocol == "acp_stdio" && custom.Binary != "" {
 			items = append(items, runner.InspectCustomACP(r.Context(), runner.ACPSpec{

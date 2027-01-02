@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 )
 
 const (
@@ -89,6 +89,8 @@ type personaArchetypeView struct {
 	VoiceHint         string      `json:"voiceHint"`
 	VisualDescription string      `json:"visualDescription"`
 	Installed         bool        `json:"installed"`
+	ForegroundActive  bool        `json:"foregroundActive"`
+	Maturity          string      `json:"maturity"`
 }
 
 func cloneStringMap(in map[string]string) map[string]string {
@@ -1054,22 +1056,34 @@ func generateCustomPersonaID() (string, error) {
 
 func (s *coreConfigStore) listPersonaArchetypeViews() ([]personaArchetypeView, error) {
 	installed := map[string]bool{}
+	foreground := map[string]bool{}
 	if s != nil && s.db != nil {
-		rows, err := s.db.Query(`SELECT id FROM personas`)
+		rows, err := s.db.Query(`SELECT id, COALESCE(foreground_active, 1) FROM personas`)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
 			var pid string
-			if rows.Scan(&pid) == nil && strings.TrimSpace(pid) != "" {
-				installed[strings.ToLower(strings.TrimSpace(pid))] = true
+			var fg int
+			if rows.Scan(&pid, &fg) == nil && strings.TrimSpace(pid) != "" {
+				key := strings.ToLower(strings.TrimSpace(pid))
+				installed[key] = true
+				foreground[key] = fg != 0
 			}
 		}
 		_ = rows.Close()
 	}
 	out := make([]personaArchetypeView, 0, len(curatedPersonaArchetypes))
 	for _, spec := range curatedPersonaArchetypes {
+		if isRetiredModelBrandPersonaID(spec.ID) {
+			continue
+		}
 		tags := append([]string(nil), spec.Tags...)
+		key := strings.ToLower(spec.ID)
+		maturity := "draft"
+		if key == "aqi" {
+			maturity = "primary"
+		}
 		out = append(out, personaArchetypeView{
 			ID:                spec.ID,
 			Name:              spec.Name,
@@ -1087,7 +1101,9 @@ func (s *coreConfigStore) listPersonaArchetypeViews() ([]personaArchetypeView, e
 			FirstMessage:      spec.FirstMessage,
 			VoiceHint:         spec.VoiceHint,
 			VisualDescription: spec.VisualDescription,
-			Installed:         installed[strings.ToLower(spec.ID)],
+			Installed:         installed[key],
+			ForegroundActive:  foreground[key],
+			Maturity:          maturity,
 		})
 	}
 	return out, nil
@@ -1326,6 +1342,11 @@ func (s *coreConfigStore) installCuratedPersonaArchetype(archetypeID string) (na
 			return nativePersona{}, false, createErr
 		}
 		persona = created
+	} else if !existing.ForegroundActive {
+		active := true
+		if updated, okUpd, updErr := s.updatePersona(ns, existing.ID, corePersonaPayload{ForegroundActive: &active}); updErr == nil && okUpd {
+			persona = updated
+		}
 	}
 	if err := s.seedArchetypeSamplesAndWorldbooks(ns, persona.ID, "erdai-archetype | "+spec.ID, spec.Samples, spec.Worldbooks); err != nil {
 		return nativePersona{}, alreadyInstalled, err

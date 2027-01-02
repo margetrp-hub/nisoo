@@ -5,7 +5,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 	"fmt"
 	"strings"
 )

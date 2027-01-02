@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 )
 
 func TestTrainedRouteToolGatingAndSecurityBoundaries(t *testing.T) {

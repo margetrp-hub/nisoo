@@ -17,7 +17,7 @@ case "$schema" in
 esac
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-runtime_version=$(sed -n 's/.*erdaiRuntimeVersion[[:space:]]*=[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' "$root/go/version.go" | head -n 1)
+runtime_version=$(sed -n 's/.*nisooRuntimeVersion[[:space:]]*=[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' "$root/go/version.go" | head -n 1)
 [ -n "$runtime_version" ] || { echo "could not read runtime version" >&2; exit 1; }
 [ "${release#v}" = "$runtime_version" ] || {
   echo "release $release does not match runtime version $runtime_version" >&2

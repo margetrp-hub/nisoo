@@ -182,10 +182,6 @@ func (s *MemoryGroupStore) SearchMemoriesKeyword(ctx context.Context, scope, que
 	return s.searchMemoriesWithOptions(ctx, scope, strings.ToLower(strings.TrimSpace(query)), limit, false, true)
 }
 
-func (s *MemoryGroupStore) searchMemories(ctx context.Context, scope, normalizedQuery string, limit int, semantic bool) ([]RecalledMemory, error) {
-	return s.searchMemoriesWithOptions(ctx, scope, normalizedQuery, limit, semantic, true)
-}
-
 func (s *MemoryGroupStore) searchMemoriesWithOptions(ctx context.Context, scope, normalizedQuery string, limit int, semantic, trackAccess bool) ([]RecalledMemory, error) {
 	if strings.TrimSpace(scope) == "" {
 		return nil, errors.New("memory scope is required")

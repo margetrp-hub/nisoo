@@ -3,6 +3,34 @@ import { apiRequest, fetchAuthenticatedAudioUrl, resolveApiUrl } from '../../lib
 import { voiceRoutePath } from '../../lib/voiceRoute';
 import { speakingLevelStore } from './speakingLevelStore';
 import type { ChatMessage, SpeechRecognitionLike } from './types';
+import { inferSentenceEmotion, type ExpressionEmotion } from './voiceSentenceEmotion';
+
+const ECHO_GUARD_MS = 700;
+const EMOTION_REST_MS = 5000;
+const MIC_CONSTRAINTS: MediaStreamConstraints = {
+  audio: {
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+    channelCount: 1,
+  },
+};
+
+export type ActiveVoiceSource = 'primary' | 'spare' | 'text' | null;
+
+type TtsQueueItem = {
+  text: string;
+  msgId: string;
+  personaId?: string;
+  voiceId?: string;
+  emotion?: ExpressionEmotion;
+};
+
+type PrefetchedAudio = {
+  source: 'primary' | 'spare' | 'text';
+  audioHandle?: { url: string; revoke: () => void };
+  fallbackMessage?: string;
+};
 
 function getSpeechConstructor(): (new () => SpeechRecognitionLike) | null {
   if (typeof window === 'undefined') return null;
@@ -36,6 +64,8 @@ export function useVoiceCall({
   const [recordingAudio, setRecordingAudio] = useState(false);
   const [speakingMsgId, setSpeakingMsgId] = useState('');
   const [speakingPersonaId, setSpeakingPersonaId] = useState('');
+  const [voiceSource, setVoiceSource] = useState<ActiveVoiceSource>(null);
+  const [activeEmotion, setActiveEmotion] = useState<ExpressionEmotion>('neutral');
   const [callMode, setCallMode] = useState(false);
   const [vadHint, setVadHint] = useState('');
 
@@ -47,15 +77,18 @@ export function useVoiceCall({
   const ttsAbortRef = useRef<AbortController | null>(null);
   const sttAbortRef = useRef<AbortController | null>(null);
   const lipSyncTimerRef = useRef<number | null>(null);
+  const lipSyncRafRef = useRef<number>(0);
   const lipSyncCtxRef = useRef<AudioContext | null>(null);
   const lipSyncNodesRef = useRef<{ source: MediaElementAudioSourceNode; analyser: AnalyserNode } | null>(null);
   const pendingTimersRef = useRef<Set<number>>(new Set());
+  const emotionRestTimerRef = useRef<number | null>(null);
   const unmountedRef = useRef(false);
   const lastLevelCommitRef = useRef<{ value: number; at: number }>({ value: 0, at: 0 });
   const callModeRef = useRef(false);
-  const ttsQueueRef = useRef<Array<{ text: string; msgId: string; personaId?: string; voiceId?: string }>>([]);
+  const ttsQueueRef = useRef<TtsQueueItem[]>([]);
   const ttsBusyRef = useRef(false);
   const ttsGenRef = useRef(0);
+  const turnLockedSpareRef = useRef<{ msgId: string; locked: boolean }>({ msgId: '', locked: false });
   const recordingLockRef = useRef(false);
   const vadCleanupRef = useRef<(() => void) | null>(null);
   const bargeInCleanupRef = useRef<(() => void) | null>(null);
@@ -111,6 +144,10 @@ export function useVoiceCall({
   );
 
   const stopLipSyncMeter = useCallback(() => {
+    if (lipSyncRafRef.current && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(lipSyncRafRef.current);
+      lipSyncRafRef.current = 0;
+    }
     if (lipSyncTimerRef.current !== null && typeof window !== 'undefined') {
       window.clearInterval(lipSyncTimerRef.current);
       lipSyncTimerRef.current = null;
@@ -131,7 +168,7 @@ export function useVoiceCall({
     stopLipSyncMeter();
     if (typeof window === 'undefined') return;
     let analyser: AnalyserNode | null = null;
-    let freqData: Uint8Array<ArrayBuffer> | null = null;
+    let timeData: Float32Array<ArrayBuffer> | null = null;
     try {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
@@ -145,33 +182,39 @@ export function useVoiceCall({
         }
         const source = ctx.createMediaElementSource(audio);
         analyser = ctx.createAnalyser();
-        analyser.fftSize = 64;
+        analyser.fftSize = 256;
         source.connect(analyser);
         analyser.connect(ctx.destination);
         lipSyncNodesRef.current = { source, analyser };
-        freqData = new Uint8Array(analyser.frequencyBinCount);
+        timeData = new Float32Array(analyser.fftSize);
       }
     } catch {
       analyser = null;
-      freqData = null;
+      timeData = null;
     }
-    let phase = 0;
-    lipSyncTimerRef.current = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      phase += 0.72;
-      if (analyser && freqData) {
-        analyser.getByteFrequencyData(freqData);
-        let sum = 0;
-        for (let i = 0; i < freqData.length; i++) sum += freqData[i];
-        const avg = sum / (freqData.length * 255);
-        if (avg > 0.015) {
-          commitSpeakingLevel(Math.min(1, avg * 2.4));
-          return;
+    // Exponential rAF smoothing (level = level * 0.7 + cur * 0.3) matching natural voice energy.
+    let smoothed = 0;
+    const tick = () => {
+      if (unmountedRef.current) return;
+      if (typeof document === 'undefined' || !document.hidden) {
+        let cur = 0;
+        if (analyser && timeData) {
+          analyser.getFloatTimeDomainData(timeData);
+          let sumSq = 0;
+          for (let i = 0; i < timeData.length; i++) {
+            const v = timeData[i];
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / timeData.length);
+          cur = Math.min(1, rms * 3.8);
         }
+        smoothed = smoothed * 0.7 + cur * 0.3;
+        speakingLevelStore.set(smoothed < 0.008 ? 0 : smoothed);
       }
-      commitSpeakingLevel(0.28 + Math.abs(Math.sin(phase)) * 0.56);
-    }, 90);
-  }, [commitSpeakingLevel, stopLipSyncMeter]);
+      lipSyncRafRef.current = window.requestAnimationFrame(tick);
+    };
+    lipSyncRafRef.current = window.requestAnimationFrame(tick);
+  }, [stopLipSyncMeter]);
 
   const startLipSyncFallback = useCallback(() => {
     stopLipSyncMeter();
@@ -224,9 +267,15 @@ export function useVoiceCall({
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
+    if (emotionRestTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(emotionRestTimerRef.current);
+      emotionRestTimerRef.current = null;
+    }
     if (!unmountedRef.current) {
       setSpeakingMsgId('');
       setSpeakingPersonaId('');
+      setVoiceSource(null);
+      setActiveEmotion('neutral');
     }
   }, [stopBargeInMonitor, stopLipSyncMeter]);
 
@@ -275,7 +324,7 @@ export function useVoiceCall({
     if (!version) return endCall();
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS);
     } catch {
       return endCall('未获取麦克风权限，请检查系统设置。');
     }
@@ -407,7 +456,7 @@ export function useVoiceCall({
     if (!callModeRef.current || !recorderSupported || bargeInCleanupRef.current) return;
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS);
     } catch {
       return;
     }
@@ -468,90 +517,156 @@ export function useVoiceCall({
     if (ttsBusyRef.current) return;
     ttsBusyRef.current = true;
     const gen = ttsGenRef.current;
+    if (emotionRestTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(emotionRestTimerRef.current);
+      emotionRestTimerRef.current = null;
+    }
     if (callModeRef.current) {
       void startBargeInMonitor();
     }
-    try {
-      while (ttsQueueRef.current.length > 0) {
-        if (unmountedRef.current || gen !== ttsGenRef.current) break;
-        const next = ttsQueueRef.current.shift();
-        if (!next || !next.text.trim()) continue;
-        const targetPersona = next.personaId || personaId;
-        const targetVoice = next.voiceId || selectedVoiceId;
-        setSpeakingMsgId(next.msgId);
-        setSpeakingPersonaId(targetPersona);
-        let played = false;
-        try {
-          const inferEngine = (vid: string): string => {
-            const trimmed = (vid || '').trim();
-            if (!trimmed) return selectedVoiceEngine || '';
-            if (trimmed.includes('-') && trimmed.endsWith('Neural')) return 'edge';
-            if (/^[0-9a-f]{24,64}$/i.test(trimmed)) return 'fish';
-            return selectedVoiceEngine || '';
-          };
-          const ttsController = new AbortController();
-          ttsAbortRef.current = ttsController;
-          const res = await apiRequest<{ ok: boolean; audioUrl?: string; fallback?: string; message?: string }>('/api/v1/voice/tts', {
+
+    const inferEngine = (vid: string): string => {
+      const trimmed = (vid || '').trim();
+      if (!trimmed) return selectedVoiceEngine || '';
+      if (trimmed.includes('-') && trimmed.endsWith('Neural')) return 'edge';
+      if (/^[0-9a-f]{24,64}$/i.test(trimmed)) return 'fish';
+      return selectedVoiceEngine || '';
+    };
+
+    const prefetchSentence = async (item: TtsQueueItem, signal: AbortSignal): Promise<PrefetchedAudio> => {
+      if (turnLockedSpareRef.current.msgId !== item.msgId) {
+        turnLockedSpareRef.current = { msgId: item.msgId, locked: false };
+      }
+      // Once this turn degrades to spare voice, stay on spare for the rest of the reply
+      // so one reply never bounces back and forth between two different voices.
+      if (turnLockedSpareRef.current.locked) {
+        return { source: 'spare' };
+      }
+      const targetPersona = item.personaId || personaId;
+      const targetVoice = item.voiceId || selectedVoiceId;
+      try {
+        const res = await apiRequest<{ ok: boolean; audioUrl?: string; fallback?: string; message?: string }>(
+          '/api/v1/voice/tts',
+          {
             method: 'POST',
-            signal: ttsController.signal,
+            signal,
             body: JSON.stringify({
-              text: next.text,
+              text: item.text,
               chatPlayback: true,
               personaId: targetPersona,
               voice: targetVoice,
-              engine: inferEngine(next.voiceId || ''),
+              engine: inferEngine(item.voiceId || ''),
             }),
-          });
-          if (ttsAbortRef.current === ttsController) ttsAbortRef.current = null;
-          if (unmountedRef.current || gen !== ttsGenRef.current) break;
-          if (res.fallback === 'text') {
-            setError(res.message || '朗读不可用，已保留文字。');
-            ttsQueueRef.current = [];
-            break;
+          },
+        );
+        if (signal.aborted || unmountedRef.current || gen !== ttsGenRef.current) {
+          return { source: 'text' };
+        }
+        if (res.fallback === 'text') {
+          return { source: 'text', fallbackMessage: res.message || '朗读不可用，已保留文字。' };
+        }
+        if (res.ok && res.audioUrl) {
+          let audioHandle: { url: string; revoke: () => void };
+          try {
+            audioHandle = await fetchAuthenticatedAudioUrl(res.audioUrl);
+          } catch {
+            audioHandle = { url: resolveApiUrl(res.audioUrl), revoke: () => {} };
           }
-          if (res.ok && res.audioUrl) {
-            let audioHandle: { url: string; revoke: () => void } | null = null;
-            try {
-              audioHandle = await fetchAuthenticatedAudioUrl(res.audioUrl);
-            } catch {
-              audioHandle = { url: resolveApiUrl(res.audioUrl), revoke: () => {} };
-            }
-            if (unmountedRef.current || gen !== ttsGenRef.current) {
-              audioHandle.revoke();
-              break;
-            }
-            await new Promise<void>((resolve) => {
-              let settled = false;
-              const finish = () => {
-                if (settled) return;
-                settled = true;
-                if (activePlaybackCleanupRef.current === finish) {
-                  activePlaybackCleanupRef.current = null;
-                }
-                stopLipSyncMeter();
-                audioHandle?.revoke();
-                resolve();
-              };
-              activePlaybackCleanupRef.current = finish;
-              const audio = new Audio(audioHandle!.url);
-              audioPlayerRef.current = audio;
-              startLipSyncForAudio(audio);
-              audio.onended = finish;
-              audio.onerror = finish;
-              audio.play().catch(finish);
-            });
-            played = true;
+          if (signal.aborted || unmountedRef.current || gen !== ttsGenRef.current) {
+            audioHandle.revoke();
+            return { source: 'text' };
           }
-        } catch (err) {
-          if (err instanceof Error && err.name === 'AbortError') break;
-          if (!unmountedRef.current && gen === ttsGenRef.current) {
-            setError('无法确认朗读结果，已保留文字。');
-            ttsQueueRef.current = [];
+          return { source: 'primary', audioHandle };
+        }
+        turnLockedSpareRef.current = { msgId: item.msgId, locked: true };
+        return { source: 'spare' };
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          return { source: 'text' };
+        }
+        turnLockedSpareRef.current = { msgId: item.msgId, locked: true };
+        return { source: 'spare' };
+      }
+    };
+
+    const turnController = new AbortController();
+    ttsAbortRef.current = turnController;
+    let prefetchedNext: { item: TtsQueueItem; promise: Promise<PrefetchedAudio> } | null = null;
+
+    try {
+      while (ttsQueueRef.current.length > 0 || prefetchedNext) {
+        if (unmountedRef.current || gen !== ttsGenRef.current) break;
+
+        let currentItem: TtsQueueItem | undefined;
+        let currentPromise: Promise<PrefetchedAudio>;
+        if (prefetchedNext) {
+          currentItem = prefetchedNext.item;
+          currentPromise = prefetchedNext.promise;
+          prefetchedNext = null;
+        } else {
+          currentItem = ttsQueueRef.current.shift();
+          if (!currentItem || !currentItem.text.trim()) continue;
+          currentPromise = prefetchSentence(currentItem, turnController.signal);
+        }
+
+        // Kick off parallel prefetch of the next sentence right before waiting/playing this one.
+        if (ttsQueueRef.current.length > 0) {
+          const lookahead = ttsQueueRef.current.shift();
+          if (lookahead && lookahead.text.trim()) {
+            prefetchedNext = {
+              item: lookahead,
+              promise: prefetchSentence(lookahead, turnController.signal),
+            };
           }
+        }
+
+        const targetPersona = currentItem.personaId || personaId;
+        setSpeakingMsgId(currentItem.msgId);
+        setSpeakingPersonaId(targetPersona);
+        setActiveEmotion(currentItem.emotion || inferSentenceEmotion(currentItem.text));
+
+        const fetched = await currentPromise;
+        if (unmountedRef.current || gen !== ttsGenRef.current) {
+          fetched.audioHandle?.revoke();
           break;
         }
-        if (unmountedRef.current || gen !== ttsGenRef.current) break;
-        if (!played && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+
+        if (fetched.source === 'text' && fetched.fallbackMessage) {
+          setVoiceSource('text');
+          setError(fetched.fallbackMessage);
+          ttsQueueRef.current = [];
+          break;
+        }
+
+        if (fetched.source === 'primary' && fetched.audioHandle) {
+          setVoiceSource('primary');
+          const handle = fetched.audioHandle;
+          await new Promise<void>((resolve) => {
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              if (activePlaybackCleanupRef.current === finish) {
+                activePlaybackCleanupRef.current = null;
+              }
+              stopLipSyncMeter();
+              handle.revoke();
+              resolve();
+            };
+            activePlaybackCleanupRef.current = finish;
+            const audio = new Audio(handle.url);
+            audioPlayerRef.current = audio;
+            startLipSyncForAudio(audio);
+            audio.onended = finish;
+            audio.onerror = finish;
+            audio.play().catch(finish);
+          });
+          continue;
+        }
+
+        if (fetched.source === 'spare' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          setVoiceSource('spare');
+          const textToSpeak = currentItem.text.replace(/```[\s\S]*?```/g, '代码片段');
           await new Promise<void>((resolve) => {
             let settled = false;
             const finish = () => {
@@ -564,7 +679,7 @@ export function useVoiceCall({
               resolve();
             };
             activePlaybackCleanupRef.current = finish;
-            const utter = new SpeechSynthesisUtterance(next.text.replace(/```[\s\S]*?```/g, '代码片段'));
+            const utter = new SpeechSynthesisUtterance(textToSpeak);
             utter.lang = 'zh-CN';
             utter.rate = 1.05;
             startLipSyncFallback();
@@ -575,23 +690,50 @@ export function useVoiceCall({
         }
       }
     } finally {
+      if (ttsAbortRef.current === turnController) {
+        ttsAbortRef.current = null;
+      }
+      if (prefetchedNext) {
+        void prefetchedNext.promise.then((res) => res.audioHandle?.revoke()).catch(() => {});
+      }
       if (gen === ttsGenRef.current) {
         ttsBusyRef.current = false;
         stopBargeInMonitor();
         stopLipSyncMeter();
         setSpeakingMsgId('');
         setSpeakingPersonaId('');
+        setVoiceSource(null);
+        // Smoothly return facial expression to neutral after 5s of post-reply rest.
+        if (typeof window !== 'undefined' && !unmountedRef.current) {
+          emotionRestTimerRef.current = window.setTimeout(() => {
+            emotionRestTimerRef.current = null;
+            if (!unmountedRef.current && !ttsBusyRef.current) {
+              setActiveEmotion('neutral');
+            }
+          }, EMOTION_REST_MS);
+        }
+        // 700ms post-speech echo-fade guard before reopening microphone to prevent self-hearing.
         if (callModeRef.current && !sendingRef.current && !unmountedRef.current) {
-          startCallListeningRef.current();
+          scheduleTimeout(() => {
+            if (callModeRef.current && !sendingRef.current && !ttsBusyRef.current && !unmountedRef.current) {
+              startCallListeningRef.current();
+            }
+          }, ECHO_GUARD_MS);
         }
       }
     }
-  }, [personaId, setError, selectedVoiceEngine, selectedVoiceId, sendingRef, startBargeInMonitor, startLipSyncFallback, startLipSyncForAudio, stopBargeInMonitor, stopLipSyncMeter]);
+  }, [personaId, scheduleTimeout, setError, selectedVoiceEngine, selectedVoiceId, sendingRef, startBargeInMonitor, startLipSyncFallback, startLipSyncForAudio, stopBargeInMonitor, stopLipSyncMeter]);
 
-  const enqueueTtsText = useCallback((chunk: string, msgId: string, opts?: { personaId?: string; voiceId?: string }) => {
+  const enqueueTtsText = useCallback((chunk: string, msgId: string, opts?: { personaId?: string; voiceId?: string; emotion?: ExpressionEmotion }) => {
     const clean = chunk.trim();
     if (!clean) return;
-    ttsQueueRef.current.push({ text: clean, msgId, personaId: opts?.personaId, voiceId: opts?.voiceId });
+    ttsQueueRef.current.push({
+      text: clean,
+      msgId,
+      personaId: opts?.personaId,
+      voiceId: opts?.voiceId,
+      emotion: opts?.emotion || inferSentenceEmotion(clean),
+    });
     void drainTtsQueue();
   }, [drainTtsQueue]);
 
@@ -626,7 +768,7 @@ export function useVoiceCall({
     try {
       const version=await recordingRoute();
       if(!version || epoch!==recordingEpoch.current || unmountedRef.current)return;
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS);
       if (unmountedRef.current || epoch!==recordingEpoch.current) {
         stream.getTracks().forEach((tr) => tr.stop());
         return;
@@ -725,12 +867,20 @@ export function useVoiceCall({
 
   const resumeCallAfterRound = useCallback(() => {
     if (callModeRef.current && !ttsBusyRef.current && ttsQueueRef.current.length === 0) {
-      startCallListeningRef.current();
+      scheduleTimeout(() => {
+        if (callModeRef.current && !ttsBusyRef.current && !sendingRef.current && !unmountedRef.current) {
+          startCallListeningRef.current();
+        }
+      }, ECHO_GUARD_MS);
     }
-  }, []);
+  }, [scheduleTimeout, sendingRef]);
 
   useEffect(() => () => {
     clearPendingTimers();
+    if (emotionRestTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(emotionRestTimerRef.current);
+      emotionRestTimerRef.current = null;
+    }
     sttAbortRef.current?.abort();
     sttAbortRef.current = null;
     stopBargeInMonitor();
@@ -762,6 +912,8 @@ export function useVoiceCall({
     recordingAudio,
     speakingMsgId,
     speakingPersonaId,
+    voiceSource,
+    activeEmotion,
     callMode,
     callModeRef,
     vadHint,

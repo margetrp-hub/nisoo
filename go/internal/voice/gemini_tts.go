@@ -235,16 +235,6 @@ func writeWAVHeaderInPlace(dst []byte, dataSize, sampleRate int) {
 	binary.LittleEndian.PutUint32(dst[40:44], uint32(dataSize))
 }
 
-func wrapPCM16MonoAsWAV(pcm []byte, sampleRate int) ([]byte, error) {
-	if len(pcm) == 0 {
-		return nil, errors.New("pcm audio payload is empty")
-	}
-	out := make([]byte, 44+len(pcm))
-	writeWAVHeaderInPlace(out, len(pcm), sampleRate)
-	copy(out[44:], pcm)
-	return out, nil
-}
-
 func parseSampleRateFromMime(mimeType string) int {
 	for _, part := range strings.Split(mimeType, ";") {
 		trimmed := strings.TrimSpace(part)

@@ -1,3 +1,5 @@
+// Package desktop provides local desktop data-dir resolution, single-instance
+// locking, and ready-line signaling for the Nisoo core runtime.
 package desktop
 
 import (
@@ -13,7 +15,7 @@ import (
 
 // ReadyPrefix is printed by the Go kernel in --desktop mode once HTTP listeners
 // are bound and ready for the native desktop shell to reverse-proxy.
-const ReadyPrefix = "ERDAI_DESKTOP_READY:"
+const ReadyPrefix = "NISOO_DESKTOP_READY:"
 
 // ReadyBanner is emitted as JSON right after ReadyPrefix on stdout.
 type ReadyBanner struct {
@@ -86,7 +88,7 @@ func AcquireInstanceLock(dataDir string) (release func(), alreadyRunning bool, e
 	if err = os.MkdirAll(cleanDir, 0o700); err != nil {
 		return nil, false, fmt.Errorf("create lock directory: %w", err)
 	}
-	lockPath := filepath.Join(cleanDir, "erdai-desktop.lock")
+	lockPath := filepath.Join(cleanDir, "nisoo.lock")
 	key := lockMapKey(lockPath)
 
 	activeInstanceLocksMu.Lock()
@@ -133,8 +135,4 @@ func AcquireInstanceLock(dataDir string) (release func(), alreadyRunning bool, e
 			releaseKey()
 		})
 	}, false, nil
-}
-
-func processExists(pid int) bool {
-	return probeProcessAlive(pid)
 }

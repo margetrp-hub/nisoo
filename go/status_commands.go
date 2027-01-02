@@ -539,7 +539,7 @@ func (a *AgentRuntime) fetchOPSGroups(ctx context.Context, policy opsPolicy) ([]
 		}
 		request.Header.Set("Accept", "application/json")
 		request.Header.Set("X-Ops-Status-Token", opsToken)
-		request.Header.Set("User-Agent", "ErDai-Agent-OPS/"+erdaiRuntimeVersion)
+		request.Header.Set("User-Agent", "ErDai-Agent-OPS/"+nisooRuntimeVersion)
 		response, doErr := a.client.Do(request)
 		if doErr != nil {
 			if stale, _ := a.cachedOPSGroups(cacheKey); len(stale) > 0 {
@@ -1187,7 +1187,7 @@ func (a *AgentRuntime) fetchRadarSpeeds(ctx context.Context, policy opsPolicy, r
 		return nil
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "ErDai-Agent-Radar/"+erdaiRuntimeVersion)
+	req.Header.Set("User-Agent", "Nisoo-Radar/"+nisooRuntimeVersion)
 	resp, err := a.client.Do(req)
 	if err != nil {
 		return nil
@@ -1244,7 +1244,7 @@ func (a *AgentRuntime) querySingleSourceRadar(ctx context.Context, policy opsPol
 		return toolResult{}, err
 	}
 	request.Header.Set("Accept", "application/json")
-	request.Header.Set("User-Agent", "ErDai-Agent-Radar/"+erdaiRuntimeVersion)
+	request.Header.Set("User-Agent", "Nisoo-Radar/"+nisooRuntimeVersion)
 	response, err := a.client.Do(request)
 	if err != nil {
 		return toolResult{}, err
@@ -1386,10 +1386,6 @@ func bestRadarModelsFromEligible(eligible []radarModel) map[string]radarModel {
 		}
 	}
 	return best
-}
-
-func bestRadarModels(payload radarPayload, policy opsPolicy) map[string]radarModel {
-	return bestRadarModelsFromEligible(eligibleRadarModels(payload, policy))
 }
 
 func eligibleRadarModels(payload radarPayload, policy opsPolicy) []radarModel {

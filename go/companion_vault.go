@@ -545,16 +545,16 @@ func (s *coreConfigStore) buildHomesteadPromptBrief(personaID string) string {
 		return id
 	}
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("【你的专属家园状态】当前房间名为「%s」", room.RoomName))
+	fmt.Fprintf(&b, "【你的专属家园状态】当前房间名为「%s」", room.RoomName)
 	if strings.TrimSpace(room.CustomNote) != "" {
-		b.WriteString(fmt.Sprintf("，门牌写着「%s」", strings.TrimSpace(room.CustomNote)))
+		fmt.Fprintf(&b, "，门牌写着「%s」", strings.TrimSpace(room.CustomNote))
 	}
-	b.WriteString(fmt.Sprintf("。室内布置：%s + %s + %s + %s + %s，氛围是%s。",
+	fmt.Fprintf(&b, "。室内布置：%s + %s + %s + %s + %s，氛围是%s。",
 		lookup(room.BackdropID), lookup(room.WindowID), lookup(room.LightingID),
-		lookup(room.FurnitureID), lookup(room.DecorID), lookup(room.AmbienceID)))
-	b.WriteString(fmt.Sprintf("你们当前的亲密阶段为 Lv.%d「%s」（亲密值 %d", bond.Level, bond.StageTitle, bond.AffinityPoints))
+		lookup(room.FurnitureID), lookup(room.DecorID), lookup(room.AmbienceID))
+	fmt.Fprintf(&b, "你们当前的亲密阶段为 Lv.%d「%s」（亲密值 %d", bond.Level, bond.StageTitle, bond.AffinityPoints)
 	if bond.CheckedInToday {
-		b.WriteString(fmt.Sprintf("，今天对方已来你房间签到，连续签到 %d 天", bond.CheckinStreak))
+		fmt.Fprintf(&b, "，今天对方已来你房间签到，连续签到 %d 天", bond.CheckinStreak)
 	}
 	if bond.DailyInteractPoints > 0 {
 		b.WriteString("，今天对方刚在家园里和你互动过")

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"erdai-agent-core/internal/voice"
+	"nisoo-core/internal/voice"
 )
 
 func TestPersonaWorkshopBlueprintGetAndHotUpdatePreservesHistory(t *testing.T) {

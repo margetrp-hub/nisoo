@@ -126,7 +126,7 @@
 .nisoo-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: var(--ui-z-popover);
   display: grid;
   place-items: center;
   padding: 16px;
@@ -183,6 +183,28 @@
   display: flex;
   gap: 8px;
   justify-content: flex-end;
+}
+
+.ui-dialog.nisoo-memory-drawer,
+.ui-dialog.nisoo-reminders-drawer {
+  width: min(480px, 100vw);
+  gap: 12px;
+}
+
+.ui-dialog.memory-drawer-dialog {
+  width: min(560px, 100vw);
+  gap: 12px;
+}
+
+.nisoo-memory-drawer-body {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  flex: 1;
+}
+
+.nisoo-memory-drawer-footer {
+  width: 100%;
 }
 
 .nisoo-topbar-project-select {
@@ -289,8 +311,197 @@
 
 .nisoo-settings-details-body {
   display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.nisoo-settings-details-body > .nisoo-primary-pill-sm {
+  justify-self: start;
+  margin-top: 2px;
+}
+
+/* Craft UI token-native local select (layers cleanly inside native <dialog> top-layer) */
+.nisoo-select {
+  position: relative;
+  display: inline-flex;
+  width: 100%;
+  min-width: 0;
+}
+
+.nisoo-select.is-sm {
+  width: auto;
+  min-width: 136px;
+}
+
+.nisoo-select.nisoo-settings-select {
+  min-width: 168px;
+  max-width: 240px;
+}
+
+.nisoo-select-trigger {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--nisoo-border, var(--line, var(--ui-border)));
+  background: var(--nisoo-surface, var(--ui-surface, var(--panel)));
+  color: var(--nisoo-text, var(--ui-text, var(--text)));
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.nisoo-select.is-sm .nisoo-select-trigger {
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  font-size: 12.5px;
+}
+
+.nisoo-select-trigger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--nisoo-text, var(--ui-text)) 26%, var(--nisoo-border, var(--ui-border)));
+  background: color-mix(in srgb, var(--nisoo-text, var(--ui-text)) 2.5%, var(--nisoo-surface, var(--ui-surface)));
+}
+
+.nisoo-select-trigger:focus-visible,
+.nisoo-select.is-open .nisoo-select-trigger {
+  outline: none;
+  border-color: var(--nisoo-text, var(--ui-text));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nisoo-text, var(--ui-text)) 12%, transparent);
+}
+
+.nisoo-select-trigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.nisoo-select-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-select-chevron {
+  flex: 0 0 auto;
+  color: var(--nisoo-text-secondary, var(--muted, var(--ui-muted)));
+  transition: transform 140ms ease;
+}
+
+.nisoo-select.is-open .nisoo-select-chevron {
+  transform: rotate(180deg);
+}
+
+.nisoo-select-menu {
+  position: absolute;
+  left: 0;
+  min-width: 100%;
+  max-width: min(320px, 82vw);
+  max-height: 240px;
+  overflow-y: auto;
+  z-index: 60;
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--nisoo-border, var(--ui-border, var(--line)));
+  background: var(--nisoo-surface, var(--ui-surface, var(--panel)));
+  color: var(--nisoo-text, var(--ui-text, var(--text)));
+  box-shadow: var(--ui-shadow-md, 0 10px 28px color-mix(in srgb, var(--nisoo-text, var(--ui-text)) 14%, transparent));
+  display: grid;
+  gap: 2px;
+}
+
+.nisoo-select-menu.is-align-end {
+  left: auto;
+  right: 0;
+}
+
+.nisoo-select-menu.is-place-bottom {
+  top: calc(100% + 6px);
+}
+
+.nisoo-select-menu.is-place-top {
+  bottom: calc(100% + 6px);
+}
+
+.nisoo-select-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  margin-top: 10px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.nisoo-select-option:hover:not(:disabled),
+.nisoo-select-option.is-highlighted:not(:disabled) {
+  background: color-mix(in srgb, var(--nisoo-text, var(--ui-text)) 6%, transparent);
+}
+
+.nisoo-select-option.is-selected {
+  background: color-mix(in srgb, var(--nisoo-text, var(--ui-text)) 8%, transparent);
+  font-weight: 600;
+}
+
+.nisoo-select-option:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.nisoo-select-option-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nisoo-select-check {
+  flex: 0 0 auto;
+  color: var(--nisoo-text, var(--ui-text));
+}
+
+.nisoo-select-entry {
+  display: grid;
+}
+
+.nisoo-select-group-label {
+  padding: 6px 10px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--nisoo-text-secondary, var(--muted, var(--ui-muted)));
+  letter-spacing: 0.02em;
+}
+
+.nisoo-vault-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--nisoo-text-secondary, var(--muted));
+}
+
+.nisoo-voice-route-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
 }
 
 .nisoo-points-retired {
@@ -327,7 +538,7 @@
   width: 30px;
   height: 17px;
   border-radius: 999px;
-  background: var(--muse-border, var(--line));
+  background: var(--nisoo-border, var(--line));
   position: relative;
   cursor: pointer;
   transition: background 140ms ease;
@@ -342,12 +553,12 @@
   width: 13px;
   height: 13px;
   border-radius: 999px;
-  background: var(--muse-surface, var(--panel));
+  background: var(--nisoo-surface, var(--panel));
   transition: transform 140ms ease;
 }
 
 .nisoo-pill-switch:checked {
-  background: var(--muse-text, var(--text));
+  background: var(--nisoo-text, var(--text));
 }
 
 .nisoo-pill-switch:checked::after {
@@ -414,6 +625,17 @@
   font-size: 12.5px;
 }
 
+@keyframes nisoo-task-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .nisoo-task-banner {
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -422,6 +644,8 @@
   color: var(--text);
   display: grid;
   gap: 8px;
+  transition: border-color 180ms ease, background-color 180ms ease, opacity 180ms ease, transform 180ms ease;
+  animation: nisoo-task-banner-in 180ms ease-out both;
 }
 
 .nisoo-task-banner.is-attention {
@@ -430,6 +654,13 @@
 
 .nisoo-task-banner.is-celebrate {
   border-color: color-mix(in srgb, var(--green) 45%, var(--line));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nisoo-task-banner {
+    transition: none;
+    animation: none;
+  }
 }
 
 .nisoo-task-banner-head {
@@ -474,6 +705,21 @@
   gap: 4px;
 }
 
+.nisoo-task-stepper {
+  margin-top: 2px;
+}
+
+.nisoo-task-stepper .ui-stepper-title {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.nisoo-task-stepper .ui-stepper-step[data-status="current"] .ui-stepper-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .nisoo-task-row-top {
   display: flex;
   align-items: center;
@@ -491,18 +737,35 @@
 }
 
 .nisoo-task-progress-track {
-  height: 4px;
+  position: relative;
+  height: 3px;
   border-radius: 999px;
-  background: var(--shell);
+  background: color-mix(in srgb, var(--line) 72%, transparent);
   overflow: hidden;
 }
 
 .nisoo-task-progress-fill {
   display: block;
   height: 100%;
-  border-radius: 999px;
-  background: var(--green);
-  transition: width 220ms ease;
+  border-radius: inherit;
+  background: var(--ui-accent, var(--cyan));
+  transition: width 240ms var(--ui-ease-out), background-color 180ms ease;
+}
+
+.nisoo-task-progress-track[data-tone="is-ok"] .nisoo-task-progress-fill {
+  background: var(--ui-success, var(--green));
+}
+
+.nisoo-task-progress-track[data-tone="is-warn"] .nisoo-task-progress-fill {
+  background: var(--ui-warning, var(--amber));
+}
+
+.nisoo-task-progress-track[data-tone="is-err"] .nisoo-task-progress-fill {
+  background: var(--ui-danger, var(--danger, #e11d48));
+}
+
+.nisoo-task-progress-track[data-tone="is-muted"] .nisoo-task-progress-fill {
+  background: var(--ui-muted, var(--muted));
 }
 
 .nisoo-task-metrics {

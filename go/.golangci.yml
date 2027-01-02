@@ -1,0 +1,16 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+  settings:
+    staticcheck:
+      checks:
+        - all
+        # Proper-noun error prefixes (Grok, Gemini, Claude, Stable) are asserted
+        # by existing runtime tests and user-facing diagnostics.
+        - -ST1005

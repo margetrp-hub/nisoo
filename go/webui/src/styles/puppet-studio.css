@@ -9,6 +9,7 @@
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+  padding-bottom: 18px;
 }
 
 .puppet-source-bar {
@@ -17,8 +18,8 @@
   gap: 10px;
   padding: 10px 12px;
   border-radius: 14px;
-  border: 1px solid var(--ui-border, var(--muse-border));
-  background: var(--ui-surface-2, var(--muse-surface-muted));
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
 }
 
 .puppet-source-actions {
@@ -54,14 +55,14 @@
 
 .puppet-rail-hint {
   font-size: 11.5px;
-  color: var(--ui-muted, var(--muse-text-secondary));
+  color: var(--ui-muted, var(--nisoo-text-secondary));
   white-space: nowrap;
 }
 
 .puppet-rail-label {
   font-size: 12px;
   font-weight: 600;
-  color: var(--ui-muted, var(--muse-text-secondary));
+  color: var(--ui-muted, var(--nisoo-text-secondary));
   flex-shrink: 0;
 }
 
@@ -79,9 +80,9 @@
   gap: 4px;
   padding: 3px 9px;
   border-radius: 999px;
-  border: 1px solid var(--ui-border, var(--muse-border));
-  background: var(--ui-surface, var(--muse-surface));
-  color: var(--ui-muted, var(--muse-text-secondary));
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface, var(--nisoo-surface));
+  color: var(--ui-muted, var(--nisoo-text-secondary));
   font: inherit;
   font-size: 11.5px;
   font-weight: 500;
@@ -92,12 +93,12 @@
 
 .puppet-group-pill:hover {
   border-color: var(--ui-accent);
-  color: var(--ui-text, var(--muse-text));
+  color: var(--ui-text, var(--nisoo-text));
 }
 
 .puppet-group-pill.is-active {
   border-color: var(--ui-accent);
-  background: color-mix(in srgb, var(--ui-accent) 14%, var(--ui-surface, var(--muse-surface)));
+  background: color-mix(in srgb, var(--ui-accent) 14%, var(--ui-surface, var(--nisoo-surface)));
   color: var(--ui-accent);
   font-weight: 600;
 }
@@ -109,44 +110,44 @@
 }
 
 .puppet-ensemble-rail {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
   gap: 6px;
   min-width: 0;
   max-width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding-bottom: 4px;
+  max-height: 108px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 2px 4px 4px 0;
   scrollbar-width: thin;
-  -webkit-overflow-scrolling: touch;
 }
 
 .puppet-pick-chip {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  width: 100%;
+  min-width: 0;
   padding: 4px 10px 4px 4px;
   border-radius: 999px;
-  border: 1px solid var(--ui-border, var(--muse-border));
-  background: var(--ui-surface, var(--muse-surface));
-  color: var(--ui-text, var(--muse-text));
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface, var(--nisoo-surface));
+  color: var(--ui-text, var(--nisoo-text));
   font: inherit;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  flex-shrink: 0;
   transition: border-color 140ms var(--ui-ease-out), background-color 140ms var(--ui-ease-out);
 }
 
 .puppet-pick-chip:hover {
   border-color: var(--ui-accent);
-  background: color-mix(in srgb, var(--ui-accent) 8%, var(--ui-surface, var(--muse-surface)));
+  background: color-mix(in srgb, var(--ui-accent) 8%, var(--ui-surface, var(--nisoo-surface)));
 }
 
 .puppet-pick-chip.is-active {
   border-color: var(--ui-accent);
-  background: color-mix(in srgb, var(--ui-accent) 14%, var(--ui-surface, var(--muse-surface)));
+  background: color-mix(in srgb, var(--ui-accent) 14%, var(--ui-surface, var(--nisoo-surface)));
   color: var(--ui-accent);
 }
 
@@ -163,17 +164,23 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  min-width: 0;
+  overflow: hidden;
   line-height: 1.15;
 }
 
 .puppet-pick-copy strong {
   font-size: 11.5px;
   font-weight: 600;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .puppet-pick-copy small {
   font-size: 10px;
-  color: var(--ui-muted, var(--muse-text-secondary));
+  color: var(--ui-muted, var(--nisoo-text-secondary));
   max-width: 104px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -195,8 +202,8 @@
   gap: 12px;
   padding: 14px;
   border-radius: 16px;
-  border: 1px solid var(--ui-border, var(--muse-border));
-  background: var(--ui-surface, var(--muse-surface));
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface, var(--nisoo-surface));
   min-width: 0;
 }
 
@@ -211,7 +218,7 @@
 .puppet-card-head strong {
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--ui-text, var(--muse-text));
+  color: var(--ui-text, var(--nisoo-text));
 }
 
 .puppet-stage-meta {
@@ -225,14 +232,14 @@
   position: relative;
   width: 100%;
   aspect-ratio: 3 / 4;
-  max-height: 440px;
+  max-height: 360px;
   border-radius: 14px;
   overflow: hidden;
-  border: 1px solid var(--ui-border, var(--muse-border));
+  border: 1px solid var(--ui-border, var(--nisoo-border));
   background: radial-gradient(
     circle at 50% 35%,
-    color-mix(in srgb, var(--ui-accent) 10%, var(--ui-surface-2, var(--muse-surface-muted))),
-    var(--ui-surface-2, var(--muse-surface-muted)) 72%
+    color-mix(in srgb, var(--ui-accent) 10%, var(--ui-surface-2, var(--nisoo-surface-muted))),
+    var(--ui-surface-2, var(--nisoo-surface-muted)) 72%
   );
   user-select: none;
   touch-action: none;
@@ -266,13 +273,13 @@
   padding: 2px 7px 2px 5px;
   border-radius: 999px;
   border: 1.5px solid var(--ui-accent);
-  background: color-mix(in srgb, var(--ui-surface, var(--muse-surface)) 92%, transparent);
-  color: var(--ui-text, var(--muse-text));
+  background: color-mix(in srgb, var(--ui-surface, var(--nisoo-surface)) 92%, transparent);
+  color: var(--ui-text, var(--nisoo-text));
   font: inherit;
   font-size: 11px;
   font-weight: 600;
   cursor: grab;
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--ui-text, var(--muse-text)) 16%, transparent);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ui-text, var(--nisoo-text)) 16%, transparent);
   transition: transform 140ms var(--ui-ease-out), border-color 140ms var(--ui-ease-out);
 }
 
@@ -311,14 +318,14 @@
   gap: 8px;
   padding: 8px 10px;
   border-radius: 10px;
-  border: 1px solid var(--ui-border, var(--muse-border));
-  background: var(--ui-surface-2, var(--muse-surface-muted));
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
   font-size: 12px;
-  color: var(--ui-muted, var(--muse-text-secondary));
+  color: var(--ui-muted, var(--nisoo-text-secondary));
 }
 
 .puppet-qa-strip strong {
-  color: var(--ui-text, var(--muse-text));
+  color: var(--ui-text, var(--nisoo-text));
 }
 
 .puppet-preset-row {
@@ -333,9 +340,9 @@
   gap: 5px;
   padding: 6px 11px;
   border-radius: 999px;
-  border: 1px solid var(--ui-border, var(--muse-border));
-  background: var(--ui-surface-2, var(--muse-surface-muted));
-  color: var(--ui-text, var(--muse-text));
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
+  color: var(--ui-text, var(--nisoo-text));
   font: inherit;
   font-size: 12px;
   font-weight: 500;
@@ -349,7 +356,7 @@
 
 .puppet-preset-btn.is-active {
   border-color: var(--ui-accent);
-  background: color-mix(in srgb, var(--ui-accent) 16%, var(--ui-surface, var(--muse-surface)));
+  background: color-mix(in srgb, var(--ui-accent) 16%, var(--ui-surface, var(--nisoo-surface)));
   color: var(--ui-accent);
 }
 
@@ -372,13 +379,13 @@
   justify-content: space-between;
   gap: 6px;
   font-size: 12px;
-  color: var(--ui-muted, var(--muse-text-secondary));
+  color: var(--ui-muted, var(--nisoo-text-secondary));
 }
 
 .puppet-slider-label strong {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-  color: var(--ui-text, var(--muse-text));
+  color: var(--ui-text, var(--nisoo-text));
 }
 
 .puppet-slider-field input[type='range'] {
@@ -403,8 +410,8 @@
   gap: 8px;
   padding: 6px 8px;
   border-radius: 10px;
-  border: 1px solid var(--ui-border, var(--muse-border));
-  background: var(--ui-surface-2, var(--muse-surface-muted));
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
   font-size: 12px;
 }
 
@@ -420,7 +427,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--ui-muted, var(--muse-text-secondary));
+  color: var(--ui-muted, var(--nisoo-text-secondary));
   font-size: 11px;
 }
 
@@ -431,8 +438,8 @@
 
 .puppet-prompt-kit {
   border-radius: 12px;
-  border: 1px solid var(--ui-border, var(--muse-border));
-  background: var(--ui-surface-2, var(--muse-surface-muted));
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
   padding: 10px 12px;
 }
 
@@ -440,7 +447,7 @@
   cursor: pointer;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--ui-text, var(--muse-text));
+  color: var(--ui-text, var(--nisoo-text));
 }
 
 .puppet-prompt-list {
@@ -459,8 +466,8 @@
   gap: 8px;
   padding: 7px 9px;
   border-radius: 10px;
-  border: 1px solid var(--ui-border, var(--muse-border));
-  background: var(--ui-surface, var(--muse-surface));
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface, var(--nisoo-surface));
 }
 
 .puppet-prompt-meta {
@@ -472,25 +479,206 @@
 
 .puppet-prompt-meta strong {
   font-size: 12px;
-  color: var(--ui-text, var(--muse-text));
+  color: var(--ui-text, var(--nisoo-text));
 }
 
 .puppet-prompt-meta small {
   font-size: 11px;
-  color: var(--ui-muted, var(--muse-text-secondary));
+  color: var(--ui-muted, var(--nisoo-text-secondary));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .puppet-footer-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding-top: 6px;
-  border-top: 1px solid var(--ui-border, var(--muse-border));
+  padding: 10px 2px 6px;
+  background: var(--ui-surface, var(--nisoo-surface));
+  border-top: 1px solid var(--ui-border, var(--nisoo-border));
+}
+
+/* Consumer-first appearance picker & collapsed creator workbench */
+.puppet-consumer-card {
+  gap: 16px;
+}
+
+.puppet-consumer-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+
+.puppet-consumer-section + .puppet-consumer-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-border, var(--nisoo-border));
+}
+
+.puppet-consumer-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+}
+
+.puppet-pretuned-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.puppet-pretuned-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 13px;
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
+  color: var(--ui-text, var(--nisoo-text));
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 140ms var(--ui-ease-out), background-color 140ms var(--ui-ease-out);
+}
+
+.puppet-pretuned-card:hover {
+  border-color: var(--ui-accent);
+}
+
+.puppet-pretuned-card.is-active {
+  border-color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 11%, var(--ui-surface, var(--nisoo-surface)));
+}
+
+.puppet-pretuned-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  object-fit: contain;
+  background: var(--ui-surface, var(--nisoo-surface));
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  flex-shrink: 0;
+}
+
+.puppet-pretuned-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.puppet-pretuned-copy strong {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-text, var(--nisoo-text));
+}
+
+.puppet-pretuned-copy small {
+  font-size: 11.5px;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.puppet-pretuned-pill {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ui-accent) 32%, var(--ui-border, var(--nisoo-border)));
+  background: color-mix(in srgb, var(--ui-accent) 10%, var(--ui-surface, var(--nisoo-surface)));
+  color: var(--ui-accent);
+}
+
+.puppet-pretuned-status {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ui-accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.puppet-creator-drawer {
+  border-radius: 14px;
+  border: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface, var(--nisoo-surface));
+  overflow: hidden;
+}
+
+.puppet-creator-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 140ms var(--ui-ease-out);
+}
+
+.puppet-creator-summary:hover {
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
+}
+
+.puppet-creator-summary-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--ui-text, var(--nisoo-text));
+}
+
+.puppet-creator-summary-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ui-muted, var(--nisoo-text-secondary));
+}
+
+.puppet-creator-chevron {
+  transition: transform 160ms var(--ui-ease-out);
+}
+
+.puppet-creator-drawer.is-open .puppet-creator-chevron {
+  transform: rotate(180deg);
+}
+
+.puppet-creator-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--ui-border, var(--nisoo-border));
+  background: var(--ui-surface-2, var(--nisoo-surface-muted));
+}
+
+.puppet-creator-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .puppet-footer-actions {

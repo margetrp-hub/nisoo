@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"erdai-agent-core/internal/netguard"
+	"nisoo-core/internal/netguard"
 	"errors"
 	"math"
 	"net"
@@ -596,8 +596,8 @@ func mgmtValidateIntegration(id string, current, input map[string]any) (map[stri
 			}
 			value = normalized
 		case float64:
-			if math.IsNaN(typed) || math.IsInf(typed, 0) || typed > 1_000_000_000 ||
-				(typed < 0 && !(id == "memory_policy" && field == "timezoneOffsetMinutes")) {
+			allowNegative := id == "memory_policy" && field == "timezoneOffsetMinutes"
+			if math.IsNaN(typed) || math.IsInf(typed, 0) || typed > 1_000_000_000 || (typed < 0 && !allowNegative) {
 				return nil, coreInvalid(field + " is out of range")
 			}
 		}
@@ -1347,10 +1347,6 @@ func mgmtAuditTx(ctx context.Context, tx *sql.Tx, action, targetType, targetID s
 	return err
 }
 
-func (s *coreConfigStore) mgmtPlatformRegistry() (mgmtIntegration, error) {
-	return s.mgmtPlatformRegistryContext(context.Background())
-}
-
 func (s *coreConfigStore) mgmtPlatformRegistryContext(ctx context.Context) (mgmtIntegration, error) {
 	instances, err := s.mgmtPlatformsContext(ctx)
 	if err != nil {
@@ -1369,7 +1365,7 @@ func (s *coreConfigStore) mgmtPlatformRegistryContext(ctx context.Context) (mgmt
 	return mgmtIntegration{
 		ID: "channel_platforms", UpdatedAt: updatedAt,
 		Config: map[string]any{
-			"runtimeVersion": erdaiRuntimeVersion,
+			"runtimeVersion": nisooRuntimeVersion,
 			"catalog":        mgmtPlatformCatalog(),
 			"instances":      instances,
 		},

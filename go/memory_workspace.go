@@ -35,7 +35,7 @@ type workspaceMarkdownSnapshot struct {
 }
 
 func resolveWorkspaceDir(configDBPath string) string {
-	if envDir := strings.TrimSpace(os.Getenv("ERDAI_WORKSPACE_DIR")); envDir != "" {
+	if envDir := nisooEnv("WORKSPACE_DIR"); envDir != "" {
 		return filepath.Clean(envDir)
 	}
 	trimmed := strings.TrimSpace(configDBPath)
@@ -371,8 +371,12 @@ func (a *AgentRuntime) renderWorkspaceMarkdown(ctx context.Context, requestedPer
 			if len(sk.Triggers) > 0 {
 				triggers = strings.Join(sk.Triggers, ", ")
 			}
-			fmt.Fprintf(&skillsMD, "- **%s** (`%s` · 来源 `%s` · 启用=%v) — %s\n  - 触发词: %s\n",
-				sk.Name, sk.ID, source, sk.Enabled, strings.TrimSpace(sk.Description), triggers)
+			schedTag := ""
+			if strings.TrimSpace(sk.Schedule) != "" {
+				schedTag = fmt.Sprintf(" · 定时 `%s`", strings.TrimSpace(sk.Schedule))
+			}
+			fmt.Fprintf(&skillsMD, "- **%s** (`%s` · 来源 `%s` · 启用=%v%s) — %s\n  - 触发词: %s\n",
+				sk.Name, sk.ID, source, sk.Enabled, schedTag, strings.TrimSpace(sk.Description), triggers)
 		}
 	}
 
@@ -432,5 +436,10 @@ func (a *AgentRuntime) syncWorkspaceMarkdown(ctx context.Context, requestedPerso
 		synced = append(synced, target)
 	}
 	snapshot.SyncedFiles = synced
+	if _, _, _, idxErr := a.syncBrainVaultAndStatus(ctx); idxErr == nil {
+		if root := a.resolveBrainVaultRoot(); root != "" {
+			snapshot.SyncedFiles = append(snapshot.SyncedFiles, filepath.Join(root, "index.md"))
+		}
+	}
 	return snapshot, nil
 }

@@ -55,9 +55,15 @@ func TestOptimizationProviderBindingAndCredentialIsolation(t *testing.T) {
 	}
 }
 
-func TestOptimizationSchema84DoesNotApproveLegacyBindings(t *testing.T) {
+func TestOptimizationSchema91DropsLegacyPointsTables(t *testing.T) {
 	path, db := newTestCoreConfig(t)
-	_, err := db.Exec(`DROP TABLE agent_affiliate_owners;
+	_, err := db.Exec(`
+		CREATE TABLE IF NOT EXISTS agent_affiliate_bindings (
+			transport TEXT, transport_instance TEXT, sender_ref TEXT, affiliate_code TEXT, bound_at TEXT, updated_at TEXT
+		);
+		CREATE TABLE IF NOT EXISTS agent_points_ledger (
+			id TEXT, transport TEXT, transport_instance TEXT, sender_ref TEXT, entry_type TEXT, points INTEGER, reference_key TEXT, note TEXT, created_at TEXT
+		);
 		INSERT INTO agent_affiliate_bindings VALUES ('qq_official','qq','legacy','ABCD','now','now');
 		INSERT INTO agent_points_ledger VALUES ('legacy-points','qq_official','qq','legacy','adjustment',200,'invite:ABCD:2','existing','now');
 		PRAGMA user_version = 83;`)
@@ -72,16 +78,13 @@ func TestOptimizationSchema84DoesNotApproveLegacyBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	var owners, points, bindings, version int
-	if err = store.db.QueryRow(`SELECT count(*) FROM agent_affiliate_owners`).Scan(&owners); err != nil || owners != 0 {
-		t.Fatalf("legacy ownership auto-approved: %d %v", owners, err)
+	for _, tbl := range []string{"agent_affiliate_owners", "agent_affiliate_bindings", "agent_points_ledger", "agent_points_catalog"} {
+		var name string
+		if err = store.db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, tbl).Scan(&name); err == nil {
+			t.Fatalf("retired legacy table %s should have been dropped by v91 migration", tbl)
+		}
 	}
-	if err = store.db.QueryRow(`SELECT points FROM agent_points_ledger WHERE id='legacy-points'`).Scan(&points); err != nil || points != 200 {
-		t.Fatalf("legacy points changed: %d %v", points, err)
-	}
-	if err = store.db.QueryRow(`SELECT count(*) FROM agent_affiliate_bindings WHERE sender_ref='legacy'`).Scan(&bindings); err != nil || bindings != 1 {
-		t.Fatalf("legacy binding lost: %d %v", bindings, err)
-	}
+	var version int
 	if err = store.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != nativeCoreSchemaVersion {
 		t.Fatalf("schema version: %d %v", version, err)
 	}

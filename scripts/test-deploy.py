@@ -27,8 +27,8 @@ class DeploymentRollbackTest(unittest.TestCase):
             (root / ".env").write_text("old-env\n")
             (rollback / ".env").write_text("old-env\n")
             (root / "data").mkdir()
-            (root / "data/erdai-agent-core.sqlite3").write_bytes(b"post-cutover-ledger-and-receipts")
-            (rollback / "erdai-agent-core.sqlite3").write_bytes(b"pre-cutover-backup")
+            (root / "data/nisoo.sqlite3").write_bytes(b"post-cutover-ledger-and-receipts")
+            (rollback / "nisoo.sqlite3").write_bytes(b"pre-cutover-backup")
             for name, source in {
                 "docker": """#!/bin/sh
 printf '%s\\n' "$*" >> "$MOCK_LOG"
@@ -82,7 +82,7 @@ exit 1
             self.assertEqual("rm -f erdai-agent\n" in commands, core_started)
             self.assertEqual("rm -f erdai-media-check\n" in commands, media_check_started)
             self.assertEqual((root / "app/compose.production.yml").read_text(), "old-compose\n")
-            self.assertEqual((root / "data/erdai-agent-core.sqlite3").read_bytes(), b"post-cutover-ledger-and-receipts")
+            self.assertEqual((root / "data/nisoo.sqlite3").read_bytes(), b"post-cutover-ledger-and-receipts")
             if renamed:
                 self.assertIn("rename old-core erdai-agent", commands)
             return commands

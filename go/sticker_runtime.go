@@ -245,31 +245,6 @@ func (a *AgentRuntime) recordStickerCooldown(conversationRef string, now time.Ti
 	a.stickerLastAt[key] = now
 }
 
-func (a *AgentRuntime) allowStickerCooldown(conversationRef string, now time.Time) bool {
-	key := strings.TrimSpace(conversationRef)
-	if key == "" {
-		key = "_default_sticker"
-	}
-	a.stickerMu.Lock()
-	defer a.stickerMu.Unlock()
-	if a.stickerLastAt == nil {
-		a.stickerLastAt = map[string]time.Time{}
-	}
-	if last, ok := a.stickerLastAt[key]; ok && now.Sub(last) < defaultStickerCooldown {
-		return false
-	}
-	if len(a.stickerLastAt) > 256 {
-		cutoff := now.Add(-defaultStickerCooldown * 2)
-		for k, ts := range a.stickerLastAt {
-			if ts.Before(cutoff) {
-				delete(a.stickerLastAt, k)
-			}
-		}
-	}
-	a.stickerLastAt[key] = now
-	return true
-}
-
 func (a *AgentRuntime) recordRecentStickerUse(conversationRef, stickerID string, now time.Time) {
 	if a == nil || strings.TrimSpace(stickerID) == "" {
 		return
@@ -446,10 +421,6 @@ func (s *coreConfigStore) incrementStickerUsage(id string) {
 		return
 	}
 	_, _ = s.db.Exec(`UPDATE persona_stickers SET usage_count = usage_count + 1 WHERE id = ?`, strings.TrimSpace(id))
-}
-
-func (a *AgentRuntime) pickStickerAttachment(personaID, emotion string, preferCommon bool) (agentAttachment, string, bool) {
-	return a.pickStickerAttachmentWithContext(personaID, emotion, "", "", "", preferCommon)
 }
 
 func (a *AgentRuntime) pickStickerAttachmentWithContext(
@@ -821,10 +792,6 @@ func (a *AgentRuntime) resolveAuthorizedPeerTargetPersona(selfPersonaID, message
 	return strings.TrimSpace(fallbackPersonaID)
 }
 
-func targetPersonaForStickerCollect(message, fallbackPersonaID string) string {
-	return (&AgentRuntime{}).resolveAuthorizedPeerTargetPersona("", message, firstNonEmpty(strings.TrimSpace(fallbackPersonaID), "*"))
-}
-
 func (a *AgentRuntime) tryCollectInboundSticker(ctx context.Context, run runRecord, message string) (agentReply, bool) {
 	if a == nil || a.configStore == nil || !run.IsAdmin || !stickerCollectRe.MatchString(message) {
 		return agentReply{}, false
@@ -1049,7 +1016,7 @@ func (a *AgentRuntime) handleStickersAPI(w http.ResponseWriter, r *http.Request,
 }
 
 func configuredStickerMaxDim() int {
-	raw := strings.TrimSpace(os.Getenv("ERDAI_STICKER_MAX_DIM"))
+	raw := nisooEnv("STICKER_MAX_DIM")
 	if raw == "" {
 		return defaultStickerMaxDim
 	}

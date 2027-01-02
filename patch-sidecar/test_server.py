@@ -164,3 +164,85 @@ class SidecarAuthTest(unittest.TestCase):
             self.assertEqual(recorded_opts[0].graph_optimization_level, FakeGraphOpt.ORT_ENABLE_ALL)
             self.assertFalse(recorded_opts[0].enable_cpu_mem_arena)
             self.assertEqual(runner.id2label, {0: "ok"})
+
+    def test_nisoo_sense_embeddings_models_and_lite_profile(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        router = Mock()
+        router.model_dir = Path("/models/nisoo-router-v1")
+        router.onnx_name = "nisoo-router-v1-int8.onnx"
+        router.id2label = {0: "chitchat_noise"}
+        router.multi_task_heads = {"emotion": {0: "neutral"}}
+        guard = Mock()
+        guard.model_dir = Path("/models/nisoo-guard-v1")
+        guard.onnx_name = "nisoo-guard-v1-int8.onnx"
+        guard.id2label = {0: "human_natural"}
+        guard.supports_context_pair = True
+        embedder = Mock()
+        embedder.model_dir = Path("/models/nisoo-embed-v1")
+        embedder.onnx_name = "nisoo-embed-v1-int8.onnx"
+        embedder.config = {"embedding_dimension": 768}
+        embedder.embed.return_value = [[0.5, 0.5], [0.25, 0.75]]
+
+        with server.PatchHTTPServer(("127.0.0.1", 0), server.PatchHandler) as httpd, \
+                patch.object(server, "ROUTER", router, create=True), \
+                patch.object(server, "HUMAN_GUARD", guard, create=True), \
+                patch.object(server, "EMBEDDER", embedder, create=True), \
+                patch.object(server, "RERANKER", None, create=True), \
+                patch.object(server, "SENSE_PROFILE", "lite", create=True), \
+                patch.object(server, "AUTH_KEY", "nisoo-key"):
+            worker = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05})
+            worker.start()
+            try:
+                hdr = {"Authorization": "Bearer nisoo-key"}
+                with contextlib.closing(http.client.HTTPConnection(*httpd.server_address, timeout=3)) as conn:
+                    conn.request("GET", "/healthz", headers=hdr)
+                    hz = json.loads(conn.getresponse().read().decode("utf-8"))
+                    self.assertEqual(hz["service"], "nisoo-sense")
+                    self.assertEqual(hz["profile"], "lite")
+                    self.assertEqual(hz["embed_model"], "nisoo-embed-v1")
+                    self.assertIn("embed", hz["models"])
+                    self.assertNotIn("reranker", hz["models"])
+
+                    conn.request("GET", "/v1/models", headers=hdr)
+                    ml = json.loads(conn.getresponse().read().decode("utf-8"))
+                    ids = [m["id"] for m in ml["data"]]
+                    self.assertIn("nisoo-embed-v1", ids)
+
+                    conn.request("POST", "/v1/embeddings", b'{"input":["hello","world"]}', hdr)
+                    r_emb = conn.getresponse()
+                    self.assertEqual(r_emb.status, 200)
+                    emb_body = json.loads(r_emb.read().decode("utf-8"))
+                    self.assertEqual(len(emb_body["data"]), 2)
+                    self.assertEqual(emb_body["data"][0]["embedding"], [0.5, 0.5])
+
+                    conn.request("POST", "/v1/rerank", b'{"query":"q","documents":["a"]}', hdr)
+                    r_rr = conn.getresponse()
+                    _ = r_rr.read()
+                    self.assertEqual(r_rr.status, 503)
+            finally:
+                httpd.shutdown()
+                worker.join()
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for d, fn in (
+                ("erdai-router-v6", "erdai-router-v6-int8.onnx"),
+                ("nisoo-router-v1", "nisoo-router-v1-int8.onnx"),
+                ("nisoo-embed-v1", "nisoo-embed-v1-int8.onnx"),
+            ):
+                (root / d).mkdir(parents=True, exist_ok=True)
+                (root / d / fn).write_bytes(b"stub")
+            r_dir, r_file = server._resolve_router_model(root)
+            self.assertEqual((r_dir.name, r_file), ("nisoo-router-v1", "nisoo-router-v1-int8.onnx"))
+            e_res = server._resolve_embed_model(root)
+            self.assertIsNotNone(e_res)
+            self.assertEqual((e_res[0].name, e_res[1]), ("nisoo-embed-v1", "nisoo-embed-v1-int8.onnx"))
+            # Single-file unified nisoo-sense-v1 discovery
+            (root / "nisoo-sense-v1").mkdir(parents=True, exist_ok=True)
+            (root / "nisoo-sense-v1" / "nisoo-sense-v1-int8.onnx").write_bytes(b"stub")
+            u_res = server._resolve_unified_sense_model(root)
+            self.assertIsNotNone(u_res)
+            self.assertEqual((u_res[0].name, u_res[1]), ("nisoo-sense-v1", "nisoo-sense-v1-int8.onnx"))
