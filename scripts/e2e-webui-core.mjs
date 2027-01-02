@@ -247,27 +247,27 @@ async function main() {
           body: JSON.stringify({
             id: 'nova',
             name: '诺瓦',
-            description: '本地研发主控伙伴 · 代码评审与发布护栏',
+            description: '研发主控伙伴 · 擅长问题排查与协作派活',
             personality: '清晰、克制、工程优先',
           }),
         });
         await fetch('/api/v1/chat/sessions', {
           method: 'POST',
           headers,
-          body: JSON.stringify({ personaId: 'nova', title: '工作区架构评审与发版核查' }),
+          body: JSON.stringify({ personaId: 'nova', title: '支付回调重试与幂等优化' }),
         });
         await fetch('/api/v1/chat/sessions', {
           method: 'POST',
           headers,
-          body: JSON.stringify({ personaId: 'nova', title: 'SQLite 滚动热备与恢复验证' }),
+          body: JSON.stringify({ personaId: 'nova', title: '周一迭代任务整理' }),
         });
         await fetch('/api/v1/goals', {
           method: 'POST',
           headers,
           body: JSON.stringify({
             items: [
-              { id: 'goal_demo_1', title: '完成 v2027.102.1 公开仓同步与校验', category: 'career', note: '双语 README + 干净实机图 + E2E 门禁', done: false },
-              { id: 'goal_demo_2', title: '补齐核心业务 Playwright E2E 回归', category: 'career', note: '覆盖持久化、热备恢复与二次确认', done: true },
+              { id: 'goal_demo_1', title: '上线支付回调幂等与并发保护', category: 'career', note: '本周高优 · 关联 3 条任务', done: false },
+              { id: 'goal_demo_2', title: '完成账单页面首屏性能优化', category: 'career', note: '首屏加载 1.8s → 0.4s', done: true },
             ],
           }),
         });
@@ -327,20 +327,20 @@ async function main() {
         const resp = await route.fetch();
         const env = await resp.json().catch(() => null);
         const payload = env?.data || env;
-        if (payload?.session?.title === '工作区架构评审与发版核查') {
+        if (payload?.session?.title === '支付回调重试与幂等优化') {
           const now = Date.now();
           payload.messages = [
             {
               id: 'demo_u1',
               role: 'user',
-              content: '把这次 v2027.102.1 公开仓发版前的边界检查、持久化单测和前端 E2E 结果汇总一下。',
+              content: '帮我排查订单支付回调偶发重复入账的问题，给一个改完就能上线的方案。',
               createdAt: new Date(now - 180000).toISOString(),
             },
             {
               id: 'demo_a1',
               role: 'assistant',
               content:
-                '已按**干活模式**完成四层核查，全部门禁通过：\n\n- **同步边界与版本真源**：`Schema v91` 与双语文档徽章对齐，16 张执行层表锁定 `0` 泄漏，默认更新源与镜像全部收口至 `ohlao/nisoo`。\n- **本地持久化与热备**：目标、支线旁聊、通知收件箱均落 SQLite WAL；每日 `VACUUM INTO` 自动滚动快照与无锁重启恢复已实测通过。\n- **桌面壳与前端验收**：Rust Tauri 2 `clippy -D warnings` + 14/14 单测全绿，WebUI 48/48 契约测试、Craft UI 审美门禁 `0` 违规，高危操作统一接入 `UiPopconfirm` 二次确认。',
+                '排查完成，原因出在并发回调缺少幂等校验。已拆好三步改动并交给 Codex 在独立分支跑通测试：\n\n- **入库幂等**：按 `out_trade_no + channel` 建唯一索引，重复回调直接返回已处理状态。\n- **并发加锁**：回调入口加短时分布锁，避免同秒双回调同时触发余额更新。\n- **回归验证**：补充了 3 条并发重放用例，全部通过。\n\n改动已生成 Diff，确认无误后在右侧点「批准」即可合并。',
               createdAt: new Date(now - 90000).toISOString(),
             },
           ];
@@ -365,11 +365,11 @@ async function main() {
                   id: 'w_plan_1',
                   kind: 'dispatch',
                   target: 'claude',
-                  goal: '补齐 macOS / Linux CI 打包与发布流水线',
+                  goal: '账单导出 CSV 接入后台异步队列',
                   state: 'queued',
                   stage: 'planned',
-                  summary: '基于 Rust Tauri 2 共享工作区扩展多平台构建脚本与校验和清单。',
-                  worktreeBranch: 'chore/multi-os-release',
+                  summary: '避免大账单同步查询超时，支持导出完成后站内提醒。',
+                  worktreeBranch: 'feat/async-csv-export',
                   createdAt: new Date(now - 3600000).toISOString(),
                   updatedAt: new Date(now - 1800000).toISOString(),
                 },
@@ -377,12 +377,12 @@ async function main() {
                   id: 'w_build_1',
                   kind: 'dispatch',
                   target: 'codex',
-                  goal: '复核公开仓导出树零密钥与零私有历史',
+                  goal: '支付回调唯一索引与并发锁改造',
                   state: 'running',
                   stage: 'building',
-                  summary: '通过 git archive 剥离工作区暂存文件并执行 gitleaks 全量扫描。',
-                  worktreeBranch: 'release/v2027.102.1',
-                  diffStat: '+412 -184 · 17 files',
+                  summary: '已在独立工作树完成迁移脚本与入口锁改造。',
+                  worktreeBranch: 'fix/payment-idempotency',
+                  diffStat: '+146 -22 · 4 files',
                   createdAt: new Date(now - 900000).toISOString(),
                   updatedAt: new Date(now - 120000).toISOString(),
                 },
@@ -390,14 +390,14 @@ async function main() {
                   id: 'w_prove_1',
                   kind: 'dispatch',
                   target: 'claude',
-                  goal: '运行 Playwright 核心 E2E 与 SQLite 热备恢复回归',
+                  goal: '订单并发重放回归测试',
                   state: 'running',
                   stage: 'proving',
-                  summary: '覆盖窗口控件、Spotlight、草稿 LRU、WAL 滚动备份与二次确认。',
-                  worktreeBranch: 'feat/e2e-webui-core',
-                  diffStat: '+566 -0 · 2 files',
+                  summary: '模拟同秒 5 路重复回调，核验入账与流水只写一次。',
+                  worktreeBranch: 'test/payment-replay',
+                  diffStat: '+128 -14 · 3 files',
                   reviewTarget: 'codex',
-                  reviewSummary: '13/13 断言通过，含 elementFromPoint 遮挡实测',
+                  reviewSummary: '3 条并发重放用例全部通过',
                   createdAt: new Date(now - 600000).toISOString(),
                   updatedAt: new Date(now - 60000).toISOString(),
                 },
@@ -405,12 +405,12 @@ async function main() {
                   id: 'w_need_1',
                   kind: 'dispatch',
                   target: 'codex',
-                  goal: '确认发布 v2027.102.1 至公开仓 ohlao/nisoo',
+                  goal: '合并支付回调修复至主分支',
                   state: 'waiting_human',
                   stage: 'needs_you',
-                  summary: '高危动作已拦截：需人工复核 SHA256SUMS 与公开 Release 说明后放行。',
-                  worktreeBranch: 'release/v2027.102.1',
-                  diffStat: 'Windows x64 Portable + SHA256',
+                  summary: '涉及数据库唯一索引变更，请确认 Diff 后合并。',
+                  worktreeBranch: 'fix/payment-idempotency',
+                  diffStat: '+146 -22 · 4 files',
                   createdAt: new Date(now - 300000).toISOString(),
                   updatedAt: new Date(now - 30000).toISOString(),
                 },
@@ -418,12 +418,12 @@ async function main() {
                   id: 'w_merged_1',
                   kind: 'dispatch',
                   target: 'codex',
-                  goal: '统一双语 README 定位、平台矩阵与 Schema v91 护栏',
+                  goal: '首页账单列表加载提速',
                   state: 'completed',
                   stage: 'merged',
-                  summary: '将单真源防漂移测试写入 Go 门禁，杜绝文档与代码脱节。',
-                  worktreeBranch: 'docs/bilingual-v2027-102',
-                  diffStat: '+318 -276 · 5 files',
+                  summary: '优化分页索引与预取逻辑，首屏耗时从 1.8s 降至 0.4s。',
+                  worktreeBranch: 'perf/bill-list-query',
+                  diffStat: '+84 -51 · 3 files',
                   createdAt: new Date(now - 7200000).toISOString(),
                   updatedAt: new Date(now - 2400000).toISOString(),
                 },
@@ -435,13 +435,13 @@ async function main() {
                   eventId: 'evt_demo_1',
                   seq: 1,
                   kind: 'approval_card',
-                  state: 'waiting_human',
+                  state: 'pending',
                   actionVersion: 1,
                   payload: {
-                    title: '推送 v2027.102.1 至公开仓 ohlao/nisoo',
-                    summary: '高危外部发布动作：需人工确认 SHA256SUMS 与公开 Release 说明后执行。',
-                    toolName: 'gh release create',
-                    command: 'gh release create v2027.102.1 -R ohlao/nisoo',
+                    title: '合并支付回调修复至主分支',
+                    summary: '含数据库唯一索引变更，请核对 Diff 后放行合并。',
+                    toolName: 'git merge',
+                    command: 'git merge --no-ff fix/payment-idempotency',
                   },
                   createdAt: new Date(now - 300000).toISOString(),
                   updatedAt: new Date(now - 30000).toISOString(),
@@ -460,7 +460,7 @@ async function main() {
     await page.waitForTimeout(450);
 
     // Select primary seeded session
-    const mainSess = page.locator('.nisoo-u-sess-btn:has-text("工作区架构评审与发版核查")').first();
+    const mainSess = page.locator('.nisoo-u-sess-btn:has-text("支付回调重试与幂等优化")').first();
     if (await mainSess.isVisible({ timeout: 3000 }).catch(() => false)) {
       await mainSess.click();
       await page.waitForTimeout(350);
@@ -523,7 +523,7 @@ async function main() {
     await page.locator('.nisoo-composer-dock textarea').first().fill('');
 
     // 5. Sidebar conversation delete guarded by UiPopconfirm + cancel keeps row
-    const delRow = page.locator('.nisoo-u-sess-row:has-text("SQLite 滚动热备与恢复验证")').first();
+    const delRow = page.locator('.nisoo-u-sess-row:has-text("周一迭代任务整理")').first();
     await delRow.hover();
     await page.waitForTimeout(180);
     await delRow.locator('button[aria-label="删除对话"]').first().click();
@@ -546,7 +546,7 @@ async function main() {
     }
     await page.locator('button:has-text("列表")').first().click().catch(() => {});
     await page.waitForTimeout(320);
-    const goalVisible = await page.locator('text=完成 v2027.102.1 公开仓同步与校验').first().isVisible().catch(() => false);
+    const goalVisible = await page.locator('text=上线支付回调幂等与并发保护').first().isVisible().catch(() => false);
     check('6. Custom goal persists in SQLite even when localStorage cleared', goalVisible);
 
     // Capture clean Partners governance screenshot if requested
@@ -619,7 +619,7 @@ async function main() {
       await page.waitForTimeout(260);
       await page.locator('.nisoo-dark-rail button[aria-label="对话"]').first().click();
       await page.waitForTimeout(350);
-      const demoSess = page.locator('.nisoo-u-sess-btn:has-text("工作区架构评审与发版核查")').first();
+      const demoSess = page.locator('.nisoo-u-sess-btn:has-text("支付回调重试与幂等优化")').first();
       if (await demoSess.isVisible().catch(() => false)) {
         await demoSess.click();
         await page.waitForTimeout(350);
